@@ -21,6 +21,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     super::migrations::measured_index::MANIFESTS,
     super::migrations::measured_index::BATCHES,
     super::agent_log_segments::active_proof::COLLECTION,
+    super::legacy_answer::COLLECTION,
     super::budget::COLLECTION,
     super::agent_observation::COLLECTION,
     super::sandbox_metric_bindings::COLLECTION,
@@ -37,6 +38,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     crate::document_artifacts::COLLECTION,
     crate::document_artifacts::QUOTA_COLLECTION,
     super::native_warm_pools::COLLECTION,
+    super::native_cold_pool_retirements::COLLECTION,
     super::native_prepared::COLLECTION,
     "runtime_backend_routes",
     "activity",
@@ -201,6 +203,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::migrations::measured_index::MANIFESTS,
     super::migrations::measured_index::BATCHES,
     super::agent_log_segments::active_proof::COLLECTION,
+    super::legacy_answer::COLLECTION,
     super::sandbox_usage_export::CAPTURES,
     super::sandbox_usage_export::EVIDENCE,
     super::sandbox_usage_export::OUTBOX,
@@ -212,6 +215,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::agent_observation::COLLECTION,
     super::released_runtimes::COLLECTION,
     super::released_runtimes::TRANSITIONS_COLLECTION,
+    super::native_cold_pool_retirements::COLLECTION,
     super::creation_outcomes::COLLECTION,
     // Resource execution reads its activation record on ordinary share and
     // revocation paths; credentials issued before it still start.
@@ -336,12 +340,10 @@ fn validate_index_role(
                 retained_consents::ACTIONS.contains(&action)
             } else if migration_ledger && collection == MIGRATION_COLLECTION {
                 MIGRATION_ACTIONS.contains(&action)
-            } else if metadata_collections.contains(&collection)
-                && (ACTIONS.contains(&action) || ACTIVITY_INSPECTION_ACTIONS.contains(&action))
-            {
-                true
             } else {
-                ACTIONS.contains(&action)
+                runtime_role::actions_for(collection).contains(&action)
+                    || (metadata_collections.contains(&collection)
+                        && ACTIVITY_INSPECTION_ACTIONS.contains(&action))
                     || (collection == "binding_conversations" && action == "dropIndex")
             }) {
                 return Err(denied());
@@ -386,7 +388,7 @@ fn validate_index_role(
                 || *name == USAGE_PROJECTIONS
                 || MEASURED_APPEND_ONLY.contains(name)
                 || (OPTIONAL_COLLECTIONS.contains(name) && !grants.contains_key(*name))
-                || ACTIONS
+                || runtime_role::actions_for(name)
                     .iter()
                     .all(|action| grants.get(*name).is_some_and(|s| s.contains(*action)))
         })

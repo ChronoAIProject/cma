@@ -76,12 +76,22 @@ async fn selected(
         return Ok(None);
     }
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    let operation = identity(mutation, false, checkpoint)?;
     let selected = gate.policy.selects(
         current.id.as_str(),
         current.owner.as_str(),
         &incarnation(&current),
     );
+    if let Err(error) = domain::validate_mutation(&current, current.conversation.last_seq, mutation)
+    {
+        return if selected {
+            Err(ApplyError::Domain(error))
+        } else {
+            Ok(None)
+        };
+    }
+    let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
+    let effective = prepared.effective();
+    let operation = identity(effective, false, checkpoint)?;
     // Closure preserves a finite, exact previously admitted operation only.
     if !selected
         && writer_admission::read(&database, &current, &operation, scope.session())
@@ -90,22 +100,19 @@ async fn selected(
     {
         return Ok(None);
     }
-    domain::validate_mutation(&current, current.conversation.last_seq, mutation)
-        .map_err(ApplyError::Domain)?;
-    let logs = domain::conversation_logs(mutation).map_err(ApplyError::Domain)?;
-    if checkpoint
-        .is_some_and(|next| !next.matches(&mutation.agent) || next.outcome.appended != logs)
-    {
+    if checkpoint.is_some_and(|next| {
+        !next.matches(&effective.agent) || next.outcome.appended != prepared.logs
+    }) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    domain::publication::before(store, &current, mutation, scope.session()).await?;
-    domain::publication::require_cleanup(&row, &current, mutation)?;
+    domain::publication::before(store, &current, effective, scope.session()).await?;
+    domain::publication::require_cleanup(&row, &current, effective)?;
     let captured = capture::capture_transaction(store, &current, scope).await?;
     domain::publication::bind_domain(
         store,
         &current,
         captured.projection().latest_turn,
-        mutation,
+        effective,
         false,
         scope.session(),
     )

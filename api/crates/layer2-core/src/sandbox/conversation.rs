@@ -27,9 +27,11 @@ pub struct AgentMessageAssembly {
 pub(crate) struct PendingAgentUpdate {
     pub id: String,
     pub fingerprint: String,
+    pub native_conversation_id: String,
     pub runtime_generation: u64,
     pub active_turn: Option<u64>,
     pub after_seq: u64,
+    pub may_have_committed: bool,
 }
 
 impl AgentMessageAssembly {
@@ -96,7 +98,7 @@ pub trait AgentUpdateRecorder: Send + Sync {
         _id: &AgentId,
         _guard: &super::store::AgentReopenGuard,
         _assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         Err(AgentConversationError::InvalidState(
@@ -139,13 +141,12 @@ pub trait AgentUpdateRecorder: Send + Sync {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
-        let source = match &update {
-            ConversationUpdate::RuntimeOutput { receipt, .. } => Some(receipt.source.clone()),
-            _ => None,
-        };
+        let source = update
+            .delivery_receipt()
+            .map(|receipt| receipt.source.clone());
         let outcome = self
             .record_update(id, runtime_generation, assembly, update, appended_at)
             .await?;
@@ -170,7 +171,7 @@ pub trait AgentUpdateRecorder: Send + Sync {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError>;
 }

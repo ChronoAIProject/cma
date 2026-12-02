@@ -124,12 +124,10 @@ async fn worker_retries_only_a_proven_first_message_pre_write_failure() {
     let dispatching = harness.stored(&agent.id).await;
     assert_eq!(dispatching.work.step, AgentWorkStep::DispatchFirstMessage);
 
-    let closed = ConversationInputSender::spawn(1, |_| async {
-        Err(AdapterError::Unavailable("retired writer".into()))
+    let refusing = ConversationInputSender::spawn(1, |_| async {
+        Err(AdapterError::PromptNotWritten("retired writer".into()))
     });
-    assert!(closed.send(ConversationInput::Cancel).await.is_err());
-    tokio::task::yield_now().await;
-    let _updates = harness.replace_input(&dispatching, dispatching.work.next_fence, closed);
+    let _updates = harness.replace_input(&dispatching, dispatching.work.next_fence, refusing);
     harness.run(&agent.id, harness.now).await;
 
     let retrying = harness.stored(&agent.id).await;

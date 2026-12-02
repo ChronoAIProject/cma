@@ -6,11 +6,11 @@ impl OwnershipCoordinator {
         if self.is_draining() {
             return Ok(());
         }
-        let Ok(_admission) = self.acquisition.try_lock() else {
+        let Ok(_admission) = self.acquisition.try_read() else {
             return Ok(());
         };
         let until = Instant::now() + Duration::from_secs(2);
-        match self.finish_acquisitions(until).await {
+        match self.finish_acquisitions(until, true).await {
             Ok(()) | Err(OwnershipError::Unavailable(_)) => {}
             Err(error) => return Err(error),
         }
@@ -42,8 +42,8 @@ impl OwnershipCoordinator {
         let _maintenance =
             retirement::within(custody_until, async { Ok(self.retry.lock().await) }).await?;
         let _admission =
-            retirement::within(custody_until, async { Ok(self.acquisition.lock().await) }).await?;
-        let acquisitions = self.finish_acquisitions(custody_until).await;
+            retirement::within(custody_until, async { Ok(self.acquisition.write().await) }).await?;
+        let acquisitions = self.finish_acquisitions(custody_until, false).await;
         let renewals = stream::iter(self.owned().await)
             .map(|authority| async move { authority.join_renewal_until(custody_until).await })
             .buffer_unordered(4)
@@ -62,16 +62,24 @@ impl OwnershipCoordinator {
         error.map_or(Ok(()), Err)
     }
 
-    async fn finish_acquisitions(&self, until: Instant) -> Result<(), OwnershipError> {
+    async fn finish_acquisitions(
+        &self,
+        until: Instant,
+        skip_busy_agents: bool,
+    ) -> Result<(), OwnershipError> {
+        let mut guards = Vec::new();
         let operations: Vec<_> = self
             .owned
             .lock()
             .unwrap()
             .iter()
             .filter_map(|(id, slot)| {
-                slot.acquisition
-                    .as_ref()
-                    .map(|operation| (id.clone(), slot.authority.clone(), operation.clone()))
+                let operation = slot.acquisition.as_ref()?;
+                if skip_busy_agents {
+                    let guard = self.agent_acquisitions.try_lock(id)?;
+                    guards.push(guard);
+                }
+                Some((id.clone(), slot.authority.clone(), operation.clone()))
             })
             .collect();
         let results = stream::iter(operations)
@@ -119,12 +127,14 @@ impl OwnershipCoordinator {
                 retain_error(&mut error, reason);
             }
         }
-        if self
-            .owned
-            .lock()
-            .unwrap()
-            .values()
-            .any(|slot| slot.acquisition.is_some())
+        drop(guards);
+        if !skip_busy_agents
+            && self
+                .owned
+                .lock()
+                .unwrap()
+                .values()
+                .any(|slot| slot.acquisition.is_some())
         {
             error.get_or_insert_with(unresolved);
         }

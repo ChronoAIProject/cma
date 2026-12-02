@@ -397,6 +397,23 @@ impl TurnTimeout {
     }
 }
 
+impl Agent {
+    /// Only an absent turn timeout or a validated `Terminal` or `Superseded`
+    /// timeout bound to this Agent's incarnation allows purging a retired
+    /// Sandbox. Open, malformed, or incarnation-mismatched timeouts fail closed.
+    pub fn blocks_retired_sandbox_purge(&self) -> bool {
+        let Some(timeout) = self.conversation.turn_timeout.as_ref() else {
+            return false;
+        };
+        !(timeout.validate().is_ok()
+            && timeout.binding().matches_incarnation(self)
+            && matches!(
+                timeout.disposition,
+                TimeoutDisposition::Terminal { .. } | TimeoutDisposition::Superseded
+            ))
+    }
+}
+
 fn identifier(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }

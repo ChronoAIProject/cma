@@ -1,8 +1,8 @@
 //! Expiring process membership chooses placement; resource journals grant authority.
 use super::{
-    config::{LEASE, RENEW},
+    config::LEASE,
     drain::Control,
-    store::{Store, Write},
+    store::{Clock, Store, Write},
     Error,
 };
 use crate::{
@@ -21,12 +21,15 @@ use tokio::{task::JoinHandle, time::Instant};
 mod capability;
 #[path = "lane_capability.rs"]
 mod lane_capability;
+#[path = "membership_renewal.rs"]
+mod renewal;
 pub(crate) use capability::MemberCapability;
 
 const PROTOCOL: u32 = 1;
+const MEMBER_KIND: &str = "cmaeg_replica_member_v1";
 const MAX_MEMBERS: usize = 128;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Member {
     kind: String,
@@ -42,6 +45,7 @@ struct View {
     instances: Vec<String>,
     origins: BTreeMap<String, String>,
     until: Instant,
+    admission_paused: bool,
     server_millis: i64,
     sampled_at: Instant,
 }
@@ -80,132 +84,114 @@ impl Membership {
         let id = uuid::Uuid::new_v4().to_string();
         let clock = store.clock().await?;
         let member = Member {
-            kind: "cmaeg_replica_member_v1".into(),
+            kind: MEMBER_KIND.into(),
             deployment: deployment.clone(),
             instance: instance.clone(),
             origin: super::config::validate_address(&address).map_err(|_| Error::Corrupt)?,
             protocol: PROTOCOL,
-            until_ms: clock.millis + LEASE.as_millis() as i64,
+            until_ms: clock
+                .millis
+                .checked_add(LEASE.as_millis() as i64)
+                .ok_or(Error::Corrupt)?,
             draining: false,
         };
         capability::publish(&store, &member).await?;
         lane_capability::publish(&store, &member).await?;
         let version = write_member(&store, &id, &member, None, None).await?;
+        let lease = renewal::Lease {
+            member,
+            version,
+            deadline: clock.started + LEASE,
+        };
+        let rows = renewal::RenewalStore::members(&store, &deployment).await?;
+        let view = Self::view_for(rows, &id, &lease, &clock)?;
+        // Joining can consume the same bounded lease it just wrote.
         let shared = Self {
             instance,
             deployment,
-            view: Arc::new(RwLock::new(View {
-                instances: Vec::new(),
-                origins: BTreeMap::new(),
-                until: clock.started,
-                server_millis: clock.millis,
-                sampled_at: clock.started,
-            })),
+            view: Arc::new(RwLock::new(view)),
             control: control.clone(),
         };
         shared
-            .refresh(&store, clock.millis, clock.started + LEASE)
-            .await?;
-        readiness.replica_membership(true);
-        let running = shared.clone();
-        let task_control = control.clone();
-        let task = tokio::spawn(async move {
-            let mut member = member;
-            let mut version = version;
-            let mut deadline = clock.started + LEASE;
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = task_control.requested() => break,
-                    _ = tokio::time::sleep_until(deadline) => {
-                        readiness.replica_membership(false);
-                        task_control.start();
-                        break;
-                    },
-                    _ = tokio::time::sleep(RENEW) => {}
+            .control
+            .while_running(|| {
+                if Instant::now() >= lease.deadline {
+                    return Err(Error::Expired);
                 }
-                if Instant::now() >= deadline {
-                    readiness.replica_membership(false);
-                    task_control.start();
-                    break;
-                }
-                let renewed = async {
-                    let clock = store.clock().await?;
-                    let previous = member.until_ms;
-                    member.until_ms = clock.millis + LEASE.as_millis() as i64;
-                    let next =
-                        write_member(&store, &id, &member, Some(version), Some(previous)).await?;
-                    running
-                        .refresh(&store, clock.millis, clock.started + LEASE)
-                        .await?;
-                    Ok::<_, Error>((next, clock.started + LEASE))
-                }
-                .await;
-                match renewed {
-                    Ok((next, until)) if Instant::now() < until => {
-                        version = next;
-                        deadline = until;
-                        readiness.replica_membership(true);
-                    }
-                    _ => {
-                        readiness.replica_membership(false);
-                        tracing::warn!("replica membership renewal failed; withdrawing authority");
-                        task_control.start();
-                        break;
-                    }
-                }
-            }
-            readiness.replica_membership(false);
-            running.view.write().unwrap().instances.clear();
-            member.draining = true;
-            if write_member(&store, &id, &member, Some(version), None)
-                .await
-                .is_err()
-            {
-                tracing::warn!("replica membership drain marker unavailable; expiry retained");
-            }
-        });
+                readiness.replica_membership(true);
+                Ok(())
+            })
+            .unwrap_or(Err(Error::Lost))?;
+        let task = tokio::spawn(renewal::run(shared.clone(), store, readiness, id, lease));
         Ok((shared, Worker { task, control }))
     }
 
-    async fn refresh(&self, store: &Store, now: i64, deadline: Instant) -> Result<(), Error> {
-        let rows = store
-            .active::<Member>(ReplicaKind::Member, &self.deployment, None, MAX_MEMBERS)
-            .await?;
+    fn view_for(
+        rows: Vec<(String, Member, u64)>,
+        id: &str,
+        lease: &renewal::Lease,
+        clock: &Clock,
+    ) -> Result<View, Error> {
         if rows.len() == MAX_MEMBERS {
             return Err(Error::Capacity);
         }
+        if lease.member.until_ms <= clock.millis {
+            return Err(Error::Expired);
+        }
+        let mut matched = false;
         let mut instances = BTreeSet::new();
         let mut origins = BTreeMap::new();
         let mut unique_origins = BTreeSet::new();
-        for (_, member, _) in rows {
-            if member.kind != "cmaeg_replica_member_v1"
-                || member.deployment != self.deployment
+        for (key, member, version) in rows {
+            if key == id {
+                if member != lease.member || version != lease.version {
+                    return Err(Error::Lost);
+                }
+                matched = true;
+            }
+            if member.kind != MEMBER_KIND
+                || member.deployment != lease.member.deployment
                 || member.protocol != PROTOCOL
                 || member.instance.len() != 64
             {
                 return Err(Error::Corrupt);
             }
-            if !member.draining && member.until_ms > now {
+            if !member.draining && member.until_ms > clock.millis {
                 let origin =
                     super::config::validate_address(&member.origin).map_err(|_| Error::Corrupt)?;
-                if !unique_origins.insert(origin.clone()) {
+                if !unique_origins.insert(origin.clone())
+                    || !instances.insert(member.instance.clone())
+                {
                     return Err(Error::Corrupt);
                 }
-                origins.insert(member.instance.clone(), origin);
-                instances.insert(member.instance);
+                origins.insert(member.instance, origin);
             }
         }
-        if !instances.contains(&self.instance) {
+        if !matched || !instances.contains(&lease.member.instance) {
             return Err(Error::Lost);
         }
-        *self.view.write().unwrap() = View {
+        Ok(View {
             instances: instances.into_iter().collect(),
             origins,
-            until: deadline,
-            server_millis: now,
-            sampled_at: deadline - LEASE,
-        };
+            until: lease.deadline,
+            admission_paused: false,
+            server_millis: clock.millis,
+            sampled_at: clock.started,
+        })
+    }
+
+    pub(super) fn check_admission(&self) -> Result<(), Error> {
+        let view = self.view.read().map_err(|_| Error::Lost)?;
+        self.check_admission_view(&view)
+    }
+
+    fn check_admission_view(&self, view: &View) -> Result<(), Error> {
+        if self.control.is_draining() || Instant::now() >= view.until {
+            return Err(Error::Lost);
+        }
+        if view.admission_paused {
+            return Err(Error::Unavailable);
+        }
         Ok(())
     }
 
@@ -240,13 +226,8 @@ impl Membership {
         &self,
         keys: impl IntoIterator<Item = String>,
     ) -> Result<BTreeMap<String, String>, Error> {
-        if self.control.is_draining() {
-            return Err(Error::Lost);
-        }
-        let view = self.view.read().unwrap();
-        if Instant::now() >= view.until || view.instances.is_empty() {
-            return Err(Error::Lost);
-        }
+        let view = self.view.read().map_err(|_| Error::Lost)?;
+        self.check_admission_view(&view)?;
         balanced(keys, &view.instances)
     }
 }

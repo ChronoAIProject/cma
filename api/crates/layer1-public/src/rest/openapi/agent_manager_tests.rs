@@ -31,6 +31,9 @@ use tower::ServiceExt;
 #[path = "agent_manager_route_tests.rs"]
 mod routes;
 
+#[path = "agent_manager_auth_contract_tests.rs"]
+mod auth_contract;
+
 fn full() -> Value {
     serde_json::to_value(super::super::document()).unwrap()
 }

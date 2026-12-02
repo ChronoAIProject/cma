@@ -28,6 +28,11 @@ export interface AccessSummary {
   readonly role: string;
 }
 
+export type AccessSummaryState =
+  | { readonly status: 'pending' }
+  | { readonly status: 'ready'; readonly summary: AccessSummary }
+  | { readonly status: 'unavailable' };
+
 export function summarizeAccess(
   access: EffectiveAccess,
   organizations: readonly OrganizationChoice[],

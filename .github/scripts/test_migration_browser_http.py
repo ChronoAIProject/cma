@@ -24,6 +24,7 @@ class BrowserServer(ThreadingHTTPServer):
         self.revoked = set()
         self.request_count = 0
         self.mode = None
+        self.logout_post = False
 
 
 class BrowserHandler(BaseHTTPRequestHandler):
@@ -40,6 +41,18 @@ class BrowserHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(raw)
+
+    def logout(self):
+        state = self.server
+        jar = SimpleCookie(self.headers.get('Cookie', ''))
+        session = jar['cma_session'].value if 'cma_session' in jar else None
+        if state.mode == 'logout_failure':
+            return self.reply(503, {'code': 'store_unavailable'})
+        state.revoked.add(session)
+        headers = [('Location', '/wrong' if state.mode == 'logout_redirect' else '/')]
+        if state.mode != 'logout_cookie':
+            headers.append(('Set-Cookie', 'cma_session=; Max-Age=0'))
+        return self.reply(303, headers=headers)
 
     def do_GET(self):
         state = self.server
@@ -74,13 +87,9 @@ class BrowserHandler(BaseHTTPRequestHandler):
                 ('Location', '/'), ('Set-Cookie', 'cma_session=' + session),
             ])
         if path.path == '/auth/logout':
-            if state.mode == 'logout_failure':
-                return self.reply(503, {'code': 'store_unavailable'})
-            state.revoked.add(session)
-            headers = [('Location', '/wrong' if state.mode == 'logout_redirect' else '/')]
-            if state.mode != 'logout_cookie':
-                headers.append(('Set-Cookie', 'cma_session=; Max-Age=0'))
-            return self.reply(303, headers=headers)
+            if state.logout_post:
+                return self.reply(200)
+            return self.logout()
         if path.path == '/auth/session':
             revoked = session in state.revoked
             if revoked and state.mode != 'resurrect':
@@ -93,6 +102,25 @@ class BrowserHandler(BaseHTTPRequestHandler):
                 return self.reply(200, {'authenticated': True, 'subject': OWNER,
                                        'capabilities': ['sandbox:create'], 'visitor': False})
             return self.reply(401, {'authenticated': False})
+        return self.reply(404, {'code': 'unsupported_fixture_route'})
+
+    def do_POST(self):
+        self.server.request_count += 1
+        if urlsplit(self.path).path == '/auth/logout':
+            if not self.server.logout_post:
+                return self.reply(405, headers=[('Allow', 'GET,HEAD')])
+            if (self.headers.get('Origin') != 'https://api.localhost.direct'
+                    or self.headers.get('X-CMA-Logout') != '1'
+                    or self.headers.get('Sec-Fetch-Site') != 'same-origin'):
+                return self.reply(403, {'code': 'forbidden'})
+            return self.logout()
+        return self.reply(404, {'code': 'unsupported_fixture_route'})
+
+    def do_OPTIONS(self):
+        self.server.request_count += 1
+        if urlsplit(self.path).path == '/auth/logout':
+            allowed = 'GET,HEAD,POST' if self.server.logout_post else 'GET,HEAD'
+            return self.reply(405, headers=[('Allow', allowed)])
         return self.reply(404, {'code': 'unsupported_fixture_route'})
 
 
@@ -137,6 +165,7 @@ class BrowserMigrationHTTPTests(unittest.TestCase):
 
     def test_deferred_callback_failure_cannot_be_reported_as_success(self):
         with campaign() as (server, factory, state):
+            server.logout_post = True
             writer = factory()
             writer.start('new-write')
             writer.finish('new-write')

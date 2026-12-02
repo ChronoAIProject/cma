@@ -19,7 +19,9 @@ export interface V2StreamIdentity {
 export class V2ObservationError extends TransportError {
   constructor(readonly code: string) {
     super(
-      'Response observation ended; retrieve or replay the admitted response with current authorization',
+      code === 'response_review_required'
+        ? 'Needs review. Contact your CMA administrator about this response.'
+        : 'Response observation ended; retrieve or replay the admitted response with current authorization',
     );
   }
 }

@@ -59,6 +59,18 @@ impl LegacyDesktop {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn ready_for_test(token: String) -> Self {
+        Self {
+            token,
+            watch_child: false,
+            state: watch::Sender::new(LegacyState::Ready),
+            shutdown: watch::Sender::new(false),
+            process: Arc::new(Mutex::new(None)),
+            startup: Mutex::new(None),
+        }
+    }
+
     pub(super) fn status(&self) -> DesktopState {
         match *self.state.borrow() {
             LegacyState::Starting => DesktopState::Starting,

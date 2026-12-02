@@ -7,6 +7,7 @@ async fn reconciliation_tail_recovers_once_after_repeated_slow_owner_pages() {
     let name = format!("cma_reconcile_owner_page_{}", uuid::Uuid::new_v4().simple());
     let app = format!("owner-page-{}", uuid::Uuid::new_v4().simple());
     let control = Client::with_uri_str(&uri).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&control.database(&name)).await;
     let fixture = MongoSandboxStore::open(&control, &name).await.unwrap();
     let first = idle_connection_fixture(&fixture, "001_foreign", AgentStatus::Ready).await;
     paused_rows(&fixture, 32).await;

@@ -41,8 +41,37 @@ pub struct LoginAttempt {
     pub expires_at: SystemTime,
 }
 
+/// The subject CAS required to publish a sign-in and its retirement wake.
+#[derive(Clone, Copy)]
+pub enum SignInSubject<'a> {
+    Absent,
+    Unfenced,
+    Current { incarnation: &'a str, revision: u64 },
+}
+
 #[async_trait::async_trait]
 pub trait AuthStore: Send + Sync {
+    async fn store_sign_in_with_retirement_wake(
+        &self,
+        _previous: SignInSubject<'_>,
+        _state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        Err(StoreError::Unavailable(
+            "retirement wake admission is unavailable".into(),
+        ))
+    }
+
+    /// A successful take durably schedules recovery before the caller may redeem the code.
+    async fn take_service_authorization_with_retirement_wake(
+        &self,
+        _id: &SecretDigest,
+        _binding: &SecretDigest,
+    ) -> Result<Option<LoginAttempt>, StoreError> {
+        Err(StoreError::Unavailable(
+            "retirement wake admission is unavailable".into(),
+        ))
+    }
+
     async fn insert_proxy_grant(&self, _grant: ProxyGrant) -> Result<bool, StoreError> {
         Err(StoreError::Unavailable(
             "identity proxy grants are not configured".into(),

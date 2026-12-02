@@ -362,3 +362,30 @@ fn only_a_stalled_rotation_reports_the_new_owner_retirement_projection() {
         .unwrap();
     assert_eq!(project(&value, true).code, Some("lifecycle_wait_exceeded"));
 }
+
+#[test]
+fn runtime_update_parked_and_operation_purpose_name_are_publicly_exported() {
+    let rotation = parked(false);
+    let revive = parked(true);
+    let mut paused = native();
+    paused.begin_pause(NOW.into(), None).unwrap();
+    let active = native();
+
+    assert!(crate::sandbox::runtime_update_parked(&rotation));
+    assert!(crate::sandbox::runtime_update_parked(&revive));
+    assert!(!crate::sandbox::runtime_update_parked(&paused));
+    assert!(!crate::sandbox::runtime_update_parked(&active));
+
+    for (sandbox, expected) in [
+        (&paused, "pause"),
+        (&revive, "revive"),
+        (&rotation, "image_rotation"),
+    ] {
+        let operation = sandbox.lifecycle.operation.as_ref().unwrap();
+        assert_eq!(operation.purpose_name(), expected);
+        assert_eq!(
+            serde_json::to_value(operation).unwrap()["purpose"],
+            expected
+        );
+    }
+}

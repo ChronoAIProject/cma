@@ -122,7 +122,7 @@ for (const theme of ['dark', 'light']) {
   }
 }
 
-test('LOCAL preparation plays one visible mascot and keeps its poster after it settles', async ({
+test('LOCAL preparation keeps one visible mascot animating and falls back to its poster on reduced motion', async ({
   page,
   baseURL,
 }) => {
@@ -145,14 +145,122 @@ test('LOCAL preparation plays one visible mascot and keeps its poster after it s
   await page.clock.runFor(450);
   await expect(sprite).not.toHaveAttribute('style', firstFrame!);
   await page.clock.runFor(4000);
-  await expect(sprite).toHaveCount(0);
+  await expect(sprite).toBeVisible();
+  await expect(page.locator('.agent-mascot__sprite')).toHaveCount(1);
+  const laterFrame = await sprite.getAttribute('style');
+  await page.clock.runFor(450);
+  await expect(sprite).not.toHaveAttribute('style', laterFrame!);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(preparation.locator('.agent-mascot__sprite')).toHaveCount(0);
   await expect(preparation.locator('.agent-mascot__poster')).toBeVisible();
   await page.clock.runFor(1500);
-  await expect(sprite).toHaveCount(0);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(preparation.locator('.agent-mascot__sprite')).toHaveCount(0);
   await expect(marker).toHaveCSS('animation-name', 'none');
   await expect(marker).toBeHidden();
   await expect(current.getByText('In progress')).toBeVisible();
   expect(local.creates).toHaveLength(1);
   expect(local.boundary.writes).toEqual([]);
+});
+
+test('LOCAL shared desktop setup advances with reduced motion through the first reply', async ({
+  page,
+  baseURL,
+}, info) => {
+  const local = await preparationFixture(page, baseURL!);
+  local.boundary.agent = { ...local.boundary.agent, desktop: true };
+  const reply = 'Shared desktop setup is complete.';
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/agent-manager');
+  await page.getByRole('button', { name: /^Cloud computer/ }).click();
+  const sharedDesktop = page.getByRole('menuitemcheckbox', { name: 'Shared desktop' });
+  await sharedDesktop.click();
+  await expect(sharedDesktop).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Your task', { exact: true }).fill(original);
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+
+  const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
+  const current = steps.locator('[aria-current="step"]');
+  const marker = current.locator('.statedot__ping');
+  await expect(current).toContainText('Sandbox');
+  await expect(marker).toHaveCSS('animation-name', 'statedot-ping');
+  await expect(steps.getByText('Desktop preparation', { exact: true })).toHaveCount(0);
+  expect(local.creates).toHaveLength(1);
+  expect(JSON.parse(local.creates[0]!.body)).toMatchObject({
+    initial_message: original,
+    machine_included: true,
+  });
+  expect(local.creates[0]!.key).toBeTruthy();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(marker).toHaveCSS('animation-name', 'none');
+  await expect(marker).toBeHidden();
+  await expect(preparation.locator('.agent-mascot__poster')).toBeVisible();
+  const elapsed = preparation.getByText(/^Setup elapsed:/);
+  const before = await elapsed.textContent();
+
+  const phases = [
+    ['sandbox_ready', 'Sandbox'],
+    ['key_scope_ready', 'Service access'],
+    ['workspace_runtime', 'Workspace'],
+    ['agent_startup', 'Agent startup'],
+    ['desktop_preparation', 'Desktop preparation'],
+  ] as const;
+  for (let index = 1; index < phases.length; index++) {
+    const [previousPhase, previousLabel] = phases[index - 1]!;
+    const [phase, label] = phases[index]!;
+    const occurredAt = new Date(await page.evaluate(() => Date.now())).toISOString();
+    if (previousPhase !== 'agent_startup') local.report(previousPhase, 'ready', occurredAt);
+    local.report(phase, 'running', occurredAt);
+    if (phase === 'desktop_preparation') local.bind();
+    await page.clock.runFor(1_500);
+    await expect(current).toContainText(label);
+    await expect(current).toContainText('In progress');
+    await expect(marker).toHaveCSS('animation-name', 'none');
+    if (previousPhase !== 'agent_startup')
+      await expect(steps.getByRole('listitem').filter({ hasText: previousLabel })).toContainText(
+        'Ready',
+      );
+  }
+  await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
+  await expect(elapsed).not.toHaveText(before!);
+  await expect(preparation.locator('.agent-mascot__sprite')).toHaveCount(0);
+  await expect(page.getByText(reply, { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('shared-desktop-preparing-reduced-motion.png') });
+
+  const finishedAt = new Date(await page.evaluate(() => Date.now())).toISOString();
+  await page.route(`**/api/v1/agents/${local.boundary.agent.id}/transcript`, (route) =>
+    route.fulfill({
+      json: {
+        agent_id: local.boundary.agent.id,
+        through_seq: 4,
+        turns: [
+          {
+            turn_sequence: 1,
+            started_at: progressAt,
+            owner_message: original,
+            agent_messages: [reply],
+            messages: [
+              { sequence: 2, role: 'user', content: original, appended_at: progressAt },
+              { sequence: 3, role: 'assistant', content: reply, appended_at: finishedAt },
+            ],
+            outcome: { type: 'completed', at: finishedAt },
+          },
+        ],
+      },
+    }),
+  );
+  local.report('desktop_preparation', 'ready', finishedAt);
+  local.report('agent_startup', 'ready', finishedAt);
+  local.complete();
+  await page.clock.runFor(3_000);
+  await expect(preparation).toHaveCount(0);
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('shared-desktop-first-reply.png') });
+  expect(local.creates).toHaveLength(1);
+  expect(local.boundary.writes).toEqual([]);
+  expect(local.boundary.errors).toEqual([]);
+  expect(local.boundary.unexpected).toEqual([]);
 });

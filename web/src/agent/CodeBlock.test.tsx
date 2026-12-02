@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MessageContent } from './MessageContent';
@@ -44,14 +44,25 @@ describe('CodeBlock', () => {
     expect(container.querySelector('pre')).toHaveTextContent('plain');
   });
 
-  it('reports a failed copy', async () => {
+  it('announces a failed copy and clears it after retrying the full block', async () => {
     const user = userEvent.setup();
-    clipboard(() => Promise.reject(new Error('denied')));
-    render(<MessageContent content={'```js\nconsole.log(1)\n```'} />);
-    await user.click(screen.getByRole('button', { name: 'Copy code' }));
-    await waitFor(() => {
-      expect(screen.getByText('Copy failed')).toBeInTheDocument();
-    });
+    const code = 'console.log(1);\n  console.log(2);';
+    const writeText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce(undefined);
+    clipboard(writeText);
+    render(<MessageContent content={['```js', code, '```'].join('\n')} />);
+
+    const button = screen.getByRole('button', { name: 'Copy code' });
+    await user.click(button);
+    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
+      screen.getByRole('status'),
+    );
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(await screen.findByText('Code copied')).toBe(screen.getByRole('status'));
+    expect(writeText.mock.calls).toEqual([[code], [code]]);
   });
 
   it('reports a missing clipboard as a failed copy', async () => {
@@ -59,7 +70,9 @@ describe('CodeBlock', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     render(<MessageContent content={'```\nls\n```'} />);
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
-    expect(await screen.findByText('Copy failed')).toBeInTheDocument();
+    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
+      screen.getByRole('status'),
+    );
   });
 
   it('holds Copy while the reply is still streaming', () => {

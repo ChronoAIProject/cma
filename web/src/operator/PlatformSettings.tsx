@@ -1,17 +1,23 @@
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
-import { reviewSettingsDraft } from './settingsDraft';
-import { spendEditors } from './SpendControls';
+import {
+  SETTING_FIELD_PATHS,
+  revertSettingDraft,
+  reviewSettingsDraft,
+  validateSettingsNumericFields,
+} from './settingsDraft';
+import { spendEditors, type CancelableSpendSection } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
-import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
-import { validateSpendBudget, type SpendErrors } from './spendValidation';
+import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
+import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
@@ -29,6 +35,13 @@ export function PlatformSettings({
     {},
   );
   const [reload, setReload] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: ['retry'],
+    fallbackRef: heading,
+  });
   useEffect(() => {
     const controller = new AbortController();
     client.admin.readSettings({ signal: controller.signal }).then(
@@ -42,8 +55,15 @@ export function PlatformSettings({
     return () => controller.abort();
   }, [client, reload]);
   return (
-    <section className="operator-settings" aria-label="Platform settings">
-      <h2>Platform settings</h2>
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      className="operator-settings"
+      aria-label="Platform settings"
+    >
+      <h2 ref={heading} tabIndex={-1}>
+        Platform settings
+      </h2>
       <FailureNotice failure={state.error} />
       {state.stored === undefined ? (
         <>
@@ -56,6 +76,7 @@ export function PlatformSettings({
           ) : (
             <Button
               icon={<IconRefreshOutline16 />}
+              ref={itemRef('retry')}
               onClick={() => {
                 setState({});
                 setReload((value) => value + 1);
@@ -70,6 +91,26 @@ export function PlatformSettings({
       )}
     </section>
   );
+}
+
+function clearSpendSectionErrors(
+  previous: SpendErrors,
+  section: CancelableSpendSection,
+  nextBudget: SpendBudget,
+): SpendErrors {
+  const entries = Object.entries(previous).filter(([key]) => {
+    if (section === 'spend_controls') return key !== 'enabled';
+    if (section === 'platform_period') return !key.startsWith('platform.');
+    if (section === 'owner_overrides') return key !== 'owners' && !key.startsWith('owners.');
+    return key !== 'request_models' && !key.startsWith('request_models.');
+  });
+  const next = Object.fromEntries(entries);
+  if (section === 'owner_overrides' && next.enabled) {
+    const enabledError = validateSpendBudget(nextBudget).enabled;
+    if (enabledError === undefined) delete next.enabled;
+    else next.enabled = enabledError;
+  }
+  return next;
 }
 
 function SettingsEditor({
@@ -93,12 +134,23 @@ function SettingsEditor({
   const [saved, setSaved] = useState(false);
   const [needsReview, setNeedsReview] = useState<'draft' | 'write'>();
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
+  const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const lastFocusedAttempt = useRef(0);
+  useEffect(() => {
+    if (validationAttempt === lastFocusedAttempt.current) return;
+    lastFocusedAttempt.current = validationAttempt;
+    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit validation request places the cursor in the invalid field.
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
   const { edit: writesAvailable, save: canSave } = spendAvailability(availability, effectiveBudget);
   const spendSaveBlocked = !canSave;
+  const numericErrors = validateSettingsNumericFields(draft);
+  const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
     setDraft(value);
     setSaved(false);
@@ -145,11 +197,14 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked) return;
+    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      setValidationAttempt((value) => value + 1);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -186,24 +241,49 @@ function SettingsEditor({
     spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
   const canReviewBudget = !current || !spendChanged || !!spendBudget(current.settings.model_budget);
   const fieldError = (path: string) =>
-    failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined;
+    numericErrors[path] ??
+    (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
-  const editors = settingEditors(draft, disabled, fieldError, update);
+  const cancelScalar = (id: string) => {
+    const restored = revertSettingDraft(base, draft, id);
+    if (JSON.stringify(restored) !== JSON.stringify(draft)) update(restored);
+    const path = SETTING_FIELD_PATHS[id];
+    if (path && failure?.field?.replace(/^settings\./, '') === path) setFailure(undefined);
+  };
+  const editors = settingEditors(draft, disabled, fieldError, update, cancelScalar);
   const spend = spendEditors({
     value: draft.model_budget,
+    persisted: spendBudget(base.model_budget),
     disabled: disabled || !writesAvailable,
     writesAvailable,
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
     platformWritesAvailable: availability.platform_spend_writes_available === true,
     errors: spendErrors,
-    onChange: (model_budget) => {
+    onChange: (model_budget, edit) => {
       update({ ...draft, model_budget });
-      setSpendErrors({});
+      setSpendErrors((previous) =>
+        updateSpendErrors(previous, spendBudget(draft.model_budget), model_budget, edit),
+      );
+    },
+    onCancelSection: (section, model_budget) => {
+      if (budgetChanged(draft.model_budget, model_budget)) {
+        update({ ...draft, model_budget });
+      }
+      setSpendErrors((previous) =>
+        Object.keys(previous).length === 0
+          ? previous
+          : clearSpendSectionErrors(previous, section, model_budget),
+      );
     },
   });
+  const hasSpendErrors = Object.keys(spendErrors).length > 0;
+  const hasSpendFieldAlert =
+    hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
   return (
     <form
+      ref={formRef}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -285,16 +365,18 @@ function SettingsEditor({
       </Presence>
       <div className="operator-setting-cards">
         {inventory.map((setting) => {
-          const spendEditor = spend[setting.id];
+          const editor = spend[setting.id] ?? editors[setting.id];
           return (
             <SettingCard
               key={setting.id}
-              setting={{ ...setting, readOnly: setting.readOnly ?? spendEditor?.readOnly }}
+              setting={{ ...setting, readOnly: setting.readOnly ?? editor?.readOnly }}
               change={displayed.setting_changes?.[setting.id]}
               canReadAudit={canReadAudit}
               disabled={disabled}
+              onCancel={editor?.onCancel}
+              showCancel={editor?.showCancel}
             >
-              {spendEditor?.editor ?? editors[setting.id]}
+              {editor?.editor}
             </SettingCard>
           );
         })}
@@ -318,11 +400,22 @@ function SettingsEditor({
         <h3>Idle Sandbox operations</h3>
         <AutoPauseControls client={client} disabled={disabled} key={revision} />
       </section>
+      {hasSpendFieldAlert ? (
+        <p role="alert" className="operator-failure">
+          Review the highlighted spend settings fields before saving.
+        </p>
+      ) : null}
       <div className="operator-actions">
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked}
+          disabled={
+            busy ||
+            needsReview !== undefined ||
+            spendSaveBlocked ||
+            hasNumericErrors ||
+            hasSpendErrors
+          }
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}

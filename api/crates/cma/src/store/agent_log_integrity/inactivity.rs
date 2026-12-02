@@ -12,7 +12,9 @@ use layer2_core::sandbox::SandboxAgentLogActivity;
 use mongodb::{options::Hint, ClientSession};
 use serde::{Deserialize, Serialize};
 
+mod projection;
 mod tip;
+use projection::{row_bytes, sequence, version_projection};
 
 const FIELD: &str = "inactivity_log_proof_v1";
 const PAGE_ROWS: i64 = 128;
@@ -303,12 +305,18 @@ async fn page_sizes(
     if let Some(after) = after {
         filter.insert("seq", doc! { "$gt": signed(after, "inactivity sequence").map_err(SandboxStoreError::Corrupt)? });
     }
-    let mut cursor = store.agent_log.aggregate([
-        doc! { "$match": filter },
-        doc! { "$sort": { "seq": 1 } },
-        doc! { "$limit": PAGE_ROWS },
-        doc! { "$project": { "_id": 0, "seq": 1, "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
-    ]).hint(Hint::Name("agent_log_sequence".into())).session(&mut *session).await
+    let mut cursor = store
+        .agent_log
+        .aggregate([
+            doc! { "$match": filter },
+            doc! { "$sort": { "seq": 1 } },
+            doc! { "$limit": PAGE_ROWS },
+            doc! { "$project": { "_id": 0, "seq": 1, "document_schema_version": version_projection(),
+            "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
+        ])
+        .hint(Hint::Name("agent_log_sequence".into()))
+        .session(&mut *session)
+        .await
         .map_err(TransactionLogError::Driver)?;
     let mut result = Vec::new();
     let mut expected = after.unwrap_or(0);
@@ -359,7 +367,8 @@ async fn point_size(
         .agent_log
         .aggregate([
             doc! { "$match": { "_id": log_id(&agent.id, seq), "agent_id": agent.id.as_str() } },
-            doc! { "$project": { "_id": 0, "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
+            doc! { "$project": { "_id": 0, "document_schema_version": version_projection(),
+            "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
         ])
         .session(&mut *session)
         .await
@@ -457,22 +466,9 @@ fn decode(
     Ok(entry)
 }
 
-fn sequence(row: &Document) -> Option<u64> {
-    match row.get("seq")? {
-        Bson::Int32(value) => u64::try_from(*value).ok(),
-        Bson::Int64(value) => u64::try_from(*value).ok(),
-        _ => None,
-    }
-}
-
-fn row_bytes(row: &Document) -> Result<usize, SandboxStoreError> {
-    row.get_i64("bytes")
-        .ok()
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|size| *size > 0 && *size <= MAX_AGENT_LOG_DOCUMENT_BYTES)
-        .ok_or_else(invalid)
-}
-
 fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid legacy Agent inactivity proof".into())
 }
+
+#[cfg(test)]
+mod tests;

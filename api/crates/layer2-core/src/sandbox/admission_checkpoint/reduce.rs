@@ -253,6 +253,7 @@ impl AgentLogCheckpoint {
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }
+            | AgentLogKind::ToolExitCodeReported { .. }
             | AgentLogKind::ApprovalRequested { .. }
             | AgentLogKind::ApprovalResolved { .. }
             | AgentLogKind::ExternalApprovalRequested { .. }

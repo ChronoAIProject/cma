@@ -24,6 +24,7 @@ interface Props {
   readonly viewerId: string;
   readonly agentId: string;
   readonly enabled?: boolean;
+  readonly authorizedReadStartedAt?: number;
   readonly render?: (view: LifecycleFollowupView) => ReactNode;
 }
 
@@ -35,7 +36,14 @@ export function AgentLifecycleFollowup(props: Props) {
   return <FollowupScope key={scope.generation} {...props} />;
 }
 
-function FollowupScope({ client, viewerId, agentId, render, enabled }: Props) {
+function FollowupScope({
+  client,
+  viewerId,
+  agentId,
+  render,
+  enabled,
+  authorizedReadStartedAt,
+}: Props) {
   const [scope] = useState(() => lifecycleScopeForAgent(viewerId, agentId));
   return scope === undefined ? (
     render?.({ feedback: null })
@@ -46,6 +54,7 @@ function FollowupScope({ client, viewerId, agentId, render, enabled }: Props) {
       agentId={agentId}
       render={render}
       enabled={enabled}
+      authorizedReadStartedAt={authorizedReadStartedAt}
       {...scope}
     />
   );
@@ -60,6 +69,7 @@ function RetainedSetup({
   operationId,
   render,
   enabled = true,
+  authorizedReadStartedAt,
 }: Props & {
   readonly workspaceId?: string;
   readonly sandboxId?: string;
@@ -72,6 +82,7 @@ function RetainedSetup({
     sandboxId,
     { agentId, operationId },
     enabled,
+    authorizedReadStartedAt,
   );
   const connections = useConnectionGate();
   const cleared = useRef(false);

@@ -1,5 +1,7 @@
 use super::*;
 use layer2_core::sandbox::OwnerSandboxQuery;
+#[path = "sandbox_inventory/personal_pages.rs"]
+mod personal_pages;
 #[path = "sandbox_inventory/shared.rs"]
 mod shared;
 #[path = "sandbox_inventory/visible.rs"]

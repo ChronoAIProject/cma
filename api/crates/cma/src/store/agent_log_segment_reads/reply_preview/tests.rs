@@ -297,26 +297,7 @@ async fn only_certified_beginning_proves_none_and_tail_budget_never_skips_newer_
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn legacy_source_refuses_before_any_log_or_projection_query() {
-    let (store, db, trace) = store().await;
-    let agent = fixtures::agent();
-    store
-        .agents
-        .insert_one(crate::store::agents::agent_document(&agent).unwrap())
-        .await
-        .unwrap();
-    trace.reset();
-    assert_eq!(
-        read(&store, &agent).await.unwrap(),
-        AgentReplyPreview::Unavailable
-    );
-    let (bytes, writes, source, commands) = trace.finish();
-    assert_eq!((writes, source, commands), (0, 0, 1));
-    assert!(bytes < 16 * 1024);
-    db.drop().await.unwrap();
-}
+mod legacy;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

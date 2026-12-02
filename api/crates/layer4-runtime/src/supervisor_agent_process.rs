@@ -1,5 +1,5 @@
 use layer3_adapter::wire::{
-    AgentOpenReceipt, AgentProcessCloseProof, AgentRestartFence, FencedRequest,
+    AgentOpenReceipt, AgentProcessCloseProof, AgentRestartFence, FencedRequest, ResponseFrame,
 };
 use layer3_adapter::{AgentCloseRequest, AgentLaunch, AgentProcessAction, AgentSlot};
 
@@ -44,18 +44,7 @@ impl Supervisor {
         proof: &AgentProcessCloseProof,
     ) -> Result<(u64, Operation)> {
         let incarnation = agent_validation::close(&proof.close)?;
-        let target = &proof.runtime;
-        if target.runtime.sandbox_id != self.config.sandbox_id
-            || target.runtime.generation != self.config.generation
-            || Some(&target.runtime.home_identity) != self.config.home_identity.as_ref()
-            || target.boot_id != self.boot_id
-        {
-            return Err(RuntimeError::rejected(
-                "agent_process_close_runtime_changed",
-                "the observed runtime changed before Agent Close verification",
-            ));
-        }
-        self.require_credentialed().await?;
+        self.verify_close_runtime(proof).await?;
         let closed = Operation::close_agent(&proof.close);
         let agent = proof.close.agent_id.as_str();
         let open_id = AgentProcessAction::Open.operation_id(agent, incarnation);
@@ -79,6 +68,104 @@ impl Supervisor {
             return Err(close_unproved());
         }
         Ok((incarnation, closed))
+    }
+
+    async fn verify_close_runtime(&self, proof: &AgentProcessCloseProof) -> Result<()> {
+        let target = &proof.runtime;
+        if target.runtime.sandbox_id != self.config.sandbox_id
+            || target.runtime.generation != self.config.generation
+            || Some(&target.runtime.home_identity) != self.config.home_identity.as_ref()
+            || target.boot_id != self.boot_id
+        {
+            return Err(RuntimeError::rejected(
+                "agent_process_close_runtime_changed",
+                "the observed runtime changed before Agent Close verification",
+            ));
+        }
+        self.require_credentialed().await
+    }
+
+    /// The caller holds the operation gate. Verify settlement and replace the
+    /// Open writer under that gate so no other process mutation can intervene.
+    pub(super) async fn close_confirmed_agent_open(
+        &self,
+        request: FencedRequest<AgentProcessCloseProof>,
+    ) -> Result<ResponseFrame> {
+        let proof = &request.request;
+        let close = &proof.close;
+        if agent_validation::close(close)? != 1 || request.authority_fence == 0 {
+            return Err(close_unproved());
+        }
+        self.verify_close_runtime(proof).await?;
+        let _writer = self.removal_writer_guard()?.ok_or_else(close_unproved)?;
+        let operation = Operation::close_agent(close);
+        let agent = close.agent_id.as_str();
+        let open_id = AgentProcessAction::Open.operation_id(agent, 1);
+        let opened = self
+            .mutations
+            .find_process_proof_record(open_id, &operation)
+            .await?
+            .filter(|record| {
+                record.status() == Status::Completed
+                    && record.operation().request_sha256 == proof.open_request_sha256
+                    && self.matches_open_path(&record.operation(), proof)
+            })
+            .ok_or_else(close_unproved)?;
+        if self.mutations.has_process_writer(agent, 2).await?
+            || self
+                .mutations
+                .find_process_proof_record(
+                    AgentProcessAction::Open.operation_id(agent, 2),
+                    &operation,
+                )
+                .await?
+                .is_some()
+        {
+            return Err(close_unproved());
+        }
+        let live = {
+            let agents = self.agents.read().await;
+            agents.get(&close.agent_id).map(|process| {
+                (
+                    Operation::open_agent(&process.launch) == opened.operation(),
+                    !process.bridge.is_ended(),
+                )
+            })
+        };
+        let recorded_close = self
+            .mutations
+            .find_process_proof_record(operation.operation_id.clone(), &operation)
+            .await?;
+        match recorded_close {
+            None => {
+                let open_fence = self.mutations.recovery_fence(&opened.operation()).await?;
+                let close_fence = self.mutations.recovery_fence(&operation).await?;
+                if live != Some((true, true))
+                    || !(open_fence.is_some_and(|prior| prior < request.authority_fence)
+                        || close_fence.is_some_and(|prior| prior <= request.authority_fence))
+                {
+                    return Err(close_unproved());
+                }
+            }
+            Some(record) if record.operation() == operation => match record.status() {
+                Status::Started if !matches!(live, Some((false, _))) => {}
+                Status::Completed if live.is_none() => {}
+                _ => return Err(close_unproved()),
+            },
+            Some(_) => return Err(close_unproved()),
+        }
+        self.mutations
+            .admit(request.authority_fence, &[operation])
+            .await?;
+        match self
+            .close_agent(request.authority_fence, close.clone())
+            .await?
+        {
+            ResponseFrame::CloseAgent(receipt) => {
+                Ok(ResponseFrame::CloseConfirmedAgentOpen(receipt))
+            }
+            _ => unreachable!("close_agent returns the Close receipt"),
+        }
     }
 
     pub(super) async fn fence_agent_restart(

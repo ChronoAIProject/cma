@@ -1,5 +1,5 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -210,5 +210,145 @@ describe('admin spend controls', () => {
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
     expect(screen.queryByText('Spend controls')).not.toBeInTheDocument();
     expect(client.admin.readSettings).not.toHaveBeenCalled();
+  });
+  it('cancels an unconfigured platform period draft without losing unrelated settings drafts', async () => {
+    const { client, user } = setup();
+    const unconfiguredBudget = { enabled: false, owners: [] };
+    client.admin.readSettings.mockResolvedValue({
+      ...stored,
+      model_budget_writes_available: true,
+      settings: { ...settings, model_budget: unconfiguredBudget },
+    });
+    render(<PlatformSettings client={client} />);
+    const platformCard = await screen.findByRole('region', { name: 'Platform period' });
+    const retentionCard = screen.getByRole('region', { name: 'Agent log retention' });
+
+    expect(within(platformCard).getByText('Not configured')).toBeVisible();
+    await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
+    await user.click(
+      within(platformCard).getByRole('button', { name: 'Configure platform period' }),
+    );
+    const capInput = within(platformCard).getByLabelText('Platform period cap (accounting units)');
+    expect(capInput).toHaveFocus();
+    change('Platform period cap (accounting units)', '10000');
+    change('Period start (inclusive, UTC)', '2026-12-01T00:00:00Z');
+    fireEvent.submit(save().closest('form')!);
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+    expect(within(platformCard).getByLabelText('Warning threshold (%)')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+
+    await user.click(
+      within(retentionCard).getByRole('button', { name: 'Edit Agent log retention' }),
+    );
+    const retentionInput = within(retentionCard).getByLabelText('Agent log retention (days)');
+    fireEvent.change(retentionInput, { target: { value: '45' } });
+
+    await user.click(within(platformCard).getByRole('button', { name: 'Cancel Platform period' }));
+    const editPlatform = within(platformCard).getByRole('button', {
+      name: 'Edit Platform period',
+    });
+    expect(editPlatform).toHaveFocus();
+    expect(within(platformCard).getByText('Not configured')).toBeVisible();
+    expect(
+      within(platformCard).queryByLabelText('Platform period cap (accounting units)'),
+    ).not.toBeInTheDocument();
+    expect(within(platformCard).queryByRole('button', { name: /^Cancel/ })).not.toBeInTheDocument();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+    expect(retentionInput).toHaveValue(45);
+
+    await user.click(editPlatform);
+    expect(
+      within(platformCard).getByRole('button', { name: 'Configure platform period' }),
+    ).toBeVisible();
+
+    await user.click(save());
+    await screen.findByText('Settings saved at revision 5.');
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        retention: { agent_log_days: 45 },
+        model_budget: unconfiguredBudget,
+      },
+    });
+  });
+  it('dismisses an unconfigured platform period draft with Escape and clears dirty state', async () => {
+    const { client, user } = setup();
+    client.admin.readSettings.mockResolvedValue({
+      ...stored,
+      model_budget_writes_available: true,
+      settings: { ...settings, model_budget: { enabled: false, owners: [] } },
+    });
+    render(<PlatformSettings client={client} />);
+    const platformCard = await screen.findByRole('region', { name: 'Platform period' });
+
+    await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
+    await user.keyboard('{Escape}');
+    expect(
+      within(platformCard).getByRole('button', { name: 'Edit Platform period' }),
+    ).toHaveFocus();
+
+    await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
+    await user.click(
+      within(platformCard).getByRole('button', { name: 'Configure platform period' }),
+    );
+    await user.keyboard('{Escape}');
+    expect(
+      within(platformCard).getByRole('button', { name: 'Edit Platform period' }),
+    ).toHaveFocus();
+    expect(within(platformCard).getByText('Not configured')).toBeVisible();
+
+    await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
+    await user.click(
+      within(platformCard).getByRole('button', { name: 'Configure platform period' }),
+    );
+    await user.type(
+      within(platformCard).getByLabelText('Platform period cap (accounting units)'),
+      '5000',
+    );
+    await user.keyboard('{Escape}');
+    expect(
+      within(platformCard).getByRole('button', { name: 'Edit Platform period' }),
+    ).toHaveFocus();
+    expect(
+      within(platformCard).queryByLabelText('Platform period cap (accounting units)'),
+    ).not.toBeInTheDocument();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh settings availability' }));
+    await waitFor(() => expect(client.admin.readSettings).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Your draft is retained/)).not.toBeInTheDocument();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  });
+  it('keeps an existing configured platform period intact on Escape and saves edits cleanly', async () => {
+    const { client, budget, initial, user } = setup();
+    render(<PlatformSettings client={client} />);
+    const platformCard = await screen.findByRole('region', { name: 'Platform period' });
+
+    await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
+    expect(within(platformCard).queryByRole('button', { name: /^Cancel/ })).not.toBeInTheDocument();
+    const capInput = within(platformCard).getByLabelText('Platform period cap (accounting units)');
+    expect(capInput).toHaveValue(String(budget.platform!.period_cap));
+
+    await user.clear(capInput);
+    await user.type(capInput, '12000');
+    await user.keyboard('{Escape}');
+    expect(capInput).toBeVisible();
+    expect(capInput).toHaveValue('12000');
+
+    await user.click(save());
+    await screen.findByText('Settings saved at revision 5.');
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
+      expected_revision: 4,
+      settings: {
+        ...initial.settings,
+        model_budget: {
+          ...budget,
+          platform: { ...budget.platform!, period_cap: 12000 },
+        },
+      },
+    });
   });
 });

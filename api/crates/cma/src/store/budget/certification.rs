@@ -1,12 +1,42 @@
+use layer2_core::budget::parent_certification::{debit_correction, pending_liability};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
-use super::{BudgetError, TurnRecord};
+use super::TurnRecord;
+
+mod v2;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(super) enum Certification {
+    V1(CertificationV1),
+    V2(v2::CertificationV2),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "u32", into = "u32")]
+struct Version<const EXPECTED: u32>;
+
+impl<const EXPECTED: u32> TryFrom<u32> for Version<EXPECTED> {
+    type Error = &'static str;
+
+    fn try_from(version: u32) -> Result<Self, Self::Error> {
+        (version == EXPECTED)
+            .then_some(Self)
+            .ok_or("unsupported certification version")
+    }
+}
+
+impl<const EXPECTED: u32> From<Version<EXPECTED>> for u32 {
+    fn from(_: Version<EXPECTED>) -> Self {
+        EXPECTED
+    }
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Certification {
-    version: u32,
+pub(super) struct CertificationV1 {
+    version: Version<1>,
     receipt: Receipt,
     outcome: Outcome,
 }
@@ -63,71 +93,114 @@ pub(super) fn present(record: &Document) -> bool {
 }
 
 impl Certification {
-    pub(super) fn valid(&self, record: &TurnRecord, valid_id: impl Fn(&str) -> bool) -> bool {
-        let receipt = &self.receipt;
-        let reservation = &record.reservation;
-        let policy = &reservation.policy;
-        if self.version != 1
-            || !valid_id(&receipt.producer)
-            || !valid_id(&receipt.id)
-            || receipt.digest.len() != 64
-            || !receipt
+    pub(super) fn valid(&self, record: &TurnRecord) -> bool {
+        match self {
+            Self::V1(certification) => certification.valid(record),
+            Self::V2(certification) => certification.valid(record),
+        }
+    }
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && id.trim() == id && !id.chars().any(char::is_control)
+}
+
+impl Receipt {
+    fn final_units(&self, record: &TurnRecord) -> Option<u64> {
+        if !valid_id(&self.producer)
+            || !valid_id(&self.id)
+            || self.digest.len() != 64
+            || !self
                 .digest
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || receipt.owner != record.owner
-            || receipt.agent_id != record.agent_id
-            || Some(receipt.turn_sequence) != record.turn_sequence
-            || receipt.runtime_generation == 0
-            || Some(receipt.runtime_generation) != record.runtime_generation
+            || self.owner != record.owner
+            || self.agent_id != record.agent_id
+            || Some(self.turn_sequence) != record.turn_sequence
+            || self.runtime_generation == 0
+            || Some(self.runtime_generation) != record.runtime_generation
         {
-            return false;
+            return None;
         }
-        let Ok(final_units) = policy
-            .value_usage(receipt.input_tokens, receipt.output_tokens)
-            .and_then(|units| i64::try_from(units).map_err(|_| BudgetError::Unavailable))
-        else {
+        record
+            .reservation
+            .policy
+            .value_usage(self.input_tokens, self.output_tokens)
+            .ok()
+            .filter(|units| *units <= i64::MAX as u64)
+    }
+}
+
+impl OriginalDebit {
+    fn valid(&self, record: &TurnRecord, expected_units: u64) -> bool {
+        self.units == expected_units
+            && record.reservation.policy.day(self.at) == Ok(self.owner_day)
+            && self.at >= record.reservation.last_usage_at
+    }
+
+    fn conservative(&self, record: &TurnRecord) -> bool {
+        self.source == BookingSource::Conservative
+            && self.valid(record, record.reservation.reserved_units)
+            && self.units >= record.reservation.observed
+    }
+}
+
+fn uncertified(record: &TurnRecord) -> bool {
+    !record.reservation.final_usage_known && record.reservation.final_model_calls.is_none()
+}
+
+fn pending(record: &TurnRecord, final_units: u64) -> bool {
+    uncertified(record)
+        && !record.reservation.settled
+        && pending_liability(&record.reservation, final_units)
+            == Ok(record.reservation.reserved_units)
+}
+
+fn conflict(record: &TurnRecord, final_units: u64, debit: Option<&OriginalDebit>) -> bool {
+    uncertified(record)
+        && record.reservation.reserved_units >= final_units
+        && record.reservation.observed > final_units
+        && record.reservation.settled == debit.is_some()
+        && debit.is_none_or(|debit| debit.conservative(record))
+}
+
+fn applied(
+    record: &TurnRecord,
+    final_units: u64,
+    calls: u64,
+    debit: &OriginalDebit,
+    correction: i64,
+) -> bool {
+    let reservation = &record.reservation;
+    let expected_units = match debit.source {
+        BookingSource::Certified => final_units,
+        BookingSource::Conservative => reservation.reserved_units,
+    };
+    reservation.settled
+        && reservation.final_usage_known
+        && reservation.final_model_calls == Some(calls)
+        && reservation.observed == final_units
+        && (debit.source == BookingSource::Conservative
+            || reservation.reserved_units >= final_units)
+        && debit.valid(record, expected_units)
+        && debit_correction(final_units, debit.units) == Ok(correction)
+}
+
+impl CertificationV1 {
+    fn valid(&self, record: &TurnRecord) -> bool {
+        let Some(final_units) = self.receipt.final_units(record) else {
             return false;
         };
-        let valid_debit = |debit: &OriginalDebit| {
-            let expected = match debit.source {
-                BookingSource::Certified => final_units as u64,
-                BookingSource::Conservative => reservation.reserved_units,
-            };
-            debit.units == expected
-                && policy.day(debit.at) == Ok(debit.owner_day)
-                && debit.at >= reservation.last_usage_at
-        };
-        let uncertified = !reservation.final_usage_known && reservation.final_model_calls.is_none();
-        let covers_final = reservation.reserved_units >= final_units as u64;
         match &self.outcome {
-            Outcome::PendingTerminal {} => {
-                uncertified
-                    && !reservation.settled
-                    && covers_final
-                    && reservation.observed <= final_units as u64
-            }
-            Outcome::RefusedConflict { debit } => {
-                uncertified
-                    && covers_final
-                    && reservation.observed > final_units as u64
-                    && reservation.settled == debit.is_some()
-                    && debit.as_ref().is_none_or(|debit| {
-                        debit.source == BookingSource::Conservative
-                            && valid_debit(debit)
-                            && debit.units >= reservation.observed
-                    })
-            }
-            Outcome::Applied { debit, correction } => {
-                reservation.settled
-                    && reservation.final_usage_known
-                    && reservation.final_model_calls == Some(receipt.model_calls)
-                    && reservation.observed == final_units as u64
-                    && (debit.source == BookingSource::Conservative || covers_final)
-                    && valid_debit(debit)
-                    && i64::try_from(debit.units)
-                        .is_ok_and(|units| final_units - units == *correction)
-            }
+            Outcome::PendingTerminal {} => pending(record, final_units),
+            Outcome::RefusedConflict { debit } => conflict(record, final_units, debit.as_ref()),
+            Outcome::Applied { debit, correction } => applied(
+                record,
+                final_units,
+                self.receipt.model_calls,
+                debit,
+                *correction,
+            ),
         }
     }
 }

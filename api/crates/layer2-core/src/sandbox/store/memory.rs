@@ -63,6 +63,8 @@ mod lifecycle_validation_tests;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod purge_turn_timeout_tests;
 mod reconciliation;
 #[cfg(test)]
 mod reconciliation_tests;
@@ -218,9 +220,13 @@ impl SandboxStore for InMemorySandboxStore {
         self.managed_runtime_version.clone()
     }
 
-    #[cfg(test)]
+    fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
+        !self.machine_runtime_update_scope_blocked
+    }
+
     fn machine_runtime_target_is_qualified(&self, _id: &SandboxId, target: &str) -> bool {
-        self.managed_machine_runtime_version.as_deref() == Some(target)
+        !self.machine_runtime_update_scope_blocked
+            && self.managed_machine_runtime_version.as_deref() == Some(target)
     }
 
     #[cfg(test)]
@@ -246,8 +252,12 @@ impl SandboxStore for InMemorySandboxStore {
     ) -> Result<Sandbox, SandboxStoreError> {
         let mut state = self.lock();
         #[cfg(test)]
-        if let Some(expected) = &state.expected_recovery_release {
-            assert_eq!(request.released_runtime.as_ref(), Some(expected));
+        if state
+            .expected_recovery_release
+            .as_ref()
+            .is_some_and(|expected| request.released_runtime.as_ref() != Some(expected))
+        {
+            return Err(SandboxStoreError::Conflict);
         }
         unpublished_recovery::admit(&mut state, request)
     }
@@ -454,5 +464,23 @@ impl InMemorySandboxStore {
     pub fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self
+    }
+
+    pub fn with_managed_machine_runtime_version(mut self, version: String) -> Self {
+        self.managed_machine_runtime_version = Some(version);
+        self
+    }
+
+    pub fn with_machine_runtime_update_scope_blocked(mut self, blocked: bool) -> Self {
+        self.machine_runtime_update_scope_blocked = blocked;
+        self
+    }
+
+    pub fn set_admitted_runtime_release(
+        &self,
+        id: SandboxId,
+        release: layer3_adapter::ReleasedRuntime,
+    ) {
+        self.lock().admitted_runtime_releases.insert(id, release);
     }
 }

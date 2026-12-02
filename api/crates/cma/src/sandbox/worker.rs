@@ -24,6 +24,7 @@ mod execute;
 mod home;
 mod initial_runtime;
 mod install_failure;
+mod installing_publication;
 pub(super) mod lifecycle;
 mod provision_timing;
 mod provisioning;
@@ -42,6 +43,7 @@ pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;
+pub(crate) const AGENTS_STOPPING_DETAIL: &str = "sandbox agents are still stopping";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SandboxDependencyError {
@@ -103,6 +105,9 @@ pub(crate) struct SandboxWorkerConfig {
     pub renewable_work: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
+    pub native_home_readiness_recheck_enabled: bool,
+    pub native_install_fallback_enabled: bool,
+    pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<SandboxId>,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
@@ -141,6 +146,9 @@ impl SandboxWorkerConfig {
             home_policy: None,
             work_retry_policy_enabled: false,
             native_create_retry_enabled: false,
+            native_home_readiness_recheck_enabled: false,
+            native_install_fallback_enabled: false,
+            native_publisher_reopen_fallback_enabled: false,
             reopen_output_refusal_enabled: false,
             park_runtime_update_sandbox: None,
             execution: Default::default(),
@@ -289,12 +297,7 @@ impl SandboxWorker {
         let mut completed = 0;
         let mut first_error = None;
         for id in due {
-            let at = if self.config.renewable_work {
-                now + started.elapsed()
-            } else {
-                now
-            };
-            match self.run_scheduled(&id, at).await {
+            match self.run_scheduled(&id, now + started.elapsed()).await {
                 Ok(true) => completed += 1,
                 Ok(false) => {}
                 Err(error) => {
@@ -387,6 +390,16 @@ impl SandboxWorker {
     }
 
     #[cfg(test)]
+    pub(super) async fn run_renewable_claim_for_test(
+        &self,
+        sandbox: Sandbox,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        self.run_renewable(sandbox, now, tokio::time::Instant::now())
+            .await
+    }
+
+    #[cfg(test)]
     pub(super) async fn resume_claim_for_test(
         &self,
         sandbox: Sandbox,
@@ -444,35 +457,6 @@ impl SandboxWorker {
             }
         }
         Err(SandboxStoreError::Conflict)
-    }
-
-    async fn run_scheduled(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let progressed = self.run_one(id, now).await?;
-        if !progressed {
-            return Ok(false);
-        }
-        // Follow committed local progress without waiting for another sweep.
-        // Every effect still requires a fresh store-issued lease and fence.
-        for _ in 0..16 {
-            let Some(sandbox) = self.dependencies.store.get_sandbox(id).await? else {
-                break;
-            };
-            if !scheduling::can_follow(&sandbox)
-                || sandbox.work.attempts != 0
-                || !sandbox.work.is_due(&rfc3339_at(now + started.elapsed()))
-            {
-                break;
-            }
-            if !self.run_one(id, now + started.elapsed()).await? {
-                break;
-            }
-        }
-        Ok(true)
     }
 
     #[cfg(test)]

@@ -14,7 +14,7 @@ import { clearOwnerDrafts } from './agent/draftStorage';
 import { useIdentityUncertain } from './auth/context';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
-import { AgentComputerObservation } from './agent/environment/observation';
+import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
 import { affectsCurrentAgent } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -29,13 +29,12 @@ import { navigationAgent, useNavigation } from './shell/navigation';
 import { CharacterColorContext } from './character/characterColor';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
-import { Button } from './ui/Button';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView } from './ConsoleViews';
+import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
-import { useDocumentTitle } from './ui/useDocumentTitle';
+import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
@@ -71,22 +70,15 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const panels = useAgentPanel(user.id, selectedAgent);
+  const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
-  const [positions] = useState(() => new AgentViewPositions());
+  const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const [revision, setRevision] = useState(0);
   const client = useCmaClient();
-  const computerObservation = useMemo(
-    () =>
-      new AgentComputerObservation(
-        { client, subject: user.id, agentId: selectedAgent, authEpoch },
-        () => setPanel('activity'),
-        () => setPanel(undefined),
-      ),
-    [client, user.id, selectedAgent, setPanel, authEpoch],
-  );
+  const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
+  const computerObservation = useConsoleComputerObservation(computerScope, setPanel);
   const scopeClient = user.visitor ? undefined : client.resourceViews;
   const {
     value: navigationScope,
@@ -102,7 +94,7 @@ export function ConsoleContent({
     shared,
     personalAgentId,
     fileDownload,
-  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch);
+  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
   const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
   const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
@@ -165,14 +157,12 @@ export function ConsoleContent({
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
   const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
-  useDocumentTitle(
-    route.kind === 'home' || route.kind === 'agent_manager'
-      ? 'Agent Manager'
-      : route.kind === 'not_found'
-        ? 'Page not found'
-        : undefined,
-    route.kind === 'agent' && (personalAgentId ?? shared) !== undefined ? 'inherit' : 'product',
+  useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
+  const taskPreparation = useTaskPreparationHandoff(
+    { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
+    { accessUncertain, access: agentAccess.state, agent },
   );
+  const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Suspense fallback={<SkeletonRows rows={3} label="Opening Artifacts" />}>
@@ -224,8 +214,8 @@ export function ConsoleContent({
         onDetailsOpenChange={setDetailsOpen}
         onNavigate={onNavigate}
       />
-    ) : selectedAgent !== undefined && client.resourceViews && personalAgentId === undefined ? (
-      <AgentAccessPending state={agentAccess.state} onRetry={agentAccess.reload} />
+    ) : selectedAgent !== undefined && pendingAccess ? (
+      <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
     ) : route.kind === 'agent' ? (
       <CharacterColorContext value={located?.sandbox.color}>
         <AgentSurface
@@ -234,6 +224,7 @@ export function ConsoleContent({
           key={route.agentId}
           user={user}
           lifecycleClient={client}
+          openingSetupOperation={taskPreparation.operation}
           draft={draft}
           agentId={route.agentId}
           viewerId={user.id}
@@ -340,6 +331,7 @@ export function ConsoleContent({
           scope: navigationScope,
           onRetry: refreshNavigation,
           onNavigate,
+          onSetupHandoff: taskPreparation.retain,
         }}
         onCreated={(target) => {
           setRevision((value) => value + 1);
@@ -353,6 +345,7 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
+        mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails={panel !== 'details'}
         detailsOpen={showAgentPanel && panel !== undefined}
@@ -368,6 +361,12 @@ export function ConsoleContent({
               shared={shared !== undefined}
               detail={ready?.detail}
               onStopForControl={agent.interruptForControl}
+              onPrepareComputerReview={prepareComputerReview(
+                draft,
+                user,
+                personalAgentId,
+                !accessUncertain,
+              )}
               resourceAvailability={shared === undefined ? agent.resourceAvailability : undefined}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
@@ -375,7 +374,7 @@ export function ConsoleContent({
               fullscreenFallback={panels}
               conversation={ready?.conversation}
               observation={computerObservation}
-              onClose={() => setPanel(undefined)}
+              onClose={panels.closePanel}
               {...fileDownload.sidePanel}
               publicationScope={artifactPublicationScope}
               historyLoading={ready?.historyLoading || !!ready?.historyUnavailable}
@@ -404,7 +403,7 @@ export function ConsoleContent({
             newAgent={
               canStartNewAgent
                 ? {
-                    current:
+                    active:
                       canCreateInScope && (route.kind === 'home' || route.kind === 'agent_manager'),
                     onCreate: () => onCreate?.({ kind: 'new_agent' }),
                     unavailableReason: newAgentUnavailable,
@@ -472,7 +471,7 @@ export function ConsoleContent({
           />
         )}
         center={
-          <main className="console__surface" ref={surfaceRef}>
+          <main id="agent-manager-main" className="console__surface" ref={surfaceRef} tabIndex={-1}>
             <ShellCommandMenu
               open={commandsOpen}
               onOpenChange={setCommandsOpen}
@@ -485,11 +484,7 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
-            {route.kind !== 'agent' && actions.viewDeletionStatus ? (
-              <Button size="sm" onClick={actions.viewDeletionStatus}>
-                View deletion status
-              </Button>
-            ) : null}
+            {route.kind !== 'agent' ? actions.deletionStatusButton : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             {content}
           </main>

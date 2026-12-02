@@ -24,11 +24,12 @@ mod progress;
 mod records;
 mod references;
 mod resource_execution;
+pub(super) mod sandbox_claims;
 mod scan;
 mod selectors;
 pub(crate) use drain_qualification::TransactionDrainQualification;
 use layer2_core::{
-    account_deletion::{ErasureBlock, ErasureInventory},
+    account_deletion::{AccountDeletionId, ErasureBlock, ErasureInventory},
     SubjectId,
 };
 use mongodb::Database;
@@ -36,23 +37,28 @@ pub(crate) use records::erase_records as erase_records_with_options;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Options {
+pub(crate) struct Options<'a> {
     /// Delivery to NyxID's existing provider, independent of prepaid funding.
     pub billing_enabled: bool,
     /// Only an explicitly disabled deployment can omit an absent projection.
     pub allocation_rollups_enabled: Option<bool>,
     pub agent_shared_observation: Option<bool>,
     pub retain_legal_consents: bool,
+    pub sandbox_claims: bool,
+    /// Operations admitted by the caller, keyed by the target account subject.
+    pub sandbox_claim_operations: Option<&'a BTreeMap<String, AccountDeletionId>>,
     pub transaction_drain_minimum_secs: u64,
     pub drain_qualification: Option<TransactionDrainQualification>,
 }
-impl Options {
+impl Options<'_> {
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
             billing_enabled: config.usage_billing.is_some(),
             allocation_rollups_enabled: Some(config.usage_metrics.views.allocation_rollups_enabled),
             agent_shared_observation: Some(config.features.agent_shared_observation),
             retain_legal_consents: config.retain_legal_consents,
+            sandbox_claims: config.account_erasure_sandbox_claims,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: config.account_erasure_transaction_drain_seconds,
             drain_qualification: None,
         }
@@ -78,7 +84,7 @@ pub(crate) async fn erase_records(
 }
 
 #[cfg(test)]
-async fn erase_records_for_test(
+pub(in crate::store) async fn erase_records_for_test(
     db: &Database,
     targets: &[Target<'_>],
     cursor: &mut Cursor,
@@ -97,6 +103,8 @@ async fn erase_records_for_test(
             allocation_rollups_enabled: Some(false),
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: 120,
         },
     )
@@ -119,6 +127,7 @@ pub(crate) enum CohortBlock {
     },
     TransactionDrainQualificationRequired,
     ExecutionErasureQualificationRequired,
+    SandboxClaimQualificationRequired,
     InvalidTransactionDrain {
         parameter: &'static str,
         maximum_seconds: u64,
@@ -285,8 +294,12 @@ mod round4_executor_tests;
 #[cfg(test)]
 mod round4_query_tests;
 #[cfg(test)]
+mod sandbox_claim_tests;
+#[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(in crate::store) use tests::try_drain_execution as test_try_drain_execution;
+pub(in crate::store) use tests::{
+    acknowledge_test_batch, try_drain_execution as test_try_drain_execution,
+};

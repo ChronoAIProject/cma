@@ -46,8 +46,9 @@ struct PlatformBudgetPolicyBody {
     cloud: Option<CloudSpendPolicyBody>,
 }
 
-/// Required together when present; absent means the cloud source is not
-/// configured, which closes commitments once budgets are enabled.
+/// Both fields are required when cloud metering is configured. Omitting the
+/// cloud policy disables platform spend metering and leaves enabled owner and
+/// turn budgets in effect.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CloudSpendPolicyBody {

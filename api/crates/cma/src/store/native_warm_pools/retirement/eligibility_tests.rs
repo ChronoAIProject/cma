@@ -345,6 +345,11 @@ fn incomplete_allocation_blocks_every_pool_only_until_it_records_its_pool() {
     let mut other = target.clone();
     other.plan.config_sha256 = "other-config".into();
     other.plan.spec.image.uri = "ghcr.io/chronoaiproject/cma-runtime@sha256:other".into();
+    let binding = other.binding.as_mut().unwrap();
+    binding.config_sha256 = other.plan.config_sha256.clone();
+    binding.spec.image.uri = other.plan.spec.image.uri.clone();
+    binding.uid = "other-pool-uid".into();
+    binding.name = "other-pool".into();
     for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
         let mut pending = sandbox.clone();
         pending.status = status;
@@ -371,4 +376,104 @@ fn incomplete_allocation_blocks_every_pool_only_until_it_records_its_pool() {
             Owned::Blocked
         ));
     }
+}
+
+#[test]
+fn selected_other_pool_exempts_standard_and_promoted_desktop_pools() {
+    for (machine, promoted) in [(false, false), (false, true), (true, true)] {
+        let (mut sandbox, mut selected, next_image) = upgraded();
+        selected.machine = machine;
+        let old_image = selected.plan.spec.image.uri.clone();
+        sandbox.runtime.as_mut().unwrap().runtime_version = old_image.clone();
+        let mut obsolete = selected.clone();
+        obsolete.plan.config_sha256 = "d".repeat(64);
+        let binding = obsolete.binding.as_mut().unwrap();
+        binding.config_sha256 = obsolete.plan.config_sha256.clone();
+        binding.uid = "obsolete-pool-uid".into();
+        binding.name = "obsolete-pool".into();
+        let current_image = if promoted { &next_image } else { &old_image };
+        assert!(
+            matches!(
+                owned_home(&sandbox, &obsolete, current_image).unwrap(),
+                Owned::Unrelated
+            ),
+            "machine={machine}, promoted={promoted}"
+        );
+        assert!(
+            matches!(
+                owned_home(&sandbox, &selected, current_image).unwrap(),
+                Owned::Blocked
+            ),
+            "machine={machine}, promoted={promoted}"
+        );
+        obsolete.binding.as_mut().unwrap().name = selected.binding.as_ref().unwrap().name.clone();
+        assert!(matches!(
+            owned_home(&sandbox, &obsolete, current_image),
+            Err(WarmPoolError::Conflict)
+        ));
+    }
+}
+
+#[test]
+fn failed_sandbox_without_claim_or_already_cleaned_does_not_deadlock_retirement() {
+    let (mut sandbox, target, image) = upgraded();
+    let failure = layer2_core::sandbox::SandboxReviveFailureClass::ProvisioningFailed
+        .typed_failure("failed before claim");
+    sandbox.status = SandboxStatus::Failed;
+    sandbox.runtime = None;
+    sandbox.failure = Some(failure);
+
+    // Case 1: failed before any Claim or home receipt was recorded.
+    let mut unclaimed = sandbox.clone();
+    {
+        let home = unclaimed.lifecycle.home.as_mut().unwrap();
+        home.receipt = None;
+        home.native_pool.as_mut().unwrap().claim = None;
+    }
+    unclaimed.validate().unwrap();
+    assert!(matches!(
+        owned_home(&unclaimed, &target, &image).unwrap(),
+        Owned::Unrelated
+    ));
+
+    // Case 2: failed after native cleanup already proved K8s resources absent.
+    let mut cleaned = sandbox.clone();
+    cleaned.lifecycle.suspended_runtime = Some(Box::new(layer2_core::sandbox::RuntimeBinding {
+        boot_id: None,
+        runtime_id: "rt_old".into(),
+        runtime_version: target.plan.spec.image.uri.clone(),
+        provision_generation: Some(1),
+        bound_at: layer2_core::now_rfc3339(),
+    }));
+    {
+        let home = cleaned.lifecycle.home.as_mut().unwrap();
+        let native = home.native_pool.as_mut().unwrap();
+        native.cleanup = Some(layer3_adapter::agent_sandbox::NativePoolCleanup {
+            request: native.request.clone(),
+            claim: native.claim.clone(),
+            members: vec![],
+        });
+        native.cleaned = true;
+    }
+    cleaned.validate().unwrap();
+    assert!(matches!(
+        owned_home(&cleaned, &target, &image).unwrap(),
+        Owned::Unrelated
+    ));
+
+    // Case 3: failed while cleanup is still in progress must stay blocked.
+    let mut cleaning = cleaned;
+    cleaning
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .native_pool
+        .as_mut()
+        .unwrap()
+        .cleaned = false;
+    assert!(matches!(
+        owned_home(&cleaning, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
 }

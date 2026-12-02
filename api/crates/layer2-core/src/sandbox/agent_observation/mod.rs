@@ -77,6 +77,12 @@ pub struct AgentObservationRefresh {
     pub snapshot: Option<Result<ResourceAccessSnapshot, AgentReadError>>,
 }
 
+#[derive(Clone)]
+pub struct ObservedCommand {
+    pub record: super::agent_io::AdmittedAgentCommand,
+    pub review_required: bool,
+}
+
 #[async_trait::async_trait]
 pub trait AgentObservationStore: Send + Sync {
     fn ready(&self) -> bool;
@@ -95,8 +101,7 @@ pub trait AgentObservationStore: Send + Sync {
     async fn commands(
         &self,
         _ids: &[crate::ids::AgentResponseId],
-    ) -> Result<Vec<Result<super::agent_io::AdmittedAgentCommand, AgentReadError>>, AgentReadError>
-    {
+    ) -> Result<Vec<Result<ObservedCommand, AgentReadError>>, AgentReadError> {
         Err(unavailable())
     }
     /// Current read custody and resource facts for release requests only. No
@@ -335,6 +340,8 @@ impl AgentObservationSubscription {
         self.id
     }
     pub async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
+        use super::agent_event_read_diagnostics as diagnostics;
+        diagnostics::phase("shared_observation_update");
         self.authorization
             .clone()
             .bounded(async {
@@ -348,6 +355,7 @@ impl AgentObservationSubscription {
                     .ok_or_else(unavailable)?
             })
             .await
+            .inspect_err(diagnostics::failed)
     }
     pub fn current(&self) -> bool {
         !self.receiver.borrow().as_ref().is_some_and(Result::is_err) && !self.custody_lost()
@@ -361,6 +369,10 @@ impl AgentObservationSubscription {
                 .service
                 .upgrade()
                 .is_none_or(|service| !service.store.ready())
+            || matches!(
+                self.receiver.borrow().as_ref(),
+                Some(Err(AgentReadError::Unavailable(_)))
+            )
     }
 }
 impl Drop for AgentObservationSubscription {

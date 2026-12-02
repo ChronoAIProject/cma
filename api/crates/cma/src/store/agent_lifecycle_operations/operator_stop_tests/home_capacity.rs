@@ -100,6 +100,72 @@ async fn lifecycle_ceiling_one_refuses_second_home_and_preserves_exact_replay() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn operator_stop_refuses_fresh_lifecycle_and_preserves_admitted_terminal_read() {
+    let (client, name, store) = fixture().await;
+    let database = client.database(&name);
+    let sandboxes = with_ceiling(&client, &name).await;
+    let store = Arc::new(store);
+    let (app, _slots) =
+        crate::agent_lifecycle::creation_test_router(&database, store.clone()).await;
+    let (status, _, admitted) = submit(&app, "admitted-before-stop").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{admitted:?}");
+    assert_eq!(admitted["status"], "provisioning");
+    let id = admitted["id"].as_str().unwrap();
+
+    stop(&client, &name).await;
+    // The single home slot is still free, so this refusal must come from the stop.
+    let (status, retry, refused) = submit(&app, "fresh-after-stop").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{refused:?}");
+    assert_eq!(refused["code"], "admission_paused");
+    assert_eq!(retry.as_deref(), Some("60"));
+    println!("fresh admission: HTTP {status}, code={}", refused["code"]);
+
+    // Keep the router's worker slots reserved and drive the durable worker writes.
+    let lease = store.claim(id).await.unwrap().unwrap().lease().unwrap();
+    let sandbox_id = "sbx_admitted_before_stop";
+    sandboxes
+        .admit_sandbox(home(sandbox_id, &SubjectId::new("owner"), id))
+        .await
+        .unwrap();
+    store.mark_sandbox(&lease, sandbox_id).await.unwrap();
+    store
+        .succeed(&lease, "agt_admitted_before_stop")
+        .await
+        .unwrap();
+
+    let reopened = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
+    let (reader, _reader_slots) =
+        crate::agent_lifecycle::creation_test_router(&database, reopened).await;
+    let response = reader
+        .oneshot(
+            Request::get(format!("/api/v1/agent-lifecycle/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let terminal: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{terminal:?}");
+    assert_eq!(terminal["id"], id);
+    assert_eq!(terminal["status"], "succeeded");
+    assert_eq!(terminal["agent_id"], "agt_admitted_before_stop");
+    println!(
+        "admitted lifecycle read: HTTP {status}, status={}",
+        terminal["status"]
+    );
+
+    assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(
+        sandboxes.sandboxes.count_documents(doc! {}).await.unwrap(),
+        1
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lifecycle_capacity_race_uses_the_shared_fence_after_operator_stop() {
     let (client, name, first) = fixture().await;
     let sandboxes = with_ceiling(&client, &name).await;

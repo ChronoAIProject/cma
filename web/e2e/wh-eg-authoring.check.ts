@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+      .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
       .click();
     const navigation = page.getByRole('navigation', { name: 'Configuration sections' });
     await expect(navigation).toBeVisible();
@@ -227,4 +227,105 @@ test('LOCAL browser refresh restores the owner’s New channel draft without ret
   } finally {
     await otherTab.close();
   }
+
+  await name.fill('Edited after restoration');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(name).toHaveValue('');
+  await expect(routeId).toHaveValue('');
+  expect(dialogs).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test('LOCAL canceling New channel removes the beforeunload guard and discards the draft (#4783)', async ({
+  page,
+  baseURL,
+}) => {
+  const writes = await fixture(page, baseURL!);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto('/event-gateway');
+
+  // Open an existing channel first so Cancel returns to the previous channel detail.
+  await page.getByRole('treeitem', { name: new RegExp(`^${longName}`) }).click();
+  const existingHeading = page.getByRole('heading', { name: longName, exact: true });
+  await expect(existingHeading).toBeVisible();
+
+  const createSection = page.locator('.gateway-detail--create');
+  const choose = async (name: string, value: string) => {
+    await createSection.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
+  };
+
+  // 1. Open New channel and edit the draft (name, producer type/fields, credentials).
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(
+    createSection.getByRole('heading', { name: 'New channel', exact: true }),
+  ).toBeVisible();
+  await createSection.getByLabel('Channel name', { exact: true }).fill('Canceled draft channel');
+  await choose('Producer 1 connection type', 'Direct Telegram bot');
+  await createSection.getByLabel('Bot ID', { exact: true }).fill('987654');
+  await createSection.getByLabel('Telegram bot token', { exact: true }).fill('synthetic-bot-token');
+  await createSection
+    .getByLabel('Provider agent key', { exact: true })
+    .fill('synthetic-provider-key');
+
+  // 2. Reload BEFORE Cancel must fire beforeunload; dismissing it keeps the draft intact.
+  const beforeCancelDialog = page.waitForEvent('dialog');
+  const blockedReload = page.evaluate(() => window.location.reload());
+  const warning = await beforeCancelDialog;
+  expect(warning.type()).toBe('beforeunload');
+  await warning.dismiss();
+  await blockedReload;
+  await expect(createSection.getByLabel('Channel name', { exact: true })).toHaveValue(
+    'Canceled draft channel',
+  );
+
+  // 3. Click Cancel -> returns to previous channel and discards the unsubmitted draft.
+  await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(existingHeading).toBeVisible();
+  await expect(createSection).toHaveCount(0);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('cma:event-gateway:new-channel:v1')),
+  ).toBeNull();
+
+  // 4. Reload AFTER Cancel must complete cleanly with zero dialogs and no restored draft.
+  const unexpectedDialogs: string[] = [];
+  page.on('dialog', (event) => {
+    unexpectedDialogs.push(event.type());
+    void event.dismiss();
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  expect(unexpectedDialogs).toEqual([]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('cma:event-gateway:new-channel:v1')),
+  ).toBeNull();
+
+  // 5. Reopen starts blank; edit -> Cancel -> Service Switcher to Agent Manager -> reload has zero dialogs.
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(createSection.getByLabel('Channel name', { exact: true })).toHaveValue('');
+  await createSection.getByLabel('Channel name', { exact: true }).fill('Switch after cancel');
+  await createSection
+    .getByLabel('Provider agent key', { exact: true })
+    .fill('synthetic-switch-key');
+  await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(createSection).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Service: Event Gateway' }).click();
+  await page.getByRole('menuitemradio', { name: 'Agent Manager' }).click();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  expect(unexpectedDialogs).toEqual([]);
+  expect(writes).toEqual([]);
 });

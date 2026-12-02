@@ -5,9 +5,12 @@ use super::{
 };
 use axum::response::sse::Event;
 use layer2_core::sandbox::{
-    AgentLiveDelivery, AgentLiveEvent, AgentLiveFragmentKind, AgentLiveInterruption,
+    agent_event_read_diagnostics as read_diagnostics, AgentLiveDelivery, AgentLiveEvent,
+    AgentLiveFragmentKind, AgentLiveInterruption,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 impl Following {
     pub(super) fn queue_gap(&mut self, frames: Option<u64>, reason: &str) {
@@ -23,6 +26,7 @@ impl Following {
                 .data(body.to_string()),
             live: true,
             fragment: None,
+            terminal: None,
         }
     }
 
@@ -117,9 +121,11 @@ impl Following {
     pub(super) async fn reattach(
         &mut self,
         interruption: AgentLiveInterruption,
-    ) -> Result<(), Error> {
-        if tokio::time::Instant::now() < interruption.deadline
-            && self.after == self.header.head
+        trace_id: Option<Uuid>,
+    ) {
+        let (outcome, failure) = if tokio::time::Instant::now() >= interruption.deadline {
+            ("proof_deadline", None)
+        } else if self.after == self.header.head
             && self.header.runtime_generation.is_some()
             && self.header.active_turn.is_none()
             && self
@@ -155,24 +161,47 @@ impl Following {
                     Ok(None)
                 }
             };
-            match tokio::time::timeout_at(interruption.deadline, proof).await {
-                Ok(Ok(Some(owner))) if tokio::time::Instant::now() < interruption.deadline => {
+            match tokio::time::timeout_at(
+                interruption.deadline,
+                read_diagnostics::observe("reattach_header", proof),
+            )
+            .await
+            {
+                Ok((Ok(Some(owner)), _)) if tokio::time::Instant::now() < interruption.deadline => {
                     self.drained_attachment = Some((owner, self.header.clone()));
-                    return Ok(());
+                    return;
                 }
-                Ok(Err(Error::Incarnation | Error::Missing)) => {
+                Ok((Err(Error::Incarnation | Error::Missing), _)) => {
                     self.ended = true;
-                    return Ok(());
+                    return;
                 }
-                _ => (),
+                Ok((Err(_), failure)) => ("proof_read_failed", failure),
+                Err(_) | Ok((Ok(Some(_)), _)) => ("proof_deadline", None),
+                Ok((Ok(None), _)) if tokio::time::Instant::now() >= interruption.deadline => {
+                    ("proof_deadline", None)
+                }
+                Ok((Ok(None), _)) => ("successor_unproved", None),
             }
+        } else {
+            ("ineligible", None)
+        };
+
+        if let Some(trace_id) = trace_id {
+            tracing::debug!(target: read_diagnostics::TARGET, parent: None,
+                stream_trace_id = %trace_id,
+                agent_sha256 = %format_args!("{:x}", Sha256::digest(self.header.id.as_str())),
+                after_sequence = self.after,
+                outcome,
+                phase = failure.map(|failure| failure.phase),
+                cause = failure.map(|failure| failure.cause),
+                "Agent event stream reattachment fell back to catch-up"
+            );
         }
 
         // Keep the cursor and any queued durable prefix. The normal catch-up
         // and release checks run before this gap can reach the caller.
         self.discarded_fragments += 1;
         self.needs_catchup = true;
-        Ok(())
     }
 
     fn queue_fragments(&mut self, fragments: &mut Vec<AgentLiveDelivery>) {
@@ -195,6 +224,7 @@ impl Following {
                     .data(body.to_string()),
                 live: true,
                 fragment: Some(fragment),
+                terminal: None,
             });
         }
     }

@@ -1,5 +1,7 @@
 //! Replica-set integration coverage for Trigger definition persistence.
 
+mod schema_tests;
+
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -204,45 +206,6 @@ pub(in crate::store) fn trigger(id: &str, owner: &SubjectId, target: &TriggerTar
         T1.into(),
     )
     .unwrap()
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn schema_v1_startup_creates_indexes_and_refuses_future_documents() {
-    let seed = seeded("schema").await;
-    let names = seed
-        .client
-        .database(&seed.database)
-        .list_collection_names()
-        .await
-        .unwrap();
-    assert!(names.iter().any(|name| name == TRIGGER_DEFINITIONS));
-    assert!(names
-        .iter()
-        .any(|name| name == TRIGGER_DEFINITION_REVISIONS));
-    assert!(seed
-        .store
-        .definitions
-        .list_index_names()
-        .await
-        .unwrap()
-        .contains(&"trigger_definitions_public_id".to_string()));
-    seed.client.database(&seed.database).drop().await.unwrap();
-
-    let (client, database) = database("future").await;
-    let profiles = Arc::new(MongoProfileStore::open(&client, &database).await.unwrap());
-    client
-        .database(&database)
-        .collection::<Document>(TRIGGER_DEFINITIONS)
-        .insert_one(doc! { "_id": "future", "document_schema_version": 2_i64 })
-        .await
-        .unwrap();
-    let error = match MongoTriggerDefinitionStore::open(&client, &database, profiles).await {
-        Ok(_) => panic!("future Trigger schema must stop startup"),
-        Err(error) => error,
-    };
-    assert!(matches!(error, layer2_core::StoreError::Malformed(_)));
-    client.database(&database).drop().await.unwrap();
 }
 
 #[tokio::test]

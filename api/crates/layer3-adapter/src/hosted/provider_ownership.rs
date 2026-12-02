@@ -5,8 +5,9 @@ use crate::agent_sandbox::ReceiverIncarnation;
 use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
-    OwnershipPhase as Phase, ReceiverCleanup, ReceiverConfirmationCustody, TransportAuthority,
-    TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+    OwnershipPhase as Phase, ReceiverCleanup, ReceiverConfirmationCustody,
+    ReceiverSettlementFailure, TransportAuthority, TransportOwner, OWNER_PROTOCOL_VERSION,
+    RECEIVER_LEASE_MS,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -279,11 +280,11 @@ impl ProviderHostedControlTransport {
                     let mut failure = OwnershipFailure::new(phase, reason);
                     failure.http_status = observed_status.status();
                     let origin = if observed_status.oversized() {
-                        crate::owner_protocol::ReceiverSettlementFailure::Invalid
+                        ReceiverSettlementFailure::Invalid
                     } else {
-                        observed_status.settlement_origin().unwrap_or(
-                            crate::owner_protocol::ReceiverSettlementFailure::Unclassified,
-                        )
+                        observed_status
+                            .settlement_origin()
+                            .unwrap_or(ReceiverSettlementFailure::Unclassified)
                     };
                     failure.with_error(error).with_settlement_origin(origin)
                 })?;
@@ -298,11 +299,13 @@ impl ProviderHostedControlTransport {
                     OwnershipFailure::new(phase, Reason::TransportUnavailable)
                         .with_status(status)
                         .with_error(error)
+                        .with_settlement_origin(ReceiverSettlementFailure::AuthorityLost)
                 })?,
                 status,
             )
         } else {
             let (name, token) = self.auth_header(endpoint);
+            observed_status.record_request_started();
             let mut reply = self
                 .http
                 .post(url)
@@ -311,16 +314,16 @@ impl ProviderHostedControlTransport {
                 .send()
                 .await
                 .map_err(|error| {
-                    let origin = if error.is_connect() || error.is_timeout() {
-                        crate::owner_protocol::ReceiverSettlementFailure::Unavailable
-                    } else {
-                        crate::owner_protocol::ReceiverSettlementFailure::Unclassified
-                    };
+                    if error.is_timeout() || crate::receiver_failure::connection_error(&error) {
+                        observed_status.record_connection_failure();
+                    }
                     OwnershipExchangeFailure::from(OwnershipFailure::new(
                         phase,
                         Reason::TransportUnavailable,
                     ))
-                    .with_settlement_origin(origin)
+                    .with_settlement_origin(
+                        crate::owner_protocol::settlement::reqwest_failure(&error),
+                    )
                 })?;
             let status = reply.status().as_u16();
             observed_status.record_status(status);
@@ -329,8 +332,11 @@ impl ProviderHostedControlTransport {
                 return Err(OwnershipFailure::http(phase, status).into());
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = reply.chunk().await.map_err(|_| {
-                OwnershipFailure::new(phase, Reason::TransportUnavailable).with_status(status)
+            while let Some(chunk) = reply.chunk().await.map_err(|error| {
+                OwnershipExchangeFailure::from(
+                    OwnershipFailure::new(phase, Reason::TransportUnavailable).with_status(status),
+                )
+                .with_settlement_origin(crate::owner_protocol::settlement::reqwest_failure(&error))
             })? {
                 if chunk.len() > RESPONSE_LIMIT.saturating_sub(bytes.len()) {
                     return Err(OwnershipFailure::new(phase, Reason::MalformedReply)

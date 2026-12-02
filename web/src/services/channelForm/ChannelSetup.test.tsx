@@ -25,6 +25,7 @@ it('focuses a blank channel name before other required fields and submits a trim
 
   for (const [label, value] of [
     ['Channel name', '  Relay updates  '],
+    ['Model', 'gpt-fixture'],
     ['NyxID issuer', 'https://example.test'],
     ['Signing key ID', 'relay-key'],
     ['Route IDs 1', 'relay-route'],

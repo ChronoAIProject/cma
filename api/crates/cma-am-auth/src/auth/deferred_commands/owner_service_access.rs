@@ -102,7 +102,9 @@ impl AuthState {
         self.admit_owner_service_access(context, credential)
             .await
             .map_err(|error| match error {
-                CommandAuthorizationError::Revoked => AgentAccessError::OwnerAuthorityRequired,
+                CommandAuthorizationError::Revoked | CommandAuthorizationError::RenewalRequired => {
+                    AgentAccessError::OwnerAuthorityRequired
+                }
                 CommandAuthorizationError::Unavailable => AgentAccessError::Unavailable,
             })?;
         let issuer = KeyIssuer::new(self.http.clone(), base_url, "scope-verification");

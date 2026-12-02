@@ -154,6 +154,7 @@ fn merge(current: &mut ChannelActivity, legacy: &ChannelActivity) {
                     new.step == old.step
                         && new.destination == old.destination
                         && new.recipients == old.recipients
+                        && new.effect_id == old.effect_id
                         && new.platform_message_id == old.platform_message_id
                 })
             })

@@ -300,6 +300,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
 async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_managers() {
     let (client, name) = database("connection_continuation_race").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     paused_rows(&fixture, 64).await;
     let mut tail = idle_connection_fixture(&fixture, "900_race", AgentStatus::Paused).await;
     let second_client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())

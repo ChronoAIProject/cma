@@ -10,6 +10,7 @@ import {
   nullable,
   optional,
   positiveInteger,
+  signedInt32,
   tagged,
   text,
   type Output,
@@ -56,6 +57,10 @@ export const v2AgentEventKind = tagged({
   tool_output_reported: kind('tool_output_reported', {
     call_id: text,
     output: strict({ text, truncated: boolean }),
+  }),
+  tool_exit_code_reported: kind('tool_exit_code_reported', {
+    call_id: text,
+    exit_code: signedInt32,
   }),
   approval_requested: kind('approval_requested', {
     approval_id: text,

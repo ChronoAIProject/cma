@@ -1,6 +1,7 @@
 use super::*;
 
 mod default_profile_versions;
+mod schema_tests;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -388,24 +389,6 @@ async fn default_profiles_quarantine_malformed_payloads_without_replacing_them()
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_refuses_an_unknown_document_schema_version() {
-    let (client, name) = database("unknown_version").await;
-    client
-        .database(&name)
-        .collection::<Document>(SANDBOXES)
-        .insert_one(doc! { "_id": "future", "document_schema_version": 2_i64 })
-        .await
-        .unwrap();
-    let error = match MongoSandboxStore::open(&client, &name).await {
-        Ok(_) => panic!("an unknown schema version must stop startup"),
-        Err(error) => error,
-    };
-    assert!(matches!(error, layer2_core::StoreError::Malformed(_)));
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn unique_names_and_revision_cas_return_typed_errors() {
     let (client, name) = database("cas").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -446,3 +429,5 @@ async fn unique_names_and_revision_cas_return_typed_errors() {
     );
     client.database(&name).drop().await.unwrap();
 }
+
+mod startup_contracts;

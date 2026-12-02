@@ -1,17 +1,19 @@
 //! Verified raw evidence is reusable; redaction and release authority are not.
 use super::*;
 use crate::sandbox::{
+    agent_io::CommandOutputBinding,
     agent_observation::output::OutputFlight,
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
     store::{
         indexed::{AgentOutputMetadata, AgentOutputReader},
-        AgentResponseLogStore,
+        AgentResponseCapture, AgentResponseLogStore,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize)]
 struct Memo {
+    binding: Option<CommandOutputBinding>,
     metadata: AgentOutputMetadata,
     changes: BTreeMap<String, Vec<AgentOutputChange>>,
     tools: BTreeMap<String, AgentToolOutputState>,
@@ -51,40 +53,81 @@ impl<'a> MemoReader<'a> {
         agent: &'a Agent,
         turn: Option<u64>,
         flight: &OutputFlight<'_>,
-        operation_key: Option<[u8; 32]>,
-    ) -> Result<Option<Self>, AgentReadError> {
-        if let Some(memo) = flight.get::<Memo>(b"indexed") {
+        mode: super::response::indexed::OutputCapture,
+        binding: Option<&CommandOutputBinding>,
+    ) -> Result<Option<AgentResponseCapture<Self>>, AgentReadError> {
+        let operation_key = mode.key();
+        let mut source = None;
+        let memo_key: &[u8] = if binding.is_some() {
+            b"bound-indexed"
+        } else {
+            b"indexed"
+        };
+        // A bound read may reuse only a complete operation from a capture
+        // certified for this binding. Never extend it with another snapshot.
+        if let Some(memo) = flight.get::<Memo>(memo_key).filter(|memo| {
+            memo.binding.as_ref() == binding
+                && (binding.is_none()
+                    || operation_key.is_some_and(|key| memo.covered_reads.contains(&key)))
+        }) {
+            if operation_key.is_some_and(|key| !memo.covered_reads.contains(&key)) {
+                let captured = mode
+                    .open(store, agent, turn, binding)
+                    .await
+                    .map_err(capture_open_error)?
+                    .ok_or_else(|| corrupt("indexed source disappeared"))?;
+                if captured.advanced.is_some() {
+                    return Ok(Some(captured.map(|reader| {
+                        Self::new(store, agent, turn, reader, operation_key, binding.cloned())
+                    })));
+                }
+                if serde_json::to_vec(captured.source.metadata()).ok()
+                    != serde_json::to_vec(&memo.metadata).ok()
+                {
+                    return Err(capture_open_error(SandboxStoreError::SequenceConflict));
+                }
+                source = Some(captured.source);
+            }
             let mut current = (*memo).clone();
             current.cacheable = true;
-            let mut reader = Self {
+            return Ok(Some(AgentResponseCapture::exact(Self {
                 store,
                 agent,
                 turn,
-                reader: None,
+                reader: source,
                 metadata: memo.metadata.clone(),
                 memo: Arc::new(std::sync::Mutex::new(current)),
                 operation_key,
-            };
-            if operation_key.is_some_and(|key| !memo.covered_reads.contains(&key)) {
-                reader.open_source().await.map_err(capture_open_error)?;
-            }
-            return Ok(Some(reader));
+            })));
         }
-        let Some(reader) = store
-            .agent_output_reader(agent, turn)
+        Ok(mode
+            .open(store, agent, turn, binding)
             .await
             .map_err(capture_open_error)?
-        else {
-            return Ok(None);
-        };
+            .map(|capture| {
+                capture.map(|reader| {
+                    Self::new(store, agent, turn, reader, operation_key, binding.cloned())
+                })
+            }))
+    }
+
+    fn new(
+        store: &'a dyn AgentResponseLogStore,
+        agent: &'a Agent,
+        turn: Option<u64>,
+        reader: Box<dyn AgentOutputReader + 'a>,
+        operation_key: Option<[u8; 32]>,
+        binding: Option<CommandOutputBinding>,
+    ) -> Self {
         let metadata = reader.metadata().clone();
-        Ok(Some(Self {
+        Self {
             store,
             agent,
             turn,
             reader: Some(reader),
             metadata: metadata.clone(),
             memo: Arc::new(std::sync::Mutex::new(Memo {
+                binding,
                 metadata,
                 changes: BTreeMap::new(),
                 tools: BTreeMap::new(),
@@ -93,7 +136,7 @@ impl<'a> MemoReader<'a> {
                 cacheable: true,
             })),
             operation_key,
-        }))
+        }
     }
     pub(super) fn commit(&self) -> impl FnOnce(&OutputFlight<'_>) + use<> {
         let memo = self.memo.clone();
@@ -104,7 +147,12 @@ impl<'a> MemoReader<'a> {
                 memo.covered_reads.insert(key);
             }
             if memo.bytes() <= crate::sandbox::agent_observation::MAX_PAGE_BYTES {
-                flight.insert(b"indexed", memo);
+                let memo_key: &[u8] = if memo.binding.is_some() {
+                    b"bound-indexed"
+                } else {
+                    b"indexed"
+                };
+                flight.insert(memo_key, memo);
             }
         }
     }

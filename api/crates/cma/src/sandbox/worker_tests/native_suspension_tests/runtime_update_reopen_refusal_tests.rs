@@ -11,6 +11,84 @@ pub(crate) use relay::exercise_runtime_update_reopen_http;
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 #[tokio::test]
+async fn runtime_update_distinguishes_inspector_refusal_from_denied_provider_access() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use layer2_core::sandbox::SandboxRuntimeUpdateService;
+    use tower::ServiceExt;
+
+    let (mut fixture, parent, agent, now) = at_reopen(false, 0).await;
+    fixture.park_runtime_update_sandbox = Some(parent.id.clone());
+    fixture
+        .step(&parent.id, now + Duration::from_secs(6), TARGET)
+        .await;
+    let parked = fixture.harness.stored(&parent.id).await;
+    assert!(parked.unpublished_recovery_candidate());
+    let adapter = fixture.adapter(TARGET);
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &parked, "test")
+        .await
+        .unwrap();
+    let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
+        adapter,
+        "test".into(),
+    );
+    let router = layer1_public::rest::hierarchy_router(
+        super::super::reopen_retirement_tests::hierarchy_state(&fixture).with_runtime_updates(
+            Arc::new(
+                SandboxRuntimeUpdateService::new(fixture.harness.store.clone(), TARGET.into())
+                    .with_unpublished_recovery(Arc::new(verifier)),
+            ),
+        ),
+    );
+    let store = &fixture.harness.store;
+    let events = store.sandbox_events(&parked.id, 0, 200).await.unwrap();
+    for (code, expected_status, expected_code) in [
+        (
+            "inspection_access_denied",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "hierarchy_service_unavailable",
+        ),
+        (
+            "unowned_process",
+            StatusCode::CONFLICT,
+            "runtime_update_not_available",
+        ),
+    ] {
+        *fixture.backend.recovery_code.lock().unwrap() = Some(code);
+        let mut request = Request::post(format!("/api/v1/sandboxes/{}/runtime-update", parked.id))
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
+            .body(Body::from(
+                serde_json::json!({"target_version": TARGET}).to_string(),
+            ))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(layer1_public::AuthenticatedSubject(parked.owner.clone()));
+        request
+            .extensions_mut()
+            .insert(Authorization::new([Capability::UseOwnSandboxes]));
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(status, expected_status, "{code}: {body}");
+        assert_eq!(body["code"], expected_code);
+        assert_eq!(fixture.harness.stored(&parked.id).await, parked);
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            store.sandbox_events(&parked.id, 0, 200).await.unwrap(),
+            events
+        );
+    }
+}
+
+#[tokio::test]
 async fn staging_runtime_update_parking_is_exact_and_retireable() {
     for selector_matches in [false, true] {
         let (mut f, parent, agent, mut now) = at_reopen(false, 0).await;

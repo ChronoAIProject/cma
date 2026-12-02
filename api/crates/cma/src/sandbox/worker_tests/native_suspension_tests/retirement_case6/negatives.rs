@@ -145,6 +145,7 @@ pub(super) async fn retirement_case6_replaced_provider_uid_blocks_retained_delet
             template_network_policy: None,
             template_fs_group_change_policy: None,
             native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
             runtime_startup_breaker_enabled: false,
             control_key: uuid::Uuid::new_v4().simple().to_string(),
         },

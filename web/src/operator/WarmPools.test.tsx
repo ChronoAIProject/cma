@@ -23,7 +23,7 @@ describe('native warm pool operations', () => {
     expect(client.admin.listProfiles).not.toHaveBeenCalled();
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     expect(screen.queryByRole('tab', { name: 'Warm pools' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Disable pool' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Disable pool/ })).not.toBeInTheDocument();
     await screen.findByText('Alex Chen', { exact: true });
   });
 
@@ -61,6 +61,7 @@ describe('native warm pool operations', () => {
           image: oldImage,
           target_replicas: 0,
           ready_replicas: 0,
+          provider_target_replicas: 0,
           status: 'disabled',
         },
       ],
@@ -72,7 +73,7 @@ describe('native warm pool operations', () => {
     });
     render(<WarmPools client={client} />);
     await screen.findByText('Default configuration');
-    const summary = screen.getByText('Previous runtime pools (1)');
+    const summary = screen.getByText('Retained previous templates (1)');
     expect(summary.closest('details')).not.toHaveAttribute('open');
     const cards = screen.getAllByRole('row', { name: /Warm pool/ });
     expect(cards[0]).toBeVisible();
@@ -83,11 +84,14 @@ describe('native warm pool operations', () => {
     const previous = screen
       .getAllByRole('row', { name: /Warm pool/ })
       .find((row) => row.textContent?.includes(oldImage))!;
-    expect(within(previous).queryByLabelText('Ready Sandbox target')).not.toBeInTheDocument();
+    expect(within(previous).queryByLabelText(/^Ready Sandbox target/)).not.toBeInTheDocument();
     expect(
-      within(previous).queryByRole('button', { name: 'Update target' }),
+      within(previous).queryByRole('button', { name: /^Update target/ }),
     ).not.toBeInTheDocument();
-    expect(within(previous).getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(
+      within(previous).queryByRole('button', { name: /^Disable pool/ }),
+    ).not.toBeInTheDocument();
+    expect(within(previous).getByText('Drained')).toBeVisible();
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
   });
 
@@ -114,8 +118,8 @@ describe('native warm pool operations', () => {
     const history = screen.getByText('Previous runtime pools (1)').closest('details')!;
     expect(history).toHaveAttribute('open');
     const card = within(history).getByRole('row', { name: /Warm pool/ });
-    expect(within(card).queryByRole('button', { name: 'Update target' })).not.toBeInTheDocument();
-    await user.click(within(card).getByRole('button', { name: 'Disable pool' }));
+    expect(within(card).queryByRole('button', { name: /^Update target/ })).not.toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: /^Disable pool/ }));
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     expect(client.admin.resizeWarmPool).toHaveBeenCalledWith('previous', {
@@ -123,8 +127,9 @@ describe('native warm pool operations', () => {
       target_replicas: 0,
     });
     await waitFor(() =>
-      expect(within(card).getByRole('button', { name: 'Disable pool' })).toBeDisabled(),
+      expect(within(card).queryByRole('button', { name: /^Disable pool/ })).not.toBeInTheDocument(),
     );
+    expect(within(card).getByText('Retiring')).toBeVisible();
     expect(history).toHaveAttribute('open');
     expect(cell(card, 'Ready')).toHaveTextContent('2');
     expect(
@@ -219,11 +224,11 @@ describe('native warm pool operations', () => {
     expect(screen.queryByText(/Previous runtime pools/)).not.toBeInTheDocument();
     // Only the current Agent runtime is configured from the board; this pool is seeded.
     expect(screen.getAllByText('Configure a warm pool')).toHaveLength(1);
-    expect(within(row).getByRole('button', { name: 'Disable pool' })).toBeEnabled();
-    fireEvent.change(within(row).getByLabelText('Ready Sandbox target'), {
+    expect(within(row).getByRole('button', { name: /^Disable pool/ })).toBeEnabled();
+    fireEvent.change(within(row).getByLabelText(/^Ready Sandbox target/), {
       target: { value: '5' },
     });
-    await user.click(within(row).getByRole('button', { name: 'Update target' }));
+    await user.click(within(row).getByRole('button', { name: /^Update target/ }));
     expect(client.admin.resizeWarmPool).toHaveBeenCalledWith('desktop', {
       expected_revision: 1,
       target_replicas: 5,
@@ -254,6 +259,7 @@ describe('native warm pool operations', () => {
           image: oldImage,
           target_replicas: 0,
           ready_replicas: 0,
+          provider_target_replicas: 0,
           status: 'disabled',
         },
       ],
@@ -265,13 +271,14 @@ describe('native warm pool operations', () => {
       ...config,
     });
     render(<WarmPools client={client} />);
-    const summary = await screen.findByText('Previous runtime pools (1)');
+    const summary = await screen.findByText('Retained previous templates (1)');
     await user.click(summary);
     const previous = within(
-      screen.getByRole('table', { name: 'Previous runtime pools' }),
+      screen.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
     ).getByRole('row', { name: /Warm pool/ });
+    expect(previous).toBeVisible();
     expect(previous).toHaveTextContent(oldImage);
-    expect(within(previous).queryByRole('button', { name: 'Update target' })).toBeNull();
+    expect(within(previous).queryByRole('button', { name: /^Update target/ })).toBeNull();
     if (config.machine_image) {
       expect(
         await screen.findByRole('cell', { name: /No shared desktop pool is recorded/ }),
@@ -318,7 +325,7 @@ describe('native warm pool operations', () => {
     const client = operatorClient();
     const user = userEvent.setup();
     render(<WarmPools client={client} />);
-    await user.click(await screen.findByRole('button', { name: 'Disable pool' }));
+    await user.click(await screen.findByRole('button', { name: /^Disable pool/ }));
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await waitFor(() =>
@@ -327,7 +334,7 @@ describe('native warm pool operations', () => {
         target_replicas: 0,
       }),
     );
-    expect(await screen.findByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /^Disable pool/ })).toBeDisabled();
     expect(client.admin.configureWarmPool).not.toHaveBeenCalled();
   });
 
@@ -339,12 +346,12 @@ describe('native warm pool operations', () => {
     );
     render(<WarmPools client={client} />);
     const card = await screen.findByRole('row', { name: /Warm pool/ });
-    fireEvent.change(within(card).getByLabelText('Ready Sandbox target'), {
+    fireEvent.change(within(card).getByLabelText(/^Ready Sandbox target/), {
       target: { value: '5' },
     });
-    await user.click(within(card).getByRole('button', { name: 'Update target' }));
+    await user.click(within(card).getByRole('button', { name: /^Update target/ }));
     await screen.findByText(/Read the current target before/);
-    expect(within(card).getByRole('button', { name: 'Update target' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: /^Update target/ })).toBeDisabled();
     expect(client.admin.resizeWarmPool).toHaveBeenCalledTimes(1);
     client.admin.listWarmPools.mockResolvedValue({
       items: [{ ...warmPool, revision: 7, target_replicas: 6 }],
@@ -354,21 +361,23 @@ describe('native warm pool operations', () => {
       default_image: warmPool.image,
       available: true,
     });
-    await user.click(screen.getByRole('button', { name: 'Read current target' }));
+    await user.click(screen.getByRole('button', { name: /^Read current target/ }));
     await waitFor(() =>
       expect(
         within(screen.getByRole('row', { name: /Warm pool/ })).getByLabelText(
-          'Ready Sandbox target',
+          /^Ready Sandbox target/,
         ),
       ).toHaveValue(6),
     );
     fireEvent.change(
-      within(screen.getByRole('row', { name: /Warm pool/ })).getByLabelText('Ready Sandbox target'),
+      within(screen.getByRole('row', { name: /Warm pool/ })).getByLabelText(
+        /^Ready Sandbox target/,
+      ),
       {
         target: { value: '8' },
       },
     );
-    await user.click(screen.getByRole('button', { name: 'Update target' }));
+    await user.click(screen.getByRole('button', { name: /^Update target/ }));
     await waitFor(() =>
       expect(client.admin.resizeWarmPool).toHaveBeenLastCalledWith('pool-1', {
         expected_revision: 7,
@@ -382,18 +391,18 @@ describe('native warm pool operations', () => {
     const user = userEvent.setup();
     client.admin.resizeWarmPool.mockRejectedValue(new TypeError('Disconnected'));
     render(<WarmPools client={client} />);
-    await user.click(await screen.findByRole('button', { name: 'Disable pool' }));
+    await user.click(await screen.findByRole('button', { name: /^Disable pool/ }));
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await screen.findByText(/Read the current target before/);
     expect(screen.getByRole('row', { name: /Warm pool/ })).toHaveTextContent('Pending');
-    expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Disable pool/ })).toBeDisabled();
     client.admin.listWarmPools.mockRejectedValueOnce(new Error('Read unavailable'));
-    await user.click(screen.getByRole('button', { name: 'Read current target' }));
+    await user.click(screen.getByRole('button', { name: /^Read current target/ }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Read current target' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: /^Read current target/ })).toBeEnabled(),
     );
-    expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Disable pool/ })).toBeDisabled();
     expect(client.admin.resizeWarmPool).toHaveBeenCalledTimes(1);
   });
 
@@ -402,7 +411,7 @@ describe('native warm pool operations', () => {
     const user = userEvent.setup();
     render(<WarmPools client={client} />);
     const card = await screen.findByRole('row', { name: /Warm pool/ });
-    fireEvent.change(within(card).getByLabelText('Ready Sandbox target'), {
+    fireEvent.change(within(card).getByLabelText(/^Ready Sandbox target/), {
       target: { value: '9' },
     });
     client.admin.listWarmPools.mockResolvedValue({
@@ -415,8 +424,8 @@ describe('native warm pool operations', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Refresh pools' }));
     await screen.findByText(/Your draft is retained/);
-    expect(within(card).getByLabelText('Ready Sandbox target')).toHaveValue(9);
-    expect(within(card).getByRole('button', { name: 'Update target' })).toBeDisabled();
+    expect(within(card).getByLabelText(/^Ready Sandbox target/)).toHaveValue(9);
+    expect(within(card).getByRole('button', { name: /^Update target/ })).toBeDisabled();
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
   });
 
@@ -445,19 +454,21 @@ describe('native warm pool operations', () => {
     render(<WarmPools client={client} />);
     await screen.findByRole('row', { name: /Warm pool/ });
     await user.click(screen.getByRole('button', { name: 'Refresh pools' }));
-    await user.click(screen.getByRole('button', { name: 'Disable pool' }));
+    await user.click(screen.getByRole('button', { name: /^Disable pool/ }));
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: /^Disable pool/ })).toBeDisabled(),
     );
     await act(async () => {
       finish(old);
     });
     await waitFor(() => expect(client.admin.listWarmPools).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Disable pool/ })).toBeDisabled();
     expect(
-      within(screen.getByRole('row', { name: /Warm pool/ })).getByLabelText('Ready Sandbox target'),
+      within(screen.getByRole('row', { name: /Warm pool/ })).getByLabelText(
+        /^Ready Sandbox target/,
+      ),
     ).toHaveValue(0);
   });
 });

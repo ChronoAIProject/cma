@@ -14,12 +14,19 @@ pub(super) fn accounts(
     deletions: Arc<layer2_core::account_deletion::AccountDeletionService>,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     reads: Arc<layer2_core::sandbox::AgentReadService>,
+    sandboxes: Arc<layer2_core::sandbox::SandboxService>,
 ) -> Router {
-    let routes = layer1_public::rest::account_deletion_router(deletions).merge(
-        layer1_public::rest::legal_consent::legal_consent_router(super::legal_consent::service(
-            config, stores,
-        )),
-    );
+    let routes = layer1_public::rest::account_deletion_router(deletions)
+        .merge(layer1_public::rest::legal_consent::legal_consent_router(
+            super::legal_consent::service(config, stores),
+        ))
+        .merge(layer1_public::rest::account_quota::router(Arc::new(
+            super::account_quota::AccountQuotaSource {
+                sandboxes,
+                budgets: stores.sandbox_model.clone(),
+                rates: config.rate_limits,
+            },
+        )));
     if config.features.privacy_export_enabled {
         use layer2_core::sandbox::privacy_export::PrivacyExport;
         routes.merge(layer1_public::rest::privacy_export::router(Arc::new(
@@ -38,16 +45,27 @@ pub(super) fn stream_budget(resources: Router, limit: usize) -> Router {
     ))
 }
 
-pub(super) fn health(
+pub(super) async fn health(
     stores: &Arc<MongoStores>,
     workers: &crate::worker_supervision::Workers,
     config: &crate::config::Config,
 ) -> Result<Router, String> {
+    let release = crate::health::pointer_release_source(stores, config)?;
     Ok(crate::health::router_with_workers(
-        stores.clone(),
+        mongo_readiness(config).await?,
         workers.clone(),
-        crate::health::pointer_release_source(stores, config)?,
+        release,
     ))
+}
+
+pub(super) async fn mongo_readiness(
+    config: &crate::config::Config,
+) -> Result<Arc<dyn crate::health::ReadinessProbe>, String> {
+    let probe =
+        crate::store::mongo::MongoReadiness::connect(&config.mongodb_uri, &config.mongodb_database)
+            .await
+            .map_err(|error| error.to_string())?;
+    Ok(Arc::new(probe))
 }
 
 pub(super) fn compose(
@@ -80,7 +98,8 @@ pub(super) fn compose(
             crate::rate_limit::enforce,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames),
+            crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames)
+                .with_policy(config.runtime_policy()),
             crate::expensive_reads::enforce,
         ));
     // Public Stop/Delete charge directly after authentication. Runtime-effect
@@ -125,6 +144,9 @@ pub(super) fn compose(
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn(creation_outcome_cache_policy))
+        .layer(axum::middleware::from_fn(
+            layer1_public::responses::v2::bound_control_receipt_request,
+        ))
 }
 
 async fn creation_outcome_cache_policy(
@@ -155,8 +177,7 @@ pub(super) fn models(
         crate::agent_models::ChronoAgentModels::new(
             &config.runtime.platform_base_url,
             credentials,
-        )?
-        .with_cache(config.features.agent_model_discovery_cache),
+        )?,
         crate::agent_models::CachedModelSupport::wrap(
             adapter,
             config.features.agent_model_discovery_cache,
@@ -184,8 +205,13 @@ pub(super) fn agent_files(
             filesystem_adapter,
         )
         .with_task_experience(config.task_experience.clone())
+        .with_computer_recovery(
+            config.features.computer_recovery_enabled,
+            config.agent_manager_replicas.is_some(),
+        )
         .with_background_environment(config.features.agent_environment_async)
-        .with_read_timings(config.features.agent_file_read_timings),
+        .with_file_rename(config.features.agent_file_rename)
+        .with_runtime_policy(config.runtime_policy()),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
         layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(store, access),
@@ -284,3 +310,6 @@ pub(super) fn retained_runtime_transitions(
         Arc::new(service),
     ))
 }
+
+#[cfg(test)]
+mod readiness_tests;

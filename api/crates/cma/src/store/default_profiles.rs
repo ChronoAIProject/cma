@@ -7,12 +7,11 @@ use layer2_core::profiles::{
     WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRevision,
 };
 use layer2_core::{PlatformDefaults, StoreError, SubjectId, DEFAULT_PROFILE_REVISION};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::Collection;
-use serde::de::DeserializeOwned;
 
 use super::profile_documents::revision_document;
-use super::sandbox_mongo::{read_record, require_version, MongoProfileStore};
+use super::sandbox_mongo::MongoProfileStore;
 use super::{agent_profiles, sandbox_profiles, workspace_profiles};
 
 pub(super) const SYSTEM_OWNER: &str = "system";
@@ -20,7 +19,9 @@ const SEEDED_AT: &str = "2026-09-05T00:00:00Z";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
 
+mod verification;
 mod version;
+use verification::{verify_profile, verify_revision};
 pub(super) use version::DefaultProfileVersion;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,51 +256,76 @@ impl MongoProfileStore {
         &self,
         expected: &DefaultProfileRecords,
     ) -> Result<bool, StoreError> {
-        let mut healthy = verify_profile(
+        let agent = verify_profile(
             &self.agent_profiles,
             expected.agent.id.as_str(),
             &expected.agent,
             agent_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let agent_revision = verify_revision(
             &self.agent_revisions,
             expected.agent.id.as_str(),
             &expected.agent_revision,
             agent_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_profile(
+        let workspace = verify_profile(
             &self.workspace_profiles,
             expected.workspace.id.as_str(),
             &expected.workspace,
             workspace_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let workspace_revision = verify_revision(
             &self.workspace_revisions,
             expected.workspace.id.as_str(),
             &expected.workspace_revision,
             workspace_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_profile(
+        let sandbox = verify_profile(
             &self.sandbox_profiles,
             expected.sandbox.id.as_str(),
             &expected.sandbox,
             sandbox_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let sandbox_revision = verify_revision(
             &self.sandbox_revisions,
             expected.sandbox.id.as_str(),
             &expected.sandbox_revision,
             sandbox_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
+        let held: Vec<_> = [
+            (expected.agent.id.as_str(), agent && agent_revision),
+            (
+                expected.workspace.id.as_str(),
+                workspace && workspace_revision,
+            ),
+            (expected.sandbox.id.as_str(), sandbox && sandbox_revision),
+        ]
+        .into_iter()
+        .filter(|(_, healthy)| !healthy)
+        .map(|(id, _)| id.to_string())
+        .collect();
+        let healthy = held.is_empty();
+        if self.startup_document_containment {
+            *self
+                .held_default_profiles
+                .write()
+                .expect("default Profile holds") = held;
+        }
         Ok(healthy)
     }
 }
@@ -340,110 +366,6 @@ async fn insert_if_absent(
                 collection.name()
             ))
         })
-}
-
-async fn verify_profile<T: PartialEq + DeserializeOwned>(
-    collection: &Collection<Document>,
-    id: &str,
-    expected: &T,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-    usage: fn(&mut T) -> &mut u64,
-) -> Result<bool, StoreError> {
-    let document = required_document(collection, id).await?;
-    let publication_matches = document
-        .get_i64("last_revision")
-        .is_ok_and(|revision| revision == i64::from(DEFAULT_PROFILE_REVISION))
-        && document.get("latest_published_at") == Some(&Bson::String(SEEDED_AT.into()));
-    if !publication_matches {
-        return Err(StoreError::Malformed(format!(
-            "deployment default {id} disagrees with this process configuration"
-        )));
-    }
-    let Some(actual) = decode_default(collection, id, &document, decode)? else {
-        return Ok(false);
-    };
-    if default_profile_matches(actual, expected, usage) {
-        return Ok(true);
-    }
-    Err(StoreError::Malformed(format!(
-        "deployment default {id} disagrees with this process configuration"
-    )))
-}
-
-fn default_profile_matches<T: PartialEq>(
-    mut actual: T,
-    expected: &T,
-    usage: fn(&mut T) -> &mut u64,
-) -> bool {
-    // Usage is derived activity, not deployment configuration. Never write it back.
-    *usage(&mut actual) = 0;
-    &actual == expected
-}
-
-async fn verify_revision<T: PartialEq + DeserializeOwned>(
-    collection: &Collection<Document>,
-    profile_id: &str,
-    expected: &T,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<bool, StoreError> {
-    let id = format!("{profile_id}:{DEFAULT_PROFILE_REVISION:010}");
-    let document = required_document(collection, &id).await?;
-    if document.get_str("profile_id").ok() != Some(profile_id)
-        || !super::sandbox_mongo::i64_field_matches(
-            &document,
-            "revision",
-            i64::from(DEFAULT_PROFILE_REVISION),
-        )
-    {
-        return Err(StoreError::Malformed(format!(
-            "deployment default revision {id} disagrees with this process configuration"
-        )));
-    }
-    let Some(actual) = decode_default(collection, &id, &document, decode)? else {
-        return Ok(false);
-    };
-    if &actual == expected {
-        return Ok(true);
-    }
-    Err(StoreError::Malformed(format!(
-        "deployment default revision {id} disagrees with this process configuration"
-    )))
-}
-
-fn decode_default<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    id: &str,
-    document: &Document,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<Option<T>, StoreError> {
-    require_version(document).map_err(StoreError::Malformed)?;
-    match decode(document) {
-        Ok(record) => Ok(Some(record)),
-        Err(ProfileStoreError::Corrupt(_))
-            if !document.contains_key("account_erasure_retained")
-                && read_record::<T>(document).is_err() =>
-        {
-            tracing::error!(
-                collection = collection.name(),
-                document_id = id,
-                failure = "malformed_profile_payload",
-                "Deployment default Profile quarantined in place"
-            );
-            Ok(None)
-        }
-        Err(error) => Err(profile_store_error(error)),
-    }
-}
-
-async fn required_document(
-    collection: &Collection<Document>,
-    id: &str,
-) -> Result<Document, StoreError> {
-    collection
-        .find_one(doc! { "_id": id })
-        .await
-        .map_err(|error| StoreError::Unavailable(error.to_string()))?
-        .ok_or_else(|| StoreError::Malformed(format!("default profile document {id} is missing")))
 }
 
 #[cfg(test)]

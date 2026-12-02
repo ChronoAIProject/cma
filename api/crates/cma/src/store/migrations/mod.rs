@@ -15,14 +15,18 @@ mod billing_authority;
 mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
+mod command_review_index;
 pub(in crate::store) mod home_backup_catalog;
-mod index_inventory;
+pub(in crate::store) mod index_inventory;
 mod index_plan;
 mod index_toolkit;
+pub(in crate::store) mod legacy_answer_proofs;
 pub(in crate::store) mod measured_batches;
 pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
 pub(in crate::store) mod opening_index;
+mod runtime_switch_seed;
+mod runtime_switches;
 mod sandbox_usage_capture;
 mod steps;
 mod turn_policy_index;
@@ -114,6 +118,9 @@ pub(crate) async fn run_command_line(arguments: &[String]) {
 }
 
 pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
+    if let Some(result) = super::schema::audit_command(arguments).await {
+        return result;
+    }
     if let Some(result) = billing_authority::command(arguments) {
         return result;
     }
@@ -123,14 +130,18 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
     if index_toolkit::is_command(arguments) {
         return index_toolkit::command(arguments).await;
     }
-    tokio::time::timeout(DEADLINE, execute(arguments))
+    let execute = async {
+        match runtime_switch_seed::command(arguments).await {
+            Some(result) => result,
+            None => execute(arguments).await,
+        }
+    };
+    tokio::time::timeout(DEADLINE, execute)
         .await
         .map_err(|_| "deadline exceeded; inspect the durable attempt before retry")?
 }
 
-async fn execute(arguments: &[String]) -> Result<Value> {
-    let (step, command, proof) = invocation(arguments)?;
-    let apply = proof.is_some();
+fn database_name() -> Result<String> {
     let database = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
     if database.is_empty()
         || database.len() > 63
@@ -140,6 +151,13 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     {
         return Err("invalid database name");
     }
+    Ok(database)
+}
+
+async fn execute(arguments: &[String]) -> Result<Value> {
+    let (step, command, proof) = invocation(arguments)?;
+    let apply = proof.is_some();
+    let database = database_name()?;
     if command == "--print-migration-role" {
         return serde_json::to_value(authority::role_for(&database, true, step))
             .map_err(|_| "role encoding");
@@ -189,6 +207,12 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             None => sandbox_usage_capture::inspect(&database).await,
         };
     }
+    if step == Step::PlatformRuntimeSwitches {
+        return match identity {
+            Some(identity) => runtime_switches::apply(&ledger, &database, &identity).await,
+            None => runtime_switches::inspect(&database).await,
+        };
+    }
     let indexes = step.inspect(&database).await?;
     if let Some(identity) = identity {
         apply_indexes(&ledger, &database, &identity).await
@@ -217,6 +241,7 @@ async fn apply_indexes(
             | Step::MeasuredBatches
             | Step::MeasuredIndex
             | Step::AgentLogActiveProofs
+            | Step::LegacyAnswerProofs
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

@@ -326,11 +326,12 @@ async fn rejection_of_a_replaced_cookie_generation_never_signs_out_the_current_l
             _ => unreachable!(),
         }
         fixture.store.put_subject(changed.clone()).await.unwrap();
+        fixture.control.userinfo.write().await.gate = None;
         gate.release.notify_one();
         for pending in pending {
             let (status, body) = pending.await.unwrap();
-            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{change}");
-            assert_eq!(body["code"], "store_failed");
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{change}");
+            assert_eq!(body["code"], "not_authenticated");
         }
         browser.unchanged(&fixture, &changed).await;
     }

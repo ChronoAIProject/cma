@@ -2,8 +2,11 @@
 use layer2_core::StoreError;
 use mongodb::{
     bson::{doc, Document},
+    options::Hint,
     ClientSession, Collection,
 };
+
+use crate::store::schema::floor_indexes::{self, Index};
 
 pub(in crate::store) const COLLECTION: &str = "sandbox_credentials";
 const SANDBOX_CREDENTIALS: &str = COLLECTION;
@@ -14,14 +17,10 @@ const MANAGED_MACHINE_ORIGIN_FLOOR: &str = "managed-machine-origin-writer-floor-
 
 pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(), StoreError> {
     let rows = database.collection::<Document>(SANDBOX_CREDENTIALS);
-    if rows
-        .find_one(
-            doc! {"document_schema_version":3_i64,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
-        )
-        .await
-        .map_err(|_| StoreError::Unavailable("credential writer floor unavailable".into()))?
-        .is_some()
-    {
+    if floor_indexes::any(database, COLLECTION,
+        doc! {"document_schema_version":super::RENEWED_VERSION,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
+        Index::Versions,
+    ).await? {
         return Err(StoreError::Malformed(
             "credential writer floor is not recognized".into(),
         ));
@@ -39,22 +38,21 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
     } else {
         // Loss or downgrade of the sentinel cannot make existing protected
         // work or an unresolved issuance look like a never-activated database.
-        for (name, filter) in [
-            ("sandboxes", doc! {"document_schema_version":3_i64}),
-            ("workspaces", doc! {"document_schema_version":3_i64}),
-            ("sandbox_credential_issuance", doc! {}),
-        ] {
-            if database
-                .collection::<Document>(name)
-                .find_one(filter)
-                .await
-                .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?
-                .is_some()
-            {
-                return Err(StoreError::Malformed(
-                    "retained work writer floor is missing".into(),
-                ));
-            }
+        let issuance = database
+            .collection::<Document>("sandbox_credential_issuance")
+            .find_one(doc! {})
+            .hint(Hint::Name("_id_".into()))
+            .projection(doc! {"_id": 1})
+            .max_time(std::time::Duration::from_secs(2))
+            .await
+            .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
+        if issuance.is_some()
+            || has_version(database, "sandboxes", super::RENEWED_VERSION).await?
+            || has_version(database, "workspaces", super::RENEWED_VERSION).await?
+        {
+            return Err(StoreError::Malformed(
+                "retained work writer floor is missing".into(),
+            ));
         }
     }
     let migration_floor = rows
@@ -71,15 +69,7 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
             ))
         }
         None => {
-            if database
-                .collection::<Document>("sandboxes")
-                .find_one(doc! {"document_schema_version":super::RUNTIME_MIGRATION_VERSION})
-                .await
-                .map_err(|_| {
-                    StoreError::Unavailable("runtime migration writer floor unavailable".into())
-                })?
-                .is_some()
-            {
+            if has_version(database, "sandboxes", super::RUNTIME_MIGRATION_VERSION).await? {
                 return Err(StoreError::Malformed(
                     "runtime migration writer floor is missing".into(),
                 ));
@@ -103,6 +93,20 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
     Ok(())
 }
 
+async fn has_version(
+    database: &mongodb::Database,
+    collection: &str,
+    version: i64,
+) -> Result<bool, StoreError> {
+    floor_indexes::any(
+        database,
+        collection,
+        doc! {"document_schema_version": version},
+        Index::Versions,
+    )
+    .await
+}
+
 async fn verify_image_floor(
     database: &mongodb::Database,
     rows: &Collection<Document>,
@@ -118,12 +122,7 @@ async fn verify_image_floor(
         Some(row) if row == expected => Ok(()),
         Some(_) => Err(StoreError::Malformed(format!("{id} is not recognized"))),
         None => {
-            let protected = database
-                .collection::<Document>("sandboxes")
-                .find_one(doc! {"document_schema_version": envelope})
-                .await
-                .map_err(|_| image_origin_unavailable())?;
-            if protected.is_some() {
+            if has_version(database, "sandboxes", envelope).await? {
                 return Err(StoreError::Malformed(format!("{id} is missing")));
             }
             Ok(())

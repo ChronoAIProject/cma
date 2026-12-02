@@ -1,13 +1,60 @@
 //! An indexed observation cannot escape its original authority or IO deadline.
 use super::*;
+use crate::sandbox::agent_io::CommandOutputBinding;
 use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
 use crate::sandbox::store::indexed::{
     AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
 };
+use crate::sandbox::store::{AgentResponseCapture, AgentResponseLogStore};
 use std::{future::Future, pin::Pin};
 
 #[path = "response_indexed_validation.rs"]
 mod validation;
+
+#[derive(Clone, Copy)]
+pub(in crate::sandbox::agent_reads) enum OutputCapture {
+    Exact(Option<[u8; 32]>),
+    Live { key: [u8; 32], opening: bool },
+}
+
+impl OutputCapture {
+    pub(in crate::sandbox::agent_reads) fn key(self) -> Option<[u8; 32]> {
+        match self {
+            Self::Exact(key) => key,
+            Self::Live { key, .. } => Some(key),
+        }
+    }
+
+    fn opening(self) -> bool {
+        matches!(self, Self::Live { opening: true, .. })
+    }
+
+    pub(in crate::sandbox::agent_reads) fn allows_advance(self) -> bool {
+        matches!(self, Self::Live { .. })
+    }
+
+    pub(in crate::sandbox::agent_reads) async fn open<'a>(
+        self,
+        store: &'a dyn AgentResponseLogStore,
+        agent: &Agent,
+        turn: Option<u64>,
+        binding: Option<&CommandOutputBinding>,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError>
+    {
+        if let Some(binding) = binding {
+            return store
+                .agent_bound_output_capture(agent, binding, self.allows_advance())
+                .await;
+        }
+        match self {
+            Self::Exact(_) => Ok(store
+                .agent_output_reader(agent, turn)
+                .await?
+                .map(AgentResponseCapture::exact)),
+            Self::Live { .. } => store.agent_output_capture(agent, turn).await,
+        }
+    }
+}
 
 pub struct AgentOutputObservation<'a> {
     reader: Box<dyn AgentOutputReader + 'a>,
@@ -248,6 +295,20 @@ impl AgentReadService {
     where
         F: Send + for<'a, 'b> FnOnce(&'a mut AgentOutputObservation<'b>) -> OutputReadFuture<'a, T>,
     {
+        self.with_bound_output_observation(authorization, turn, None, operation)
+            .await
+    }
+
+    pub async fn with_bound_output_observation<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: Option<u64>,
+        binding: Option<&CommandOutputBinding>,
+        operation: F,
+    ) -> Result<Option<T>, AgentReadError>
+    where
+        F: Send + for<'a, 'b> FnOnce(&'a mut AgentOutputObservation<'b>) -> OutputReadFuture<'a, T>,
+    {
         let result = authorization
             .bounded(async {
                 let current = self.current_event_stream_snapshot(authorization).await?;
@@ -259,7 +320,8 @@ impl AgentReadService {
                     &agent,
                     turn,
                     authorization.resource().2,
-                    None,
+                    OutputCapture::Exact(None),
+                    binding,
                     operation,
                 )
                 .await
@@ -276,7 +338,8 @@ impl AgentReadService {
         agent: &Agent,
         turn: Option<u64>,
         personal: bool,
-        operation_key: Option<[u8; 32]>,
+        mode: OutputCapture,
+        binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<Option<T>, AgentReadError>
     where
@@ -285,44 +348,54 @@ impl AgentReadService {
         let Some(store) = &self.response_logs else {
             return Ok(None);
         };
-        let flight = match &self.observation {
-            Some(service) => service
-                .output_flight(agent, turn)
+        let flight = match (&self.observation, binding, mode.key()) {
+            // Without an exact operation key the memo may need to open a
+            // second snapshot during projection.
+            (Some(service), None, _) | (Some(service), Some(_), Some(_)) => service
+                .output_flight(agent, turn, mode.opening())
                 .await
                 .map_err(log_store_error)?,
-            None => None,
+            _ => None,
         };
         if let Some(flight) = &flight {
-            let Some(reader) = super::super::output_memo::MemoReader::open(
+            let Some(capture) = super::super::output_memo::MemoReader::open(
                 store.as_ref(),
                 agent,
                 turn,
                 flight,
-                operation_key,
+                mode,
+                binding,
             )
             .await?
             else {
                 return Ok(None);
             };
-            validation::metadata(reader.metadata(), agent, turn)?;
-            let commit = reader.commit();
+            let captured = capture.advanced.as_ref().unwrap_or(agent);
+            validation::metadata(capture.source.metadata(), captured, turn)?;
+            let commit = capture.advanced.is_none().then(|| capture.source.commit());
             let mut observation = AgentOutputObservation {
-                reader: Box::new(reader),
+                reader: Box::new(capture.source),
                 personal,
             };
             let result = operation(&mut observation).await?;
-            commit(flight);
+            if let Some(commit) = commit {
+                commit(flight);
+            }
             return Ok(Some(result));
         }
-        let Some(reader) = store
-            .agent_output_reader(agent, turn)
+        let Some(capture) = mode
+            .open(store.as_ref(), agent, turn, binding)
             .await
             .map_err(capture_open_error)?
         else {
             return Ok(None);
         };
-        validation::metadata(reader.metadata(), agent, turn)?;
-        let mut observation = AgentOutputObservation { reader, personal };
+        let captured = capture.advanced.as_ref().unwrap_or(agent);
+        validation::metadata(capture.source.metadata(), captured, turn)?;
+        let mut observation = AgentOutputObservation {
+            reader: capture.source,
+            personal,
+        };
         operation(&mut observation).await.map(Some)
     }
 }

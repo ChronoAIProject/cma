@@ -2,6 +2,9 @@ use super::*;
 use crate::config::task_audit::Selection;
 use crate::store::task_audit;
 
+#[path = "task_audit_active_tail_tests.rs"]
+mod active_tail;
+
 async fn index(store: &MongoSandboxStore) {
     store
         .agent_commands
@@ -210,6 +213,105 @@ async fn task_audit_cross_checks_terminal_and_reports_missing_or_wrong_evidence_
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn task_audit_keeps_a_replayed_admission_in_its_original_window_after_late_terminal() {
+    use layer2_core::sandbox::{AgentUpdateRecorder, DurableAgentUpdateRecorder};
+    use layer3_adapter::{
+        ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let (client, name) = database("task_audit_late_terminal").await;
+    let sender = ConversationInputSender::spawn(4, |_| async { Ok(()) });
+    let (store, agent, parent, execution, sends) =
+        execution_tests::composed_with_input(&client, &name, sender, "audit-fixture".into()).await;
+    index(&store).await;
+    let now = SystemTime::now();
+    let from = layer2_core::rfc3339_at(now - Duration::from_secs(120));
+    let cutoff = layer2_core::rfc3339_at(now - Duration::from_secs(60));
+    let first = Selection {
+        from: from.clone(),
+        to: Some(cutoff.clone()),
+        overdue_seconds: 60,
+    };
+    let second = Selection {
+        from: cutoff.clone(),
+        to: None,
+        overdue_seconds: 60,
+    };
+
+    let key = "task-audit-window-replay";
+    let mut request = work_tests::live_request(&agent, &parent, key);
+    request.admitted_at = from.clone();
+    let CommandReservationResult::Created(original) = store.reserve_command(request).await.unwrap()
+    else {
+        panic!("the original request must create one durable admission");
+    };
+    let retry = work_tests::live_request(&agent, &parent, key);
+    assert!(retry.admitted_at > cutoff);
+    let CommandReservationResult::Existing(replayed) = store.reserve_command(retry).await.unwrap()
+    else {
+        panic!("the retry in the next window must use the original receipt");
+    };
+    assert_eq!(replayed, original);
+    assert_eq!(original.receipt.admitted_at, from);
+    assert_eq!(original.key_sha256, command_key_digest(key).unwrap());
+
+    let id = &original.receipt.envelope.command_id;
+    let worker = AgentCommandWorker::new(store.clone(), execution, "audit-worker".into()).unwrap();
+    worker.run_one(id).await.unwrap();
+    let before = task_audit::observe(&store, &first).await.unwrap().metrics();
+    metric(&before, "accepted_tasks", "", 1);
+    metric(&before, "audit_tasks", ",result=\"unfinished\"", 1);
+    metric(&before, "overdue_tasks", "", 1);
+    metric(
+        &task_audit::observe(&store, &second)
+            .await
+            .unwrap()
+            .metrics(),
+        "accepted_tasks",
+        "",
+        0,
+    );
+
+    let terminal_at = layer2_core::now_rfc3339();
+    assert!(terminal_at > cutoff);
+    let working = store.get_agent(&agent.id).await.unwrap().unwrap();
+    DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &agent.id,
+            working.conversation.runtime_generation.unwrap(),
+            &mut layer2_core::sandbox::AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            terminal_at,
+        )
+        .await
+        .unwrap();
+    let settled = store.reconcile_command(id).await.unwrap();
+    assert_eq!(settled.receipt, original.receipt);
+    assert_eq!(settled.status, AgentResponseStatus::Completed);
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let settled_snapshot = snapshot(&store).await;
+    let after = task_audit::observe(&store, &first).await.unwrap().metrics();
+    metric(&after, "accepted_tasks", "", 1);
+    metric(&after, "audit_tasks", ",result=\"verified_terminal\"", 1);
+    metric(&after, "audit_tasks", ",result=\"duplicate_admission\"", 0);
+    metric(&after, "overdue_tasks", "", 0);
+    metric(
+        &task_audit::observe(&store, &second)
+            .await
+            .unwrap()
+            .metrics(),
+        "accepted_tasks",
+        "",
+        0,
+    );
+    assert_eq!(snapshot(&store).await, settled_snapshot);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn task_audit_reuses_one_legacy_scan_for_commands_from_the_same_agent() {
     use crate::store::mongo_read_telemetry;
     use layer2_core::sandbox::{AgentUpdateRecorder, DurableAgentUpdateRecorder};
@@ -241,7 +343,7 @@ async fn task_audit_reuses_one_legacy_scan_for_commands_from_the_same_agent() {
                 &agent.id,
                 working.conversation.runtime_generation.unwrap(),
                 &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 layer2_core::now_rfc3339(),
             )
             .await

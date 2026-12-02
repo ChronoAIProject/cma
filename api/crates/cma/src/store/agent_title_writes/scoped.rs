@@ -34,6 +34,13 @@ pub(super) async fn apply(
     }
     let (next, entry, stored) = next_title_state(&current, mutation)?;
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
+    crate::store::agent_conversation_store::carry_checkpoint_fields(
+        &row,
+        &current,
+        &next,
+        &mut fields,
+    )
+    .map_err(map_domain)?;
     let completion = mutation.completion_fields();
     fields.extend(completion.clone());
     let mut filter = current_agent_filter(&current);

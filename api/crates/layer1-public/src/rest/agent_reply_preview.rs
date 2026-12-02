@@ -65,6 +65,7 @@ pub(super) fn routes() -> Router<AgentRoutesState> {
         (status = 401, description = "Authentication required"),
         (status = 403, description = "History permission required"),
         (status = 404, description = "Agent is not visible"),
+        (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Reply source cannot be read safely")))]
 pub(super) async fn read(
     State(state): State<AgentRoutesState>,

@@ -10,6 +10,131 @@ async fn fixture() -> (mongodb::Database, Arc<MongoNativeWarmPools>) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn old_pool_waits_for_confirmed_zero_across_manager_restart() {
+    let (db, store) = fixture().await;
+    let planner = resize::Planner::default();
+    let active = resize::pinned("standard", 'b');
+    let pools = resize::deployment(store.clone(), planner.clone(), &active, None);
+    pools.ensure_fixed_defaults().await.unwrap();
+    let rows = db.collection::<Document>("native_warm_pool_targets");
+    let set = async |id: &str, fields: Document| {
+        let result = rows
+            .update_one(doc! {"_id": id}, doc! {"$set": fields})
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+    };
+    let selected = pools.active_default_target(&active, false).await.unwrap();
+    let outside_settle = DateTime::from_millis(3);
+    set(&selected.id, doc! {"activated_at": outside_settle}).await;
+    let peer_client =
+        mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+    let peer = Arc::new(
+        MongoNativeWarmPools::open(&peer_client.database(db.name()), "test")
+            .await
+            .unwrap(),
+    );
+    let restart = resize::deployment(peer.clone(), planner.clone(), &active, None);
+    let list_item = async |id: &str| {
+        restart
+            .inventory()
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|item| item.id == id)
+    };
+    let retry = async |id: &str| {
+        // Cross the recorded deadline on the fixture without a wall-clock wait.
+        set(id, doc! {"reconcile_after": DateTime::from_millis(0)}).await;
+        peer.claim_retirement(id).await.unwrap().unwrap()
+    };
+
+    for (image, applied_revision) in [('a', 1_i64), ('c', 0_i64)] {
+        let old = pools
+            .prepare_released_image(&resize::pinned("standard", image), false)
+            .await
+            .unwrap();
+        let binding = resize::Planner::binding(&old.plan);
+        let leased = store.claim_retirement(&old.id).await.unwrap().unwrap();
+        store.bind(&leased, &binding).await.unwrap();
+        set(
+            &old.id,
+            doc! {
+                "target_replicas": 0_i64, "retiring": true, "applied_revision": applied_revision
+            },
+        )
+        .await;
+        let leased = store.find(&old.id).await.unwrap().unwrap();
+        planner.drain_pending.store(true, Ordering::SeqCst);
+        planner.definitions_removed.store(false, Ordering::SeqCst);
+        *planner.inventory.lock().unwrap() = vec![NativePoolStatus {
+            binding: binding.clone(),
+            desired_replicas: 0,
+            ready_replicas: 0,
+            observed: false,
+        }];
+        pools
+            .retire_claimed(&planner, leased.clone())
+            .await
+            .unwrap();
+        let waiting = peer.find(&old.id).await.unwrap().unwrap();
+        assert_eq!(waiting.applied_revision, applied_revision);
+        assert!(waiting.lease.is_none() && waiting.error.is_some());
+        let reason = waiting.reconciliation_failure.unwrap();
+        assert_eq!(reason.reason, "spare_drain_pending");
+        assert_eq!(reason.retry_after_ms - reason.observed_at_ms, 15_000);
+        assert_eq!(
+            waiting.reconcile_after.timestamp_millis(),
+            reason.retry_after_ms
+        );
+        assert!(peer.claim_retirement(&old.id).await.unwrap().is_none());
+        assert!(restart
+            .confirm_startup_retirement(&Default::default())
+            .await
+            .is_err());
+        for observed in [false, true] {
+            planner.inventory.lock().unwrap()[0].observed = observed;
+            let view = list_item(&old.id).await.unwrap();
+            assert_eq!(view.status, "pending");
+            assert_eq!(view.retirement_status.as_deref(), Some("pending"));
+            assert_eq!(view.ready_replicas, observed.then_some(0));
+        }
+        let recovered = retry(&old.id).await;
+        assert_ne!(recovered.lease, leased.lease);
+        assert_eq!(recovered.binding.as_ref(), Some(&binding));
+        assert!(matches!(
+            store.finish(&leased, true).await,
+            Err(WarmPoolError::Conflict)
+        ));
+
+        planner.drain_pending.store(false, Ordering::SeqCst);
+        restart.retire_claimed(&planner, recovered).await.unwrap();
+        let drained = list_item(&old.id).await.unwrap();
+        assert_eq!(drained.ready_replicas, Some(0));
+        assert_eq!(drained.retirement_status.as_deref(), Some("drained"));
+        assert!(drained.error.is_none() && drained.reconciliation_failure.is_none());
+        restart
+            .confirm_startup_retirement(&Default::default())
+            .await
+            .unwrap();
+
+        planner.definitions_removed.store(true, Ordering::SeqCst);
+        planner.inventory.lock().unwrap().clear();
+        restart
+            .retire_claimed(&planner, retry(&old.id).await)
+            .await
+            .unwrap();
+        assert!(store.find(&old.id).await.unwrap().unwrap().retired);
+        assert!(list_item(&old.id).await.is_none());
+    }
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fixed_rollout_keeps_both_incumbents_until_each_exact_candidate_is_ready() {
     let (db, store) = fixture().await;
     let planner = resize::Planner::default();
@@ -296,3 +421,9 @@ async fn supersession_and_withdrawal_keep_the_incumbent_startable_across_manager
     );
     db.drop().await.unwrap();
 }
+
+#[path = "standard_size.rs"]
+mod standard_size;
+
+#[path = "reconcile.rs"]
+mod reconcile;

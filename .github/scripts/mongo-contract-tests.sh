@@ -39,6 +39,7 @@ readonly history_test='store::usage_reports::tests::history_batch::seven_day_his
 readonly ranked_projection_test='store::usage_reports::tests::projection_scale::aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources'
 readonly tc070_control_test='store::sandbox_mongo_integration_tests::command_ledger_tests::targeted_control_tests::capacity_control_qualification::tc070_admitted_controls_remain_bounded_at_retained_home_capacity'
 readonly response_replay_test='store::sandbox_mongo_integration_tests::resource_access_tests::history_measurement::observation_budget::response_shared::shared_adopted_response_complete_routes_meet_unchanged_budgets_and_exact_replay'
+readonly sdk_replay_test='store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::capacity_public::capture_advance::live_replay::sdk::web_sdk_reconnects_after_cursor_one_during_live_mongo_writes'
 selection='all'
 suite_filter=$(python3 "$script_directory/mongo-contract-registry.py" --filter)
 readonly suite_filter
@@ -59,6 +60,10 @@ contract_failure() {
   return "$status"
 }
 nextest_contracts() {
+  local CMA_NEXTEST_KNOWN_FAILURE_REPORT=''
+  if [[ "$selection" != ordinary ]]; then
+    local CMA_NEXTEST_KNOWN_FAILURE_PROFILE=''
+  fi
   local selection_filter="not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))"
   case "$selection" in
     scale) selection_filter="package(=cma) and test(=$scale_test)" ;;
@@ -70,6 +75,7 @@ nextest_contracts() {
     ranked-projection) selection_filter="package(=cma) and test(=$ranked_projection_test)" ;;
     tc070-control) selection_filter="package(=cma) and test(=$tc070_control_test)" ;;
     response-replay) selection_filter="package(=cma) and test(=$response_replay_test)" ;;
+    sdk-replay) selection_filter="package(=cma) and test(=$sdk_replay_test)" ;;
     first-response) selection_filter="package(=cma) and test(=$first_response_test)" ;;
     bson-ceiling) selection_filter="package(=cma) and test(=$bson_ceiling_test)" ;;
     agent-list-contracts) selection_filter='package(=cma) and test(::resource_access_tests::personal_inventory::contracts::)' ;;
@@ -80,7 +86,7 @@ nextest_contracts() {
     request-limits) selection_filter='package(=cma) and (test(store::request_limits::tests::) or test(rate_limit::lease::mongo_tests::) or test(rate_limit::anonymous_mongo_tests::) or test(rate_limit::control_tests::mongo::) or test(rate_limit::input_tests::mongo::))' ;;
     cpu-profile) selection_filter="package(=cma) and test(::cpu_profile::)" ;;
     observation-budget) selection_filter="package(=cma) and test(=$observation_budget_test)" ;;
-    ordinary) selection_filter="not (test(=$scale_test) or test(=$owner_allocation_test) or test(=$audit_bounds_test) or test(=$diagnostics_test) or test(=$scan_cooperation_test) or test(=$bson_ceiling_test) or test(=$first_response_test) or test(=$history_test) or test(=$ranked_projection_test) or test(=$tc070_control_test) or test(=$response_replay_test)) & not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))" ;;
+    ordinary) selection_filter="not (test(=$scale_test) or test(=$owner_allocation_test) or test(=$audit_bounds_test) or test(=$diagnostics_test) or test(=$scan_cooperation_test) or test(=$bson_ceiling_test) or test(=$first_response_test) or test(=$history_test) or test(=$ranked_projection_test) or test(=$tc070_control_test) or test(=$response_replay_test) or test(=$sdk_replay_test)) & not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))" ;;
   esac
   # The two-Manager job repeats these tests without removing them from the ordinary corpus.
   if [[ "$selection" == prepared-startup ]]; then
@@ -95,8 +101,9 @@ nextest_contracts() {
   if [[ "$selection" == ordinary && "$1" == run && "${CMA_MONGO_FLAKY_RETRIES:-}" == 1 ]]; then
     local flaky_stem=${partition//[:\/]/-}
     local flaky_config="$CMA_MONGO_FLAKY_REPORT_DIR/nextest-$flaky_stem.toml"
+    CMA_NEXTEST_KNOWN_FAILURE_REPORT="$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml"
     printf '[profile.%s.junit]\npath = "%s"\n' "$ordinary_profile" \
-      "$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml" > "$flaky_config"
+      "$CMA_NEXTEST_KNOWN_FAILURE_REPORT" > "$flaky_config"
     set -- "$@" --retries 1 --flaky-result pass --tool-config-file "cma-flaky-retry:$flaky_config"
   fi
   # Isolated role proof belongs to authenticated-mongo-contract.sh, which owns
@@ -130,6 +137,8 @@ elif [[ $# == 1 && "$1" == '--tc070-control' ]]; then
   selection='tc070-control'
 elif [[ $# == 1 && "$1" == '--response-replay' ]]; then
   selection='response-replay'
+elif [[ $# == 1 && "$1" == '--sdk-replay' ]]; then
+  selection='sdk-replay'
 elif [[ $# == 1 && "$1" == '--history' ]]; then
   selection='history'
 elif [[ $# == 1 && "$1" == '--first-response' ]]; then
@@ -161,7 +170,7 @@ else
   partition=$1
 fi
 
-if [[ "${CMA_NEXTEST_REUSE:-}" != 1 && ( "$selection" == organization-inventory || "$selection" == agent-list-contracts || "$selection" == availability || "$selection" == agent-lists || "$selection" == agent-list-profile || "$selection" == prepared-startup || "$selection" == response-replay ) ]]; then
+if [[ "${CMA_NEXTEST_REUSE:-}" != 1 && ( "$selection" == organization-inventory || "$selection" == agent-list-contracts || "$selection" == availability || "$selection" == agent-lists || "$selection" == agent-list-profile || "$selection" == prepared-startup || "$selection" == response-replay || "$selection" == sdk-replay ) ]]; then
   nextest_build_args=(--locked -p cma)
 fi
 if [[ "$selection" == 'prepared-startup' ]]; then

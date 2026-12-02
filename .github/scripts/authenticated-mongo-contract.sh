@@ -6,16 +6,32 @@ set -euo pipefail
 script_directory=$(dirname -- "${BASH_SOURCE[0]}")
 repo_root=$(CDPATH='' cd -- "${script_directory}/../.." && pwd -P)
 unset CMA_AUTHENTICATED_TEST_MONGODB_URI CHRONO_TEST_MONGODB_URI CHRONO_TEST_MONGODB_FAILPOINT_URI
-# shellcheck source=.github/scripts/backend-nextest.sh
-source "$script_directory/backend-nextest.sh"
 # Select product groups before creating a fixture. The default preserves the
 # full local contract for callers outside path-selected CI.
 contract_track=${1:-all}
 case "$contract_track" in am|eg|all) ;; *) echo 'expected am, eg or all' >&2; exit 2 ;; esac
+eg_shard=${CMA_EG_MONGO_SHARD-all}
+case "$contract_track:$eg_shard" in
+  eg:storage-and-ingress|eg:routed-turns|am:all|all:all) ;;
+  eg:all)
+    if [[ "${CI:-false}" == true ]]; then
+      echo 'CI must select an EG Mongo shard' >&2
+      exit 2
+    fi
+    ;;
+  *) echo 'expected storage-and-ingress or routed-turns for the EG Mongo shard' >&2; exit 2 ;;
+esac
+# shellcheck source=.github/scripts/backend-nextest.sh
+source "$script_directory/backend-nextest.sh"
+
+eg_group=storage-and-ingress
 contract_nextest() {
   local owner=$1
   shift
-  if [[ "$contract_track" == all || "$contract_track" == "$owner" ]]; then
+  if [[ "$contract_track" != all && "$contract_track" != "$owner" ]]; then
+    return 0
+  fi
+  if [[ "$owner" != eg || "$eg_shard" == all || "$eg_shard" == "$eg_group" ]]; then
     nextest_build "$@"
   fi
 }
@@ -49,6 +65,7 @@ trap 'exit 143' TERM
 bash "$repo_root/.github/scripts/pull-pinned-image.sh" "$mongo_image"
 docker run --detach --name "$contract_name" --label "$contract_label" \
   --publish 127.0.0.1::27017 --memory 2g --memory-swap 2g --cpus 2 --pids-limit 256 \
+  --ulimit nofile=64000:64000 \
   --tmpfs /data/db:rw,size=1073741824 --tmpfs /data/configdb:rw,size=16777216 \
   --env MONGO_INITDB_ROOT_USERNAME --env MONGO_INITDB_ROOT_PASSWORD --env CMA_AUTHENTICATED_REPLICA_KEY \
   --entrypoint sh "$mongo_image" -c 'umask 077; printf "%s" "$CMA_AUTHENTICATED_REPLICA_KEY" > /tmp/replica-key; chown mongodb:mongodb /tmp/replica-key; exec docker-entrypoint.sh mongod --replSet cma-authenticated-contract --keyFile /tmp/replica-key --wiredTigerCacheSizeGB 0.25 --setParameter enableTestCommands=1' >/dev/null
@@ -88,6 +105,8 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~optional_forms_storage)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~optional_media_continuation_storage)'
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=records::mongo::sender_stop::tests::sender_stop_reader_requires_versioned_catalog_and_exact_grants)'
 # A cancelled commit or abort must not strand its row locks, and the runtime
 # grant must end its own session (#3299). Failpoints are server-global.
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
@@ -100,6 +119,9 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest eg run \
   -E 'package(=cmaeg) and test(=worker_credentials::mongo::integration_tests::worker_history_cross_client_visibility_append_only_grants_and_cutover_barrier)' \
   --run-ignored only --test-threads 1
+# Exercise the startup authority read and quarantine against persisted BSON.
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=serve_storage::tests::writer_floor_quarantine_distinguishes_absence_and_preserves_corrupt_records)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(=channels::create_cleanup_tests::retirement_at_the_record_limit_preserves_tracked_worker_credentials)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
@@ -140,6 +162,9 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # Explicit selection keeps replica delivery tests environmental in normal unit
 # runs while requiring their real authenticated Mongo execution in this gate.
+eg_group=routed-turns
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=turns::routed::recovery_tests::provider_outcome::live_scope_loss_after_provider_start_counts_one_refused_attempt)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::replica_tool_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
@@ -147,7 +172,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::compatibility_mongo_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_relay::mongo_tests::)'
+  -E 'package(=cmaeg) and kind(lib) and (test(~turns::routed::tool_relay::mongo_tests::) or test(~turns::routed::stream_relay::mongo_tests::))'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_effects::mongo_)'
 
@@ -156,6 +181,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # PR B's replica capability and unresolved-history regressions are outside the
 # broad partition-discovery and delayed-effect selections above.
+eg_group=storage-and-ingress
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~replicas::membership::capability::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \

@@ -1,5 +1,6 @@
 import { useContext, useState, type ReactNode } from 'react';
 import type { NavigationState } from '../shell/navigation';
+import type { AgentLifecycleOperationView } from '../api/client';
 import type { RuntimeAttention } from '../shell/runtimeAttention';
 import type { AppRoute } from '../routing/routes';
 import type { TaskTemplate } from './taskTemplateModel';
@@ -16,6 +17,7 @@ export interface TaskHomeOverview {
   readonly scope?: string;
   readonly onRetry?: () => void;
   readonly onNavigate?: (route: AppRoute) => void;
+  readonly onSetupHandoff?: (operation: AgentLifecycleOperationView) => void;
   readonly onEnvironments?: () => void;
   readonly onReviewRuntime?: () => void;
   readonly attention?: RuntimeAttention;

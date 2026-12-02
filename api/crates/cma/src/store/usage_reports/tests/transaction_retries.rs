@@ -429,3 +429,6 @@ async fn admission_retry_reuses_committed_identity_before_charging_budget() {
 
 #[path = "projection_replay_tests.rs"]
 mod projection_replay;
+
+#[path = "personal_projection_tests.rs"]
+mod personal_projection;

@@ -10,6 +10,7 @@ import { sandboxRetirementFailed, sandboxRetirementWaitExceeded } from './sandbo
 import {
   sandboxDeletionReason,
   sandboxHasParkedRuntimeUpdate,
+  workspaceDeletionReason,
 } from './sandbox/deletionEligibility';
 
 export type DeleteAction = Extract<
@@ -161,12 +162,7 @@ export async function observeDeletion(
       observedAt: new Date().toISOString(),
       complete,
       events,
-      blocked:
-        sandbox.status === 'paused'
-          ? 'Resume the Sandbox before deleting this Workspace.'
-          : sandbox.lifecycle?.checkpoint !== undefined
-            ? 'Wait for the Sandbox to finish saving.'
-            : undefined,
+      blocked: workspaceDeletionReason(sandbox, workspace),
       failure: workspace.status === 'failed' ? workspace.failure : undefined,
       steps: [
         step('Stop Agents', complete || !live, accepted || workspace.status === 'removing'),

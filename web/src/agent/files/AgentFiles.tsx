@@ -8,12 +8,14 @@ export { FileExplorer } from './FileExplorer';
 
 export function AgentFiles({
   agentId,
+  viewerId,
   active,
   readOnly = false,
   onAccessChanged,
   workingDirectory,
 }: {
   readonly agentId: string;
+  readonly viewerId?: string;
   readonly active: boolean;
   readonly readOnly?: boolean;
   readonly onAccessChanged?: (downloadMessage?: string) => void;
@@ -34,9 +36,10 @@ export function AgentFiles({
         <Presence>
           {open ? (
             <FileExplorer
-              key={agentId}
+              key={JSON.stringify([agentId, viewerId])}
               client={files}
               agentId={agentId}
+              viewerId={viewerId}
               initialDirectory={directory}
               readOnly={readOnly}
               onClose={() => setOpen(false)}

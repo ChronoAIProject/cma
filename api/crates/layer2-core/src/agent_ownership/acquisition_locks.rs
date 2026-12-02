@@ -1,0 +1,75 @@
+//! Per-agent acquisition serialization with RAII cleanup.
+//!
+//! Distinct Agents acquire ownership concurrently without blocking one another,
+//! while concurrent attempts for the same Agent serialize (or defer under
+//! `try_lock`) without duplicating store writes.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+
+use crate::AgentId;
+
+#[derive(Default)]
+pub(super) struct AgentAcquisitionLocks {
+    in_flight: Arc<Mutex<HashMap<AgentId, Weak<AsyncMutex<()>>>>>,
+}
+
+pub(super) struct AgentAcquisitionGuard {
+    in_flight: Arc<Mutex<HashMap<AgentId, Weak<AsyncMutex<()>>>>>,
+    id: AgentId,
+    guard: Option<OwnedMutexGuard<()>>,
+}
+
+impl Drop for AgentAcquisitionGuard {
+    fn drop(&mut self) {
+        // Release the per-agent mutex and its strong Arc reference first so
+        // `strong_count() == 0` accurately detects when no waiter remains.
+        drop(self.guard.take());
+        let mut map = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if map
+            .get(&self.id)
+            .is_some_and(|weak| weak.strong_count() == 0)
+        {
+            map.remove(&self.id);
+        }
+    }
+}
+
+impl AgentAcquisitionLocks {
+    pub(super) fn try_lock(&self, id: &AgentId) -> Option<AgentAcquisitionGuard> {
+        let lock = self.entry(id);
+        let guard = lock.try_lock_owned().ok()?;
+        Some(AgentAcquisitionGuard {
+            in_flight: Arc::clone(&self.in_flight),
+            id: id.clone(),
+            guard: Some(guard),
+        })
+    }
+
+    pub(super) async fn lock(&self, id: &AgentId) -> AgentAcquisitionGuard {
+        let lock = self.entry(id);
+        let guard = lock.lock_owned().await;
+        AgentAcquisitionGuard {
+            in_flight: Arc::clone(&self.in_flight),
+            id: id.clone(),
+            guard: Some(guard),
+        }
+    }
+
+    fn entry(&self, id: &AgentId) -> Arc<AsyncMutex<()>> {
+        let mut map = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = map.get(id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(AsyncMutex::new(()));
+        map.insert(id.clone(), Arc::downgrade(&lock));
+        lock
+    }
+}

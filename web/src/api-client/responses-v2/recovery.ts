@@ -1,6 +1,6 @@
 import { responseRequestId, resolveRequestId, type ResolvedConfig } from '../config.js';
-import { ApiError, ProtocolError, TransportError } from '../errors.js';
-import { raceWithAbortSignal, withOperationDeadline } from '../http.js';
+import { ApiError, ProtocolError, RequestAborted, TransportError } from '../errors.js';
+import { raceWithAbortSignal, throwIfSignalAborted, withOperationDeadline } from '../http.js';
 import { identity, query, read, segment } from '../resources.js';
 import { eventStream } from '../streaming.js';
 import type { V2ResponseStreamOptions } from '../responses-v2.js';
@@ -8,8 +8,9 @@ import { V2EventState } from './state.js';
 import { V2ObservationError, V2PrematureEof, v2ResponseFrames } from './stream.js';
 import { v2ResponseObject, type V2ResponseReceipt, type V2ResponseObject } from './types.js';
 
-const MAX_REPLAY_ATTEMPTS = 4;
-const RECOVERY_DEADLINE_MS = 120_000;
+const MAX_CONSECUTIVE_REPLAY_STALLS = 4;
+const MAX_REPLAY_REQUESTS = 32;
+const RECOVERY_IDLE_TIMEOUT_MS = 120_000;
 const OBSERVATION_UNAVAILABLE = 'response_observation_unavailable';
 
 export interface V2RecoveryNotice {
@@ -72,6 +73,7 @@ export async function submitResponseStream(
     requestId: string | undefined,
     signal?: AbortSignal,
     admitted?: V2ResponseReceipt,
+    onProgress?: () => void,
   ) => {
     interruptedRequestId = requestId;
     const startingAfter = cursor;
@@ -123,12 +125,15 @@ export async function submitResponseStream(
       const durable = event.type !== 'error';
       if (response) conversation ??= response.conversation.id;
       try {
-        await options.onEvent(event);
+        if (signal) await raceWithAbortSignal(signal, async () => options.onEvent(event));
+        else await options.onEvent(event);
       } catch (cause) {
         throw new ProtocolError('Responses consumer did not acknowledge a frame', { cause });
       }
+      if (signal) throwIfSignalAborted(signal);
       if (!durable) continue;
       cursor = acknowledgedSequence;
+      onProgress?.();
       if (response && terminal(response)) outcome = response;
     }
     return cursor !== startingAfter;
@@ -140,6 +145,9 @@ export async function submitResponseStream(
     if (outcome !== undefined) return outcome;
     throw new V2PrematureEof();
   } catch (cause) {
+    if (options.signal?.aborted === true) {
+      throw new RequestAborted(undefined, { cause: options.signal.reason });
+    }
     if (!receipt || interruptedRequestId === undefined || !recoverable(cause)) throw cause;
     if (outcome !== undefined) return outcome;
     failure = cause;
@@ -149,10 +157,12 @@ export async function submitResponseStream(
   const initiatingRequestId = interruptedRequestId;
   return withOperationDeadline(
     config,
-    { signal: options.signal, timeoutMs: RECOVERY_DEADLINE_MS },
-    async (signal) => {
-      for (let attempt = 1; attempt <= MAX_REPLAY_ATTEMPTS; attempt++) {
-        const replayRequestId = await resolveRequestId(config);
+    { signal: options.signal, timeoutMs: RECOVERY_IDLE_TIMEOUT_MS },
+    async (signal, renewDeadline) => {
+      let consecutiveStalls = 0;
+      for (let attempt = 1; attempt <= MAX_REPLAY_REQUESTS; attempt++) {
+        const entryCursor = cursor;
+        const replayRequestId = await raceWithAbortSignal(signal, () => resolveRequestId(config));
         const notice: V2RecoveryNotice = {
           receipt: { ...admitted },
           startingAfter: cursor,
@@ -163,7 +173,7 @@ export async function submitResponseStream(
           reason: interruptionReason(failure),
         };
         try {
-          await options.onRecovery?.(notice);
+          await raceWithAbortSignal(signal, async () => options.onRecovery?.(notice));
         } catch (cause) {
           throw new ProtocolError('Responses consumer did not acknowledge stream recovery', {
             cause,
@@ -171,10 +181,10 @@ export async function submitResponseStream(
         }
         if (attempt > 1 || failure instanceof ApiError) {
           const retryAfter = failure instanceof ApiError ? (failure.retryAfterMs ?? 0) : 0;
-          await delay(Math.max(retryAfter, 250 * 2 ** (attempt - 1)), signal);
+          await delay(Math.max(retryAfter, 250 * 2 ** consecutiveStalls), signal);
         }
         try {
-          const progressed = await consume(replayRequestId, signal, admitted);
+          const progressed = await consume(replayRequestId, signal, admitted, renewDeadline);
           if (outcome !== undefined) return outcome;
           if (!progressed) {
             const retained = await read(
@@ -193,9 +203,19 @@ export async function submitResponseStream(
           if (cause instanceof ApiError && cause.requestId) interruptedRequestId = cause.requestId;
           if (outcome !== undefined) return outcome;
           failure = cause;
+          // The consumer can acknowledge durable frames before the replay throws.
+          consecutiveStalls = cursor !== entryCursor ? 0 : consecutiveStalls + 1;
+          if (consecutiveStalls >= MAX_CONSECUTIVE_REPLAY_STALLS) {
+            throw new TransportError(
+              'Responses recovery exhausted its consecutive stalled replays',
+              {
+                cause: failure,
+              },
+            );
+          }
         }
       }
-      throw new TransportError('Responses recovery exhausted its replay attempts', {
+      throw new TransportError('Responses recovery reached its replay request limit', {
         cause: failure,
       });
     },

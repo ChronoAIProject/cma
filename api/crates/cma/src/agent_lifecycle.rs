@@ -78,7 +78,9 @@ use validation::{
     workspace_error,
 };
 
-pub(crate) use profiles::{canary_sandbox_content, prepared_default_agent_profile};
+#[cfg(test)]
+pub(crate) use profiles::prepared_default_agent_profile;
+pub(crate) use profiles::{canary_sandbox_content, prepared_default_agent_profile_for};
 
 pub(crate) struct InlineAgentLifecycle {
     sandbox: Arc<SandboxService>,
@@ -443,5 +445,20 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             Some(submission),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+impl InlineAgentLifecycle {
+    pub(crate) async fn hold_worker_slots(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.worker_slots
+            .clone()
+            .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn recover_lifecycle_for_test(&self, id: &str) {
+        self.run_worker(id).await.unwrap();
     }
 }

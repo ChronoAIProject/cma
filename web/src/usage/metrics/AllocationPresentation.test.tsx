@@ -68,6 +68,9 @@ it('compares page allocation with distinct units, explicit scope and keyboard-ac
   render(<InteractiveAllocationChart {...chartProps} page={page} admin />);
   expect(screen.getByRole('img')).toHaveAccessibleName('CPU allocated core-hours by sandbox');
   expect(screen.getByText(/2 of 200 Sandboxes on this page/)).toBeInTheDocument();
+  expect(screen.getByRole('note', { name: 'Plotted Sandboxes coverage' })).toHaveTextContent(
+    'Chart coverage includes only the Sandboxes on this page.',
+  );
   const disclosure = screen.getByText('View allocation chart data');
   await actor.click(disclosure);
   const table = await screen.findByRole('table', { name: 'Allocation chart data' });
@@ -98,7 +101,11 @@ it('keeps all page groups in the fallback and never turns an empty page into zer
     })),
   };
   const view = render(<InteractiveAllocationChart {...chartProps} page={many} admin={false} />);
-  expect(screen.getByText(/Largest 8 shown/)).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      /Chart coverage includes only the 8 Sandboxes with the largest allocation on this page/,
+    ),
+  ).toBeInTheDocument();
   await actor.click(screen.getByText('View allocation chart data'));
   expect(
     within(await screen.findByRole('table', { name: 'Allocation chart data' })).getAllByRole(
@@ -163,7 +170,7 @@ for (const { kind, zero, positive, duration } of quantities) {
         unknown_seconds: missing ? positive : zero,
         projected_tail_seconds: projected ? positive : zero,
       });
-      render(<AllocationHistory value={value} />);
+      render(<AllocationHistory scope="sandboxes" value={value} />);
       expect(screen.getByText(badge)).toBeVisible();
       if (badge !== 'Coverage verified')
         expect(screen.queryByText('Coverage verified')).not.toBeInTheDocument();
@@ -172,9 +179,9 @@ for (const { kind, zero, positive, duration } of quantities) {
           screen.getByText(`Projection from last known state: ${duration} (estimated).`),
         ).toBeVisible();
       await actor.click(screen.getByText('How this is calculated'));
-      expect(screen.getByText('Missing intervals').nextElementSibling).toHaveTextContent(
-        missing ? duration : complete ? 'None' : 'None confirmed',
-      );
+      expect(
+        screen.getByText('Missing intervals across Sandboxes').nextElementSibling,
+      ).toHaveTextContent(missing ? duration : complete ? 'None' : 'None confirmed');
       expect(
         screen.getByText('Projection from last known state').nextElementSibling,
       ).toHaveTextContent(projected ? `${duration} (estimated)` : 'None');
@@ -193,17 +200,20 @@ for (const { kind, zero, positive, duration } of quantities) {
 
 it('updates the summary and expanded facts together when report coverage changes', async () => {
   const actor = userEvent.setup();
-  const view = render(<AllocationHistory value={metricRow.allocated_period} />);
+  const view = render(<AllocationHistory scope="sandboxes" value={metricRow.allocated_period} />);
   await actor.click(screen.getByText('How this is calculated'));
   const period = { ...metricRow.allocated_period, unknown_seconds: '0' };
-  view.rerender(<AllocationHistory value={period} />);
+  view.rerender(<AllocationHistory scope="sandboxes" value={period} />);
   expect(screen.getByText('Coverage unverified')).toBeVisible();
   expect(screen.getByText('Projection from last known state: 30s (estimated).')).toBeVisible();
-  expect(screen.getByText('Missing intervals').nextElementSibling).toHaveTextContent(
-    'None confirmed',
-  );
+  expect(
+    screen.getByText('Missing intervals across Sandboxes').nextElementSibling,
+  ).toHaveTextContent('None confirmed');
   view.rerender(
-    <AllocationHistory value={{ ...period, complete: true, projected_tail_seconds: '0' }} />,
+    <AllocationHistory
+      scope="sandboxes"
+      value={{ ...period, complete: true, projected_tail_seconds: '0' }}
+    />,
   );
   expect(screen.getByText('Coverage verified')).toBeVisible();
   expect(screen.queryByText('Coverage unverified')).not.toBeInTheDocument();
@@ -211,9 +221,11 @@ it('updates the summary and expanded facts together when report coverage changes
   expect(screen.getByText('Projection from last known state').nextElementSibling).toHaveTextContent(
     'None',
   );
-  view.rerender(<AllocationHistory value={metricRow.allocated_period} />);
+  view.rerender(<AllocationHistory scope="sandboxes" value={metricRow.allocated_period} />);
   expect(screen.getByText('Missing intervals confirmed')).toBeVisible();
-  expect(screen.getByText('Missing intervals').nextElementSibling).toHaveTextContent('1h');
+  expect(
+    screen.getByText('Missing intervals across Sandboxes').nextElementSibling,
+  ).toHaveTextContent('1h');
   expect(screen.queryByText('Coverage verified')).not.toBeInTheDocument();
 });
 
@@ -222,7 +234,11 @@ it('copies the complete identity and shows a selectable fallback when clipboard 
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const value = `registry.example.test/runtime@sha256:${'a'.repeat(64)}`;
   render(<UsageIdentity label="runtime image" value={value} />);
-  expect(screen.getByTitle(value)).toHaveTextContent('…');
+  const identifier = screen.getByRole('group', { name: `runtime image: ${value}` });
+  expect(identifier).toHaveAttribute('title', value);
+  expect(identifier).toHaveTextContent('…');
+  await actor.tab();
+  expect(identifier).toHaveFocus();
   await actor.click(screen.getByRole('button', { name: 'Copy runtime image' }));
   expect(copy).toHaveBeenCalledWith(value);
   expect(await screen.findByRole('status')).toHaveTextContent('runtime image copied');

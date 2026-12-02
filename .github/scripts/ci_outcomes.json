@@ -1441,6 +1441,12 @@
           "cause": "unknown",
           "next": "Open the component's Finalize job: its FAIL finalize line names the stage and reason."
         },
+        "promotion-held": {
+          "title": "Staging AM promotion held",
+          "meaning": "The repository promotion hold prevented this component from rolling staging AM.",
+          "cause": "operator",
+          "next": "Resume staging promotion when the repository hold is cleared."
+        },
         "reservation_superseded": {
           "title": "Reservation superseded",
           "meaning": "A newer run took over this component's reservation, so this run intentionally skipped its release.",

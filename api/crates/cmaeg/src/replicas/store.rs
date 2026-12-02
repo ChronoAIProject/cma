@@ -8,7 +8,10 @@ use cmaeg_core::seal::{
     open_connection, open_interaction, seal_connection, seal_interaction, MasterKeyRing,
 };
 use futures_util::TryStreamExt;
-use mongodb::bson::{doc, Document};
+use mongodb::{
+    action::Action,
+    bson::{doc, Document},
+};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{future::IntoFuture, sync::Arc};
 use tokio::time::Instant;
@@ -296,6 +299,15 @@ impl Store {
             "replica.deployment":deployment,
             "replica.active":true,
         };
+        let selection = if matches!(kind, ReplicaKind::Member) {
+            // Majority readback of renewal must follow the current writer.
+            query.insert("owner", deployment);
+            Some(mongodb::options::SelectionCriteria::ReadPreference(
+                mongodb::options::ReadPreference::Primary,
+            ))
+        } else {
+            None
+        };
         if let Some(after) = after {
             query.insert("_id", doc! {"$gt":after});
         }
@@ -306,6 +318,9 @@ impl Store {
         let rows: Vec<Document> = tokio::time::timeout(STORE_TIMEOUT, async {
             records
                 .find(query)
+                .optional(selection, |query, selection| {
+                    query.selection_criteria(selection)
+                })
                 .sort(doc! {"_id":1})
                 .limit(limit as i64)
                 .await?

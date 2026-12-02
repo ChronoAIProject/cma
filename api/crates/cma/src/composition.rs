@@ -1,7 +1,10 @@
 mod access;
 mod account_deletion;
+mod account_quota;
 pub(crate) mod activity;
 mod adapter;
+#[cfg(test)]
+pub(crate) use adapter::LEGACY_KUBE_FIXTURE;
 mod agent_manager;
 pub(crate) mod backend_free;
 mod binding_diagnostics;
@@ -44,5 +47,7 @@ use layer2_core::{
     sandbox::{AgentContextService, HierarchyReadService, SandboxService, WorkspaceService},
     ActivityService, OperationStore, PlatformSettingsService, UserDirectory,
 };
+#[cfg(test)]
+pub(crate) use runtime::RuntimeServices;
 pub(crate) use state::{ControlPlaneComposition, StartupComposition};
 use std::sync::Arc;

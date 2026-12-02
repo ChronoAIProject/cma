@@ -41,6 +41,7 @@
   min-height: 0;
   overflow: auto;
   padding: 24px;
+  scrollbar-gutter: stable;
 }
 .operator-scroll h2 {
   margin: 0 0 16px;
@@ -52,6 +53,10 @@
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
+}
+.operator-filters > .operator-failure {
+  flex-basis: 100%;
+  margin: 0;
 }
 .operator-field {
   display: grid;

@@ -195,7 +195,8 @@ async fn apply(
         .await
         .map_err(|error| match error {
             access::Error::Domain(error) => Error::Access(error),
-            access::Error::Driver(error) => driver(error),
+            access::Error::Driver(error) | access::Error::Discovery(error) => driver(error),
+            access::Error::DiscoveryStopped => Error::Access(AgentAccessError::Unavailable),
         })?;
     let document = store
         .sandboxes

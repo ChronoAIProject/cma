@@ -12,7 +12,7 @@ pub(super) async fn read(
     subject: &layer2_core::SubjectId,
     query: &AgentListQuery,
     page: &PageRequest,
-) -> Result<Vec<AgentChannelUsageSnapshot>, SandboxStoreError> {
+) -> Result<PersonalAgentProvenanceScan, SandboxStoreError> {
     capture(store, subject, query, page)
         .await
         .map_err(|error| match error {
@@ -33,7 +33,7 @@ async fn capture(
     subject: &layer2_core::SubjectId,
     query: &AgentListQuery,
     page: &PageRequest,
-) -> Result<Vec<AgentChannelUsageSnapshot>, ReadError> {
+) -> Result<PersonalAgentProvenanceScan, ReadError> {
     let mut session = store.client.start_session().snapshot(true).await?;
     let collection = crate::store::snapshot_collection::collection(&store.agents, true);
     let mut cursor = collection
@@ -54,30 +54,30 @@ async fn capture(
     }
     telemetry.complete();
     if agents.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PersonalAgentProvenanceScan::default());
     }
     let mut evidence = Evidence::default();
-    let resources = personal_inventory::read_captured_sources(
+    let mut omitted = Vec::new();
+    let resources = personal_inventory::provenance::capture(
         store,
         &agents,
         &mut session,
         pipeline(store, &agents),
         |kind, document| evidence.insert(kind, document, agents.len()),
+        &mut omitted,
     )
     .await?;
-    if resources.len() != agents.len()
-        || resources
-            .iter()
-            .zip(&agents)
-            .any(|(row, agent)| row.lineage.agent.as_ref() != Some(agent))
-    {
+    if resources.len() + omitted.len() != agents.len() {
         return Err(ResourceAccessStoreError::Conflict.into());
     }
     let rows = resources
         .into_iter()
         .map(|resource| evidence.snapshot(resource))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(PersonalAgentProvenanceScan {
+        complete: rows,
+        omitted,
+    })
 }
 
 fn pipeline(store: &MongoSandboxStore, agents: &[layer2_core::sandbox::Agent]) -> Vec<Document> {

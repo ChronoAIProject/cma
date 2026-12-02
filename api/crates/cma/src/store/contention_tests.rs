@@ -90,3 +90,41 @@ async fn retries_sleep_within_the_jittered_bounds() {
         assert!(bounds.contains(&started.elapsed()));
     }
 }
+
+#[tokio::test]
+async fn a_worker_defers_unavailable_selection_to_the_next_sweep() {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    // The socket accepts no handshake, so the driver cannot select a server.
+    let uri = format!("mongodb://{address}/fixture?serverSelectionTimeoutMS=100");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let mut session = client.start_session().await.unwrap();
+    let error = crate::store::start_transaction(&mut session)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error.kind.as_ref(),
+        mongodb::error::ErrorKind::ServerSelection { .. }
+    ));
+    assert!(!super::can_retry_in_sweep(&error));
+}
+
+#[tokio::test]
+async fn shutdown_releases_an_in_flight_discovery_before_write_admission() {
+    use std::future::pending;
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(async move {
+        super::discover(Some(&shutdown), async {
+            entered.send(()).unwrap();
+            pending::<()>().await;
+        })
+        .await
+    });
+    waiting.await.unwrap();
+    stop.send_replace(true);
+    assert_eq!(worker.await.unwrap(), None);
+}

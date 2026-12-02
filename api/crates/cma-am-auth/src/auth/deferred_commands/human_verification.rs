@@ -1,0 +1,158 @@
+use std::time::SystemTime;
+
+use layer2_core::sandbox::agent_io::CommandAuthorizationError;
+use layer2_core::Capability;
+use tokio::time::{timeout_at, Instant};
+
+use super::{
+    cookie_authorization::{self, CustodyError},
+    AuthState, RequestAuth, SubjectAuthState,
+};
+
+enum HumanVerifyError {
+    Rotated(Box<SubjectAuthState>),
+    Revoked,
+    Unavailable,
+}
+
+impl AuthState {
+    /// Verify retained human custody against live provider evidence with one
+    /// bounded retry when a concurrent refresh rotates tokens within the same
+    /// sign-in incarnation. Confirmed revocation, sign-out, incarnation
+    /// replacement, or non-successor changes fail closed as `Revoked`.
+    pub(super) async fn verify_human_state(
+        &self,
+        state: &mut SubjectAuthState,
+    ) -> Result<RequestAuth, CommandAuthorizationError> {
+        if state.tokens.as_ref().is_none_or(|tokens| {
+            !super::super::bearer::permits_personal_authority(tokens.access_token.expose())
+        }) {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        let deadline = Instant::now() + cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT;
+        let mut candidate: Option<SubjectAuthState> = None;
+        for attempt in 0..2 {
+            let current = candidate.as_ref().unwrap_or(state);
+            match timeout_at(
+                deadline,
+                Box::pin(self.verify_human_attempt(current, deadline)),
+            )
+            .await
+            {
+                Ok(Ok(request)) if Instant::now() < deadline => {
+                    if let Some(rotated) = candidate {
+                        *state = rotated;
+                    }
+                    return Ok(request);
+                }
+                Ok(Err(HumanVerifyError::Rotated(successor))) if attempt == 0 => {
+                    candidate = Some(*successor);
+                }
+                Ok(Err(HumanVerifyError::Revoked)) => {
+                    return Err(CommandAuthorizationError::Revoked);
+                }
+                Ok(Ok(_))
+                | Ok(Err(HumanVerifyError::Unavailable | HumanVerifyError::Rotated(_)))
+                | Err(_) => {
+                    return Err(CommandAuthorizationError::Unavailable);
+                }
+            }
+        }
+        Err(CommandAuthorizationError::Unavailable)
+    }
+
+    async fn verify_human_attempt(
+        &self,
+        state: &SubjectAuthState,
+        deadline: Instant,
+    ) -> Result<RequestAuth, HumanVerifyError> {
+        let Some(tokens) = state.tokens.as_ref() else {
+            return Err(HumanVerifyError::Revoked);
+        };
+        if !super::super::bearer::permits_personal_authority(tokens.access_token.expose()) {
+            return Err(HumanVerifyError::Revoked);
+        }
+        if state.usable_tokens(SystemTime::now()).is_none() {
+            return Err(self.classify_human_custody_change(state).await);
+        }
+        let budget = deadline.saturating_duration_since(Instant::now());
+        if budget.is_zero() {
+            return Err(HumanVerifyError::Unavailable);
+        }
+        let mut receipt = None;
+        let verification = cookie_authorization::request_for_browser_cookie_with_receipt(
+            self,
+            &state.subject,
+            state,
+            budget,
+            &mut receipt,
+        )
+        .await;
+        if verification
+            .as_ref()
+            .is_err_and(|error| !matches!(error, CustodyError::PublicationChanged(_)))
+        {
+            return Err(HumanVerifyError::Unavailable);
+        }
+
+        // Local refresh can invalidate the old evidence before it publishes.
+        // Only a durable successor can recover a publication failure.
+        let Some(current) = self
+            .store
+            .subject(&state.subject)
+            .await
+            .map_err(|_| HumanVerifyError::Unavailable)?
+        else {
+            return Err(HumanVerifyError::Revoked);
+        };
+        if cookie_authorization::require_matching_custody(state, tokens, &current, true).is_err() {
+            return Err(classify_successor(state, current));
+        }
+        let resolved = verification.map_err(|_| HumanVerifyError::Unavailable)?;
+        if let Some(receipt) = &receipt {
+            cookie_authorization::check_evidence_lifetime(self, &receipt.evidence)
+                .map_err(|_| HumanVerifyError::Unavailable)?;
+        }
+        let (Some(request), Some(receipt)) = (resolved, receipt) else {
+            return Err(HumanVerifyError::Revoked);
+        };
+        if request.subject != state.subject
+            || request.delegated_credential.as_deref() != Some(tokens.access_token.expose())
+            || !request.authorization.allows(Capability::UseOwnSandboxes)
+        {
+            return Err(HumanVerifyError::Revoked);
+        }
+        super::super::identity_lifetime::retain(&receipt.evidence);
+        Ok(request)
+    }
+
+    async fn classify_human_custody_change(&self, previous: &SubjectAuthState) -> HumanVerifyError {
+        match self.store.subject(&previous.subject).await {
+            Ok(Some(current)) => classify_successor(previous, current),
+            Ok(None) => HumanVerifyError::Revoked,
+            Err(_) => HumanVerifyError::Unavailable,
+        }
+    }
+}
+
+fn classify_successor(previous: &SubjectAuthState, current: SubjectAuthState) -> HumanVerifyError {
+    if current.validate().is_err() {
+        return HumanVerifyError::Unavailable;
+    }
+    if usable_personal_successor(previous, &current) {
+        HumanVerifyError::Rotated(Box::new(current))
+    } else {
+        HumanVerifyError::Revoked
+    }
+}
+
+fn usable_personal_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {
+    current.subject == previous.subject
+        && current.incarnation == previous.incarnation
+        && current.token_generation > previous.token_generation
+        && current
+            .usable_tokens(SystemTime::now())
+            .is_some_and(|tokens| {
+                super::super::bearer::permits_personal_authority(tokens.access_token.expose())
+            })
+}

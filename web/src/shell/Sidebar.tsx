@@ -25,7 +25,8 @@ export interface SidebarLink {
  * having gone away rather than as "switch scope first".
  */
 export interface SidebarNewAgent {
-  readonly current?: boolean;
+  /** Purely visual emphasis on the task-creation landing; never exposes aria-current. */
+  readonly active?: boolean;
   readonly onCreate: () => void;
   readonly label?: string;
   readonly icon?: ReactNode;
@@ -108,8 +109,7 @@ export function Sidebar({
             <>
               <button
                 type="button"
-                className="sidebar__new"
-                aria-current={newAgent.current ? 'page' : undefined}
+                className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
                 aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}

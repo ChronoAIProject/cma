@@ -64,9 +64,10 @@ def services(processes):
         try:
             if not relay_command(read(f"{PROC}/{pid}/cmdline", 32768, True)):
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3")
-                    and b"CODEX_HOME" not in environment(pid)
-                    and not any(p["ppid"] == pid for p in processes.values()), "relay_identity")
+            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3"),
+                    "relay_executable_mismatch")
+            require(b"CODEX_HOME" not in environment(pid), "relay_agent_scope")
+            require(not any(p["ppid"] == pid for p in processes.values()), "relay_child_process")
             result.append(proc_identity(pid))
         except FileNotFoundError:
             pass

@@ -86,6 +86,9 @@ impl AgentCommandService {
                                 return Err(TargetedControlError::NotAdmitted)
                             }
                             TargetedControlInspection::Existing(_) => {}
+                            TargetedControlInspection::MissingAfterOutputAdvance => {
+                                return Err(CommandLedgerError::Corrupt.into())
+                            }
                             TargetedControlInspection::Missing => {
                                 let agent = control_authority
                                     .snapshot

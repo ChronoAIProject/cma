@@ -54,40 +54,43 @@ pub(super) fn filter(token: &AgentObservationToken) -> Result<Document, AgentRea
     )
 }
 
+pub(super) fn serving_member<'a>(
+    instance: &str,
+    membership: &'a layer2_core::agent_ownership::Membership,
+) -> Option<&'a Member> {
+    membership.members.iter().find(|member| {
+        member.instance_id == instance && member.is_live(membership.now_ms) && !member.draining
+    })
+}
+
 pub(super) fn destination(
     lease: Lease,
     created_at: &str,
     membership: &layer2_core::agent_ownership::Membership,
     started: Instant,
-) -> Result<ObservationDestination, AgentReadError> {
+) -> Result<ObservationDestination, ObservationDestinationError> {
     if lease.token.created_at != created_at {
-        return Err(unavailable("read custody incarnation changed"));
+        return Err(unavailable("read custody incarnation changed").into());
     }
-    let member = membership
-        .members
-        .iter()
-        .find(|member| {
-            member.instance_id == lease.token.instance_id
-                && member.is_live(membership.now_ms)
-                && !member.draining
-        })
-        .ok_or_else(|| unavailable("read owner unavailable"))?;
+    let member = serving_member(&lease.token.instance_id, membership)
+        .ok_or(ObservationDestinationError::MemberUnavailable)?;
     let remaining = lease
         .expires
         .min(member.expires_at_ms)
         .saturating_sub(membership.now_ms);
     if remaining <= 0 {
-        return Err(unavailable("read custody expired"));
+        return Err(unavailable("read custody expired").into());
     }
     let authority = AgentObservationAuthority::new(
         lease.token,
         started + Duration::from_millis(remaining as u64),
     );
     if !authority.current() {
-        return Err(unavailable("read custody expired during routing"));
+        return Err(unavailable("read custody expired during routing").into());
     }
     Ok(ObservationDestination {
         member: member.clone(),
         authority,
+        reselected: false,
     })
 }

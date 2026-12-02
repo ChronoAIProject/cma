@@ -1,9 +1,14 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agentMascotAssets } from '../brand/agentMascotAssets';
 import { LandingCharacter } from './LandingCharacter';
 import { SignInLanding } from './SignInLanding';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  document.body.removeAttribute('data-ds-dark-theme');
+});
 
 describe('the signed-out landing', () => {
   it('says what CMA is and offers one visible primary action', () => {
@@ -68,14 +73,53 @@ describe('the signed-out landing', () => {
     expect(how.querySelectorAll('ol > li')).toHaveLength(3);
   });
 
-  it('keeps the character as a companion rather than the way in', () => {
-    vi.useFakeTimers();
+  it('targets the how-it-works heading without adding a tab stop', () => {
     render(<SignInLanding onSignIn={vi.fn()} />);
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(screen.queryByText('Click to start...')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Spin CMA character' })).not.toHaveAttribute(
-      'data-activation',
-    );
+    const link = screen.getByRole('link', { name: 'See how it works' });
+    const heading = screen.getByRole('heading', {
+      level: 2,
+      name: 'From a first thought to work in motion',
+    });
+    expect(link).toHaveAttribute('href', `#${heading.id}`);
+    expect(heading).toHaveAttribute('tabindex', '-1');
+  });
+
+  const appearances = [
+    ['light', false],
+    ['dark', false],
+    ['light', true],
+    ['dark', true],
+  ] as const;
+
+  describe.each([true, false])('with WebGL support %s', (webgl) => {
+    it.each(appearances)('uses the %s ready poster with reduced motion %s', (theme, reduced) => {
+      vi.stubGlobal('WebGL2RenderingContext', webgl ? class {} : undefined);
+      vi.stubGlobal('matchMedia', () => ({
+        matches: reduced,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
+      const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
+      const hero = container.querySelector('.sign-in-landing__brand');
+      expect(hero?.querySelector('img')).toHaveAttribute(
+        'src',
+        agentMascotAssets.ready[theme].posters[48],
+      );
+      expect(hero?.querySelector('canvas, button, .agent-mascot__sprite')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
+    });
+  });
+
+  it('keeps sign-in available when the ready poster cannot load', () => {
+    const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
+    const hero = container.querySelector('.sign-in-landing__brand');
+    const poster = hero?.querySelector('img');
+    expect(poster).toHaveAttribute('src', agentMascotAssets.ready.light.posters[48]);
+    if (poster) fireEvent.error(poster);
+    expect(hero?.querySelector('.agent-mascot__fallback')).toBeInTheDocument();
+    expect(hero?.querySelector('canvas')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
   });
 
   it('does not add invitations or activation to signed-in characters', () => {

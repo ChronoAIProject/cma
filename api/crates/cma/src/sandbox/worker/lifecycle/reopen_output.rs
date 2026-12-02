@@ -71,7 +71,7 @@ pub(super) async fn drain_while<T>(
     .map_err(|_| AdapterError::Unavailable("reopen output lifecycle lease expired".into()))?
 }
 
-pub(in crate::sandbox) async fn drain<T>(
+pub(crate) async fn drain<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     receiver: &mut mpsc::Receiver<ConversationUpdate>,
     recorder: &dyn AgentUpdateRecorder,
@@ -89,14 +89,19 @@ pub(in crate::sandbox) async fn drain<T>(
                 let Some(update) = update else {
                     return prefer_opening_failure(operation.as_mut(), AdapterError::Unavailable("reopen output receiver ended".into()));
                 };
-                let receipt = match &update {
-                    ConversationUpdate::RuntimeOutput { receipt, .. } => Some(receipt),
-                    ConversationUpdate::Lost { .. } => return Err(AdapterError::Unavailable("reopen output contains a gap".into())),
-                    _ => None,
+                let delivery = update.delivery();
+                let receipt = match (delivery.receipt, delivery.effect) {
+                    (Some(receipt), _) => Some(receipt),
+                    (None, Some(ConversationUpdate::Lost { .. })) => {
+                        return Err(AdapterError::Unavailable(
+                            "reopen output contains a gap".into(),
+                        ));
+                    }
+                    (None, _) => None,
                 };
                 let recording = async {
                     loop {
-                        match recorder.record_reopen_update(agent_id, guard, &mut assembly, update.clone(), now_rfc3339()).await {
+                        match recorder.record_reopen_update(agent_id, guard, &mut assembly, &update, now_rfc3339()).await {
                             Ok(_) => break,
                             Err(AgentConversationError::Unavailable(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
                             Err(AgentConversationError::ReopenOutputDiscontinuity) if terminal_discontinuity => {

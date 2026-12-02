@@ -11,11 +11,20 @@ pub(super) fn is_effect_free_workspace_wait_requeue(mutation: &AgentWorkMutation
         && mutation.sandbox_event.is_none()
 }
 
-pub(super) fn fence_publication_only_work_lease(filter: &mut Document, current: &Agent) {
+pub(super) fn fence_publication_only_work_lease(
+    filter: &mut Document,
+    current: &Agent,
+    mutation: &AgentWorkMutation,
+) {
     if matches!(
         current.work.step,
         AgentWorkStep::WaitForWorkspace | AgentWorkStep::FenceInteraction
-    ) {
+    ) || (current.work.step == AgentWorkStep::CloseProcess
+        && mutation.agent.work.step == AgentWorkStep::PublishStopped
+        && current.status != AgentStatus::Paused
+        && !current.has_no_runtime_effects()
+        && current.work.receipts == mutation.agent.work.receipts)
+    {
         filter.insert(
             "$expr",
             doc! {
@@ -78,7 +87,7 @@ pub(super) async fn advance_agent(
     };
     owner_stop::fence_live_lease(&mut filter, mutation);
     restart_ready::fence_live_lease(&mut filter, current);
-    fence_publication_only_work_lease(&mut filter, current);
+    fence_publication_only_work_lease(&mut filter, current, mutation);
     let advanced = store
         .agents
         .update_one(filter, doc! { "$set": fields })

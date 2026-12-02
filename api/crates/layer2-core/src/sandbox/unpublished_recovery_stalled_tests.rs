@@ -153,27 +153,26 @@ fn stalled_reopen_requires_prior_retry_exact_phase_and_no_worker_authority() {
 }
 
 #[test]
-fn automatic_stalled_recovery_preserves_queued_or_started_target_and_incident_bound() {
+fn automatic_stalled_recovery_cannot_advance_release_or_start_a_queued_update() {
     for revive in [false, true] {
         let held = stalled_reopen(revive);
         let mut requested = request(held.clone());
         requested.automatic = true;
-        for target in [
-            "image-v3",
-            held.sandbox
-                .runtime
-                .as_ref()
-                .unwrap()
-                .runtime_version
-                .as_str(),
-        ] {
-            requested.target_runtime_version = target.into();
-            assert!(
-                apply_unpublished_runtime_recovery(&held, &requested).is_err(),
-                "revive {revive}, target {target}"
-            );
-        }
+        requested.released_runtime = Some(layer3_adapter::ReleasedRuntime {
+            revision: 1,
+            agent: "image-v3".into(),
+            machine: None,
+            lane_revisions: None,
+        });
+        requested.target_runtime_version = "image-v3".into();
+        assert!(apply_unpublished_runtime_recovery(&held, &requested).is_err());
+
+        requested.released_runtime = None;
         requested.target_runtime_version = "image-v2".into();
+        if revive {
+            assert!(apply_unpublished_runtime_recovery(&held, &requested).is_err());
+            continue;
+        }
         let after = apply_unpublished_runtime_recovery(&held, &requested)
             .unwrap()
             .sandbox;

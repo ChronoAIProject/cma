@@ -301,7 +301,12 @@ it('keeps the transcript boundary after activity fails so late old replies canno
     test.emit(liveReply);
   });
   expect(screen.getAllByText('A reply before history arrives.')).toHaveLength(1);
-  expect(document.querySelector('.active-thinking')).toBeInTheDocument();
+  expect(document.querySelector('.active-thinking')).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Conversation activity could not be loaded. Your recorded messages are shown.',
+    ),
+  ).toBeVisible();
   expect(test.replayAgent).toHaveBeenCalledOnce();
 });
 

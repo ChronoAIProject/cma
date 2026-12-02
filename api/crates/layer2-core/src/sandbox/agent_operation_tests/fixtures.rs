@@ -218,7 +218,7 @@ pub(super) fn completing_sender(
                     &id,
                     3,
                     &mut AgentMessageAssembly::default(),
-                    ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+                    &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
                     LATEST.into(),
                 )
                 .await

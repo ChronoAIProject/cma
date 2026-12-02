@@ -83,7 +83,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
 
         let mut expected_notices: Vec<(String, Vec<u8>, Value)> = Vec::new();
         for (number, text) in [
-            (1, "/to missing-one hello"),
+            (1, "/to missing-one"),
             (2, "/to missing-two hello"),
             (3, "/to default hello"),
             (4, "ordinary recovery"),
@@ -92,7 +92,11 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             let mut envelope = Envelope::new();
             envelope.payload["message_id"] = json!(message_id);
             envelope.payload["content"]["text"] = json!(text);
-            envelope.payload["raw_platform_data"]["message"]["text"] = json!(text);
+            let message = &mut envelope.payload["raw_platform_data"]["message"];
+            message["text"] = json!(text);
+            if text.starts_with("/to ") {
+                message["entities"] = json!([{"type": "bot_command", "offset": 0, "length": 3}]);
+            }
             envelope.callback["message_id"] = json!(message_id);
             envelope.reply["inbound_message_id"] = json!(message_id);
             let (body, token) = envelope.signed();
@@ -104,6 +108,10 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             let response = fixture.client.execute(request).await.unwrap();
             if number <= 2 {
                 problem(response, 403, "target_unknown").await;
+                if number == 1 {
+                    envelope.reply["jti"] = "renewed-reply-fixture".into();
+                    problem(fixture.send(&envelope).await, 403, "target_unknown").await;
+                }
                 assert!(fixture.recorder.requests.lock().unwrap().is_empty());
                 if explain {
                     let reply_token = payload["reply_token"].as_str().unwrap();
@@ -144,6 +152,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             *refusals.0.lock().unwrap(),
             [
                 ("message-1".into(), "target_unknown".into()),
+                ("message-1".into(), "target_unknown".into()),
                 ("message-2".into(), "target_unknown".into()),
             ]
         );
@@ -159,7 +168,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
 }
 
 #[tokio::test]
-async fn captioned_photo_media_off_explains_refusal_without_launching() {
+async fn captioned_photo_refusal_sends_notice_with_one_ingress_slot() {
     for uncertain in [false, true] {
         assert_media_notice(uncertain).await;
     }
@@ -170,8 +179,14 @@ async fn assert_media_notice(uncertain: bool) {
     let relay = RelayClient::new("https://nyx.example", Duration::from_secs(1))
         .unwrap()
         .with_transport(replies.clone());
-    let fixture =
-        Fixture::with_ingress(|_| {}, |state| state.with_routing_notice_relay(Some(relay))).await;
+    let fixture = Fixture::with_ingress(
+        |_| {},
+        |mut state| {
+            state.inflight = Arc::new(tokio::sync::Semaphore::new(1));
+            state.with_routing_notice_relay(Some(relay))
+        },
+    )
+    .await;
     let mut photo = super::nyxid_shapes::telegram_photo();
     fixture
         .backend

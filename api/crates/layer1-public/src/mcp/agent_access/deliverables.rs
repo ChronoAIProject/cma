@@ -62,7 +62,14 @@ pub(super) fn failure(error: DeliverableError) -> Value {
         ),
         // Invalid file requests also include runtime permission refusals.
         DeliverableError::NotFound
-        | DeliverableError::File(AgentFileError::NotFound | AgentFileError::Invalid | AgentFileError::NameTooLong)
+        | DeliverableError::File(
+            AgentFileError::NotFound
+                | AgentFileError::Invalid
+                | AgentFileError::NameTooLong
+                | AgentFileError::RenameDisabled
+                | AgentFileError::NameTaken
+                | AgentFileError::RenamePermission,
+        )
         | DeliverableError::Answer(AgentReadError::NotFound | AgentReadError::Forbidden)
         | DeliverableError::Document(DocumentError::NotFound) => NOT_ACCESSIBLE,
         DeliverableError::File(AgentFileError::TooLarge) => (

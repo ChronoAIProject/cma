@@ -1,9 +1,13 @@
-use super::*;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use super::{renewal_diagnostics::RenewalDiagnostic, *};
+use crate::store::member_write_diagnostics::MemberWrite;
+use crate::store::transaction_terminal::{
+    with_member_permit, AdmittedTransaction, GuardedTerminal as _,
+};
 use layer2_core::agent_ownership::{RenewalBatch, MAX_RENEWAL_BATCH, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+use tokio::time::Instant;
 
 struct Chunk<'a> {
     instance: &'a str,
@@ -47,6 +51,11 @@ enum AttemptError {
     Driver(mongodb::error::Error),
 }
 
+enum AttemptOutcome {
+    Finished(RenewalBatch),
+    Retry(mongodb::error::Error),
+}
+
 impl From<mongodb::error::Error> for AttemptError {
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
@@ -59,48 +68,53 @@ impl MongoAgentOwnership {
         tokens: &[OwnershipToken],
     ) -> Result<RenewalBatch, OwnershipError> {
         let chunk = Chunk::new(tokens)?;
-        tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.renew_batch_with_retry(&chunk),
+        let mut diagnostic = RenewalDiagnostic::for_batch(chunk.tokens);
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        if self.uses_member_admission(chunk.instance) {
+            diagnostic.observe_admission(started, deadline);
+        }
+        let result = tokio::time::timeout_at(
+            deadline,
+            self.renew_batch_with_retry(&chunk, &mut diagnostic, deadline),
         )
-        .await
-        .map_err(|_| unavailable("Agent ownership batch exceeded its deadline"))?
+        .await;
+        diagnostic.finish(match &result {
+            Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
+            Err(_) => Some("transaction_deadline"),
+            _ => None,
+        });
+        result.map_err(|_| unavailable("Agent ownership batch exceeded its deadline"))?
     }
 
     async fn renew_batch_with_retry(
         &self,
         chunk: &Chunk<'_>,
+        diagnostic: &mut RenewalDiagnostic<'_>,
+        deadline: Instant,
     ) -> Result<RenewalBatch, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            let attempt = match start_transaction(&mut session).await {
-                Ok(()) => self.renew_batch_attempt(chunk, &mut session).await,
-                Err(error) => Err(AttemptError::Driver(error)),
-            };
-            let aborted = match attempt {
-                Ok(Attempt::PartialMatch) => {
-                    confirm_partial_abort(&mut session).await?;
-                    return Ok(RenewalBatch::PartialMatchAborted);
-                }
-                Ok(Attempt::Updated(leases)) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(RenewalBatch::Committed(leases)),
-                    CommitOutcome::Retry(error) => error,
-                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                        return Err(unavailable(error));
-                    }
-                },
-                Err(AttemptError::Domain(error)) => {
-                    close_transaction(&mut session).await;
-                    return Err(error);
-                }
-                Err(AttemptError::Driver(error)) => {
-                    close_transaction(&mut session).await;
-                    if !known_aborted(&error) {
-                        return Err(unavailable(error));
-                    }
-                    error
-                }
+            diagnostic.phase("member_admission");
+            let permit = self
+                .admit_member_write(chunk.instance, deadline, "renew_batch")
+                .await
+                .map_err(unavailable)?;
+            diagnostic.phase("start_session");
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .inspect_err(|error| diagnostic.driver_error(error))
+                .map_err(unavailable)?;
+            let aborted = match with_member_permit(
+                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+                self.batch_transaction(chunk, diagnostic, &mut session),
+            )
+            .await?
+            {
+                AttemptOutcome::Finished(result) => return Ok(result),
+                AttemptOutcome::Retry(error) => error,
             };
             let conflict = is_write_conflict(&aborted);
             metrics::counter!("cma_agent_ownership_batch_retry_total", "write_conflict" => conflict.to_string()).increment(1);
@@ -108,25 +122,88 @@ impl MongoAgentOwnership {
                 write_conflict = conflict,
                 "Agent ownership renewal batch aborted and will retry"
             );
+            diagnostic.phase("retry_backoff");
+            let backoff = Instant::now();
             tokio::time::sleep(delay).await;
+            diagnostic.backoff_completed(backoff.elapsed());
             delay = (delay * 2).min(Duration::from_millis(50));
+        }
+    }
+
+    async fn batch_transaction(
+        &self,
+        chunk: &Chunk<'_>,
+        diagnostic: &mut RenewalDiagnostic<'_>,
+        session: &mut ClientSession,
+    ) -> Result<AttemptOutcome, OwnershipError> {
+        diagnostic.start_attempt();
+        diagnostic.phase("start_transaction");
+        let attempt = match start_transaction(session).await {
+            Ok(()) => self.renew_batch_attempt(chunk, diagnostic, session).await,
+            Err(error) => Err(AttemptError::Driver(error)),
+        };
+        match attempt {
+            Ok(Attempt::PartialMatch) => {
+                confirm_partial_abort(session, diagnostic).await?;
+                Ok(AttemptOutcome::Finished(RenewalBatch::PartialMatchAborted))
+            }
+            Ok(Attempt::Updated(leases)) => {
+                diagnostic.phase("commit");
+                match commit_transaction(session).await {
+                    CommitOutcome::Committed => {
+                        Ok(AttemptOutcome::Finished(RenewalBatch::Committed(leases)))
+                    }
+                    CommitOutcome::Retry(error) => {
+                        diagnostic.driver_error(&error);
+                        Ok(AttemptOutcome::Retry(error))
+                    }
+                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                        diagnostic.driver_error(&error);
+                        Err(unavailable(error))
+                    }
+                }
+            }
+            Err(AttemptError::Domain(error)) => {
+                close_transaction(session).await;
+                Err(error)
+            }
+            Err(AttemptError::Driver(error)) => {
+                diagnostic.driver_error(&error);
+                close_transaction(session).await;
+                if known_aborted(&error) {
+                    Ok(AttemptOutcome::Retry(error))
+                } else {
+                    Err(unavailable(error))
+                }
+            }
         }
     }
 
     async fn renew_batch_attempt(
         &self,
         chunk: &Chunk<'_>,
+        diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
     ) -> Result<Attempt, AttemptError> {
+        diagnostic.phase("read_member");
         self.open_with_read(chunk.instance, session).await?;
-        let member = self.members.update_one(
+        diagnostic.phase("fence_member");
+        let trace = MemberWrite::start(
+            "renew_batch",
+            chunk.instance,
+            None,
+            None,
+            Some(session.id()),
+        );
+        let member = trace.observe(self.members.update_one(
             doc! {"_id": chunk.instance, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
                 "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
             doc! {"$inc": {"renewal_revision": 1_i64}},
-        ).session(&mut *session).await?;
+        ).session(&mut *session)).await?;
         if member.matched_count != 1 {
             return Err(AttemptError::Domain(OwnershipError::Stale));
         }
+        diagnostic.phase("renew_owners");
         let updated = self
             .owners
             .update_many(
@@ -138,6 +215,7 @@ impl MongoAgentOwnership {
         if updated.matched_count != chunk.tokens.len() as u64 {
             return Ok(Attempt::PartialMatch);
         }
+        diagnostic.phase("read_owners");
         let mut cursor = self
             .owners
             .find(chunk.owners.clone())
@@ -171,15 +249,20 @@ impl MongoAgentOwnership {
     }
 }
 
-async fn confirm_partial_abort(session: &mut ClientSession) -> Result<(), OwnershipError> {
+async fn confirm_partial_abort(
+    session: &mut ClientSession,
+    diagnostic: &mut RenewalDiagnostic<'_>,
+) -> Result<(), OwnershipError> {
     // Driver abort hides command failures. Fallback must follow a reply from
     // the same session and transaction, before its driver state is closed.
+    diagnostic.phase("abort_partial_match");
     let reply = session
         .client()
         .database("admin")
         .run_command(doc! {"abortTransaction": 1_i32})
         .session(&mut *session)
-        .await;
+        .await
+        .inspect_err(|error| diagnostic.driver_error(error));
     close_transaction(session).await;
     let reply = reply.map_err(unavailable)?;
     let succeeded = matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
@@ -192,8 +275,8 @@ async fn confirm_partial_abort(session: &mut ClientSession) -> Result<(), Owners
 }
 
 async fn close_transaction(session: &mut ClientSession) {
-    if let Err(error) = session.abort_guarded().await {
-        tracing::debug!(%error, "Agent ownership batch abort could not close the session");
+    if session.abort_guarded().await.is_err() {
+        tracing::debug!("Agent ownership batch abort could not close the session");
     }
 }
 

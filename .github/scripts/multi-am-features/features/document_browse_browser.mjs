@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {check, id, other, poll} from '../cma/core.mjs';
 import {withRestoration} from '../failure.mjs';
+import {documentCommentsRead} from './document_comments_read.mjs';
 
 const timeout = 15000;
 const endpoint = '/api/v1/documents';
@@ -61,6 +62,7 @@ export async function documentBrowse({page, ingress, user, admin, ownerId, recor
     check(updated?.id === shared.id && updated.revision === shared.revision + 1,
       'document_browse_share_unbound');
     await user.request(peer, 'GET', `${endpoint}/${foreign.id}`, {allowed: [404]});
+    await user.request(peer, 'GET', `${endpoint}/${foreign.id}/comments`, {allowed: [404]});
 
     const buttons = page.getByRole('group', {name: 'Artifact ownership', exact: true});
     const gallery = page.locator('.document-gallery');
@@ -110,6 +112,7 @@ export async function documentBrowse({page, ingress, user, admin, ownerId, recor
       await readPreview(page);
       check(await page.getByRole('button', {name: 'Save', exact: true}).count() === 0,
         'document_preview_recipient_can_save');
+      await documentCommentsRead({page, owner: admin, reader: user, ingress, documentId: shared.id, recordFailure});
       await page.goto(`/artifacts/${owned.id}`, {waitUntil: 'domcontentloaded', timeout});
       const mode = page.getByRole('group', {name: 'Document mode', exact: true});
       await mode.getByRole('button', {name: 'Preview', exact: true}).click({timeout});
@@ -138,6 +141,9 @@ export async function documentBrowse({page, ingress, user, admin, ownerId, recor
       check(receipt.id === shared.id && receipt.revision === current.revision + 1,
         'document_browse_cleanup_unbound');
     }
-    for (const am of ['a', 'b']) await user.request(am, 'GET', path, {allowed: [404]});
+    for (const am of ['a', 'b']) {
+      await user.request(am, 'GET', path, {allowed: [404]});
+      await user.request(am, 'GET', path + '/comments', {allowed: [404]});
+    }
   }, recordFailure);
 }

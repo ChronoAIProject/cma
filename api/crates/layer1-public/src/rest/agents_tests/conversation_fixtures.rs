@@ -1,5 +1,7 @@
 use layer2_core::profiles::{AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef};
-use layer2_core::sandbox::{AgentContextService, SandboxPolicy, SandboxService, WorkspaceService};
+use layer2_core::sandbox::{
+    AgentContextDefaults, AgentContextService, SandboxPolicy, SandboxService, WorkspaceService,
+};
 use layer2_core::PlatformDefaults;
 
 use super::*;
@@ -7,6 +9,12 @@ use super::*;
 pub(crate) async fn conversation_fixture(
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
     conversation_fixture_with_registry(TestRegistry::new()).await
+}
+
+pub(crate) async fn conversation_fixture_with_context_defaults(
+    context_defaults: impl FnOnce(PlatformDefaults) -> Arc<dyn AgentContextDefaults>,
+) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
+    fixture_with_defaults(TestRegistry::new(), context_defaults).await
 }
 
 pub(crate) async fn authorized_conversation_fixture(
@@ -26,6 +34,13 @@ pub(crate) async fn authorized_conversation_fixture(
 
 pub(crate) async fn conversation_fixture_with_registry<R: AgentRuntimeRegistry + 'static>(
     registry: Arc<R>,
+) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
+    fixture_with_defaults(registry, |defaults| Arc::new(defaults)).await
+}
+
+async fn fixture_with_defaults<R: AgentRuntimeRegistry + 'static>(
+    registry: Arc<R>,
+    context_defaults: impl FnOnce(PlatformDefaults) -> Arc<dyn AgentContextDefaults>,
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
@@ -63,7 +78,7 @@ pub(crate) async fn conversation_fixture_with_registry<R: AgentRuntimeRegistry +
         WorkspaceService::new(store.clone(), profiles.clone()),
         agents,
         profiles,
-        Arc::new(defaults),
+        context_defaults(defaults),
     );
     (
         crate::AgentConversationState::new(

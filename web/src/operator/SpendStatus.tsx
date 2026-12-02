@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { PlatformSpend, SpendClosure } from '@cma/client';
 import { Button } from '../ui/Button';
+import { focusLostToDocument } from '../ui/focus';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice, Timestamp } from './records';
@@ -44,15 +45,25 @@ export function SpendStatus({
   const [spend, setSpend] = useState<PlatformSpend>();
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'check' | 'record' | null>(null);
   const [observedThrough, setObservedThrough] = useState('');
   const [units, setUnits] = useState('');
   const [errors, setErrors] = useState<ReturnType<typeof observationErrors>>({});
   const [recorded, setRecorded] = useState(false);
   const pending = useRef(false);
+  const checkButtonRef = useRef<HTMLButtonElement>(null);
+  const recordButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusTarget = useRef<'check' | 'record' | null>(null);
   const run = async (operation: () => Promise<PlatformSpend>, record: boolean) => {
     if (pending.current) return;
+    if (!record && document.activeElement === checkButtonRef.current) {
+      restoreFocusTarget.current = 'check';
+    } else if (record && document.activeElement === recordButtonRef.current) {
+      restoreFocusTarget.current = 'record';
+    }
     pending.current = true;
     setBusy(true);
+    setBusyAction(record ? 'record' : 'check');
     setFailure(undefined);
     setRecorded(false);
     try {
@@ -69,7 +80,35 @@ export function SpendStatus({
     } finally {
       pending.current = false;
       setBusy(false);
+      setBusyAction(null);
     }
+  };
+  useLayoutEffect(() => {
+    if (busy || restoreFocusTarget.current === null) return;
+    const target = restoreFocusTarget.current;
+    restoreFocusTarget.current = null;
+    if (!focusLostToDocument()) return;
+    if (target === 'check') {
+      checkButtonRef.current?.focus({ preventScroll: true });
+    } else if (!disabled) {
+      recordButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy, disabled]);
+  const updateObservedThrough = (next: string) => {
+    setObservedThrough(next);
+    if (errors.observedThrough !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        observedThrough: observationErrors(next, units).observedThrough,
+      }));
+  };
+  const updateUnits = (next: string) => {
+    setUnits(next);
+    if (errors.units !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        units: observationErrors(observedThrough, next).units,
+      }));
   };
   const submit = () => {
     const next = observationErrors(observedThrough, units);
@@ -86,16 +125,42 @@ export function SpendStatus({
       true,
     );
   };
+  const statusNode = busy ? (
+    <p>{busyAction === 'record' ? 'Recording cloud observation…' : 'Checking platform spend…'}</p>
+  ) : spend === undefined ? null : !spend.metering_enabled ? (
+    <p>
+      Platform spend metering is not enabled. Configure{' '}
+      <a href="#setting-platform_period">Platform period</a> and{' '}
+      <a href="#setting-cloud_metering">Cloud metering</a> to enable it.
+    </p>
+  ) : (
+    <p>
+      {(spend.ledger?.closures ?? []).length === 0
+        ? 'Platform spend is open. New spend commitments are admitted.'
+        : 'Platform spend is closed to new commitments.'}
+    </p>
+  );
   return (
     <div>
       <h4>Platform spend status</h4>
       <div className="operator-actions">
-        <Button disabled={busy} onClick={() => void run(() => client.admin.readSpend(), false)}>
+        <Button
+          ref={checkButtonRef}
+          disabled={busy}
+          onClick={() => void run(() => client.admin.readSpend(), false)}
+        >
           Check platform spend
         </Button>
       </div>
-      {busy ? <p role="status">Checking platform spend…</p> : null}
-      {spend === undefined ? null : <SpendState spend={spend} />}
+      <div
+        className={statusNode === null ? 'sr-only' : undefined}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {statusNode}
+      </div>
+      {spend?.metering_enabled === true ? <SpendDetails spend={spend} /> : null}
       {spend?.metering_enabled === true ? (
         <div>
           <h4>Record cloud observation</h4>
@@ -109,7 +174,7 @@ export function SpendStatus({
               value={observedThrough}
               disabled={disabled || busy}
               error={errors.observedThrough}
-              onChange={setObservedThrough}
+              onChange={updateObservedThrough}
             />
             <SpendField
               label="Cloud units"
@@ -117,11 +182,11 @@ export function SpendStatus({
               numeric
               disabled={disabled || busy}
               error={errors.units}
-              onChange={setUnits}
+              onChange={updateUnits}
             />
           </div>
           <div className="operator-actions">
-            <Button disabled={disabled || busy} onClick={submit}>
+            <Button ref={recordButtonRef} disabled={disabled || busy} onClick={submit}>
               Record cloud observation
             </Button>
           </div>
@@ -133,23 +198,11 @@ export function SpendStatus({
   );
 }
 
-function SpendState({ spend }: { readonly spend: PlatformSpend }) {
-  if (!spend.metering_enabled)
-    return (
-      <p role="status">
-        Platform spend metering is not enabled. Configure cloud metering in the platform period to
-        enable it.
-      </p>
-    );
+function SpendDetails({ spend }: { readonly spend: PlatformSpend }) {
   const ledger = spend.ledger;
   const closures = ledger?.closures ?? [];
   return (
     <div className="operator-detail">
-      <p role="status">
-        {closures.length === 0
-          ? 'Platform spend is open. New spend commitments are admitted.'
-          : 'Platform spend is closed to new commitments.'}
-      </p>
       {closures.length === 0 ? null : (
         <ul>
           {closures.map((closure) => (

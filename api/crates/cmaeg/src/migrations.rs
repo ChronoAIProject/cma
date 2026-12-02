@@ -8,6 +8,7 @@ use mongodb::{
 pub const LEDGER: &str = "eg_migration_ledger";
 const BASE: &str = "gateway-base-v2";
 const CHANNEL_FLOOR: &str = "gateway-channel-create-fence-floor-v1";
+const SENDER_STOP: &str = "gateway-sender-stop-v1";
 const MANIFESTS: &[Manifest] = &[
     Manifest {id:BASE, prerequisites:&[], schema_fingerprint:[0;32], definition:"browser-session expiry; sealed channel, connection and interaction validators; owner lookup and interaction expiry; schema v2 and channel guard v1"},
     Manifest {id:"gateway-replicas-v1", prerequisites:&[BASE], schema_fingerprint:[0;32], definition:"base v2; connection and interaction partial replica discovery indexes; replica marker v1"},
@@ -19,6 +20,7 @@ const MANIFESTS: &[Manifest] = &[
     Manifest {id:"gateway-media-continuations-v1", prerequisites:&[BASE], schema_fingerprint:[0;32], definition:"media continuation validator, owner ID and expiry indexes; marker v1"},
     Manifest {id:CHANNEL_FLOOR, prerequisites:&[BASE], schema_fingerprint:[0;32], definition:"Channel writer-floor authority; guarded validator cutover; retained Channel revision backfill and marker v1"},
     Manifest {id:"gateway-whatsapp-forms-v1", prerequisites:&[BASE], schema_fingerprint:[0;32], definition:"WhatsApp form validator and owner ID index; marker v1"},
+    Manifest {id:SENDER_STOP, prerequisites:&[BASE], schema_fingerprint:[0;32], definition:"Sender stop record validator; native ID index; additive marker v1"},
 ];
 async fn runner(db: &Database) -> Result<Runner> {
     let mut manifests = MANIFESTS.to_vec();
@@ -61,13 +63,19 @@ async fn converge_with_issuer(
         manifest.id,
         "gateway-activity-history-v1" | "gateway-console-sessions-v1"
     ) {
-        cma_service_migrations::marker_history(db,mongo::MIGRATIONS,vec![
+        let mut allowed = vec![
             doc! {"_id":"schema","version":{"$in":[1,2]}},
             doc! {"_id":{"$in":["replicas","thread_fences","whatsapp_forms","media_continuations","worker_credentials","worker_tracking_cutover","github_channel_guard"]},"version":1},
             doc! {"_id":"github_integrations","version":{"$in":[1,2,3,4,5,6]}},
             doc! {"_id":"channel_create_fences","version":1},
             doc! {"_id":"channel_validator_change","version":{"$in":[1,2,3]}},
-        ]).await.map_err(|_|"Gateway legacy migration history unavailable or unsupported")?;
+        ];
+        if !cma_service_migrations::describing() {
+            allowed.push(doc! {"_id":mongo::sender_stop::MARKER,"version":1});
+        }
+        cma_service_migrations::marker_history(db, mongo::MIGRATIONS, allowed)
+            .await
+            .map_err(|_| "Gateway legacy migration history unavailable or unsupported")?;
     }
     match manifest.id {
         BASE => mongo::migrate(db).await.map_err(unavailable),
@@ -103,11 +111,14 @@ async fn converge_with_issuer(
                 })
         }
         "gateway-whatsapp-forms-v1" => mongo::migrate_whatsapp_flows(db).await.map_err(unavailable),
+        SENDER_STOP => mongo::sender_stop::migrate(db)
+            .await
+            .map_err(|_| "Gateway sender stop migration failed; details withheld"),
         _ => Err("unknown Gateway migration"),
     }
 }
 fn channel_floor_issuer() -> Result<String> {
-    std::env::var(crate::CMAEG_NYXID_BASE_URL)
+    crate::effective_config::unicode(&crate::effective_config::registry::CMAEG_NYXID_BASE_URL)
         .map(|issuer| issuer.trim_end_matches('/').to_owned())
         .map_err(|_| "CMAEG_NYXID_BASE_URL is required for the Channel create fence floor")
 }
@@ -323,6 +334,29 @@ mod mongo_tests {
             )
             .await
             .unwrap();
+        assert!(id("--migrate-sender-stop").is_err());
+        let sender = runner.manifest(SENDER_STOP).unwrap();
+        let sender_checksum = sender.checksum();
+        let apply_sender = || {
+            runner.apply(
+                sender,
+                &sender_checksum,
+                release(),
+                || inspect(&db, sender),
+                || converge(&db, sender),
+            )
+        };
+        assert!(!inspect(&db, sender).await.unwrap());
+        assert_eq!(apply_sender().await.unwrap()["outcome"], "completed");
+        assert_eq!(
+            apply_sender().await.unwrap()["outcome"],
+            "already_completed"
+        );
+        assert!(markers
+            .find_one(doc! {"_id":crate::records::mongo::sender_stop::MARKER,"version":1})
+            .await
+            .unwrap()
+            .is_some());
         let applied = apply_channel_floor(&runner, &db, &checksum, release(), issuer, &drained)
             .await
             .unwrap();

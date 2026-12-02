@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 use crate::ingress_budget::{
     custody::SharedCustody, AllocationPlan, IngressClass, IngressOwnershipPolicy, ReservationBundle,
 };
+use crate::terminal_observation::{self, Correlation, Details, Outcome, Stage};
 use crate::ConversationUpdate;
 
 const RELAY_CAPACITY: usize = 32;
@@ -20,6 +21,7 @@ pub(super) struct UpdateRelay {
 #[derive(Clone)]
 enum Ingress {
     Legacy(mpsc::UnboundedSender<ConversationUpdate>),
+    LegacyCapture(mpsc::UnboundedSender<ConversationUpdate>),
     Bounded(mpsc::Sender<ConversationUpdate>),
     Admitted {
         sender: mpsc::Sender<ConversationUpdate>,
@@ -85,7 +87,7 @@ impl UpdateRelay {
         let (ingress, receiver) = mpsc::unbounded_channel();
         (
             Self {
-                ingress: Ingress::Legacy(ingress),
+                ingress: Ingress::LegacyCapture(ingress),
             },
             receiver,
         )
@@ -97,7 +99,7 @@ impl UpdateRelay {
 
     pub(super) async fn closed(&self) {
         match &self.ingress {
-            Ingress::Legacy(ingress) => ingress.closed().await,
+            Ingress::Legacy(ingress) | Ingress::LegacyCapture(ingress) => ingress.closed().await,
             Ingress::Bounded(ingress) => ingress.closed().await,
             Ingress::Admitted { sender, .. } => sender.closed().await,
             Ingress::Capture(_) => std::future::pending().await,
@@ -105,8 +107,14 @@ impl UpdateRelay {
     }
 
     pub(super) async fn send(&self, update: ConversationUpdate) {
+        if !matches!(
+            self.ingress,
+            Ingress::Capture(_) | Ingress::LegacyCapture(_)
+        ) {
+            trace_relay(&update, Stage::TerminalRelayEntered, Outcome::Pending);
+        }
         let sent = match &self.ingress {
-            Ingress::Legacy(ingress) => ingress.send(update),
+            Ingress::Legacy(ingress) | Ingress::LegacyCapture(ingress) => ingress.send(update),
             Ingress::Bounded(ingress) => ingress.send(update).await,
             Ingress::Admitted { sender, queue } => match sender.reserve().await {
                 Ok(slot) => match queue.enqueue.lock() {
@@ -177,7 +185,7 @@ pub(super) fn spawn_admitted(
                     None => break,
                 },
             };
-            if output.send(update).await.is_err() {
+            if forward(&output, update).await.is_err() {
                 break;
             }
         }
@@ -206,7 +214,7 @@ pub(super) fn spawn(
                         None => break,
                     },
                 };
-                if output.send(update).await.is_err() {
+                if forward(&output, update).await.is_err() {
                     break;
                 }
             }
@@ -221,7 +229,7 @@ pub(super) fn spawn(
     let (ingress, mut queued) = mpsc::unbounded_channel();
     let task = spawn_owned(async move {
         while let Some(update) = queued.recv().await {
-            if output.send(update).await.is_err() {
+            if forward(&output, update).await.is_err() {
                 break;
             }
         }
@@ -248,4 +256,28 @@ fn spawn_owned(
             None => relay.await,
         }
     })
+}
+
+fn trace_relay(update: &ConversationUpdate, stage: Stage, outcome: Outcome) {
+    if let Some(observer) = terminal_observation::active() {
+        // Only an exact prompt or a native receipt can cross the relay by identity.
+        if let Some(correlation) = Correlation::retained_terminal(update) {
+            observer.record(
+                correlation,
+                stage,
+                Details {
+                    outcome,
+                    ..Details::default()
+                },
+            );
+        }
+    }
+}
+
+async fn forward(
+    output: &mpsc::Sender<ConversationUpdate>,
+    update: ConversationUpdate,
+) -> Result<(), mpsc::error::SendError<ConversationUpdate>> {
+    trace_relay(&update, Stage::TerminalRelayDequeued, Outcome::Ok);
+    output.send(update).await
 }

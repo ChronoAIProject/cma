@@ -233,6 +233,76 @@ async fn invalid_configuration_never_reaches_the_store_or_activity_log() {
 }
 
 #[tokio::test]
+async fn sandbox_quota_bounds_allow_u16_max_and_block_unrepresentable_writes() {
+    use crate::sandbox::store::SandboxLimitClass;
+
+    let operator = caller([Capability::ConfigurePlatform]);
+    let (service, store, activity) = service();
+
+    for (field, bad) in [
+        ("owner", crate::MAX_SANDBOX_LIMIT + 1),
+        ("owner", u32::MAX),
+        ("visitor", crate::MAX_SANDBOX_LIMIT + 1),
+        ("visitor", u32::MAX),
+    ] {
+        let mut invalid = PlatformSettings::default();
+        if field == "owner" {
+            invalid.limits.max_sandboxes_per_user = bad;
+        } else {
+            invalid.limits.visitor_max_sandboxes = bad;
+        }
+        assert!(matches!(
+            service.configure_platform(&operator, 0, &invalid).await,
+            Err(CoreError::InvalidRequest(_))
+        ));
+    }
+    assert_eq!(store.stored.lock().unwrap().revision, 0);
+    assert!(activity.records.lock().unwrap().is_empty());
+
+    let mut upper = PlatformSettings::default();
+    upper.limits.max_sandboxes_per_user = crate::MAX_SANDBOX_LIMIT;
+    upper.limits.visitor_max_sandboxes = crate::MAX_SANDBOX_LIMIT;
+    let saved = service
+        .configure_platform(&operator, 0, &upper)
+        .await
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(
+        SandboxLimitClass::Owner
+            .current_limit(&saved.settings)
+            .unwrap(),
+        u16::MAX
+    );
+    assert_eq!(
+        SandboxLimitClass::Visitor
+            .current_limit(&saved.settings)
+            .unwrap(),
+        u16::MAX
+    );
+
+    let mut zero = saved.settings.clone();
+    zero.limits.max_sandboxes_per_user = 0;
+    zero.limits.visitor_max_sandboxes = 0;
+    let saved = service
+        .configure_platform(&operator, 1, &zero)
+        .await
+        .unwrap();
+    assert_eq!(saved.revision, 2);
+    assert_eq!(
+        SandboxLimitClass::Owner
+            .current_limit(&saved.settings)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        SandboxLimitClass::Visitor
+            .current_limit(&saved.settings)
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn internal_reads_are_distinct_from_audited_operator_reads() {
     let operator = caller([Capability::ConfigurePlatform]);
     let (service, _store, activity) = service();

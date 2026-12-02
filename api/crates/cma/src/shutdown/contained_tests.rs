@@ -18,10 +18,13 @@ async fn http_shutdown_starts_immediately_and_workers_remain_until_http_finishes
     let worker_signal = shutdown.subscribe();
     let stopped = Arc::new(AtomicBool::new(false));
     let exited = Exited(stopped.clone());
-    shutdown.push(tokio::spawn(async move {
-        let _exited = exited;
-        signalled(worker_signal).await;
-    }));
+    shutdown.push(
+        "fixture",
+        tokio::spawn(async move {
+            let _exited = exited;
+            signalled(worker_signal).await;
+        }),
+    );
     let started = Instant::now();
     let server = Box::pin(async move {
         signalled(signal).await;
@@ -49,10 +52,13 @@ async fn http_timeout_then_worker_abort_are_observed_within_one_process_envelope
     let mut shutdown = ShutdownCoordinator::new();
     let stopped = Arc::new(AtomicBool::new(false));
     let exited = Exited(stopped.clone());
-    shutdown.push(tokio::spawn(async move {
-        let _exited = exited;
-        std::future::pending::<()>().await;
-    }));
+    shutdown.push(
+        "fixture",
+        tokio::spawn(async move {
+            let _exited = exited;
+            std::future::pending::<()>().await;
+        }),
+    );
     let started = Instant::now();
     let error = serve_contained(
         Box::pin(std::future::pending()),
@@ -72,7 +78,7 @@ async fn http_timeout_then_worker_abort_are_observed_within_one_process_envelope
 #[tokio::test(start_paused = true)]
 async fn worker_stage_and_final_observation_cannot_extend_the_process_deadline() {
     let mut shutdown = ShutdownCoordinator::new();
-    shutdown.push(tokio::spawn(std::future::pending()));
+    shutdown.push("fixture", tokio::spawn(std::future::pending()));
     let started = Instant::now();
     assert!(shutdown
         .drain_contained_workers(started + Duration::from_secs(2))
@@ -108,10 +114,13 @@ async fn server_failure_still_signals_and_joins_workers() {
     let worker_signal = shutdown.subscribe();
     let stopped = Arc::new(AtomicBool::new(false));
     let exited = Exited(stopped.clone());
-    shutdown.push(tokio::spawn(async move {
-        let _exited = exited;
-        signalled(worker_signal).await;
-    }));
+    shutdown.push(
+        "fixture",
+        tokio::spawn(async move {
+            let _exited = exited;
+            signalled(worker_signal).await;
+        }),
+    );
     let server = Box::pin(async { Err(std::io::Error::other("synthetic HTTP failure")) });
     assert!(
         serve_contained(server, http_stop, std::future::pending(), None, shutdown)
@@ -130,15 +139,18 @@ async fn unconfirmed_abort_returns_unclean_without_claiming_worker_termination()
     let (release, blocked) = std::sync::mpsc::channel::<()>();
     let (started, running) = tokio::sync::oneshot::channel();
     let (finished, observed) = tokio::sync::oneshot::channel();
-    shutdown.push(tokio::spawn(async move {
-        let exit_guard = exited;
-        started.send(()).unwrap();
-        // Model an existing uncooperative worker with a bounded escape hatch.
-        // Aborting its handle cannot interrupt this controlled synchronous wait.
-        let _ = blocked.recv_timeout(Duration::from_secs(3));
-        drop(exit_guard);
-        let _ = finished.send(());
-    }));
+    shutdown.push(
+        "fixture",
+        tokio::spawn(async move {
+            let exit_guard = exited;
+            started.send(()).unwrap();
+            // Model an existing uncooperative worker with a bounded escape hatch.
+            // Aborting its handle cannot interrupt this controlled synchronous wait.
+            let _ = blocked.recv_timeout(Duration::from_secs(3));
+            drop(exit_guard);
+            let _ = finished.send(());
+        }),
+    );
     running.await.unwrap();
     let result = shutdown
         .drain_contained_workers(Instant::now() + Duration::from_millis(100))

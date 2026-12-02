@@ -1,10 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Modal } from './Modal';
+import { useEscapeDismiss, usePlateFocus } from './plate';
 
 function open(onClose = vi.fn()) {
   render(
@@ -114,6 +115,106 @@ describe('the dialog', () => {
 
     await user.tab({ shift: true });
     expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+  });
+
+  it('wraps both directions from a programmatically focused message or lost focus', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button>Background action</button>
+        <Modal
+          open
+          dismissible={false}
+          title="Review"
+          onClose={vi.fn()}
+          footer={<button>Continue</button>}
+        >
+          <p tabIndex={-1}>Review the updated content.</p>
+          <button>First action</button>
+        </Modal>
+      </>,
+    );
+    const first = screen.getByRole('button', { name: 'First action' });
+    const last = screen.getByRole('button', { name: 'Continue' });
+    const message = screen.getByText('Review the updated content.');
+    const background = screen.getByRole('button', { name: 'Background action' });
+    for (const node of [message, background]) {
+      node.focus();
+      await user.tab({ shift: true });
+      expect(last).toHaveFocus();
+      node.focus();
+      await user.tab();
+      expect(first).toHaveFocus();
+    }
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+  });
+
+  it('contains keyboard focus when every dialog action is disabled', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button>Background action</button>
+        <Modal
+          open
+          dismissible={false}
+          title="Waiting"
+          onClose={vi.fn()}
+          footer={<button disabled>Continue</button>}
+        >
+          <p>Waiting for the result.</p>
+        </Modal>
+      </>,
+    );
+    const panel = screen.getByRole('dialog');
+    expect(panel).toHaveFocus();
+    for (const shift of [false, true]) {
+      await user.tab({ shift });
+      expect(panel).toHaveFocus();
+    }
+  });
+
+  it('gives the active modal precedence over a drawer and restores the drawer afterward', async () => {
+    const user = userEvent.setup();
+    const closeDrawer = vi.fn();
+    function Drawer() {
+      const ref = useRef<HTMLDivElement>(null);
+      usePlateFocus(ref, closeDrawer);
+      return (
+        <div ref={ref} role="dialog" aria-label="Drawer" aria-modal="true" tabIndex={-1}>
+          <button>Drawer control</button>
+        </div>
+      );
+    }
+    function Layers({ modal, drawer }: { modal: boolean; drawer: boolean }) {
+      return (
+        <>
+          <button>Background action</button>
+          <Modal open={modal} dismissible={false} title="Review" onClose={vi.fn()}>
+            <button>Review action</button>
+          </Modal>
+          {drawer && <Drawer />}
+        </>
+      );
+    }
+    const view = render(<Layers modal drawer={false} />);
+    const review = screen.getByRole('button', { name: 'Review action' });
+    expect(review).toHaveFocus();
+    view.rerender(<Layers modal drawer />);
+    expect(review).toHaveFocus();
+    const drawer = screen.getByRole('button', { name: 'Drawer control' });
+    for (const target of [drawer, screen.getByRole('button', { name: 'Background action' })]) {
+      target.focus();
+      await user.tab();
+      expect(review).toHaveFocus();
+    }
+    drawer.focus();
+    await user.keyboard('{Escape}');
+    expect(closeDrawer).not.toHaveBeenCalled();
+    await act(async () => view.rerender(<Layers modal={false} drawer />));
+    expect(drawer).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(drawer).toHaveFocus();
   });
 
   it('keeps focus inside a controlled field when its owner re-renders', async () => {
@@ -286,3 +387,38 @@ it.each([undefined, 'sections'] as const)(
     expect(document.body.style.overflow).not.toBe('hidden');
   },
 );
+
+it('dismisses an inline nested disclosure on first Escape before closing the enclosing dialog', async () => {
+  const user = userEvent.setup();
+  const onCloseModal = vi.fn();
+
+  function NestedDisclosure({ onClose }: { readonly onClose: () => void }) {
+    const ref = useRef<HTMLElement>(null);
+    useEscapeDismiss(ref, onClose, true);
+    return (
+      <section ref={ref} aria-label="Inline details">
+        <button type="button" onClick={onClose}>
+          Close details
+        </button>
+      </section>
+    );
+  }
+
+  function Subject() {
+    const [detailsOpen, setDetailsOpen] = useState(true);
+    return (
+      <Modal open title="Outer dialog" onClose={onCloseModal}>
+        <button type="button">Outer control</button>
+        {detailsOpen ? <NestedDisclosure onClose={() => setDetailsOpen(false)} /> : null}
+      </Modal>
+    );
+  }
+
+  render(<Subject />);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('region', { name: 'Inline details' })).not.toBeInTheDocument();
+  expect(onCloseModal).not.toHaveBeenCalled();
+
+  await user.keyboard('{Escape}');
+  expect(onCloseModal).toHaveBeenCalledOnce();
+});

@@ -1,13 +1,22 @@
 use super::*;
 use futures_util::StreamExt;
 use layer2_core::sandbox::store::{
-    indexed::AgentOutputReader, AgentResponseLogStore, AgentResponseLogWindow,
+    indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
 };
 use layer3_adapter::{ContentBlock, ContentChunk, MessageId};
 use tokio::sync::{oneshot, Mutex};
 
 #[path = "capture_shared_tests.rs"]
 mod shared;
+
+#[path = "capture_live_replay.rs"]
+mod live_replay;
+
+#[path = "capture_binding.rs"]
+mod binding;
+
+#[path = "capture_review_park.rs"]
+mod review_park;
 
 struct CaptureBarrier {
     store: Arc<MongoSandboxStore>,
@@ -45,6 +54,34 @@ impl AgentResponseLogStore for CaptureBarrier {
         self.store.agent_output_reader(agent, turn).await
     }
 
+    async fn agent_bound_output_capture(
+        &self,
+        agent: &Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+        _: bool,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    {
+        if self.indexed {
+            self.pause(agent).await;
+        }
+        self.store
+            .agent_bound_output_capture(agent, binding, false)
+            .await
+    }
+
+    async fn agent_bound_response_window(
+        &self,
+        agent: &Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+        _: bool,
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
+        if !self.indexed {
+            self.pause(agent).await;
+        }
+        self.store
+            .agent_bound_response_window(agent, binding, false)
+            .await
+    }
     async fn agent_response_log_window(
         &self,
         agent: &Agent,
@@ -111,27 +148,6 @@ fn frame(bytes: &[u8]) -> Option<(u64, serde_json::Value)> {
         .parse()
         .unwrap();
     Some((sequence, body))
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable Mongo replica set"]
-async fn original_post_recaptures_first_text_completion_and_cancellation() {
-    for reason in [TurnStopReason::EndTurn, TurnStopReason::Cancelled] {
-        tokio::time::timeout(Duration::from_secs(25), exercise(reason, false, false))
-            .await
-            .unwrap();
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable Mongo replica set"]
-async fn indexed_original_post_recaptures_normal_writer_commits() {
-    tokio::time::timeout(
-        Duration::from_secs(25),
-        exercise(TurnStopReason::EndTurn, true, false),
-    )
-    .await
-    .unwrap();
 }
 
 async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
@@ -229,7 +245,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
                 &agent.id,
                 active.conversation.runtime_generation.unwrap(),
                 &mut assembly,
-                ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                     ContentChunk::new(ContentBlock::from("first "))
                         .message_id(MessageId::new("reply")),
                 )),
@@ -280,7 +296,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from("committed answer"))
                     .message_id(MessageId::new("reply")),
             )),
@@ -340,7 +356,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(" continued"))
                     .message_id(MessageId::new("reply")),
             )),
@@ -381,7 +397,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            update,
+            &update,
             layer2_core::now_rfc3339(),
         )
         .await

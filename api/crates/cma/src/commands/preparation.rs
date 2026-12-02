@@ -69,7 +69,9 @@ impl ResourceCommandExecution {
 fn readiness_error(readiness: CommandReadiness) -> CommandPreparationError {
     match readiness {
         CommandReadiness::Reject(code) => CommandPreparationError::Rejected(code),
-        CommandReadiness::WaitingForActiveTurn => CommandPreparationError::StateChanged,
+        CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
+            CommandPreparationError::StateChanged
+        }
         _ => CommandPreparationError::AuthorityUnavailable,
     }
 }

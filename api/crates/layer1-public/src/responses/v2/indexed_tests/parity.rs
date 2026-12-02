@@ -1,6 +1,50 @@
 use super::*;
 
 #[tokio::test]
+async fn indexed_replay_batches_available_changes_and_resumes_within_a_change() {
+    let mut kinds = beginning();
+    kinds.extend((0..17).map(|ordinal| message(&format!("message {ordinal}"))));
+    kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+    let fixture = make(kinds).await;
+    let expected = projection::events(&fixture.golden(), true);
+    assert_eq!(expected[2]["type"], "response.output_item.added");
+    let mut next = 3;
+    let mut remaining = Vec::new();
+    loop {
+        let reading = fixture.reading.clone();
+        let page = fixture
+            .observe(move |source| {
+                Box::pin(async move {
+                    stream_page::read(
+                        source,
+                        &crate::agent_page::AgentPageOrigin::test(),
+                        reading,
+                        next,
+                    )
+                    .await
+                })
+            })
+            .await
+            .unwrap();
+        assert!(!page.pagination_required);
+        next = page.events.last().unwrap()["sequence_number"]
+            .as_u64()
+            .unwrap()
+            + 1;
+        remaining.extend(page.events);
+        if page.terminal {
+            break;
+        }
+        assert!(page.more);
+    }
+    assert_eq!(remaining, expected[3..]);
+    let opens = fixture.source.counts.opens.load(Ordering::SeqCst);
+    // One snapshot per eight available changes, plus the terminal.
+    assert_eq!(opens, 4);
+    assert!(opens < fixture.source.data.changes.len() + 1);
+}
+
+#[tokio::test]
 async fn committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids() {
     let delta = |offset, content: &str| AgentLogKind::AgentMessageDelta {
         offset,

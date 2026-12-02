@@ -118,6 +118,24 @@ impl Store {
             .await
             .map_err(|failure| self.read_error("page", failure))
     }
+    pub(crate) async fn discovery_page(
+        &self,
+        owner: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<(Vec<crate::records::RecordHead>, Option<String>), Error> {
+        let rows = self
+            .records
+            .list_discovery_observed(owner, after, 100)
+            .await
+            .map_err(|failure| self.read_error("page", failure))?;
+        let next = (rows.len() == 100).then(|| rows.last().unwrap().head.record_id.clone());
+        let heads = rows
+            .into_iter()
+            .filter(|entry| !entry.is_replica)
+            .map(|entry| entry.head)
+            .collect();
+        Ok((heads, next))
+    }
     fn read_error(&self, stage: &'static str, failure: ReadFailure) -> Error {
         self.read_failed(stage, failure.class.as_str(), failure.class.http_status());
         map_error(failure.error)

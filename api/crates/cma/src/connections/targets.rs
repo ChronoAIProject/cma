@@ -1,30 +1,25 @@
 use std::sync::Arc;
 
+pub(crate) use layer1_public::rest::repository_connection_facts::ConnectionTarget;
+use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileRef, SandboxProfileStore},
+    profiles::{ProfileVisibility, SandboxProfileStore},
     sandbox::{
         store::{AgentStore, SandboxStore, WorkspaceStore},
         SandboxPolicySource, SandboxStatus,
     },
     trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
-    AgentId, Caller, Capability, LaunchId, SandboxId, ServiceId, WorkspaceId,
+    Caller, Capability, SandboxId, ServiceId,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::store::MongoStores;
 
 use super::browser::ConnectionError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum ConnectionTarget {
-    SandboxProfile { profile: SandboxProfileRef },
-    Sandbox { id: SandboxId },
-    Workspace { id: WorkspaceId },
-    Agent { id: AgentId },
-    AgentAccessRequest { id: String },
-    AgentServiceAccess { id: AgentId, services: Vec<String> },
-    Launch { id: LaunchId },
+#[derive(Default)]
+pub(super) struct RepositoryTarget {
+    pub services: Vec<ServiceId>,
+    pub binding: GitHubBindingFacts,
 }
 
 #[async_trait::async_trait]
@@ -34,6 +29,17 @@ pub(super) trait ConnectionTargets: Send + Sync {
         caller: &Caller,
         target: &ConnectionTarget,
     ) -> Result<Vec<ServiceId>, ConnectionError>;
+
+    async fn repository_target(
+        &self,
+        caller: &Caller,
+        target: &ConnectionTarget,
+    ) -> Result<RepositoryTarget, ConnectionError> {
+        Ok(RepositoryTarget {
+            services: self.services(caller, target).await?,
+            ..Default::default()
+        })
+    }
 }
 
 pub(super) struct StoredConnectionTargets {
@@ -80,6 +86,27 @@ impl StoredConnectionTargets {
 
 #[async_trait::async_trait]
 impl ConnectionTargets for StoredConnectionTargets {
+    async fn repository_target(
+        &self,
+        caller: &Caller,
+        target: &ConnectionTarget,
+    ) -> Result<RepositoryTarget, ConnectionError> {
+        if let ConnectionTarget::AgentServiceAccess { id, services } = target {
+            return scope::resolve(
+                &self.stores.sandbox_model,
+                self.policy.as_ref(),
+                caller,
+                id,
+                services,
+            )
+            .await;
+        }
+        Ok(RepositoryTarget {
+            services: self.services(caller, target).await?,
+            ..Default::default()
+        })
+    }
+
     async fn services(
         &self,
         caller: &Caller,
@@ -96,16 +123,15 @@ impl ConnectionTargets for StoredConnectionTargets {
             return Err(ConnectionError::Forbidden);
         }
         match target {
-            ConnectionTarget::AgentServiceAccess { id, services } => {
-                scope::services(
-                    &self.stores.sandbox_model,
-                    self.policy.as_ref(),
-                    caller,
-                    id,
-                    services,
-                )
-                .await
-            }
+            ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
+                &self.stores.sandbox_model,
+                self.policy.as_ref(),
+                caller,
+                id,
+                services,
+            )
+            .await
+            .map(|target| target.services),
             ConnectionTarget::AgentAccessRequest { id } => {
                 if !caller.authorization.allows(Capability::UseOwnSandboxes) {
                     return Err(ConnectionError::Forbidden);

@@ -3,6 +3,44 @@ use std::{future::Future, time::Instant};
 
 use crate::config::ManagedMachineUpdates;
 
+tokio::task_local! {
+    static PROGRESS: tokio::sync::watch::Sender<tokio::time::Instant>;
+}
+
+pub(crate) struct Progress(tokio::sync::watch::Sender<tokio::time::Instant>);
+
+impl Progress {
+    pub(crate) fn new() -> Self {
+        Self(tokio::sync::watch::channel(tokio::time::Instant::now()).0)
+    }
+
+    pub(crate) async fn scope<T>(&self, work: impl Future<Output = T>) -> T {
+        PROGRESS.scope(self.0.clone(), work).await
+    }
+
+    pub(crate) async fn stalled(&self, limit: std::time::Duration) {
+        let mut latest = self.0.subscribe();
+        loop {
+            let deadline = *latest.borrow_and_update() + limit;
+            tokio::select! {
+                biased;
+                _ = latest.changed() => (),
+                () = tokio::time::sleep_until(deadline) => return,
+            }
+        }
+    }
+}
+
+pub(crate) fn record_progress() {
+    let _ = PROGRESS.try_with(|progress| {
+        progress.send_replace(tokio::time::Instant::now());
+    });
+}
+
+pub(crate) fn tracking_progress() -> bool {
+    PROGRESS.try_with(|_| ()).is_ok()
+}
+
 pub(crate) fn observe_managed_machine_scope(
     scope: ManagedMachineUpdates,
     runtime_image_origin_enabled: bool,
@@ -45,6 +83,9 @@ impl Phase {
 
     pub(crate) fn finish(mut self, outcome: &'static str, count: Option<usize>) {
         self.finished = true;
+        if outcome == "ok" {
+            record_progress();
+        }
         self.emit(outcome, count);
     }
 

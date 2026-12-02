@@ -15,8 +15,11 @@ impl ProviderHostedControlTransport {
             let response = match ownership {
                 Some(lease) => self.open_on_receiver_lease(endpoint, launch, lease).await?,
                 None => {
-                    self.exchange_at(handle, endpoint, RequestFrame::OpenAgent(launch.clone()))
-                        .await?
+                    crate::reopen_diagnostics::measure(
+                        "open_wire",
+                        self.exchange_at(handle, endpoint, RequestFrame::OpenAgent(launch.clone())),
+                    )
+                    .await?
                 }
             };
             let receipt = match response {
@@ -71,7 +74,10 @@ impl ProviderHostedControlTransport {
                     .await,
             )
         };
-        let (receipt, prepared) = tokio::try_join!(opening, preparation)?;
+        let (receipt, prepared) = tokio::try_join!(
+            opening,
+            crate::reopen_diagnostics::measure("conversation_stream_preparation", preparation),
+        )?;
         let socket = self
             .connect_with_prepared_stream(endpoint, &launch.request.agent_id, Some(prepared?))
             .await?;

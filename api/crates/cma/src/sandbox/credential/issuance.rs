@@ -241,7 +241,7 @@ impl ManagedSandboxCredentials {
         // An uncertain intent acknowledgement intentionally never reaches this
         // consuming call. Losing availability here preserves no-resend custody.
         let minted = prepared.dispatch().await.map_err(|failure| {
-            tracing::warn!(sandbox_id = %sandbox.id, generation,
+            tracing::warn!(sandbox_id = %sandbox.id, operation_id = %intent.operation_id, generation,
                 phase = failure.phase, http_status = failure.http_status,
                 "credential dispatch outcome is uncertain; automatic mint retry refused");
             CredentialError::Uncertain
@@ -268,7 +268,7 @@ impl ManagedSandboxCredentials {
         {
             Ok(()) => Ok(material),
             Err(error) => {
-                tracing::warn!(sandbox_id = %sandbox.id, error = %error,
+                tracing::warn!(sandbox_id = %sandbox.id, operation_id = %intent.operation_id, error = %error,
                     "credential result persistence requires exact reconciliation");
                 // This is read-only exact-result reconciliation. It never
                 // invokes mint or revokes a possibly committed accepted result.

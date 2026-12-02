@@ -41,10 +41,18 @@ const NOW: &str = "2026-09-05T00:00:00Z";
 #[derive(Default)]
 pub(crate) struct MemoryActivity {
     records: Mutex<Vec<ActivityRecord>>,
+    retention_days: std::sync::atomic::AtomicU32,
 }
 
 #[async_trait]
 impl ActivityStore for MemoryActivity {
+    fn retention_policy(&self) -> Option<std::time::Duration> {
+        let days = self
+            .retention_days
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (days != 0).then_some(std::time::Duration::from_secs(u64::from(days) * 86_400))
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.records.lock().unwrap().push(record.clone());
         Ok(())
@@ -155,6 +163,7 @@ pub(crate) struct Fixture {
     pub(crate) app: Router,
     pub(crate) sandboxes: Arc<InMemorySandboxStore>,
     pub(crate) profiles: Arc<InMemoryProfileStore>,
+    settings: Arc<PlatformSettingsService>,
     activity: Arc<MemoryActivity>,
     pub(crate) names: Arc<crate::rest::public_names::tests::Names>,
 }
@@ -205,7 +214,7 @@ pub(crate) fn fixture_with_configure(
         .with_maintenance(sandboxes.clone()),
     );
     let names = crate::rest::public_names::tests::Names::seeded();
-    let mut state = AdminState::new(settings, operators, activity_service)
+    let mut state = AdminState::new(Arc::clone(&settings), operators, activity_service)
         .with_user_directory(layer2_core::UserDirectory::new(names.clone()))
         .with_maintenance(sandboxes.clone())
         .with_runtime_updates(Arc::new(
@@ -224,6 +233,7 @@ pub(crate) fn fixture_with_configure(
         app: router(configure(state, &sandboxes)),
         sandboxes,
         profiles,
+        settings,
         activity,
         names,
     }
@@ -407,3 +417,5 @@ mod route_contract_1;
 mod route_contract_2;
 #[path = "admin/runtime_migration_tests.rs"]
 mod runtime_migration_tests;
+#[path = "admin/settings_limits_tests.rs"]
+mod settings_limits_tests;

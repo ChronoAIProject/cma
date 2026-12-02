@@ -95,6 +95,7 @@ async fn page(
         &identity,
         preferences.tool_output,
         preferences.retained_output,
+        preferences.tool_exit_codes,
     )?;
     external.project(&mut items)?;
     let delivered = items.last().map_or(after, |item| item.sequence);

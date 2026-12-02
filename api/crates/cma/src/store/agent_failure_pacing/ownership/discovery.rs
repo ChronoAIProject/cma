@@ -101,7 +101,7 @@ fn parent_schema() -> Document {
     ]}
 }
 
-pub(super) fn active(store: &MongoSandboxStore) -> Document {
+pub(in crate::store::agent_failure_pacing) fn active(store: &MongoSandboxStore) -> Document {
     let h = format!("${FIELD}");
     let mut valid = vec![
         doc! {"$eq": [{"$size": {"$objectToArray": object(&h)}}, 11]},
@@ -153,8 +153,11 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
     }
     let h = format!("${FIELD}.key");
     let p = "$_ownership_retry_parent.record";
+    // `active(store)` gates the `$lookup` sub-pipeline via `$$active`. When it
+    // is false, `_ownership_retry_parents` is empty, `_ownership_retry_parent`
+    // is missing, and the parent checks below evaluate to false without
+    // duplicating the hint validation AST.
     let mut equal = vec![
-        active(store),
         doc! {"$in": ["$record.status", ["ready", "working", "waiting_approval"]]},
         doc! {"$eq": ["$record.work.step", "publish_connection"]},
         doc! {"$eq": [format!("{p}.status"), "active"]},
@@ -219,6 +222,7 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
     );
     vec![
         doc! {"$lookup": {"from": store.sandboxes.name(),
+        "localField": "record.sandbox_id", "foreignField": "_id",
         "let": {"id": "$record.sandbox_id", "active": active(store)},
         "pipeline": [{"$match": {"$expr": {"$and": ["$$active", {"$eq": ["$_id", "$$id"]}]}}},
             {"$project": {"_id": 1, "owner": 1, "revision": 1, "document_schema_version": 1,

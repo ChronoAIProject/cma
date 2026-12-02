@@ -263,24 +263,16 @@ pub(super) fn valid_reference(card: &Card, keys: &cmaeg_core::seal::MasterKeyRin
 }
 
 impl InteractionStore {
-    pub(crate) async fn load_whatsapp_flow(&self, id: &str) -> Result<(Card, u64), Error> {
-        let records = self.channels.clone().whatsapp_flows();
-        let url = records.record_url(id).map_err(|_| Error::Denied)?;
-        let row = records.get(url.as_str()).await.map_err(|e| match e {
-            crate::records::RecordError::NotFound => Error::Denied,
-            _ => Error::Unavailable,
-        })?;
-        let (opened, named) = match cmaeg_core::seal::open_interaction(&self.keys, id, &row.blob) {
-            Ok(v) => (v, false),
-            Err(_) => (
-                cmaeg_core::seal::open_consumer_interaction(&self.keys, id, &row.blob)
-                    .map_err(|_| Error::Denied)?,
-                true,
-            ),
-        };
-        let card: Card = serde_json::from_slice(&opened.payload).map_err(|_| Error::Denied)?;
+    pub(crate) fn decode_whatsapp_flow_card(
+        &self,
+        id: &str,
+        bytes: &[u8],
+        named: bool,
+        version: u64,
+    ) -> Result<(Card, u64), Error> {
+        let card: Card = serde_json::from_slice(bytes).map_err(|_| Error::Denied)?;
         if card.id != id
-            || row.version == 0
+            || version == 0
             || card.expires_at <= super::super::now()
             || card.native_whatsapp_flow.is_none()
             || !super::valid(&card, &self.keys)
@@ -289,7 +281,17 @@ impl InteractionStore {
         {
             return Err(Error::Denied);
         }
-        Ok((card, row.version))
+        Ok((card, version))
+    }
+    pub(crate) async fn load_whatsapp_flow(&self, id: &str) -> Result<(Card, u64), Error> {
+        let records = self.channels.clone().whatsapp_flows();
+        let url = records.record_url(id).map_err(|_| Error::Denied)?;
+        let row = records.get(url.as_str()).await.map_err(|e| match e {
+            crate::records::RecordError::NotFound => Error::Denied,
+            _ => Error::Unavailable,
+        })?;
+        let (bytes, named) = self.open_card_blob(id, &row.blob)?;
+        self.decode_whatsapp_flow_card(id, &bytes, named, row.version)
     }
     async fn save_whatsapp_flow_record(
         &self,

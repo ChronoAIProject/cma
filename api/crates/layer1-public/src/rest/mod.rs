@@ -11,6 +11,7 @@ use axum::{
 use layer2_core::StoreError;
 
 mod account_deletion;
+pub mod account_quota;
 pub mod admin;
 pub(crate) mod admission_problem;
 pub use account_deletion::{account_deletion_problem, account_deletion_router};
@@ -20,6 +21,7 @@ mod bot_setups;
 mod bots;
 pub mod legal_consent;
 pub mod privacy_export;
+pub mod repository_connection_facts;
 pub use bot_setups::bot_setup_router;
 pub use bots::bot_router;
 mod agent_access_requests;
@@ -108,6 +110,7 @@ pub use desktop::{
 };
 mod documents;
 pub use documents::documents_router;
+pub mod create_refusal;
 mod embed;
 #[cfg(test)]
 mod embed_tests;
@@ -477,5 +480,5 @@ mod tests;
 pub mod event_workers;
 pub use agent_models::{
     agent_models_router, AgentModelCatalog, AgentModelCatalogError, AgentModelRuntimeSupport,
-    AgentModelView, AgentModelsView,
+    AgentModelView, AgentModelsView, CatalogueSnapshot, ModelRuntimeStatus,
 };

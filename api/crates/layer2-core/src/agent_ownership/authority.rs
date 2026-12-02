@@ -44,7 +44,6 @@ pub struct Authority {
         std::sync::OnceLock<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>>,
     pub token: OwnershipToken,
     pub(super) policy: super::MaintenancePolicy,
-    pub(super) settlement_watch: layer3_adapter::owner_protocol::ReceiverSettlementWatch,
     // Diagnostic lineage only. Ownership fences use the token and receiver settlement.
     pub(super) sandbox_sha256: std::sync::OnceLock<String>,
     pub(super) retiring: AtomicBool,
@@ -58,6 +57,9 @@ pub struct Authority {
     pub(super) store: Option<Arc<dyn OwnershipStore>>,
     pub(super) receivers: std::sync::Mutex<std::collections::BTreeMap<String, RegisteredReceiver>>,
     pub(super) confirmed_receivers: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    #[cfg(feature = "qualification-hooks")]
+    pub(super) qualification_revoke:
+        std::sync::Mutex<Option<super::transport::QualificationRevoke>>,
 }
 
 impl Authority {
@@ -71,7 +73,6 @@ impl Authority {
             retry_evidence: Default::default(),
             token,
             policy: super::MaintenancePolicy::Legacy,
-            settlement_watch: Default::default(),
             sandbox_sha256: Default::default(),
             retiring: AtomicBool::new(false),
             receiver_failure: Default::default(),
@@ -83,6 +84,8 @@ impl Authority {
             store: None,
             receivers: Default::default(),
             confirmed_receivers: Default::default(),
+            #[cfg(feature = "qualification-hooks")]
+            qualification_revoke: Default::default(),
         })
     }
 
@@ -110,7 +113,6 @@ impl Authority {
             retry_evidence: Default::default(),
             token,
             policy,
-            settlement_watch: Default::default(),
             sandbox_sha256: Default::default(),
             retiring: AtomicBool::new(false),
             receiver_failure: Default::default(),
@@ -122,6 +124,8 @@ impl Authority {
             store: Some(store),
             receivers: Default::default(),
             confirmed_receivers: Default::default(),
+            #[cfg(feature = "qualification-hooks")]
+            qualification_revoke: Default::default(),
         })
     }
 
@@ -140,7 +144,7 @@ impl Authority {
         authority
     }
 
-    pub(super) fn is_unpublished(&self) -> bool {
+    pub fn is_unpublished(&self) -> bool {
         self.observe_validity() == Validity::Unpublished
     }
 

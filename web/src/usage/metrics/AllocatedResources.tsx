@@ -41,7 +41,7 @@ export function AllocatedResources({
           </dl>
         ))}
       </div>
-      <AllocationHistory value={period} />
+      <AllocationHistory value={period} scope="sandboxes" />
     </section>
   );
 }

@@ -67,16 +67,7 @@ pub(super) fn record_sign_in(
         ),
     );
 }
-pub(super) fn same_origin(auth: &AuthState, headers: &HeaderMap) -> bool {
-    auth.permits_browser_origin(headers)
-        || headers
-            .get("sec-fetch-site")
-            .is_some_and(|value| value == "same-origin" || value == "none")
-}
-pub(super) fn record_sign_out(response: &mut Response, headers: &HeaderMap, auth: &AuthState) {
-    if !same_origin(auth, headers) {
-        return;
-    }
+pub(super) fn record_sign_out(response: &mut Response, auth: &AuthState) {
     #[cfg(test)]
     let now = (auth.preference_clock)();
     #[cfg(not(test))]

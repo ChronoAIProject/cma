@@ -91,6 +91,8 @@ async fn missing_drain_qualification() {
             allocation_rollups_enabled: Some(false),
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: 86_400,
             drain_qualification: None,
         },
@@ -262,6 +264,8 @@ async fn once_with(
             allocation_rollups_enabled: mode,
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
+            sandbox_claim_operations: None,
         },
     )
     .await

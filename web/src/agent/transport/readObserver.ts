@@ -9,7 +9,11 @@ export interface ReadSchedule {
 /** Coalesce read hints without postponing an existing timer or overlapping reads. */
 export function observeRead(
   read: (signal: AbortSignal) => Promise<ReadSchedule | undefined>,
-  options: { readonly initialDelay?: number; readonly immediateForeground?: boolean } = {},
+  options: {
+    readonly initialDelay?: number;
+    readonly immediateForeground?: boolean;
+    readonly onHidden?: () => void;
+  } = {},
 ) {
   const request = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +70,7 @@ export function observeRead(
   };
   const visibility = () => {
     if (hidden()) {
+      options.onHidden?.();
       clearTimeout(timer);
       scheduledAt = Infinity;
     } else foreground();

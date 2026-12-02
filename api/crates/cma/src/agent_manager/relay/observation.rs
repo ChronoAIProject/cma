@@ -9,6 +9,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use layer1_public::responses::v2;
 use layer2_core::{
     resource_access::CallerContext,
     sandbox::{agent_observation::observation_scope, AgentReadService},
@@ -21,8 +22,13 @@ pub(super) struct Observation {
     client: reqwest::Client,
 }
 impl Relay {
+    #[cfg(test)]
     pub(crate) fn enable_observation_open_trace(&self) {
-        self.observation_open_trace.get_or_init(|| ());
+        self.observation_open_trace.get_or_init(|| None);
+    }
+
+    pub(crate) fn install_observation_policy(&self, policy: Arc<cma_runtime_policy::SnapshotCell>) {
+        self.observation_open_trace.get_or_init(|| Some(policy));
     }
 
     pub(crate) fn install_observation(
@@ -170,11 +176,10 @@ fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
 }
 
 pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Response {
-    // The dispatcher admits only eligible observation routes here.
     let path = request.uri().path();
     let responses_v2 = path.starts_with("/api/v2/responses") || path.ends_with("/responses");
     if responses_v2 && request.extensions().get::<CallerContext>().is_none() {
-        return layer1_public::responses::v2::authentication_required();
+        return v2::authentication_required();
     }
     let mut trace = OpenTrace::from_request(relay, &request);
     let Some(observation) = relay.observation.get() else {
@@ -225,9 +230,15 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         let id = layer2_core::ids::AgentResponseId(
             tail.split('/').next().unwrap_or_default().to_owned(),
         );
-        match commands.response_status(context, credential, &id).await {
+        if let Err(error) = v2::validate_response_read_query(request.uri(), request.headers()) {
+            return *error;
+        }
+        match commands
+            .response_read_status(context, credential, &id)
+            .await
+        {
             Ok(status) => status.receipt.agent_id,
-            Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
+            Err(error) => return v2::response_read_status_error(error),
         }
     } else {
         match agent(&request, &bytes) {
@@ -246,30 +257,47 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         .await
     {
         Ok(value) => value,
+        Err(error) if responses_v2 && request.method() == Method::GET => {
+            return v2::response_read_authorization_error(error);
+        }
         Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
     };
     let Some(created) = authorized.incarnation() else {
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
-    let destination = match tokio::time::timeout(
-        Duration::from_secs(5),
-        observation.store.destination(&id, created),
-    )
-    .await
-    {
+    let peer = request.headers().get(PROOF).cloned();
+    let resolve = async {
+        if peer.is_some() {
+            observation.store.peer_destination(&id, created).await
+        } else {
+            observation.store.destination(&id, created).await
+        }
+    };
+    let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
         Ok(Ok(value)) => value,
         _ if snapshot_fallback => {
             return http::retain(control::durable(next, request).await, permit);
         }
-        Ok(Err(_)) => {
-            return trace::refuse(trace.as_ref(), Decision::DestinationUnavailable, None, None);
+        Ok(Err(error)) => {
+            use crate::store::agent_observation::ObservationDestinationError;
+            let reason = match error {
+                ObservationDestinationError::MemberUnavailable => {
+                    Decision::ObservationMemberUnavailable
+                }
+                ObservationDestinationError::Dependency(_) => Decision::DestinationUnavailable,
+            };
+            return trace::refuse(trace.as_ref(), reason, None, None);
         }
         Err(_) => {
             return trace::refuse(trace.as_ref(), Decision::DestinationDeadline, None, None);
         }
     };
     let token = wire_token(&destination);
-    let peer = request.headers().get(PROOF).cloned();
+    if destination.reselected {
+        if let Some(trace) = trace.as_ref() {
+            trace.reselected(&token);
+        }
+    }
     if let Some(raw) = &peer {
         if request.headers().get_all(PROOF).iter().count() != 1 {
             return StatusCode::FORBIDDEN.into_response();

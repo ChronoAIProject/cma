@@ -1,4 +1,4 @@
-use super::*;
+use super::{verification::default_profile_matches, *};
 use layer2_core::profiles::{AgentProfileRef, WorkspaceProfileRef};
 
 fn bounds() -> ProfileCapacityBounds {

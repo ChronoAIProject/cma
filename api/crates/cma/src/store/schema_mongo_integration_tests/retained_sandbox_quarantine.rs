@@ -185,3 +185,182 @@ async fn lease_replacement_retains_the_machine_origin_envelope() {
     assert!(work_schema::read::<Document>(&row).is_ok());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_keeps_schema_and_authority_checks() {
+    use crate::store::{schema, settings_defaults::InitialSettings};
+    use layer2_core::sandbox::store::{ReconciliationSandbox, SandboxReconciliationStore};
+
+    let (client, name) = database().await;
+    let db = client.database(&name);
+    let strict = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let rows = db.collection::<Document>(SANDBOXES);
+    let broken = sandbox("sbx_a_broken");
+    let mut raw = sandbox_document(&broken, 0).unwrap();
+    raw.insert("record", "malformed");
+    rows.insert_one(raw.clone()).await.unwrap();
+    let mut healthy = sandbox("sbx_b_healthy");
+    healthy.name = "healthy".into();
+    strict.create_sandbox(healthy.clone()).await.unwrap();
+    let mut last = sandbox("sbx_c_healthy");
+    last.name = "last".into();
+    strict.create_sandbox(last.clone()).await.unwrap();
+    let first = PageRequest::new(1, None).unwrap();
+    assert!(strict.sandbox_runtime_authority(&first).await.is_err());
+    let contained = MongoSandboxStore::open_with_schema(
+        &client,
+        &name,
+        crate::store::checkpoint_storage::test_storage(&name),
+        &mut schema::StartupObserver::new(Default::default()),
+        InitialSettings::default(),
+        true,
+    )
+    .await
+    .unwrap();
+    let page = contained.sandbox_runtime_authority(&first).await.unwrap();
+    assert_eq!(page.items[0].id, healthy.id);
+    assert_eq!(page.next.as_deref(), Some(healthy.id.as_str()));
+    let page = contained
+        .sandbox_runtime_authority(&PageRequest::new(1, page.next).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].id, last.id);
+    assert!(page.next.is_none());
+    assert!(matches!(
+        contained.reconciliation_sandbox(&broken.id).await.unwrap(),
+        ReconciliationSandbox::Quarantined
+    ));
+    let key = doc! {"_id":broken.id.as_str()};
+    let mut quarantined = rows.find_one(key.clone()).await.unwrap().unwrap();
+    assert!(quarantined.remove(FIELD).is_some());
+    assert_eq!(quarantined, raw);
+    rows.update_one(key, doc! {"$set":{"document_schema_version":99_i64}})
+        .await
+        .unwrap();
+    assert!(
+        schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
+            .await
+            .is_ok()
+    );
+    assert!(schema::refuse_unknown_versions(&db, &[SANDBOXES])
+        .await
+        .is_err());
+    let future = doc! {"_id":"sbx_future","document_schema_version":99_i64};
+    rows.insert_one(future.clone()).await.unwrap();
+    assert_eq!(
+        sandbox_quarantine::retained(&rows, future.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        rows.find_one(doc! {"_id":"sbx_future"}).await.unwrap(),
+        Some(future)
+    );
+    assert!(
+        schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
+            .await
+            .is_err()
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_holds_corrupt_reservations_and_leaves_absence_visible() {
+    use crate::store::sandbox_mongo::WARM_SANDBOXES;
+    use layer2_core::sandbox::store::{ReconciliationHomeReservation, SandboxReconciliationStore};
+    use layer2_core::SandboxId;
+
+    let (client, name) = database().await;
+    let db = client.database(&name);
+    let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    for (collection, id, kind) in [
+        (
+            WARM_SANDBOXES,
+            SandboxId("sbx_corrupt_warm".into()),
+            "unused",
+        ),
+        (
+            "native_prepared_sandboxes",
+            SandboxId("sbx_corrupt_prepared".into()),
+            "reservation",
+        ),
+    ] {
+        let rows = db.collection::<Document>(collection);
+        let raw = doc! {"_id":id.as_str(),"kind":kind,"document_schema_version":1_i64,"record":"malformed"};
+        rows.insert_one(raw.clone()).await.unwrap();
+        store.startup_document_containment = false;
+        assert!(store
+            .unowned_runtime_authority(&id, 1, "fixture")
+            .await
+            .is_err());
+        store.startup_document_containment = true;
+        assert!(store
+            .unowned_runtime_authority(&id, 1, "fixture")
+            .await
+            .unwrap());
+        assert!(matches!(
+            store.unowned_home_reservation(&id).await.unwrap(),
+            ReconciliationHomeReservation::Held
+        ));
+        assert_eq!(
+            rows.find_one(doc! {"_id":id.as_str()}).await.unwrap(),
+            Some(raw)
+        );
+    }
+    let missing = SandboxId("sbx_missing".into());
+    assert!(!store
+        .unowned_runtime_authority(&missing, 1, "fixture")
+        .await
+        .unwrap());
+    assert!(matches!(
+        store.unowned_home_reservation(&missing).await.unwrap(),
+        ReconciliationHomeReservation::Missing
+    ));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_preserves_future_sandbox_envelopes() {
+    use layer2_core::sandbox::store::{ReconciliationSandbox, SandboxReconciliationStore};
+
+    let (client, name) = database().await;
+    let db = client.database(&name);
+    let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.startup_document_containment = true;
+    let future = sandbox("sbx_a_future");
+    let mut row = sandbox_document(&future, 0).unwrap();
+    row.insert("document_schema_version", 99_i64);
+    let rows = db.collection::<Document>(SANDBOXES);
+    rows.insert_one(row.clone()).await.unwrap();
+    let mut healthy = sandbox("sbx_b_healthy");
+    healthy.name = "healthy neighbor".into();
+    store.create_sandbox(healthy.clone()).await.unwrap();
+
+    assert!(matches!(
+        store.reconciliation_sandbox(&future.id).await.unwrap(),
+        ReconciliationSandbox::Quarantined
+    ));
+    let page = store
+        .sandbox_runtime_authority(&PageRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, healthy.id);
+    assert!(page.next.is_none());
+    assert!(
+        crate::store::schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        rows.find_one(doc! {"_id": future.id.as_str()})
+            .await
+            .unwrap(),
+        Some(row)
+    );
+    db.drop().await.unwrap();
+}
