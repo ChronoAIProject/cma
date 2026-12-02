@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_ownership::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
+use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
 
 const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);
@@ -74,6 +75,16 @@ impl OwnershipCoordinator {
         authority: &Arc<Authority>,
         until: Instant,
     ) -> Result<Settlement, OwnershipError> {
+        self.drain_authority_with_pauses_until(authority, None, until)
+            .await
+    }
+
+    pub async fn drain_authority_with_pauses_until(
+        &self,
+        authority: &Arc<Authority>,
+        pauses: Option<&dyn ReceiverPauseLookup>,
+        until: Instant,
+    ) -> Result<Settlement, OwnershipError> {
         if !self.is_draining() {
             return Err(OwnershipError::Stale);
         }
@@ -85,7 +96,7 @@ impl OwnershipCoordinator {
             until,
             self.settle_retirement(
                 authority,
-                authority.revoke_transports_after_local_drain(),
+                authority.settle_transports_for_shutdown(pauses),
                 until,
             ),
         )

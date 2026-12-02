@@ -52,6 +52,7 @@ fn binding() -> PodBinding {
         pod_ip: "10.0.0.1".parse().unwrap(),
         runtime_container_id: None,
         runtime_restart_count: None,
+        runtime_generation: Some(2),
     }
 }
 

@@ -9,6 +9,9 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleCommandResult,
 };
 
+#[path = "pause_receiver_tests.rs"]
+mod pause_receiver_tests;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn lifecycle_commands_are_owner_bound_gap_free_and_concurrently_idempotent() {

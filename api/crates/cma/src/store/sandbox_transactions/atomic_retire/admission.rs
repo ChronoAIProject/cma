@@ -6,6 +6,7 @@ use layer2_core::sandbox_shard_id;
 use super::*;
 use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_receiver_pause::RetirementPause;
 use crate::store::native_retirement_action::{
     advance_past_migrated_debt, seal_children_and_inventory, slot_release_origin,
     RetirementInventory,
@@ -15,6 +16,7 @@ use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 pub(in crate::store) struct PendingSeal {
     previous: Document,
     previous_status: SandboxStatus,
+    preceding_pause: Option<RetirementPause>,
     receipt: RetirementReceipt,
     origin: Origin,
     now: String,
@@ -95,6 +97,7 @@ pub(in crate::store) async fn prepare_seal(
     let first_fence = lease.op_fence;
     let lease =
         advance_past_migrated_debt(store, tx, request, lease, parent.lease.is_some()).await?;
+    let preceding_pause = RetirementPause::capture(&parent.row, &parent.aggregate, &lease);
     let now = retirement_time(request.now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let receipt = RetirementReceipt {
         sandbox_id: request.sandbox_id.clone(),
@@ -179,6 +182,7 @@ pub(in crate::store) async fn prepare_seal(
     Ok(ControlFlow::Continue(PendingSeal {
         previous: parent.row,
         previous_status: parent.aggregate.status,
+        preceding_pause,
         receipt,
         origin,
         now,
@@ -194,6 +198,7 @@ pub(in crate::store) async fn finish_seal(
     let PendingSeal {
         previous: _,
         previous_status,
+        preceding_pause,
         receipt,
         origin,
         now,
@@ -202,8 +207,12 @@ pub(in crate::store) async fn finish_seal(
         .write_debts(store, tx, &origin, receipt.accepted_at_ms)
         .await?;
     validate_expected_debts(&origin, &debts)?;
+    let mut seal = doc! { "receipt": encode(&receipt)? };
+    if let Some(pause) = preceding_pause {
+        seal.insert("preceding_pause", encode(&pause)?);
+    }
     let mutation = doc! { "$set": {
-        SEAL: { "receipt": encode(&receipt)? },
+        SEAL: seal,
         EXPECTED_DEBTS: encode(&debts)?,
         "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
             .map_err(corrupt)?,

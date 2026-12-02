@@ -49,6 +49,7 @@ mod agent_provenance;
 mod agent_provenance_backfill;
 mod agent_provenance_inventory;
 mod agent_reads;
+pub(crate) mod agent_receiver_pause;
 pub(crate) mod agent_runtime_attachment;
 mod agent_task_status;
 mod agent_title_claims;

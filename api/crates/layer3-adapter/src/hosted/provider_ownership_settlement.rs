@@ -1,6 +1,6 @@
 use super::*;
 use crate::owner_protocol::{
-    ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
+    ReceiverPauseLookup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
 };
 
 #[async_trait::async_trait]
@@ -57,6 +57,31 @@ impl ReceiverRevocation for ReceiverFence {
                 Err(kind)
             }
         }
+    }
+
+    async fn settle_committed_pause(
+        &self,
+        pauses: &dyn ReceiverPauseLookup,
+    ) -> Result<bool, ReceiverSettlementFailure> {
+        let RuntimeDiscovery::AgentSandbox(client) = &self.template.client else {
+            return Ok(false);
+        };
+        let (Some((runtime, binding)), Some(sandbox_id)) =
+            (self.endpoint.native_binding(), self.sandbox_id())
+        else {
+            return Ok(false);
+        };
+        let Some(generation) = pauses
+            .committed_pause_generation(sandbox_id, runtime)
+            .await?
+        else {
+            return Ok(false);
+        };
+        client
+            .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+            .await
+            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
+        Ok(true)
     }
 }
 

@@ -1,8 +1,8 @@
 use super::{bounded, Authority, OwnershipError};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
-    ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
-    ReceiverSettlementWatch, TransportAuthority, TransportOwner,
+    ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation,
+    ReceiverSettlementFailure, ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
 use layer3_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
@@ -292,18 +292,26 @@ impl Authority {
     /// Retain every contacted receiver until all revocations succeed. A cancelled
     /// or ambiguous confirmation may have installed authority at the runtime.
     pub async fn revoke_transports(&self) -> Result<(), super::OwnershipError> {
-        self.settle_transports(false).await
+        self.settle_transports(false, None).await
     }
 
     /// Run after closing local admission, joining owned work, and detaching
     /// owner sessions. A negative receiver proof does not provide quiescence.
     pub async fn revoke_transports_after_local_drain(&self) -> Result<(), super::OwnershipError> {
-        self.settle_transports(true).await
+        self.settle_transports(true, None).await
+    }
+
+    pub async fn settle_transports_for_shutdown(
+        &self,
+        pauses: Option<&dyn ReceiverPauseLookup>,
+    ) -> Result<(), super::OwnershipError> {
+        self.settle_transports(true, pauses).await
     }
 
     async fn settle_transports(
         &self,
         after_local_drain: bool,
+        pauses: Option<&dyn ReceiverPauseLookup>,
     ) -> Result<(), super::OwnershipError> {
         // Close confirmation admission before taking the same mutex used to
         // record a possible send. A racing send is either captured or refused.
@@ -320,34 +328,26 @@ impl Authority {
             .collect();
         let mut first_error = None;
         for (identity, receiver) in receivers {
-            let result = if self.policy == super::MaintenancePolicy::ContainFailures {
-                receiver
-                    .revocation
-                    .settle_typed(&receiver.settlement_watch)
-                    .await
-                    .map_err(|failure| {
-                        receiver.settlement_watch.record(failure);
-                        settlement_error(failure)
-                    })
-            } else if after_local_drain {
-                receiver.revocation.settle().await.map_err(|_| unsettled())
-            } else {
-                receiver
-                    .revocation
-                    .revoke()
-                    .await
-                    .map(|()| ReceiverCleanup::Acknowledged)
-                    .map_err(|_| unsettled())
+            let stopped = match pauses {
+                Some(pauses) => receiver.revocation.settle_committed_pause(pauses).await,
+                None => Ok(false),
+            };
+            let result = match stopped {
+                Ok(false) => {
+                    self.settle_live_transport(&receiver, after_local_drain)
+                        .await
+                }
+                Ok(true) => Ok(ReceiverCleanup::StoppedAfterPause),
+                Err(failure) => Err(settlement_error(failure)),
             };
             match result {
-                Ok(ReceiverCleanup::Acknowledged) => {
-                    // Confirmation admission is closed. A matching runtime ACK
-                    // settles this token permanently, even if a sibling or
-                    // durable release still needs another attempt.
+                Ok(
+                    cleanup @ (ReceiverCleanup::Acknowledged | ReceiverCleanup::StoppedAfterPause),
+                ) => {
                     let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);
                     if removed {
-                        self.log_receiver_cleanup_acknowledged(&identity, after_local_drain);
+                        self.log_receiver_cleanup(&identity, after_local_drain, cleanup);
                     }
                 }
                 Ok(ReceiverCleanup::NoReceiver)
@@ -379,6 +379,32 @@ impl Authority {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    async fn settle_live_transport(
+        &self,
+        receiver: &RegisteredReceiver,
+        after_local_drain: bool,
+    ) -> Result<ReceiverCleanup, OwnershipError> {
+        if self.policy == super::MaintenancePolicy::ContainFailures {
+            receiver
+                .revocation
+                .settle_typed(&receiver.settlement_watch)
+                .await
+                .map_err(|failure| {
+                    receiver.settlement_watch.record(failure);
+                    settlement_error(failure)
+                })
+        } else if after_local_drain {
+            receiver.revocation.settle().await.map_err(|_| unsettled())
+        } else {
+            receiver
+                .revocation
+                .revoke()
+                .await
+                .map(|()| ReceiverCleanup::Acknowledged)
+                .map_err(|_| unsettled())
+        }
     }
 }
 

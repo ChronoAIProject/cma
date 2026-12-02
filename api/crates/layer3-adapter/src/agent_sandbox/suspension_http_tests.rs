@@ -1,7 +1,7 @@
 use super::*;
 use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
-fn retained(
+pub(super) fn retained(
     generation: u64,
     name: Option<&str>,
 ) -> (crate::provider::ProviderSandboxRequest, Value, Value) {
@@ -61,7 +61,7 @@ fn retained(
     (request, object, pvc)
 }
 
-fn runtime(object: &Value) -> RuntimeHandle {
+pub(super) fn runtime(object: &Value) -> RuntimeHandle {
     RuntimeHandle::new(format!(
         "agent-sandbox:{}:original-crd",
         object["metadata"]["name"].as_str().unwrap()
