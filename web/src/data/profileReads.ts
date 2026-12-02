@@ -73,10 +73,9 @@ export function useProfilePages<Item extends { readonly id: string }>(
         const page = await read(pageParam, request);
         request.throwIfAborted();
         const previous = cache?.getQueryData<{ pageParams: (string | undefined)[] }>(queryKey);
-        if (
-          page.next !== undefined &&
-          (page.next === pageParam || previous?.pageParams.includes(page.next))
-        )
+        const current = previous?.pageParams.indexOf(pageParam) ?? -1;
+        const earlier = current < 0 ? previous?.pageParams : previous?.pageParams.slice(0, current);
+        if (page.next !== undefined && (page.next === pageParam || earlier?.includes(page.next)))
           throw new Error('The profile page did not advance.');
         return page;
       },

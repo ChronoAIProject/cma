@@ -51,7 +51,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
   expect(screen.getByAltText('Agent browser page')).toBeInTheDocument();
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('Local page');
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(screen.queryByAltText('Agent browser page')).not.toBeInTheDocument();
   expect(
     screen.getByText('Live view pauses while this tab is in the background.'),
@@ -62,7 +62,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(fetch).toHaveBeenCalledTimes(count);
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByAltText('Agent browser page')).toBeInTheDocument();
   revoked = true;

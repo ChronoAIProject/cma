@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { AgentPreparationBoundary } from './AgentPreparationBoundary';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { deriveRetiredPresentation } from './retiredPresentation';
@@ -37,7 +38,7 @@ export function AgentSurface(props: AgentSurfaceProps) {
   if (props.controller.retained) {
     return (
       <section className="agent-surface">
-        <p role="status">Checking access to the retained conversation.</p>
+        <AsyncStatus kind="loading" message="Checking access to the retained conversation." />
       </section>
     );
   }
