@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
+import './agent/AgentRoutes';
 import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import { CmaClientProvider } from './api/context';
@@ -31,20 +32,23 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
     type: 'sandbox_profile',
     profile: { id: 'profile-owned', revision: 1 },
   } as const;
-  const check = vi.spyOn(connectionClient, 'check').mockResolvedValue({
+  const check = vi.spyOn(connectionClient, 'check').mockImplementation(async (request) => ({
     owner: 'mock-subject',
-    ready: false,
+    ready: request.type !== 'sandbox_profile',
     checked_at: '2026-11-24T00:00:00Z',
-    services: [
-      {
-        service: 'api-github',
-        display_name: 'GitHub',
-        kind: 'nyxid',
-        state: 'missing',
-        connection_mode: 'hosted',
-      },
-    ],
-  });
+    services:
+      request.type === 'sandbox_profile'
+        ? [
+            {
+              service: 'api-github',
+              display_name: 'GitHub',
+              kind: 'nyxid',
+              state: 'missing',
+              connection_mode: 'hosted',
+            },
+          ]
+        : [],
+  }));
   const create = vi
     .fn<NonNullable<ReturnType<typeof agentClient>['createAgentLifecycle']>>()
     .mockImplementation(async (body) => ({
@@ -96,7 +100,7 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
 
   await actor.click(await screen.findByRole('button', { name: 'Continue original task' }));
   const wizard = await screen.findByRole('dialog', { name: 'Connect your accounts' });
-  expect(check).toHaveBeenCalled();
+  expect(check).toHaveBeenCalledWith(target, undefined, expect.any(AbortSignal));
   await actor.click(within(wizard).getByRole('button', { name: 'Close' }));
 
   const storageKey = lifecycleStorageKey('mock-subject');

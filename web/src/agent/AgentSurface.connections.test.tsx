@@ -76,22 +76,23 @@ async function setup(prepared = false, detailsOpen = false, finishConnections?: 
     stop: vi.fn(),
     delete: vi.fn(),
   };
-  const view = render(
+  const draw = (nextController = controller) => (
     <AgentSurface
       agentId="agt_1"
       viewerId="owner"
-      controller={controller}
+      controller={nextController}
       lifecycleClient={prepared ? lifecycleClient : undefined}
       detailsOpen={detailsOpen}
       onDetailsOpenChange={vi.fn()}
       onNavigate={vi.fn()}
-    />,
+    />
   );
+  const view = render(draw());
   const field = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(field, { target: { value: '  Keep this message  ' } });
   if (finishConnections !== undefined) await act(async () => finishConnections());
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
-  return { ...view, send, field, controller, lifecycleClient };
+  return { ...view, draw, send, field, controller, lifecycleClient };
 }
 
 const submit = () => fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
@@ -248,7 +249,7 @@ it('checks each send in the background, holds duplicate submissions, and sends t
   );
   submit();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(test.field).toBeEnabled();
   expect(test.send).not.toHaveBeenCalled();
@@ -290,7 +291,7 @@ it('opens connection recovery only for a missing connection and sends once after
   await screen.findByText('Connection needed');
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('');
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(window.open).not.toHaveBeenCalled();
   vi.mocked(connectionClient.check).mockResolvedValue(connected);
   await waitFor(() => expect(test.send).toHaveBeenCalledOnce(), { timeout: 3000 });
@@ -313,7 +314,7 @@ it('cancels connection recovery without sending or changing the draft', async ()
   await act(async () => undefined);
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('  Keep this message  ');
-  expect(screen.getByText('Not sent')).toBeInTheDocument();
+  expect(screen.getByText('Not sent', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 });
 
@@ -400,12 +401,14 @@ it('does not clear the draft when an already dispatched send accepts after acces
   );
   act(() => test.send.mock.calls[0]?.[1]?.({ runId: 'old-generation' }));
   expect(test.field).toHaveValue('  Keep this message  ');
-  expect(screen.queryByText('Sending…')).not.toBeInTheDocument();
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Sending…', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
 });
 
 it('keeps one durable access dialog when the Agent surface and resource footer refresh', async () => {
-  vi.mocked(accessRequests.list).mockResolvedValue([
+  const requests: Awaited<ReturnType<typeof accessRequests.list>> = [
     {
       id: 'access-request',
       agent_id: 'agt_1',
@@ -413,10 +416,32 @@ it('keeps one durable access dialog when the Agent surface and resource footer r
       services: ['api-github'],
       reason: 'Read repository',
     },
-  ]);
+  ];
+  let resolveRequests!: (value: typeof requests) => void;
+  vi.mocked(accessRequests.list)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRequests = resolve;
+      }),
+    )
+    .mockResolvedValue(requests);
   const view = await setup();
-  await screen.findByRole('dialog', { name: 'Agent key access' });
   submit();
   await waitFor(() => expect(view.send).toHaveBeenCalledOnce());
+  await act(async () => resolveRequests(requests));
+  const dialog = await screen.findByRole('dialog', { name: 'Agent key access' });
+  const state = view.controller.state;
+  if (state.status !== 'ready') throw new Error('Expected the Agent to be ready.');
+  view.rerender(
+    view.draw({
+      ...view.controller,
+      state: {
+        ...state,
+        conversation: { ...conversationFromTranscript(AGENT_TRANSCRIPT), activeRunId: 'turn:2' },
+      },
+    }),
+  );
+  await waitFor(() => expect(accessRequests.list).toHaveBeenCalledTimes(2));
   expect(screen.getAllByRole('dialog', { name: 'Agent key access' })).toHaveLength(1);
+  expect(screen.getByRole('dialog', { name: 'Agent key access' })).toBe(dialog);
 });

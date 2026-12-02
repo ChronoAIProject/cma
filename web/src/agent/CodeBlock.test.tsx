@@ -63,15 +63,11 @@ describe('CodeBlock', () => {
     const failure = 'Copy failed. Select and copy the code above.';
     const message = await screen.findByText(failure);
     expect(message).toBeVisible();
-    await waitFor(() =>
-      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'assertive'),
-    );
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(failure, 'assertive'));
     expect(button).toBeEnabled();
     await user.click(button);
-    const copied = await screen.findByText('Code copied');
-    await waitFor(() =>
-      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': copied.id }, 'polite'),
-    );
+    expect(await screen.findByText('Code copied')).toBeVisible();
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith('Code copied', 'polite'));
     expect(writeText.mock.calls).toEqual([[code], [code]]);
   });
 
@@ -83,9 +79,7 @@ describe('CodeBlock', () => {
     const failure = 'Copy failed. Select and copy the code above.';
     const message = await screen.findByText(failure);
     expect(message).toBeVisible();
-    await waitFor(() =>
-      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'assertive'),
-    );
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(failure, 'assertive'));
   });
 
   it('holds Copy while the reply is still streaming', () => {

@@ -1,3 +1,4 @@
+import { resetAnnouncements } from '../ui/announcementTestSupport';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
@@ -31,6 +32,7 @@ const frame = () => ({
 });
 
 afterEach(() => {
+  resetAnnouncements();
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
@@ -88,6 +90,11 @@ it('waits for acquisition receipt, sends real viewport input through the public 
   expect(mutations).toHaveLength(1);
   await act(async () => acknowledge?.());
   expect(await screen.findByText('You are controlling', controlStatus)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(document.querySelector('[data-live-announcer] [aria-live="polite"]')).toHaveTextContent(
+      'You are controlling',
+    ),
+  );
   vi.spyOn(image, 'getBoundingClientRect').mockReturnValue({
     left: 0,
     top: 0,
@@ -103,6 +110,12 @@ it('waits for acquisition receipt, sends real viewport input through the public 
   await waitFor(() => expect(mutations.at(-1)?.input).toEqual({ kind: 'text', text: 'USER-17' }));
   fireEvent.click(screen.getByRole('button', { name: 'Return to Agent' }));
   await screen.findByText('Agent has browser control.', controlStatus);
+  expect(screen.queryByText('You are controlling', controlStatus)).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(document.querySelector('[data-live-announcer] [aria-live="polite"]')).toHaveTextContent(
+      'Agent has browser control.',
+    ),
+  );
   const count = mutations.length;
   fireEvent.click(image, { clientX: 100, clientY: 90 });
   expect(mutations).toHaveLength(count);

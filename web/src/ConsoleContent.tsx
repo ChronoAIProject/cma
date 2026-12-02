@@ -173,6 +173,7 @@ export function ConsoleContent({
       <AgentSharePage
         key={route.shareId}
         shareId={route.shareId}
+        owner={user.id}
         onScope={setNavigationScope}
         onRefresh={refreshNavigation}
         onNavigate={onNavigate}
@@ -296,7 +297,6 @@ export function ConsoleContent({
     ) : route.kind === 'triggers' || route.kind === 'trigger' || route.kind === 'trigger_embed' ? (
       publisher !== undefined && !user.visitor && user.capabilities.includes('publish_triggers') ? (
         <TriggerPublisherPage
-          key={route.kind === 'triggers' ? 'new' : route.triggerId}
           client={publisher}
           owner={user.id}
           triggerId={route.kind === 'triggers' ? undefined : route.triggerId}

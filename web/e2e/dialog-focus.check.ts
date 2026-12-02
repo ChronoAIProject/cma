@@ -23,6 +23,7 @@ operationsAccessibilityTest(
       return { id: `agt_${String(number).padStart(2, '0')}`, title: `Agent ${number}` };
     });
     let pending: Promise<void>;
+    let pendingInitial: Promise<void>;
     let continuations = 0;
     await page.route('**/api/v1/account/privacy-export**', async (route) => {
       const cursor = new URL(route.request().url()).searchParams.get('cursor');
@@ -31,7 +32,7 @@ operationsAccessibilityTest(
         expect(cursor).toBe('agt_20');
         continuations++;
         await pending;
-      }
+      } else await pendingInitial;
       await route.fulfill({
         json: {
           owner_subject: 'local-owner',
@@ -45,12 +46,27 @@ operationsAccessibilityTest(
     await page.goto('/agent-manager');
     const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
     const account = page.getByRole('button', { name: /Account menu for/ });
+    const loading = 'Loading your Agents…';
+    const announcements = page
+      .locator('[data-live-announcer] [aria-live="polite"]')
+      .getByText(loading, { exact: true });
     await account.or(navigation).first().waitFor();
     for (const [index, input] of ['pointer', 'keyboard'].entries()) {
       if (!(await account.isVisible())) await navigation.click();
       await account.press('Enter');
+      let releaseInitial!: () => void;
+      pendingInitial = new Promise<void>((resolve) => {
+        releaseInitial = resolve;
+      });
+      const beforeOpen = await announcements.count();
       await page.getByRole('menuitem', { name: 'Export account data', exact: true }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Export account data' });
+      try {
+        await expect(dialog.getByText(loading, { exact: true })).toBeVisible();
+        await expect(announcements).toHaveCount(beforeOpen + 1);
+      } finally {
+        releaseInitial();
+      }
       const select = dialog.getByRole('combobox', { name: 'Agent' });
       const more = dialog.getByRole('button', { name: 'More Agents' });
       let releaseContinuation!: () => void;
@@ -58,10 +74,12 @@ operationsAccessibilityTest(
         releaseContinuation = resolve;
       });
       await expect(select).toHaveValue('agt_01');
+      const previousAnnouncements = await announcements.count();
       if (input === 'pointer') await more.click();
       else await more.press('Enter');
       try {
-        await expect(dialog.getByRole('status')).toHaveText('Loading your Agents…');
+        await expect(dialog.getByText(loading, { exact: true })).toBeVisible();
+        await expect(announcements).toHaveCount(previousAnnouncements + 1);
         await expect(more).toBeFocused();
         await expect(more).toBeDisabled();
         await expect.poll(() => continuations).toBe(index + 1);

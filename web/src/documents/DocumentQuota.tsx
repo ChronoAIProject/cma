@@ -2,10 +2,7 @@ import { ApiError, type DocumentQuota as Snapshot } from '@cma/client';
 import type { DocumentsClient } from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { useDocumentQuery } from '../data/documents/query';
-
-const refreshDelayMs = 3_000;
-const refreshAttempts = 5;
+import { useDocumentQuotaQuery } from '../data/documents/query';
 
 export function useDocumentQuota(
   client: DocumentsClient,
@@ -13,17 +10,7 @@ export function useDocumentQuota(
   revision: number,
   viewer: string,
 ) {
-  const quota = client.quota;
-  const { data, error } = useDocumentQuery(
-    client,
-    ['quota', deletedDocumentId, revision],
-    quota ? (signal) => quota({ deletedDocumentId, signal }) : undefined,
-    viewer,
-    (value, updates) =>
-      value?.state === 'ready' && value.reclaim_state === 'pending' && updates <= refreshAttempts
-        ? refreshDelayMs
-        : false,
-  );
+  const { data, error } = useDocumentQuotaQuery(client, deletedDocumentId, revision, viewer);
   // Older servers can omit the additive endpoint.
   const absent =
     error instanceof ApiError && error.status === 404 && deletedDocumentId === undefined;
