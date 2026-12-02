@@ -279,7 +279,8 @@ test('LOCAL Preview refuses an uncertain save retry and Edit retains its exact b
   const original = fixture.writes[0];
   expect(original?.key).toBeTruthy();
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expect(title).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Unconfirmed title', level: 1 })).toBeVisible();
+  await expect(title).toHaveCount(0);
   await expect(content).toHaveAttribute('contenteditable', 'false');
   await expect(retry).toBeDisabled();
   await retry.dispatchEvent('click');
