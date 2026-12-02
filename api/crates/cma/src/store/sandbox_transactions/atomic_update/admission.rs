@@ -179,7 +179,11 @@ impl MongoSandboxStore {
                 "document_schema_version",
                 crate::store::work_schema::sandbox_version(&next),
             );
-            for field in ["runtime_update", "runtime_migration_admission"] {
+            for field in [
+                "runtime_update",
+                "runtime_migration_admission",
+                "custom_runtime",
+            ] {
                 fields.insert(
                     format!("record.lifecycle.{field}"),
                     lifecycle.get(field).cloned().unwrap_or(Bson::Null),
@@ -426,6 +430,9 @@ fn copy_maintenance_evidence(next: &mut Sandbox, evidence: &Sandbox) {
     next.lifecycle
         .runtime_migration_admission
         .clone_from(&evidence.lifecycle.runtime_migration_admission);
+    next.lifecycle
+        .custom_runtime
+        .clone_from(&evidence.lifecycle.custom_runtime);
     if next.status == SandboxStatus::Rotating {
         next.lifecycle
             .home_recovery

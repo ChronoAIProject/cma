@@ -18,12 +18,14 @@ fn durable_reservation_reuses_exact_generation_after_retry_and_serialization() {
     assert_eq!(value.revision, revision + 1);
     assert!(value.work.lease.is_none());
     assert_eq!(value.lifecycle.runtime_generation_high_water, 101);
+    let lease = revive_lease(&value);
     let serialized = serde_json::to_value(&value).unwrap();
     let mut resumed: Sandbox = serde_json::from_value(serialized).unwrap();
+    resumed.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(resumed, value);
     let unchanged = resumed.clone();
     assert_eq!(reserve(&mut resumed, 999), 101);
     assert_eq!(resumed, unchanged);
-    let lease = revive_lease(&resumed);
     resumed
         .retry_lifecycle(
             LATER.into(),
@@ -92,7 +94,9 @@ fn replacement_binding_requires_exact_durable_reservation_and_consumes_it() {
 #[test]
 fn high_water_outlives_lost_runtime_and_absent_high_generation_agents() {
     let mut value = native();
-    value.runtime.as_mut().unwrap().provision_generation = None;
+    let legacy = value.runtime.as_mut().unwrap();
+    legacy.provision_generation = None;
+    legacy.boot_id = None;
     let runtime = value.runtime.clone().unwrap();
     value
         .record_adopted_runtime_generation(&runtime, 101, LATER.into())

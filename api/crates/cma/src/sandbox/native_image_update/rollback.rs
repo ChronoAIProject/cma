@@ -13,7 +13,9 @@ use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RuntimeBinding;
-use layer3_adapter::{RuntimeAdoptionRequest, RuntimeTransitionPermit};
+use layer3_adapter::{
+    RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeTransitionPermit,
+};
 
 impl NativeImageUpdate {
     pub(super) async fn recover(
@@ -124,7 +126,7 @@ impl NativeImageUpdate {
                     )));
                 }
                 Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
-                Ok(Err(PhaseBError::RetryAfter(_))) => {
+                Ok(Err(PhaseBError::RetryAfter(_) | PhaseBError::Fatal)) | Err(_) => {
                     if self
                         .remaining_rollback_time(leg.deadline_at_ms)
                         .await?
@@ -133,45 +135,71 @@ impl NativeImageUpdate {
                         return Ok(None);
                     }
                 }
-                Ok(Err(PhaseBError::Fatal)) | Err(_) => (),
             }
         }
         let anchor_dispatched = self
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
-            .await?;
-        let suspended = if anchor_dispatched.is_some() {
-            let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
-            if self
-                .ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
-                .await
-                .is_ok()
-            {
-                RuntimeBinding {
-                    provision_generation: Some(leg.generation),
-                    boot_id: None,
-                    ..target.original
-                }
-            } else if self
-                .adapter
-                .verify_suspended_runtime(&original)
-                .await
-                .is_ok()
-            {
-                target.original
-            } else {
-                return Ok(None);
-            }
-        } else if self
-            .adapter
-            .verify_suspended_runtime(&original)
-            .await
-            .is_ok()
-        {
-            target.original
+            .await?
+            .is_some();
+        let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
+        let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
+            // The anchor may have stopped or the previous park may already have applied.
+            suspended_anchor(target.original, leg.generation)
         } else {
-            // The provider must retain the original image before a future
-            // same-image Revive can use this suspended runtime.
-            return Ok(None);
+            match self.adapter.verify_suspended_runtime(source).await {
+                Ok(()) if source.generation == original.generation => target.original,
+                Ok(()) => {
+                    let policy = self
+                        .adapter
+                        .retained_startup_policy()
+                        .ok_or(PhaseBError::Fatal)?;
+                    let predecessor = policy
+                        .inspect_retained_startup_policy(source)
+                        .await
+                        .map_err(adapter_error)?;
+                    // Recheck the exact reservation under current custody after
+                    // provider observation. The provider fences the mutation
+                    // against the observed stopped UID and resource version.
+                    if self
+                        .store
+                        .read_anchored_image_rollback(ctx)
+                        .await
+                        .map_err(store_error)?
+                        .as_ref()
+                        != Some(&leg)
+                    {
+                        return Ok(None);
+                    }
+                    let key = ctx.keys().supervisor_operation_key("update.park_original");
+                    policy
+                        .park_retained_runtime_policy(
+                            source,
+                            &RetainedStartupPolicyUpgrade {
+                                operation_id: key.as_str(),
+                                predecessor: &predecessor,
+                                target_image: &target.original.runtime_version,
+                                successor_generation: leg.generation,
+                                journal_recovery: predecessor.journal_recovery,
+                            },
+                        )
+                        .await
+                        .map_err(adapter_error)?;
+                    self.adapter
+                        .verify_suspended_runtime(&anchor)
+                        .await
+                        .map_err(adapter_error)?;
+                    suspended_anchor(target.original, leg.generation)
+                }
+                Err(error @ layer3_adapter::AdapterError::StaleFence { .. }) => {
+                    return Err(adapter_error(error));
+                }
+                Err(_) if anchor_dispatched => {
+                    self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
+                        .await?;
+                    suspended_anchor(target.original, leg.generation)
+                }
+                Err(error) => return Err(adapter_error(error)),
+            }
         };
         Ok(Some((
             rollback_proof(ctx, &leg.target_finality)?,
@@ -228,6 +256,14 @@ impl NativeImageUpdate {
             return Ok(());
         }
         self.suspend(ctx, source, effect).await
+    }
+}
+
+fn suspended_anchor(original: RuntimeBinding, generation: u64) -> RuntimeBinding {
+    RuntimeBinding {
+        provision_generation: Some(generation),
+        boot_id: None,
+        ..original
     }
 }
 

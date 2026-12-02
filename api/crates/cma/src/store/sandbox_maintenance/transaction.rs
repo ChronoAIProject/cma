@@ -280,7 +280,7 @@ async fn prepare(
         }
         MaintenanceRequest::Custom(admission) => {
             layer2_core::sandbox::store::apply_custom_runtime_migration(
-                &current, &agents, admission,
+                &current, &agents, admission, issue,
             )
         }
         MaintenanceRequest::RetainedTransition {
@@ -397,6 +397,7 @@ async fn prepare(
         MaintenanceRequest::Inactivity(_)
             | MaintenanceRequest::Rotation(_)
             | MaintenanceRequest::FleetRotation(..)
+            | MaintenanceRequest::Custom(_)
             | MaintenanceRequest::RetainedTransition { .. }
     ) {
         return Ok(MaintenancePlan::numbered(NumberedAdmission {
