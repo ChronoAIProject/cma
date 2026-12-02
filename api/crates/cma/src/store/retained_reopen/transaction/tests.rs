@@ -93,7 +93,7 @@ fn idle_reopen_receipt_keeps_the_original_fence_after_takeover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
     use crate::store::{
-        retained_reopen::mongo_fixtures::{legacy_request, reopen_fixture, save_failed_revival},
+        retained_reopen::mongo_fixtures::{legacy_request, reopen_fixture},
         sandbox_maintenance::mongo_integration_tests::database,
     };
     use layer2_core::sandbox::store::SandboxStore;
@@ -112,7 +112,7 @@ async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
         ("f".repeat(64), "e".repeat(32)),
         ("a".repeat(64), "f".repeat(32)),
     ] {
-        save_failed_revival(&store, &id).await;
+        fail_idle_reopen(&store, &id).await;
         let snapshot = store.retained_reopen_snapshot(&id).await.unwrap();
         let mut request = legacy_request(snapshot, key.clone());
         request.proof.observed_boot = boot;
@@ -120,28 +120,7 @@ async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
         let accepted = store.admit_retained_reopen(request).await.unwrap();
         repeats.push((key, accepted));
     }
-    save_failed_revival(&store, &id).await;
-    let mut parent = store.get_sandbox(&id).await.unwrap().unwrap();
-    let mut successor = ActiveOpLease::successor(
-        parent.operation_lease(),
-        "fixture-pause-successor".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-member".into(),
-        20_000,
-    )
-    .unwrap();
-    successor.phase = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
-    parent.hydrate_operation_lease(Some(successor.clone()));
-    parent.lifecycle.next_authority = 8;
-    parent.revision += 1;
-    let mut fields = sandbox_replacement_fields(&parent).unwrap();
-    fields.insert("op_lease", record_bson(&successor).unwrap());
-    store
-        .sandboxes
-        .update_one(sandbox_key.clone(), doc! {"$set": fields})
-        .await
-        .unwrap();
-    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent));
+    settle_pause_successor(&store, &id).await;
 
     let legacy_id = |generation| format!("sandbox-lifecycle-v1:{id}:{generation}");
     let numbered_original = store
@@ -181,7 +160,6 @@ async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
         .await
         .unwrap();
     original.remove(ADMITTED_FENCE_FIELD);
-    original.remove(EVENT_SEQ_FIELD);
 
     for (index, (key, accepted)) in repeats.iter().enumerate() {
         let history = store.retained_reopen_history(&id, Some(key)).await.unwrap();
@@ -217,7 +195,36 @@ async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
             .unwrap();
     }
 
+    // The original remains historical when the numbered pointer belongs to a later repeat.
+    store
+        .sandboxes
+        .replace_one(sandbox_key.clone(), original.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .retained_reopen_receipt(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted
+            .operation_id,
+        legacy_id(5)
+    );
+    assert_eq!(
+        store
+            .retained_reopen_history(&id, Some(&first_key))
+            .await
+            .unwrap()
+            .replay
+            .unwrap()
+            .accepted
+            .operation_id,
+        legacy_id(5)
+    );
+
     // Pre-cutover receipts have neither a numbered fence nor the numbered event pointer.
+    original.remove(EVENT_SEQ_FIELD);
     store
         .sandboxes
         .replace_one(sandbox_key, original)
@@ -252,6 +259,144 @@ async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
         );
     }
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn idle_reopen_qualifies_the_original_numbered_event_pointer_after_pause() {
+    use crate::store::{
+        retained_reopen::mongo_fixtures::reopen_fixture,
+        sandbox_maintenance::mongo_integration_tests::database,
+    };
+    use layer2_core::sandbox::store::SandboxStore;
+
+    let (client, name, store) = database().await;
+    let mut request = reopen_fixture(&store, "sbx_idle_reopen_prior_format").await;
+    request.proof.observed_boot = "d".repeat(32);
+    let id = request.snapshot.retained.sandbox.id.clone();
+    let key = request.key_sha256.clone();
+    let first = store.admit_retained_reopen(request).await.unwrap();
+    settle_pause_successor(&store, &id).await;
+    let filter = doc! {"_id": id.as_str()};
+    let mut original = store
+        .sandboxes
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(original.remove(ADMITTED_FENCE_FIELD).is_some());
+    assert!(original.get_i64(EVENT_SEQ_FIELD).unwrap() > 0);
+    store
+        .sandboxes
+        .replace_one(filter.clone(), original.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .retained_reopen_receipt(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted,
+        first
+    );
+    let history = store
+        .retained_reopen_history(&id, Some(&key))
+        .await
+        .unwrap();
+    assert_eq!(history.replay.unwrap().accepted, first);
+
+    replace_receipt_operation(&mut original, FIELD, format!("sandbox-lifecycle-v1:{id}:7"));
+    store.sandboxes.replace_one(filter, original).await.unwrap();
+    assert!(matches!(
+        store.retained_reopen_receipt(&id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert!(matches!(
+        store.retained_reopen_history(&id, Some(&key)).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn settle_pause_successor(store: &MongoSandboxStore, id: &layer2_core::SandboxId) {
+    use layer2_core::sandbox::{lifecycle::OpExecPhase, store::SandboxStore};
+
+    fail_idle_reopen(store, id).await;
+    let mut parent = store.get_sandbox(id).await.unwrap().unwrap();
+    let mut successor = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-pause-successor".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        20_000,
+    )
+    .unwrap();
+    successor.phase = OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(successor.clone()));
+    parent.lifecycle.next_authority = 8;
+    parent.revision += 1;
+    let mut fields = sandbox_replacement_fields(&parent).unwrap();
+    fields.insert("op_lease", record_bson(&successor).unwrap());
+    store
+        .sandboxes
+        .update_one(doc! {"_id": id.as_str()}, doc! {"$set": fields})
+        .await
+        .unwrap();
+    assert_eq!(store.get_sandbox(id).await.unwrap(), Some(parent));
+}
+
+async fn fail_idle_reopen(store: &MongoSandboxStore, id: &layer2_core::SandboxId) {
+    use crate::store::{sandbox_events::append_in_transaction, sandbox_mongo::start_transaction};
+    use layer2_core::sandbox::{
+        lifecycle::OpExecPhase, store::SandboxStore, SandboxEventKind, SandboxReviveFailureClass,
+    };
+
+    let mut failed = store.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(failed.status, SandboxStatus::Reviving);
+    let mut lease = failed.in_flight_operation().unwrap().clone();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    // An idle reopen uses the already bound runtime, so failure keeps that binding.
+    let failure = SandboxReviveFailureClass::RestoreFailed.typed_failure("fixture reopen failed");
+    let at = failed.updated_at.clone();
+    failed.lifecycle.home_recovery = None;
+    failed.lifecycle.paused_notice = None;
+    failed.work.settle(at.clone());
+    failed
+        .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
+        .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    failed.hydrate_operation_lease(Some(lease.clone()));
+    failed.validate().unwrap();
+
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let mut fields = sandbox_replacement_fields(&failed).unwrap();
+    fields.insert("op_lease", record_bson(&lease).unwrap());
+    let update = store
+        .sandboxes
+        .update_one(doc! {"_id": id.as_str()}, doc! {"$set": fields})
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+    match append_in_transaction(
+        store,
+        &mut session,
+        id,
+        at,
+        SandboxEventKind::Failed { failure },
+    )
+    .await
+    {
+        Ok(_) => session.commit_transaction().await.unwrap(),
+        Err(crate::store::sandbox_events::TransactionEventError::Domain(error)) => {
+            panic!("{error}")
+        }
+        Err(crate::store::sandbox_events::TransactionEventError::Driver(error)) => {
+            panic!("{error}")
+        }
+    }
 }
 
 fn replace_receipt_operation(row: &mut Document, field: &str, operation_id: String) {
