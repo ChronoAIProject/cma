@@ -1,12 +1,14 @@
 //! The parent changes inside the current reserved adoption/status attempt.
 use super::*;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn due_reserved_status_proof_preserves_concurrent_parent_revision_and_children() {
     let mut unprotected = Vec::new();
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     for boundary in [false, true] {
+        let clock = Arc::new(ProviderClock::default());
+        clock.freeze();
         let (client, name, store) = database().await;
         let store = Arc::new(store);
         let now = SystemTime::now();
@@ -39,6 +41,7 @@ async fn due_reserved_status_proof_preserves_concurrent_parent_revision_and_chil
             inner: provider.clone(),
             adoption: Duration::from_secs(3),
             status: Duration::from_secs(3),
+            clock: clock.clone(),
             permits: permits.clone(),
             status_hook: Some(hook),
         };

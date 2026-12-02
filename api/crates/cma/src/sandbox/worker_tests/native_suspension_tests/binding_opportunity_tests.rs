@@ -14,6 +14,7 @@ use layer3_adapter::{
     HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, RuntimeObservation,
     RuntimeProvisionRequest,
 };
+use std::sync::mpsc;
 use tokio::sync::Semaphore;
 
 #[path = "binding_parent_race_tests.rs"]
@@ -25,8 +26,39 @@ struct SlowBackend {
     inner: NativeBackend,
     adoption: Duration,
     status: Duration,
+    clock: Arc<ProviderClock>,
     permits: Arc<Semaphore>,
     status_hook: Option<StatusHook>,
+}
+
+#[derive(Default)]
+struct ProviderClock {
+    inhibit: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+impl ProviderClock {
+    fn freeze(&self) {
+        let (release, wait) = mpsc::channel::<()>();
+        // Tokio inhibits automatic advancement while a blocking task is
+        // outstanding. Mongo socket readiness can still wake the test.
+        tokio::task::spawn_blocking(move || {
+            let _ = wait.recv();
+        });
+        assert!(self.inhibit.lock().unwrap().replace(release).is_none());
+    }
+
+    async fn delay(&self, duration: Duration) {
+        struct FreezeOnDrop<'a>(&'a ProviderClock);
+        impl Drop for FreezeOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.freeze();
+            }
+        }
+
+        let _freeze = FreezeOnDrop(self);
+        drop(self.inhibit.lock().unwrap().take().unwrap());
+        tokio::time::sleep(duration).await;
+    }
 }
 
 struct RetainedHome(HomeVolumeAttachment);
@@ -108,18 +140,11 @@ async fn seed_binding(
 }
 
 async fn advance_retry_backoff() {
-    // MongoDB uses the wall clock. Advance Tokio only between store requests.
-    tokio::time::pause();
     tokio::time::advance(Duration::from_secs(30)).await;
-    tokio::time::resume();
 }
 
 fn assert_elapsed(started: tokio::time::Instant, seconds: u64) {
-    let elapsed = started.elapsed();
-    assert!(
-        (Duration::from_secs(seconds)..Duration::from_secs(seconds + 1)).contains(&elapsed),
-        "expected the {seconds}s opportunity, got {elapsed:?}",
-    );
+    assert_eq!(started.elapsed(), Duration::from_secs(seconds));
 }
 
 #[async_trait::async_trait]
@@ -139,7 +164,7 @@ impl HostedBackend for SlowBackend {
         request: &ProviderSandboxRequest,
     ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
         let _permit = self.permits.clone().acquire_owned().await.unwrap();
-        tokio::time::sleep(self.adoption).await;
+        self.clock.delay(self.adoption).await;
         self.inner.adopt(handle, request).await
     }
     async fn reclaim(&self, observation: &RuntimeObservation) -> layer3_adapter::Result<()> {
@@ -153,7 +178,7 @@ impl HostedBackend for SlowBackend {
         let _permit = self.permits.clone().acquire_owned().await.unwrap();
         let status = matches!(request, RequestFrame::RuntimeStatus(_));
         if status {
-            tokio::time::sleep(self.status).await;
+            self.clock.delay(self.status).await;
             if let Some(hook) = &self.status_hook {
                 hook(false).await;
             }
@@ -202,11 +227,13 @@ impl HostedBackend for SlowBackend {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn due_reserved_composite_adoption_finishes_in_six_to_nineteen_seconds_with_unchanged_boot() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     for seconds in [6, 19, 21] {
+        let clock = Arc::new(ProviderClock::default());
+        clock.freeze();
         let (client, name, store) = database().await;
         let store = Arc::new(store);
         let now = SystemTime::now();
@@ -216,6 +243,7 @@ async fn due_reserved_composite_adoption_finishes_in_six_to_nineteen_seconds_wit
             inner: provider.clone(),
             adoption: Duration::from_secs(seconds / 2),
             status: Duration::from_secs(seconds - seconds / 2),
+            clock: clock.clone(),
             permits: permits.clone(),
             status_hook: None,
         };
