@@ -1,8 +1,5 @@
 use super::*;
 
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-use layer2_core::sandbox::AgentLogKind;
-
 use super::native_suspension_tests::runtime_image as pinned_runtime_image;
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::sandbox_spec;
@@ -49,6 +46,46 @@ struct PendingCreate {
     custody: crate::store::MongoSandboxCredentialStore,
 }
 
+async fn assert_only_bound_status_reads(
+    backend: &InMemoryHostedBackend,
+    before: &[(RuntimeHandle, RequestFrame)],
+    sandboxes: &[&Sandbox],
+) {
+    let after = backend.requests().await;
+    assert!(after.starts_with(before));
+    let added = &after[before.len()..];
+    assert!(!added.is_empty());
+    let expected: Vec<_> = sandboxes
+        .iter()
+        .map(|sandbox| {
+            let binding = sandbox.runtime.as_ref().unwrap();
+            let home = sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap();
+            (
+                RuntimeHandle(binding.runtime_id.clone()),
+                RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
+                    sandbox_id: sandbox.id.to_string(),
+                    generation: binding.provision_generation.unwrap(),
+                    home_identity: home.identity().unwrap(),
+                }),
+            )
+        })
+        .collect();
+    assert!(
+        added.iter().all(|request| expected.contains(request)),
+        "{added:?}"
+    );
+    assert!(
+        expected.iter().all(|request| added.contains(request)),
+        "{added:?}"
+    );
+}
+
 fn assert_retired_boot_refused(
     recovered: &Sandbox,
     source: &layer2_core::sandbox::RuntimeBinding,
@@ -86,6 +123,7 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
     adapter.resources(&runtime).await.unwrap();
 
     let before_requests = harness.backend.requests().await;
+    let snapshot = harness.backend.snapshot(&runtime).await.unwrap();
     for tick in 0..4 {
         reconciler
             .run_due(now + Duration::from_secs(tick * 15))
@@ -94,8 +132,10 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
         assert_eq!(fixture.stored(&active.id).await, active);
         assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 1);
     }
-    assert_eq!(harness.backend.requests().await, before_requests);
+    assert_only_bound_status_reads(&harness.backend, &before_requests, &[&active]).await;
+    assert_eq!(harness.backend.snapshot(&runtime).await.unwrap(), snapshot);
 
+    let before_requests = harness.backend.requests().await;
     let rollback = fixture.adapter(RECONCILIATION_ROLLBACK_IMAGE);
     fixture
         .reconciler(rollback.clone())
@@ -103,7 +143,8 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
         .await
         .unwrap();
     assert_eq!(fixture.stored(&active.id).await, active);
-    assert_eq!(harness.backend.requests().await, before_requests);
+    assert_only_bound_status_reads(&harness.backend, &before_requests, &[&active]).await;
+    assert_eq!(harness.backend.snapshot(&runtime).await.unwrap(), snapshot);
     rollback.resources(&runtime).await.unwrap();
     fixture.close().await;
 }
@@ -157,7 +198,12 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
             harness.backend.snapshot(&new_runtime).await.unwrap(),
             new_snapshot
         );
-        assert_eq!(harness.backend.requests().await, before_requests);
+        assert_only_bound_status_reads(
+            &harness.backend,
+            &before_requests,
+            &[&retained, &allocated],
+        )
+        .await;
         assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 2);
     }
     fixture.close().await;
@@ -231,63 +277,7 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn continuous_reconciliation_uses_live_inactivity_policy() {
-    let fixture = fenced::MongoReconciliation::open().await;
-    let harness = &fixture.harness;
-    let (active, now) = fixture.active().await;
-    let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
-    agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;
-    fixture.store.create_agent(agent.clone()).await.unwrap();
-    fixture
-        .store
-        .append_agent_log(
-            &agent.id,
-            rfc3339_at(now),
-            AgentLogKind::ConversationOpened {
-                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                runtime_generation: agent.conversation.runtime_generation.unwrap(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        fixture
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .last_seq,
-        1
-    );
-    let policy = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
-    let reconciler = SandboxReconciler::new(
-        fixture.store.clone(),
-        fixture.adapter(&pinned_runtime_image()),
-        policy.clone(),
-        "test".into(),
-    );
-    reconciler
-        .run_due(now + Duration::from_secs(800))
-        .await
-        .unwrap();
-    assert_eq!(
-        fixture.stored(&active.id).await.status,
-        SandboxStatus::Active
-    );
-    policy.0.lock().unwrap().inactivity_pause_after_seconds = 600;
-    reconciler
-        .run_due(now + Duration::from_secs(800))
-        .await
-        .unwrap();
-    let pausing = fixture.stored(&active.id).await;
-    assert_eq!(pausing.status, SandboxStatus::Pausing);
-    assert!(pausing
-        .lifecycle
-        .paused_notice
-        .unwrap()
-        .contains("10 minutes"));
-    fixture.close().await;
+    inventory::exercise_live_inactivity_policy().await;
 }
 
 #[tokio::test]
