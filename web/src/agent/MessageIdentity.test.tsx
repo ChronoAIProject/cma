@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agentMascotAssets } from '../brand/agentMascotAssets';
+import { applyAppearance } from '../theme/appearance';
 import { MessageStream } from './MessageStream';
 import { conversationFromTranscript } from './conversation';
 import type { ConversationMessage } from './model';
@@ -30,6 +32,27 @@ function draw(identity?: MessageUser) {
     />
   );
 }
+
+afterEach(() => applyAppearance('light'));
+
+it.each(['light', 'dark'] as const)(
+  'uses the refreshed %s mark for the named assistant',
+  (theme) => {
+    applyAppearance(theme);
+    render(draw(user));
+
+    const [message] = screen.getAllByRole('article', { name: 'Chrono Agent' });
+    const avatar = message!.querySelector('.message__avatar')!;
+    const poster = avatar.querySelector('img');
+
+    expect(avatar).toHaveAttribute('aria-hidden', 'true');
+    expect(poster).toHaveAttribute('src', agentMascotAssets.ready[theme].posters[32]);
+    expect(poster).toHaveAttribute('width', '32');
+    expect(poster).toHaveAttribute('height', '32');
+    expect(poster).toHaveAttribute('alt', '');
+    expect(within(message!).queryByRole('img')).not.toBeInTheDocument();
+  },
+);
 
 it('uses one personal identity for recorded and optimistic messages and one Agent mark per run', () => {
   render(draw(user));
