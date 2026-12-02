@@ -1,12 +1,13 @@
+pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_evidence;
 use super::*;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
-    agent_control_receipt::read_owner_stop_acknowledgement,
+    agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::{AgentLogEntry, SandboxStatus, WorkspaceStatus};
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};
 use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
 use layer3_adapter::AgentOpenRequest;
 use mongodb::bson::Document;
@@ -214,10 +215,21 @@ pub(super) fn retained_stream(
         .ok_or_else(|| SandboxStoreError::Corrupt("invalid retained Restart stream".into()))
 }
 
-pub(super) fn plan(
+pub(super) async fn plan(
+    store: &MongoSandboxStore,
     current: &ControlSnapshot,
     request: &AgentRestartRequest,
-) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogEntry>), AgentControlStoreError> {
+    scope: &mut TransactionScope<'_>,
+) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogEntry>), ApplyError> {
+    let source = qualify_source(current, request).map_err(ApplyError::Domain)?;
+    let historical_turn = qualify_interrupted_first_message(store, &current.agent, scope).await?;
+    plan_transition(current, request, source, historical_turn).map_err(ApplyError::Domain)
+}
+
+fn qualify_source<'a>(
+    current: &ControlSnapshot,
+    request: &'a AgentRestartRequest,
+) -> Result<&'a AgentRestartSource, AgentControlStoreError> {
     let agent = &current.agent;
     // A competing admission consumes the Stop witness. Reject stale requests
     // before classifying evidence missing from a current Stopped Agent.
@@ -232,12 +244,22 @@ pub(super) fn plan(
         .as_ref()
         .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
     let sandbox = &current.sandbox;
-    let stored = read_owner_stop_acknowledgement(&current.row, agent)
-        .map_err(|error| match error {
-            SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
-            other => store_error(other),
-        })?
-        .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
+    let stored = if current.row.contains_key(OWNER_STOP_ACKNOWLEDGEMENT) {
+        let evidence = read_owner_stop_acknowledgement(&current.row, agent)
+            .map_err(map_stop_error)?
+            .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
+        if evidence.conversation_id != source.conversation_id
+            || evidence.worktree_id != agent.worktree_id
+        {
+            return Err(AgentControlStoreError::Conflict);
+        }
+        evidence.stop
+    } else {
+        read_rollback_stop_evidence(&current.row, agent)
+            .map_err(map_stop_error)?
+            .map(|(stop, _)| stop)
+            .ok_or(AgentControlStoreError::RestartEvidenceRequired)?
+    };
     if current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
@@ -248,39 +270,105 @@ pub(super) fn plan(
         || current.workspace.revision != source.workspace_revision
         || sandbox.revision != source.sandbox_revision
         || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
-        || stored.stop != source.stop
-        || stored.conversation_id != source.conversation_id
-        || stored.worktree_id != agent.worktree_id
+        || stored != source.stop
     {
         return Err(AgentControlStoreError::Conflict);
     }
+    Ok(source)
+}
+
+fn map_stop_error(error: SandboxStoreError) -> AgentControlStoreError {
+    match error {
+        SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
+        other => store_error(other),
+    }
+}
+
+async fn qualify_interrupted_first_message(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    scope: &mut TransactionScope<'_>,
+) -> Result<Option<u64>, ApplyError> {
+    if agent
+        .conversation
+        .first_message
+        .as_ref()
+        .is_none_or(|first| first.is_terminal())
+    {
+        return Ok(None);
+    }
+    let unsettled = || ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled);
+    let turn = agent
+        .owner_restart_first_message_turn()
+        .ok_or_else(unsettled)?;
+    if agent.conversation.active_turn.is_some() {
+        return Err(unsettled());
+    }
+    let head = agent.conversation.last_seq;
+    let interrupted = head
+        .checked_sub(1)
+        .filter(|seq| *seq > turn)
+        .ok_or_else(unsettled)?;
+    let captured = capture::capture_transaction(store, agent, scope)
+        .await
+        .map_err(log_error)?;
+    let entries = capture::points_transaction(store, &captured, &[turn, interrupted, head], scope)
+        .await
+        .map_err(log_error)?;
+    let [started, ended, stopped] = entries.as_slice() else {
+        return Err(unsettled());
+    };
+    if !matches!(started.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == turn)
+        || !matches!(ended.kind, AgentLogKind::TurnInterrupted { turn_sequence } if turn_sequence == turn)
+        || !matches!(&stopped.kind, AgentLogKind::Stopped { reason } if reason == "owner")
+        || agent.stopped_at.as_deref() != Some(stopped.appended_at.as_str())
+        || layer2_core::seconds_from_rfc3339(&ended.appended_at)
+            .zip(layer2_core::seconds_from_rfc3339(&stopped.appended_at))
+            .is_none_or(|(ended_at, stopped_at)| ended_at > stopped_at)
+    {
+        return Err(unsettled());
+    }
+    Ok(Some(turn))
+}
+
+fn plan_transition(
+    current: &ControlSnapshot,
+    request: &AgentRestartRequest,
+    source: &AgentRestartSource,
+    historical_turn: Option<u64>,
+) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogEntry>), AgentControlStoreError> {
+    let agent = &current.agent;
     let next_incarnation = agent
         .conversation
         .runtime_generation
         .and_then(|generation| generation.checked_add(1))
         .ok_or(AgentControlStoreError::Conflict)?;
-    if agent
-        .conversation
-        .first_message
-        .as_ref()
-        .is_some_and(|first| !first.is_terminal())
-    {
-        return Err(AgentControlStoreError::RestartTurnUnsettled);
-    }
-    let (mut next, interruption) = agent
-        .plan_owner_restart(&current.worktree, request.requested_at.clone())
-        .map_err(|_| {
-            if agent.conversation.active_turn.is_some() {
-                AgentControlStoreError::RestartTurnUnsettled
-            } else {
-                AgentControlStoreError::Conflict
-            }
-        })?;
-    let mut logs = interruption
-        .into_iter()
-        .map(|kind| AgentLogEntry {
+    let (mut next, events) = match historical_turn {
+        Some(turn) => agent
+            .plan_owner_restart_after_interruption(
+                &current.worktree,
+                request.requested_at.clone(),
+                turn,
+            )
+            .map_err(|_| AgentControlStoreError::RestartTurnUnsettled)?,
+        None => {
+            let (next, interruption) = agent
+                .plan_owner_restart(&current.worktree, request.requested_at.clone())
+                .map_err(|_| {
+                    if agent.conversation.active_turn.is_some() {
+                        AgentControlStoreError::RestartTurnUnsettled
+                    } else {
+                        AgentControlStoreError::Conflict
+                    }
+                })?;
+            (next, interruption.into_iter().collect())
+        }
+    };
+    let mut logs = (agent.conversation.last_seq..next.conversation.last_seq)
+        .zip(events)
+        .map(|(previous, kind)| AgentLogEntry {
             agent_id: next.id.clone(),
-            seq: next.conversation.last_seq,
+            seq: previous + 1,
             appended_at: request.requested_at.clone(),
             kind,
         })
@@ -305,6 +393,24 @@ pub(super) fn plan(
         predecessor_stop_operation: source.stop.operation_id.clone(),
     };
     Ok((next, acceptance, logs))
+}
+
+pub(super) async fn settle_historical_first_message(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    logs: &[AgentLogEntry],
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    crate::store::agent_commands::reconcile::settle_interrupted_first_message(
+        store, current, logs, session,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+        crate::store::agent_commands::ApplyError::Domain(_) => {
+            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+        }
+    })
 }
 
 #[cfg(test)]

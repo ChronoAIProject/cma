@@ -218,6 +218,14 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         .unwrap());
     assert_eq!(harness.stored(&agent.id).await, stopped);
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    rollback_fence::assert_subsequent_restart(
+        &fixture,
+        &service,
+        &caller,
+        &stopped,
+        &rollback_lease,
+    )
+    .await;
     maintenance.abort();
     fixture.database.drop().await.unwrap();
 }
