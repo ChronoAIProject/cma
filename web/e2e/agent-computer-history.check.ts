@@ -165,7 +165,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
     ).toBeVisible();
     const output = await computer.getByText('proof-10000', { exact: true }).elementHandle();
     await page.evaluate(() => {
-      const output = document.querySelector('#computer-page-activity')!;
+      const output = document.querySelector('[data-tab-panel="activity"]')!;
       const observed = {
         changes: 0,
         observer: new MutationObserver((changes) => {
@@ -195,7 +195,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
       ),
     ).toBe(0);
     await computer.getByRole('tab', { name: 'Files', exact: true }).click();
-    await expect(page.locator('#computer-page-activity')).toBeHidden();
+    await expect(page.locator('[data-tab-panel="activity"]')).toBeHidden();
     await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
     await expect(computer.locator('article')).toHaveCount(10_000);
     await page.screenshot({ path: info.outputPath('computer-10000-turns.png') });
