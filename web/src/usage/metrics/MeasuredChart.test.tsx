@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import { expect, it, vi } from 'vitest';
 import { MeasuredChart } from './MeasuredChart';
 

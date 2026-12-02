@@ -83,3 +83,52 @@ for (const transition of ['account', 'capability'] as const) {
     }
   });
 }
+
+test('LOCAL consumer reads pause during an auth outage and resume after verification', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  const bot = { ...recorded<Bot>('bots.json', 'bots-get-success'), owner: 'fixture-owner' };
+  const endpoint = `/api/v1/bots/${bot.bot_id}`;
+  let unavailable = false;
+  let reads = 0;
+  await page.route('**/auth/session', (route) =>
+    unavailable
+      ? route.fulfill({ status: 503, json: { code: 'service_unavailable' } })
+      : route.fulfill({
+          json: {
+            authenticated: true,
+            subject: bot.owner,
+            capabilities: ['manage_own_bots'],
+          },
+        }),
+  );
+  await page.route(/\/api\/v1\/bots\?/, (route) =>
+    route.fulfill({ json: { items: [], next_after: null } }),
+  );
+  await page.route(`**${endpoint}`, (route) => {
+    reads++;
+    return route.fulfill({ json: bot });
+  });
+  await page.clock.install();
+  await page.goto(`/bots/${bot.bot_id}`);
+  const heading = page.getByRole('heading', { name: bot.name, exact: true });
+  await expect(heading).toBeVisible();
+  unavailable = true;
+  const outage = page.waitForResponse('**/auth/session');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect((await outage).status()).toBe(503);
+  await expect(heading).toHaveCount(0);
+  const readsDuringOutage = reads;
+  await page.clock.runFor(6_000);
+  expect(reads).toBe(readsDuringOutage);
+
+  unavailable = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(heading).toBeVisible();
+  await expect.poll(() => reads).toBe(readsDuringOutage + 1);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});

@@ -1,5 +1,5 @@
 import { ApiError, TimeoutError, TransportError } from '@cma/client';
-import { jitteredRetryDelay, UsageBackoff, usageRequest } from './request';
+import { jitteredRetryDelay, UsageBackoff, usageRequest } from '../usage/metrics/request';
 
 export interface UsageRetryState {
   failures: number;

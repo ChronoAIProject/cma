@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ServicePage } from './ServicePage';
 import type { Denied } from './client';
@@ -209,4 +210,36 @@ it.each([
   expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Sign in with NyxID' }) !== null).toBe(signIn);
   expect(screen.queryByRole('button', { name: 'Refused read' })).not.toBeInTheDocument();
+});
+
+it('hides the old service session when capabilities change and ignores its late response', async () => {
+  let finishPrevious: ((response: Response) => void) | undefined;
+  const refresh = new Promise<Response>((resolve) => {
+    finishPrevious = resolve;
+  });
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(session()))
+    .mockReturnValueOnce(refresh)
+    .mockResolvedValueOnce(new Response('{}', { status: 403 }));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const portal = (authority: string) => (
+    <ServicePage service="event-gateway" viewer="owner" authority={authority}>
+      {(value) => <button>{value.subject} channels</button>}
+    </ServicePage>
+  );
+  const view = render(portal('prior-scope'));
+  expect(await screen.findByRole('button', { name: 'owner channels' })).toBeVisible();
+  fireEvent.focus(window);
+  const prior = fetcher.mock.calls[1]?.[1]?.signal;
+  expect(prior?.aborted).toBe(false);
+  view.rerender(portal('reduced-scope'));
+  expect(screen.queryByRole('button', { name: 'owner channels' })).not.toBeInTheDocument();
+  expect(prior?.aborted).toBe(true);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "doesn't have Event Gateway permissions",
+  );
+  await act(async () => finishPrevious?.(Response.json(session('late-owner'))));
+  expect(screen.queryByRole('button', { name: 'late-owner channels' })).not.toBeInTheDocument();
 });

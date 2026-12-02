@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
 import { runtimeUpdate } from '../api/rest/hierarchy';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
@@ -7,9 +7,10 @@ import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import { operatorFailure } from './failure';
 import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
+import { useOperatorSandbox } from '../data/operator';
 import { failureCategoryLabel } from '../vocabulary/status';
 
 function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {
@@ -56,34 +57,17 @@ export function SandboxDetail({
   readonly id: string;
   readonly onClose: () => void;
 }) {
-  const [state, setState] = useState<{
-    detail?: AdminSandboxDetail;
-    events: readonly SandboxEvent[];
-    error?: OperatorFailure;
-    loading: boolean;
-  }>({ events: [], loading: true });
-  const [reload, setReload] = useState(0);
   const [after, setAfter] = useState(0);
   const [alwaysOnBusy, setAlwaysOnBusy] = useState(false);
   const [alwaysOnError, setAlwaysOnError] = useState<string>();
   const alwaysOnNoteId = useId();
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([
-      client.admin.readSandbox(id, { signal: controller.signal }),
-      client.admin.sandboxEvents(id, { after, limit: 50, signal: controller.signal }),
-    ]).then(
-      ([detail, events]) => {
-        if (!controller.signal.aborted) setState({ detail, events, loading: false });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted)
-          setState((previous) => ({ ...previous, error: operatorFailure(error), loading: false }));
-      },
-    );
-    return () => controller.abort();
-  }, [client, id, after, reload]);
-  const detail = state.detail;
+  const read = useOperatorSandbox(client, id, after);
+  const detail = read.error === null ? read.data?.detail : undefined;
+  const state = {
+    loading: read.isPending || read.isFetching,
+    events: read.error === null ? (read.data?.events ?? []) : [],
+    error: read.isFetching || read.error === null ? undefined : operatorFailure(read.error),
+  };
   const statusPresentation =
     detail === undefined ? undefined : sandboxStatusPresentation(adminSandboxObservation(detail));
   const alwaysOnTerminal =
@@ -104,9 +88,8 @@ export function SandboxDetail({
           icon={<IconRefreshOutline16 />}
           onClick={() => {
             if (state.loading) return;
-            setState((previous) => ({ ...previous, loading: true, error: undefined }));
             setAlwaysOnError(undefined);
-            setReload((value) => value + 1);
+            void read.refetch();
           }}
         />
         <FailureNotice failure={state.error} />
@@ -161,24 +144,14 @@ export function SandboxDetail({
                             {},
                           )
                           .then(() => {
-                            setState((previous) =>
-                              previous.detail === undefined
-                                ? previous
-                                : {
-                                    ...previous,
-                                    detail: {
-                                      ...previous.detail,
-                                      sandbox: {
-                                        ...previous.detail.sandbox,
-                                        profile: {
-                                          ...previous.detail.sandbox.profile,
-                                          always_on: value,
-                                        },
-                                        revision: previous.detail.sandbox.revision + 1,
-                                      },
-                                    },
-                                  },
-                            );
+                            read.update((previous) => ({
+                              ...previous,
+                              sandbox: {
+                                ...previous.sandbox,
+                                profile: { ...previous.sandbox.profile, always_on: value },
+                                revision: previous.sandbox.revision + 1,
+                              },
+                            }));
                           })
                           .catch((error: unknown) => {
                             setAlwaysOnError(
@@ -288,7 +261,6 @@ export function SandboxDetail({
                   tabIndex={canGoToFirstEvent ? undefined : -1}
                   onClick={() => {
                     if (!canGoToFirstEvent) return;
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
                     setAfter(0);
                   }}
                 >
@@ -300,7 +272,6 @@ export function SandboxDetail({
                   tabIndex={canGoToNextEvent ? undefined : -1}
                   onClick={() => {
                     if (!canGoToNextEvent) return;
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
                     setAfter(lastEvent);
                   }}
                 >
