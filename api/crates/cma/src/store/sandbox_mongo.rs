@@ -1,5 +1,5 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::{sandbox::SandboxStoreError, StoreError};
+use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, Collection};

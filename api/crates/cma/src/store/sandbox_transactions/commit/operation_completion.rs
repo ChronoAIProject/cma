@@ -17,7 +17,9 @@ use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
 
-use super::super::sandbox_save::operation_phase::{unavailable, value, MongoSandboxPhases, CAUSE};
+#[cfg(test)]
+use super::super::sandbox_save::operation_phase::unavailable;
+use super::super::sandbox_save::operation_phase::{value, MongoSandboxPhases, CAUSE};
 
 const TERMINAL_RESULT: &str = "op_terminal_result";
 const COMMITTED_PHASE: &str = "op_committed_phase";

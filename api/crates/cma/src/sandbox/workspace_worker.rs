@@ -23,7 +23,6 @@ use self::support::{
     claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
 };
 
-#[cfg(test)]
 mod execution;
 mod failure_settlement;
 mod observations;
