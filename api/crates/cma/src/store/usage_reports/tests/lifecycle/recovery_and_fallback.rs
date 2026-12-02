@@ -122,7 +122,8 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
     // id(1): active Sandbox (healthy)
     // id(2): missing non-retired Sandbox (state says "rotating", no doc in `sandboxes`)
     // id(3): quarantined Sandbox (has `retained_sandbox_quarantine`)
-    // id(4): retired Sandbox with no doc in `sandboxes`
+    // id(4): retired Sandbox with no doc in `sandboxes` (truly absent/purged)
+    // id(5): quarantined retired Sandbox (state says "retired", undecodable quarantined doc)
     let s1 = active_sandbox(&id(1), "owner-1", "Alpha Healthy", from);
     let s3 = rotating_sandbox(&id(3), "owner-1", "Gamma Quarantined", from, true);
 
@@ -133,6 +134,7 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
             usage_state(2, "owner-1", "Beta Missing", "rotating", from),
             usage_state(3, "owner-1", "Gamma Quarantined", "rotating", from),
             usage_state(4, "owner-1", "Delta Retired", "retired", from),
+            usage_state(5, "owner-1", "Epsilon Quarantined Retired", "retired", from),
         ],
     )
     .await;
@@ -143,6 +145,15 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
             doc! {"_id": id(3)},
             doc! {"$set": {"retained_sandbox_quarantine": {"reason": "corrupt", "detected_at": ts(from)}}},
         )
+        .await
+        .unwrap();
+    store
+        .collection("sandboxes")
+        .insert_one(doc! {
+            "_id": id(5),
+            "owner": "owner-1",
+            "retained_sandbox_quarantine": {"reason": "corrupt", "detected_at": ts(from)},
+        })
         .await
         .unwrap();
 
@@ -161,8 +172,22 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
         assert!(item_ids(&body).is_empty(), "filter={filter}: {body}");
     }
 
+    // `statuses=["retired"]` includes truly absent retired id(4) and excludes quarantined id(5).
+    let retired = build_report(&store, from, at, &["retired"]).await;
+    let (code, retired_body) = request(
+        &store,
+        "GET",
+        &format!("{BASE}/{}/sandboxes", retired.report_id),
+        "operator",
+        true,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert_eq!(item_ids(&retired_body), vec![id(4)]);
+
     let all = build_report(&store, from, at, &[]).await;
-    let (_, sorted) = request(
+    let (code, sorted) = request(
         &store,
         "GET",
         &format!("{BASE}/{}/sandboxes?sort=status&order=asc", all.report_id),
@@ -171,11 +196,54 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
         Value::Null,
     )
     .await;
-    // "active" (1) < "retired" (4) < "unavailable" (2, 3)
-    assert_eq!(item_ids(&sorted), vec![id(1), id(4), id(2), id(3)]);
-    for unavailable_id in [id(2), id(3)] {
-        let row = find_item(&sorted, &unavailable_id);
-        assert_eq!(row["lifecycle"], json!({"availability": "unavailable"}));
+    assert_eq!(code, 200);
+    // "active" (1) < "retired" (4) < "unavailable" (2, 3, 5)
+    assert_eq!(item_ids(&sorted), vec![id(1), id(4), id(2), id(3), id(5)]);
+
+    let (code, initial_body) = request(
+        &store,
+        "POST",
+        &format!("{INITIAL}/{}", all.report_id),
+        "operator",
+        true,
+        json!({"first_page": {"limit": 50, "sort": "status", "order": "asc"}, "total_metrics": []}),
+    )
+    .await;
+    assert_eq!(code, 200, "{initial_body}");
+    let initial_rows = &initial_body["initial"]["rows"];
+    assert_eq!(
+        item_ids(initial_rows),
+        vec![id(1), id(4), id(2), id(3), id(5)]
+    );
+
+    let expected_retired_lifecycle = json!({
+        "availability": "authoritative",
+        "status": "retired",
+        "parked_runtime_update": false
+    });
+    for source in [&sorted, initial_rows] {
+        let row = find_item(source, &id(4));
+        assert_eq!(row["status"], "retired");
+        assert_eq!(row["lifecycle"], expected_retired_lifecycle);
+    }
+    let (code, detail_retired) = request(
+        &store,
+        "GET",
+        &format!("{BASE}/{}/sandboxes/{}", all.report_id, id(4)),
+        "operator",
+        true,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert_eq!(detail_retired["status"], "retired");
+    assert_eq!(detail_retired["lifecycle"], expected_retired_lifecycle);
+
+    for unavailable_id in [id(2), id(3), id(5)] {
+        for source in [&sorted, initial_rows] {
+            let row = find_item(source, &unavailable_id);
+            assert_eq!(row["lifecycle"], json!({"availability": "unavailable"}));
+        }
         let (code, detail) = request(
             &store,
             "GET",
@@ -209,7 +277,7 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
         .await
         .unwrap();
     let page = page_res.unwrap();
-    assert_eq!(page.items.len(), 4);
+    assert_eq!(page.items.len(), 5);
     assert!(page
         .items
         .iter()
@@ -252,6 +320,25 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
     assert_eq!(row1_detail.status, "active");
     assert_eq!(
         row1_detail.lifecycle,
+        Some(UsageMetricLifecycle::unavailable())
+    );
+
+    // Even a bare ownerless quarantined doc still hydrates as unavailable rather than retired.
+    store
+        .collection("sandboxes")
+        .update_one(doc! {"_id": id(5)}, doc! {"$unset": {"owner": ""}})
+        .await
+        .unwrap();
+    let bare_page = store.page(&all, PageQuery::default()).await.unwrap();
+    let row5 = bare_page
+        .items
+        .iter()
+        .find(|row| row.sandbox_id == id(5))
+        .unwrap();
+    assert_eq!(row5.lifecycle, Some(UsageMetricLifecycle::unavailable()));
+    let row5_detail = store.detail(&all, &id(5)).await.unwrap();
+    assert_eq!(
+        row5_detail.lifecycle,
         Some(UsageMetricLifecycle::unavailable())
     );
 

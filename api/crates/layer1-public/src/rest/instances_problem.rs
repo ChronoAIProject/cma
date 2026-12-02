@@ -25,6 +25,7 @@ pub(crate) enum HierarchyProblem {
         quota_usage: Option<layer2_core::sandbox::SandboxQuotaUsage>,
     },
     Conflict(&'static str),
+    ConflictDetail(&'static str, &'static str),
     Invalid(&'static str),
     InvalidQuery,
     InvalidPage,
@@ -95,6 +96,10 @@ impl HierarchyProblem {
             WorkspaceServiceError::ProfileNotFound => Self::ProfileNotFound("workspace"),
             WorkspaceServiceError::NotFound => Self::WorkspaceNotFound,
             WorkspaceServiceError::SandboxNotReady => Self::Conflict("sandbox_not_ready"),
+            WorkspaceServiceError::RemovalSandboxPaused => Self::ConflictDetail(
+                "sandbox_not_ready",
+                layer2_core::sandbox::Workspace::PAUSED_REMOVAL_RECOVERY,
+            ),
             WorkspaceServiceError::NameConflict => Self::Conflict("workspace_name_conflict"),
             WorkspaceServiceError::LimitReached { limit, live } => Self::LimitReached {
                 resource: "workspace",
@@ -256,6 +261,13 @@ impl IntoResponse for HierarchyProblem {
                 StatusCode::CONFLICT,
                 "resource-conflict",
                 "The operation conflicts with current resource state.",
+                code.to_owned(),
+                vec![],
+            ),
+            Self::ConflictDetail(code, detail) => (
+                StatusCode::CONFLICT,
+                "resource-conflict",
+                detail,
                 code.to_owned(),
                 vec![],
             ),

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
@@ -80,11 +81,13 @@ it('copies actual content, acknowledges success, and handles clipboard failure w
 function FeedbackMessages({
   owner = 'owner',
   enabled = true,
+  cursor,
 }: {
   readonly owner?: string;
   readonly enabled?: boolean;
+  readonly cursor?: number;
 }) {
-  const feedback = useMessageFeedback('agent', owner, enabled);
+  const feedback = useMessageFeedback('agent', owner, enabled, cursor);
   return (
     <>
       {['event:12', 'event:16'].map((id) => (
@@ -102,10 +105,10 @@ function FeedbackMessages({
     </>
   );
 }
-function wrapped(client: CmaWebClient, owner = 'owner', enabled = true) {
+function wrapped(client: CmaWebClient, owner = 'owner', enabled = true, cursor?: number) {
   return (
     <CmaClientProvider client={client}>
-      <FeedbackMessages owner={owner} enabled={enabled} />
+      <FeedbackMessages owner={owner} enabled={enabled} cursor={cursor} />
     </CmaClientProvider>
   );
 }
@@ -263,7 +266,7 @@ it('requires a successful refresh before another vote after a foreground read fa
   const read = vi
     .fn()
     .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
-    .mockRejectedValueOnce(new Error('Could not refresh votes'))
+    .mockRejectedValueOnce(new ApiError(503, 'Could not refresh votes'))
     .mockResolvedValue([]);
   const set = vi.fn();
   render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: set })));
@@ -274,10 +277,27 @@ it('requires a successful refresh before another vote after a foreground read fa
   fireEvent(window, new Event('focus'));
   expect(await first.findByText('Could not refresh votes')).toBeVisible();
   expect(helpful).toBeDisabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(helpful);
   expect(set).not.toHaveBeenCalled();
   await userEvent.click(first.getByRole('button', { name: 'Retry feedback' }));
   expect(helpful).toBeEnabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'false');
+});
+
+it.each([401, 403, 404])('clears the previous vote after a %i refresh response', async (status) => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
+    .mockRejectedValueOnce(new ApiError(status, 'Could not refresh votes'));
+  render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: vi.fn() })));
+  const first = within(screen.getByRole('article', { name: 'event:12' }));
+  const helpful = first.getByRole('button', { name: 'Helpful' });
+  await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
+
+  fireEvent(window, new Event('focus'));
+  expect(await first.findByText('Could not refresh votes')).toBeVisible();
+  expect(helpful).toBeDisabled();
   expect(helpful).toHaveAttribute('aria-pressed', 'false');
 });
 
@@ -382,6 +402,64 @@ it('discards the queued foreground refresh when the viewer changes', async () =>
   await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
   await finishOldRead();
   expect(read).toHaveBeenCalledTimes(3);
+  expect(helpful).toBeEnabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('rejects a read overtaken by durable events and coalesces the events into one fresh read', async () => {
+  let finishStale!: (items: MessageFeedback[]) => void;
+  let finishFresh!: (items: MessageFeedback[]) => void;
+  const read = vi
+    .fn<NonNullable<CmaWebClient['readMessageFeedback']>>()
+    .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
+    .mockImplementationOnce(() => new Promise((resolve) => (finishStale = resolve)))
+    .mockImplementationOnce(() => new Promise((resolve) => (finishFresh = resolve)));
+  const client = agentClient({ readMessageFeedback: read, setMessageFeedback: vi.fn() });
+  const ui = (cursor: number) => wrapped(client, 'owner', true, cursor);
+  const { rerender } = render(ui(20));
+  const helpful = within(screen.getByRole('article', { name: 'event:12' })).getByRole('button', {
+    name: 'Helpful',
+  });
+  await waitFor(() => expect(helpful).toBeEnabled());
+  rerender(ui(20));
+  expect(read).toHaveBeenCalledTimes(1);
+  rerender(ui(21));
+  rerender(ui(22));
+  rerender(ui(23));
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => finishStale([]));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(helpful).toBeDisabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'true');
+  await act(async () => finishFresh([]));
+  expect(helpful).toBeEnabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('keeps a pending vote alive while a conversation update waits to refresh', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([{ message_id: 'event:12', vote: 'up' }]);
+  let finishWrite!: (feedback: MessageFeedback) => void;
+  const set = vi.fn<NonNullable<CmaWebClient['setMessageFeedback']>>(
+    () => new Promise((resolve) => (finishWrite = resolve)),
+  );
+  const client = agentClient({ readMessageFeedback: read, setMessageFeedback: set });
+  const { rerender } = render(wrapped(client, 'owner', true, 20));
+  const helpful = within(screen.getByRole('article', { name: 'event:12' })).getByRole('button', {
+    name: 'Helpful',
+  });
+  await waitFor(() => expect(helpful).toBeEnabled());
+  await userEvent.click(helpful);
+  rerender(wrapped(client, 'owner', true, 21));
+  rerender(wrapped(client, 'owner', true, 22));
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(set.mock.calls[0]?.[3]?.signal?.aborted).toBe(false);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(helpful).toBeDisabled();
+  await act(async () => finishWrite({ message_id: 'event:12', vote: 'up' }));
+  expect(read).toHaveBeenCalledTimes(2);
   expect(helpful).toBeEnabled();
   expect(helpful).toHaveAttribute('aria-pressed', 'true');
 });

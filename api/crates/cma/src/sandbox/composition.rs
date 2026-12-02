@@ -26,7 +26,9 @@ use super::{
     },
     LiveAgentRegistry,
 };
-use crate::{shutdown::ShutdownCoordinator, store::MongoSandboxStore};
+use crate::store::MongoSandboxStore;
+
+mod spawn;
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
@@ -59,11 +61,13 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
     pub native_install_fallback_enabled: bool,
+    pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
+    pub confirmed_open_close_enabled: bool,
     pub bounded_live_fragments: bool,
     pub quiet_output: Option<layer2_core::sandbox::AgentOutputCoalescePolicy>,
     pub incremental_text: bool,
@@ -79,7 +83,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub skip_ineligible_reconciliation: bool,
     pub defer_foreign_reconciliation: bool,
     pub sandbox_reconciliation_reserved_lane: bool,
-    pub sandbox_binding_hold_metrics: bool,
+    pub runtime_policy: Arc<cma_runtime_policy::SnapshotCell>,
     pub startup_native_home_hold_enabled: bool,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
     pub execution: layer2_core::sandbox::ProvisioningExecution,
@@ -182,7 +186,7 @@ impl SandboxLifecycleComposition {
             Duration::from_secs(15),
         ))
         .with_background_resumption(config.sandbox_reconciliation_reserved_lane)
-        .with_binding_hold_metrics(config.sandbox_binding_hold_metrics)
+        .with_runtime_policy(config.runtime_policy)
         .with_startup_native_home_hold(config.startup_native_home_hold_enabled)
         .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))
@@ -292,6 +296,7 @@ impl SandboxLifecycleComposition {
         .with_managed_documents(config.managed_documents_enabled)
         .with_access_transport_migration(config.access_transport_migration);
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
+        agent_config.confirmed_open_close_enabled = config.confirmed_open_close_enabled;
         agent_config.inspection_refusal = config.inspection_refusal;
         if config.native_retirement_finality_enabled {
             agent_config.retirement_reporter = Some(dependencies.store.clone());
@@ -343,6 +348,8 @@ impl SandboxLifecycleComposition {
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
         sandbox_config.native_install_fallback_enabled = config.native_install_fallback_enabled;
+        sandbox_config.native_publisher_reopen_fallback_enabled =
+            config.native_publisher_reopen_fallback_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
         sandbox_config.park_runtime_update_sandbox = config.park_runtime_update_sandbox;
         let sandbox_worker = SandboxWorker::new_with_funding(
@@ -430,71 +437,5 @@ impl SandboxLifecycleComposition {
             .initialize_before_workers_until(std::time::SystemTime::now(), stopping)
             .await
             .map_err(|error| format!("sandbox runtime initialization failed: {error}"))
-    }
-
-    pub(crate) fn spawn(
-        self,
-        shutdown: &mut ShutdownCoordinator,
-        workers: &crate::worker_supervision::Workers,
-    ) {
-        if let Some(lifecycle) = self.inline_lifecycle {
-            shutdown.register_lifecycle(lifecycle);
-        }
-        if let Some(scheduler) = self.capacity_recovery {
-            shutdown.push(
-                "agent_capacity_recovery",
-                scheduler
-                    .spawn_supervised(shutdown.subscribe(), workers.get("agent_capacity_recovery")),
-            );
-        }
-        if let Some(scheduler) = self.retirement_wakes {
-            let name = "sandbox_retirement_wakes";
-            shutdown.push(
-                name,
-                scheduler.spawn_supervised(shutdown.subscribe(), workers.get(name)),
-            );
-        }
-        if let Some(worker) = self.stale_turns {
-            shutdown.push(
-                "agent_stale_turn_reconciliation",
-                worker.spawn(
-                    shutdown.subscribe(),
-                    workers.get("agent_stale_turn_reconciliation"),
-                ),
-            );
-        }
-        shutdown.push(
-            "agent_turn_timeout",
-            self.turn_timeouts
-                .spawn(shutdown.subscribe(), workers.get("agent_turn_timeout")),
-        );
-        shutdown.push(
-            "legacy_warmup_cleanup",
-            self.warmup.spawn(shutdown.subscribe()),
-        );
-        let signal = shutdown.subscribe();
-        shutdown.push(
-            "sandbox_reconciliation",
-            self.reconciliation
-                .spawn_supervised(signal, workers.get("sandbox_reconciliation")),
-        );
-        shutdown.push(
-            "agents",
-            self.agent
-                .spawn_supervised(shutdown.subscribe(), workers.get("agents")),
-        );
-        shutdown.push("agent_titles", self.titles.spawn(shutdown.subscribe()));
-        shutdown.push(
-            "sandbox_funding_renewal",
-            self.funding_renewal.spawn(shutdown.subscribe()),
-        );
-        shutdown.push(
-            "agent_suggestions",
-            self.suggestions.spawn(shutdown.subscribe()),
-        );
-        for (scheduler, name) in [(self.sandbox, "sandboxes"), (self.workspace, "workspaces")] {
-            let signal = shutdown.subscribe();
-            shutdown.push(name, scheduler.spawn_supervised(signal, workers.get(name)));
-        }
     }
 }

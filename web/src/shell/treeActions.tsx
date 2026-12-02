@@ -13,7 +13,7 @@ import {
 } from '../ui/icons';
 import type { TreePermissions } from './Tree';
 import type { TreeRowAction } from './TreeRow';
-import { agentDeletionReason } from '../agent/deletionEligibility';
+import { agentDeletionReason, pausedAgentDeletionGuidance } from '../agent/deletionEligibility';
 
 export function sandboxActions(
   sandbox: SandboxSummary,
@@ -191,29 +191,33 @@ export function agentActions(
             : undefined),
     });
   if (permissions.deleteAgent) {
-    const terminal = status === 'stopped' || status === 'failed';
-    const paused = terminal && sandbox?.status === 'paused' && !sandbox.lifecycle?.operation;
-    const reason =
-      agentDeletionBlock(context) ??
-      recoveryReason ??
-      (paused
-        ? 'Resume the Sandbox before deleting this Agent and its Worktree.'
-        : !runtimeAvailable
-          ? REQUIRES_ACTIVE_SANDBOX
-          : agentDeletionReason(status, permissions, sandbox!, viewerId));
-    if (
-      paused &&
-      sandbox.lifecycle &&
+    const canOpenSandbox =
+      sandbox?.status === 'paused' &&
+      sandbox.lifecycle !== undefined &&
+      sandbox.lifecycle.operation === undefined &&
+      status !== 'deleted' &&
       !stale &&
       !busy &&
       viewerId !== undefined &&
-      sandbox.owner === viewerId
-    )
+      sandbox.owner === viewerId &&
+      !canReviewUpdate;
+    const reason =
+      agentDeletionBlock(context) ??
+      recoveryReason ??
+      (sandbox ? pausedAgentDeletionGuidance(sandbox.status) : undefined) ??
+      (!runtimeAvailable
+        ? REQUIRES_ACTIVE_SANDBOX
+        : agentDeletionReason(status, permissions, sandbox!, viewerId));
+    if (canOpenSandbox)
       actions.push({
         id: OPEN_SANDBOX_TO_RESUME,
         label: 'Open Sandbox to resume',
         icon: <IconDataOutline16 />,
         route: { kind: 'sandbox', sandboxId: sandbox.id },
+        reason:
+          permissions.deleteSandbox && sandboxDeletionReason(sandbox) === undefined
+            ? 'To delete the Sandbox and all its Workspaces and Agents, open its page and choose Delete Sandbox.'
+            : undefined,
       });
     actions.push({
       id: 'delete_agent',

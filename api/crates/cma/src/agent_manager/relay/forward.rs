@@ -148,7 +148,7 @@ pub(super) fn finish(
     if let Some(diagnostic) =
         diagnostic.filter(|_| status.is_client_error() || status.is_server_error())
     {
-        diagnostic.record(Refusal::PeerResponse);
+        diagnostic.record_status(Refusal::PeerResponse, status);
     }
     let headers = response.headers().clone();
     // Keep the original relay deadline and capacity permit through the body.

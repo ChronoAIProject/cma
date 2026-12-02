@@ -3,6 +3,70 @@ use axum::{extract::State, http::StatusCode};
 use serde_json::{json, Value};
 
 #[tokio::test]
+async fn runtime_policy_keeps_outbound_capability_in_sync_with_admission() {
+    use crate::providers::{ProviderClient, ProviderRegistry};
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    let fixture = Fixture::new().await;
+    let mut service = fixture.service();
+    let scope = Scope::EventGateway;
+    let policy = Arc::new(SnapshotCell::platform(scope));
+    service.management.providers = Arc::new(
+        ProviderClient::new(
+            ProviderRegistry::parse("[]").unwrap(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            2,
+        )
+        .unwrap()
+        .with_runtime_policy(policy.clone()),
+    );
+    let epoch = uuid::Uuid::new_v4();
+    for (revision, enabled, age, expected) in [
+        (0, true, 0, false),
+        (1, false, 0, false),
+        (2, true, 0, true),
+        (3, true, 31, false),
+        (4, false, 0, false),
+    ] {
+        if revision != 0 {
+            let mut values = RegistryV1::defaults(scope);
+            values.insert(RuntimeSwitchKey::OutboundMessages, enabled);
+            let snapshot = ValidatedSnapshot::from_effective(
+                SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+                scope,
+                values,
+            )
+            .unwrap();
+            policy
+                .install(snapshot, Instant::now(), Duration::from_secs(age))
+                .unwrap();
+        }
+        let response =
+            crate::http::connections::capabilities(State(service.clone()), owner("alice", false))
+                .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body["relay_authoring"]["outbound_messages_writes_enabled"],
+            expected,
+        );
+        assert_eq!(service.management.outbound_admission().is_ok(), expected);
+    }
+}
+
+#[tokio::test]
 async fn custom_authoring_discovery_reports_gate_and_provider_recovery_independently() {
     use crate::providers::{ProviderClient, ProviderRegistry};
     use std::{sync::Arc, time::Duration};
@@ -66,20 +130,16 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
     let fixture = Fixture::new().await;
     for enabled in [false, true] {
         let mut service = fixture.service();
-        service.management.dynamic_sources_writes_enabled = !enabled;
         service.management.relay_raw_verification_writes_enabled = enabled;
-        service.management.lark_resource_writes_enabled = enabled;
+        service.management.native_lark_admission_enabled = enabled;
         service.management.native_discord_thread_history_enabled = enabled;
         service.management.native_discord_thread_lifecycle_enabled = enabled;
         service
             .management
             .native_discord_conversation_history_enabled = enabled;
-        service.management.native_lark_conversation_history_enabled = !enabled;
         service.management.native_discord_reactions_enabled = enabled;
         service.management.native_discord_rich_content_enabled = enabled;
         service.management.native_discord_forwards_enabled = !enabled;
-        service.management.multi_consumer_writes_enabled = !enabled;
-        service.management.native_bot_mentions_writes_enabled = enabled;
         service.management.thread_contract_writes_enabled = !enabled;
         service.management.outbound_messages_writes_enabled = !enabled;
         service.management.outbound_relay = Some(
@@ -101,21 +161,25 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(value["platforms"].as_array().unwrap().len(), 1);
         assert_eq!(value["platforms"][0]["id"], "telegram");
         let relay = &value["relay_authoring"];
-        assert_eq!(relay["dynamic_sources_writes_enabled"], !enabled);
+        assert_eq!(relay["dynamic_sources_writes_enabled"], true);
         assert_eq!(relay["relay_raw_verification_writes_enabled"], enabled);
-        assert_eq!(relay["lark_resource_writes_enabled"], enabled);
+        assert_eq!(relay["lark_resource_writes_enabled"], true);
+        assert_eq!(relay["lark_message_effects_writes_enabled"], true);
+        assert_eq!(relay["native_lark_intake_enabled"], enabled);
+        assert_eq!(relay["native_lark_controls_enabled"], enabled);
+        assert_eq!(relay["native_lark_forms_enabled"], enabled);
         assert_eq!(relay["native_discord_thread_history_enabled"], enabled);
         assert_eq!(relay["native_discord_thread_lifecycle_enabled"], enabled);
         assert_eq!(
             relay["native_discord_conversation_history_enabled"],
             enabled
         );
-        assert_eq!(relay["native_lark_conversation_history_enabled"], !enabled);
+        assert_eq!(relay["native_lark_conversation_history_enabled"], true);
         assert_eq!(relay["native_discord_reactions_enabled"], enabled);
         assert_eq!(relay["native_discord_rich_content_enabled"], enabled);
         assert_eq!(relay["native_discord_forwards_enabled"], !enabled);
-        assert_eq!(relay["multi_consumer_writes_enabled"], !enabled);
-        assert_eq!(relay["native_bot_mentions_writes_enabled"], enabled);
+        assert_eq!(relay["multi_consumer_writes_enabled"], true);
+        assert_eq!(relay["native_bot_mentions_writes_enabled"], true);
         assert_eq!(relay["thread_contract_writes_enabled"], !enabled);
         assert_eq!(relay["outbound_messages_writes_enabled"], !enabled);
         assert_eq!(relay["native_media_writes_enabled"], enabled);
@@ -138,11 +202,10 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
 #[tokio::test]
 async fn native_whatsapp_capabilities_separate_authoring_and_durable_activation_prerequisites() {
     let fixture = Fixture::new().await;
-    for bits in 0..8 {
+    for bits in 0..4 {
         let mut service = fixture.service();
         service.management.native_whatsapp_writes_enabled = bits & 1 != 0;
         service.management.native_whatsapp_admission_enabled = bits & 2 != 0;
-        service.management.multi_consumer_writes_enabled = bits & 4 != 0;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -155,7 +218,7 @@ async fn native_whatsapp_capabilities_separate_authoring_and_durable_activation_
         assert_eq!(authoring["native_whatsapp_writes_enabled"], bits & 1 != 0);
         assert_eq!(
             authoring["native_whatsapp_auto_activation_enabled"],
-            bits & 6 == 6
+            bits & 2 != 0
         );
         assert_eq!(value["platforms"][0]["id"], "telegram");
     }
@@ -207,14 +270,13 @@ async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisit
             .management
             .native_telegram_general_topic_lifecycle_enabled
     );
-    for bits in 0..16 {
+    for bits in 0..8 {
         let mut service = fixture.service();
         service
             .management
             .native_telegram_general_topic_lifecycle_enabled = bits & 1 != 0;
         service.management.native_telegram_topic_lifecycle_enabled = bits & 2 != 0;
         service.management.native_telegram_durable_admission_enabled = bits & 4 != 0;
-        service.management.multi_consumer_writes_enabled = bits & 8 != 0;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -224,11 +286,11 @@ async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisit
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             value["relay_authoring"]["native_telegram_general_topic_lifecycle_enabled"],
-            bits == 15
+            bits == 7
         );
         assert_eq!(
             value["relay_authoring"]["native_telegram_topic_lifecycle_enabled"],
-            bits & 14 == 14
+            bits & 6 == 6
         );
     }
 }

@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::{durability::majority_collection, sandbox_mongo::is_duplicate_key};
 
 mod dependencies;
+mod journal;
 mod mutation_mode;
-pub(crate) use dependencies::{same_image, Hold};
+pub(crate) mod rollback;
+pub(crate) use dependencies::{same_image, Hold, ReleaseUnsettled};
 pub(crate) use mutation_mode::MutationMode;
 
 pub(super) const COLLECTION: &str = "native_cold_pool_retirements";
@@ -197,7 +199,11 @@ impl MongoColdPoolRetirements {
                         "lease_owner":{"$literal":&lease.lease_owner},
                         "lease_generation":lease.generation,
                         "lease_until":{"$add":[lease.lease_started_at,LEASE_MS]},
-                    }]},
+                    }, {"$cond":[
+                        {"$eq":[{"$type":"$binding"},"missing"]},
+                        {"journal_version":1_i64,"mutation_attempts":[]},
+                        {},
+                    ]}]},
                     "$$ROOT",
                 ]}}],
             )
@@ -224,15 +230,20 @@ impl MongoColdPoolRetirements {
         phase: Phase,
         defer: bool,
     ) -> Result<bool, StoreError> {
+        let advance = phase != row.phase;
         let phase = bson::serialize_to_bson(&phase).map_err(|_| malformed())?;
         let previous = bson::serialize_to_bson(&row.phase).map_err(|_| malformed())?;
+        let mut filter = doc! {
+            "_id": &row.id, "document_schema_version": VERSION, "phase":previous,
+            "lease_owner": &row.lease_owner, "lease_generation":row.lease_generation,
+            "$expr":{"$gt":["$lease_until","$$NOW"]},
+        };
+        if advance {
+            filter.insert("pending_mutation", doc! {"$exists":false});
+        }
         self.rows
             .update_one(
-                doc! {
-                    "_id": &row.id, "document_schema_version": VERSION, "phase":previous,
-                    "lease_owner": &row.lease_owner, "lease_generation":row.lease_generation,
-                    "$expr":{"$gt":["$lease_until","$$NOW"]},
-                },
+                filter,
                 vec![doc! {"$set":{
                     "phase":phase,"due_at":{"$add":["$$NOW",if defer { RETRY_MS } else { 0 }]}
                 }}],

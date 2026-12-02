@@ -29,6 +29,8 @@ export function ShareRecipientSearch<Person extends Identity>({
   const results = current?.people ?? [];
   const loading = searchable && !current;
   const error = current && !current.people;
+  const empty = searchable && current?.people?.length === 0;
+  const status = loading ? 'Finding people…' : empty ? 'No matching people.' : '';
   useEffect(() => {
     if (!searchable) return;
     const request = new AbortController();
@@ -87,9 +89,10 @@ export function ShareRecipientSearch<Person extends Identity>({
           ))}
         </ul>
       ) : null}
-      {loading ? <p role="status">Finding people…</p> : null}
+      <p role="status" aria-atomic="true" className={status ? undefined : 'sr-only'}>
+        {status}
+      </p>
       {error ? <p role="alert">People could not be loaded. Adjust the search to retry.</p> : null}
-      {!loading && searchable && results.length === 0 && !error ? <p>No matching people.</p> : null}
       {results.length && (!single || !value.length) ? (
         <ul className="share-recipient-search__list" aria-label="Matching people">
           {results.map((person) => {

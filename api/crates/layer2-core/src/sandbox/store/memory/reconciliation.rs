@@ -86,6 +86,20 @@ impl SandboxReconciliationStore for InMemorySandboxStore {
             }
         }
         let id = mutation.sandbox.id.clone();
+        if let Some(image) = mutation.recovery_image {
+            let operation = mutation
+                .sandbox
+                .lifecycle
+                .operation
+                .as_ref()
+                .ok_or_else(|| SandboxStoreError::Corrupt("recovery operation is absent".into()))?;
+            candidate.runtime_loss_images.insert(
+                id.clone(),
+                (operation.authority().operation_id.clone(), image),
+            );
+        } else {
+            candidate.runtime_loss_images.remove(&id);
+        }
         save_record!(
             candidate,
             sandboxes,

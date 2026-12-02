@@ -55,6 +55,13 @@ impl SandboxWorkerStore for MongoSandboxStore {
         .await
     }
 
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        super::sandbox_reconciliation::runtime_loss_image(self, sandbox).await
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -319,12 +326,14 @@ async fn purge_in_transaction(
         })?;
     let aggregate = store
         .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": signed(expected_revision, "sandbox purge revision")
-                .map_err(|_| PurgeError::Conflict)?,
-        }))
+        .find_one(crate::store::work_schema::query(
+            super::account_erasure::sandbox_claims::without_claim(doc! {
+                "_id": id.as_str(),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "revision": signed(expected_revision, "sandbox purge revision")
+                    .map_err(|_| PurgeError::Conflict)?,
+            }),
+        ))
         .session(&mut *session)
         .await
         .map_err(PurgeError::Driver)?;
@@ -354,19 +363,14 @@ async fn purge_in_transaction(
         return Err(PurgeError::Conflict);
     }
     let sandbox = read_sandbox(&aggregate).map_err(|_| PurgeError::Conflict)?;
-    if store
-        .agents
-        .find_one(doc! {
-            "sandbox_id": id.as_str(),
-            "record.conversation.turn_timeout": {"$exists": true}
-        })
-        .session(&mut *session)
+    let agent_documents = super::turn_timeouts::purge::load_purgeable_agents(store, id, session)
         .await
-        .map_err(PurgeError::Driver)?
-        .is_some()
-    {
-        return Err(PurgeError::Conflict);
-    }
+        .map_err(|error| match error {
+            super::turn_timeouts::purge::PurgeAgentsError::Conflict => PurgeError::Conflict,
+            super::turn_timeouts::purge::PurgeAgentsError::Driver(error) => {
+                PurgeError::Driver(error)
+            }
+        })?;
     if sandbox.retirement_archive_pending()
         || sandbox.status != SandboxStatus::Retired
         || sandbox.runtime.is_some()
@@ -409,18 +413,6 @@ async fn purge_in_transaction(
         super::sandbox_events::TransactionEventError::Domain(_) => PurgeError::Conflict,
     })?;
 
-    let mut cursor = store
-        .agents
-        .find(doc! { "sandbox_id": id.as_str() })
-        .projection(doc! { "_id": 1, "title_effect_floor": 1, "title_effect_custody": 1 })
-        .session(&mut *session)
-        .await
-        .map_err(PurgeError::Driver)?;
-    let agent_documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(PurgeError::Driver)?;
     super::agent_title_effect::purge::require_finality(
         store,
         &agent_documents,
@@ -434,8 +426,8 @@ async fn purge_in_transaction(
     })?;
     let agent_ids = agent_documents
         .iter()
-        .filter_map(|document| document.get_str("_id").ok())
-        .collect::<Vec<_>>();
+        .map(|document| document.get_str("_id").map_err(|_| PurgeError::Conflict))
+        .collect::<Result<Vec<_>, _>>()?;
     if !agent_ids.is_empty() {
         store
             .agent_log
@@ -450,10 +442,20 @@ async fn purge_in_transaction(
             .await
             .map_err(PurgeError::Driver)?;
     }
+    let deleted_agents = store
+        .agents
+        .delete_many(doc! { "sandbox_id": id.as_str(), "record.sandbox_id": id.as_str() })
+        .session(&mut *session)
+        .await
+        .map_err(PurgeError::Driver)?;
+    if deleted_agents.deleted_count
+        != u64::try_from(agent_documents.len()).map_err(|_| PurgeError::Conflict)?
+    {
+        return Err(PurgeError::Conflict);
+    }
     for collection in [
         &store.checkpoints,
         &store.sandbox_events,
-        &store.agents,
         &store.agent_reuse_bindings,
         &store.worktrees,
         &store.workspaces,
@@ -468,11 +470,11 @@ async fn purge_in_transaction(
         .sandboxes
         .delete_one(crate::store::work_schema::query(
             super::work_publication::sandbox(
-                doc! {
+                super::account_erasure::sandbox_claims::without_claim(doc! {
                     "_id": id.as_str(),
                     "revision": signed(expected_revision, "sandbox purge revision")
                         .map_err(|_| PurgeError::Conflict)?,
-                },
+                }),
                 id.as_str(),
             )
             .map_err(|_| PurgeError::Conflict)?,

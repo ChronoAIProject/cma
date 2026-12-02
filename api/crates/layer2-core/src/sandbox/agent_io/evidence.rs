@@ -326,6 +326,23 @@ impl CommandEvidence {
         Ok(self.status)
     }
 
+    /// Verify a persisted terminal receipt against the dispatch's durable events.
+    pub fn matches_terminal_observation(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        let status = self.verified_status(command, agent)?;
+        Ok(status.is_terminal()
+            && status == command.status
+            && command.work.failure == self.failure
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.delivery == self.delivery))
+    }
+
     /// Apply only after the snapshot's entire log was validated. Clear exactly
     /// this command's lease; a newer command may already own the Agent lane.
     pub fn apply(

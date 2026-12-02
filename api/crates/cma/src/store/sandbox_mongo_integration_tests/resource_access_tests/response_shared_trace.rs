@@ -368,3 +368,88 @@ async fn response_submit_trace_links_both_post_routes_without_logging_request_co
     drop(replicas);
     f.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn relay_open_trace_keeps_the_ingress_policy_across_header_delivery() {
+    use cma_runtime_policy::{RuntimeSwitchKey::ObservationOpenTrace, Scope, SnapshotCell};
+    use tokio::sync::oneshot;
+
+    let output = Output::default();
+    let dispatch = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .with_env_filter("cma::agent_manager::observation_open=debug")
+            .with_writer(output.clone())
+            .json()
+            .finish(),
+    );
+    let (f, id) = retained(100).await;
+    let replicas = traced_servers(&f, dispatch).await;
+    let client = client();
+    let path = format!("/api/v2/responses/{id}/events");
+    let destination = replicas[0]
+        .observation
+        .destination(&f.agent.id, &f.agent.created_at)
+        .await
+        .unwrap();
+    let owner = replicas
+        .iter()
+        .position(|r| r.address == destination.member.relay_address)
+        .unwrap();
+    let peer = 1 - owner;
+    let cell = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    replicas[peer]
+        .relay
+        .install_observation_policy(cell.clone());
+    let epoch = uuid::Uuid::new_v4();
+    let install = |revision, enabled| {
+        crate::runtime_policy::install_test_policy(
+            &cell,
+            epoch,
+            revision,
+            [(ObservationOpenTrace, enabled)],
+        )
+    };
+    install(1, false);
+    for (enabled, next) in [
+        (false, Some((2, true))),
+        (true, Some((3, false))),
+        (false, None),
+    ] {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let digest = format!("{:x}", Sha256::digest(request_id.as_bytes()));
+        let (entered, reached) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        *replicas[owner].open_barrier.lock().await = Some(OpenBarrier {
+            entered,
+            release: wait,
+        });
+        let open = request(&client, &f, &replicas[peer], &path)
+            .header("x-request-id", request_id)
+            .send();
+        tokio::pin!(open);
+        tokio::select! {
+            response = &mut open => panic!("relay did not wait for response headers: {response:?}"),
+            result = tokio::time::timeout(Duration::from_secs(5), reached) => result.unwrap().unwrap(),
+        }
+        if let Some((revision, next_enabled)) = next {
+            install(revision, next_enabled);
+        }
+        release.send(()).unwrap();
+        let response = open.await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let matching = output
+            .events()
+            .into_iter()
+            .filter(|row| row["request_sha256"] == digest)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), usize::from(enabled), "{matching:?}");
+        if let Some(trace) = matching.first() {
+            assert_eq!(trace["branch"], "sse_opened");
+            assert_eq!(trace["hop"], "ingress");
+        }
+    }
+    drop(replicas);
+    f.close().await;
+}

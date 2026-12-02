@@ -30,6 +30,16 @@ impl RuntimeRecovery for CodexAdapter {
         self.hosted.prove_agent_process_closed(handle, proof).await
     }
 
+    async fn close_confirmed_agent_open(
+        &self,
+        handle: &crate::RuntimeHandle,
+        request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
+    ) -> Result<()> {
+        self.hosted
+            .close_confirmed_agent_open(handle, request)
+            .await
+    }
+
     async fn fence_agent_restart(
         &self,
         handle: &crate::RuntimeHandle,

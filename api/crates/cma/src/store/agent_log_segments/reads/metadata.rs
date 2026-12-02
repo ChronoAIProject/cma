@@ -120,15 +120,16 @@ pub(super) async fn validate_unsealed_creation(
             .await?
             .ok_or_else(corrupt)?
     } else {
-        crate::store::stale_turns::find_with_proof_budget(
+        let query = crate::store::stale_turns::find_with_proof_budget(
             &source,
             doc! {"agent_id":agent.id.as_str(),"seq":1_i64},
             session,
             snapshot,
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?
+        );
+        measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+            .await
+            .map_err(TransactionLogError::Driver)?
+            .ok_or_else(corrupt)?
     };
     read.document(
         mongodb::bson::serialize_to_vec(&row)
@@ -251,11 +252,11 @@ async fn one(
         return budget.document(source, filter, sort, session).await;
     }
     if projection.is_none() && sort.is_none() {
-        return crate::store::stale_turns::find_with_proof_budget(
-            source, filter, session, snapshot,
-        )
-        .await
-        .map_err(TransactionLogError::Driver);
+        let query =
+            crate::store::stale_turns::find_with_proof_budget(source, filter, session, snapshot);
+        return measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+            .await
+            .map_err(TransactionLogError::Driver);
     }
     let mut find = source.find_one(filter);
     if let Some(projection) = projection {
@@ -267,7 +268,7 @@ async fn one(
     if snapshot {
         find = find.read_concern(ReadConcern::snapshot());
     }
-    find.session(session)
+    measure_evidence_read(EvidenceRead::SegmentedPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)
 }

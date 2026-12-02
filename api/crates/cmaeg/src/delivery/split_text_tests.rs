@@ -363,6 +363,7 @@ async fn event_side_message_replays_confirmed_telegram_prefix_after_its_second_p
             &event,
             &message,
             &Deadline(started + Duration::from_secs(4)),
+            claim.id(),
         )
         .await;
     assert!(matches!(receipt.delivery, DeliveryOutcome::Unknown { .. }));

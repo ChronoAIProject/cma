@@ -103,12 +103,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
         let (store, id) = fixture();
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let latest = if automatic {
-            before.runtime.as_ref().unwrap().runtime_version.clone()
-        } else {
-            "image-latest".into()
-        };
-        let service = SandboxRuntimeUpdateService::new(store.clone(), latest)
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let after = if automatic {
             service.recover_failed_unpublished(&id).await.unwrap()
@@ -136,7 +131,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
 
 #[tokio::test]
 async fn automatic_recovery_does_not_race_an_explicit_upgrade_for_an_obsolete_target() {
-    let (store, id) = fixture();
+    let (store, id) = stalled_reopen_fixture();
     let store = Arc::new(store);
     let before = store.get_sandbox(&id).await.unwrap().unwrap();
     let service = SandboxRuntimeUpdateService::new(store.clone(), "new-deployment-image".into())

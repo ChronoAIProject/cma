@@ -1,4 +1,4 @@
-use super::{create, fixture, request};
+use super::{create, fixture, paged_fixture, request};
 use crate::rest::{openapi, HttpProblem};
 use axum::{
     body::{to_bytes, Body},
@@ -10,8 +10,104 @@ use tower::ServiceExt;
 
 const CREATE: &str = "/api/v2/responses";
 const CREATE_ALIAS: &str = "/api/v2/agents/{agent_id}/responses";
-const REPLAY: &str = "/api/v2/responses/{response_id}/events";
+const RETRIEVE: &str = "/api/v2/responses/{response_id}";
+pub(super) const REPLAY: &str = "/api/v2/responses/{response_id}/events";
 const ITEMS: &str = "/api/v2/conversations/{conversation_id}/items";
+
+#[tokio::test]
+async fn missing_response_observation_has_a_published_error_schema() {
+    let fixture = fixture().await;
+    let full = serde_json::to_value(openapi::document()).unwrap();
+    let scoped = openapi::agent_manager_document();
+    for (route, path) in [
+        (RETRIEVE, "/api/v2/responses/resp_missing"),
+        (REPLAY, "/api/v2/responses/resp_missing/events"),
+    ] {
+        let result = fixture
+            .router
+            .clone()
+            .oneshot(request(Method::GET, path, "owner-a", None, None))
+            .await
+            .unwrap();
+        check_error(
+            &[&full, &scoped],
+            route,
+            "get",
+            result,
+            StatusCode::NOT_FOUND,
+            "response_not_found",
+            None,
+        )
+        .await;
+        for document in [&full, &scoped] {
+            assert!(
+                document["paths"][route]["get"]["responses"]["404"]["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("response_not_found")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn paged_future_cursor_is_a_published_idless_error_for_both_transports() {
+    let fixture = paged_fixture().await;
+    let admitted = create(&fixture, false).await;
+    assert_eq!(admitted.status(), StatusCode::OK);
+    let path = format!(
+        "/api/v2/responses/{}/events",
+        admitted.headers()["x-cma-response-id"].to_str().unwrap()
+    );
+    drop(admitted);
+    let mut by_header = request(Method::GET, &path, "owner-a", None, None);
+    by_header
+        .headers_mut()
+        .insert("last-event-id", HeaderValue::from_static("99"));
+    let by_query = request(
+        Method::GET,
+        &format!("{path}?starting_after=99"),
+        "owner-a",
+        None,
+        None,
+    );
+    let full = serde_json::to_value(openapi::document()).unwrap();
+    let scoped = openapi::agent_manager_document();
+    for request in [by_query, by_header] {
+        let result = fixture.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        assert_eq!(result.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let bytes = to_bytes(result.into_body(), 4096).await.unwrap();
+        let mut lines = std::str::from_utf8(&bytes).unwrap().split_terminator('\n');
+        assert_eq!(lines.next(), Some("event: error"));
+        let data: Value =
+            serde_json::from_str(lines.next().unwrap().strip_prefix("data: ").unwrap()).unwrap();
+        assert_eq!(data["type"], "error");
+        assert_eq!(data["code"], "invalid_replay_cursor");
+        assert_eq!(data["sequence_number"], 100);
+        assert_eq!(lines.collect::<Vec<_>>(), [""]);
+        for document in [&full, &scoped] {
+            let response = &document["paths"][REPLAY]["get"]["responses"]["200"];
+            assert_eq!(
+                response["content"]["text/event-stream"]["schema"]["type"],
+                "string"
+            );
+            let description = response["description"].as_str().unwrap();
+            for term in [
+                "starting_after",
+                "Last-Event-ID",
+                "event: error",
+                "invalid_replay_cursor",
+                "no SSE id",
+            ] {
+                assert!(
+                    description.contains(term),
+                    "missing replay guidance for {term}"
+                );
+            }
+        }
+    }
+}
 
 #[tokio::test]
 async fn published_response_errors_match_the_http_contract() {
@@ -61,7 +157,7 @@ async fn published_response_errors_match_the_http_contract() {
             invalid,
             StatusCode::BAD_REQUEST,
             "invalid_json",
-            "body",
+            Some("body"),
         )
         .await;
         check_error(
@@ -71,7 +167,7 @@ async fn published_response_errors_match_the_http_contract() {
             conflict,
             StatusCode::CONFLICT,
             "agent_command_key_conflict",
-            "Idempotency-Key",
+            Some("Idempotency-Key"),
         )
         .await;
     }
@@ -103,7 +199,7 @@ async fn published_response_errors_match_the_http_contract() {
             response,
             StatusCode::UNPROCESSABLE_ENTITY,
             code,
-            param,
+            Some(param),
         )
         .await;
     }
@@ -135,14 +231,14 @@ async fn published_response_errors_match_the_http_contract() {
     }
 }
 
-async fn check_error(
+pub(super) async fn check_error(
     documents: &[&Value],
     path: &str,
     method: &str,
     response: Response,
     status: StatusCode,
     code: &str,
-    param: &str,
+    param: Option<&str>,
 ) {
     assert_eq!(response.status(), status);
     let media = response.headers()[header::CONTENT_TYPE]
@@ -153,7 +249,7 @@ async fn check_error(
     let error = body(response).await;
     assert_eq!(error["error"]["type"], "invalid_request_error");
     assert_eq!(error["error"]["code"], code);
-    assert_eq!(error["error"]["param"], param);
+    assert_eq!(error["error"]["param"], json!(param));
     for document in documents {
         let operation = &document["paths"][path][method];
         let response = &operation["responses"][status.as_str()];
@@ -190,7 +286,9 @@ fn check_shape(document: &Value, schema: &Value, body: &Value) {
             check_shape(document, &schema["properties"][field], value);
         }
     } else {
-        let expected = if body.is_string() {
+        let expected = if body.is_null() {
+            "null"
+        } else if body.is_string() {
             "string"
         } else {
             assert!(body.is_u64(), "{body}");

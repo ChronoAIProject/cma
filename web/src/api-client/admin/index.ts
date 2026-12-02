@@ -1,3 +1,5 @@
+import { readEffectiveConfig, type EffectiveConfigService } from './effective-config.js';
+export type * from './effective-config.js';
 import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
 export type { AutoPausePreview, PauseIdleNow } from './auto-pause.js';
 import {
@@ -6,13 +8,7 @@ import {
   type ReconcilePendingHomesRequest,
 } from './pending-homes.js';
 export type * from './pending-homes.js';
-import {
-  warmPoolList,
-  warmPoolView,
-  validateWarmPoolTarget,
-  type ConfigureWarmPoolBody,
-  type ResizeWarmPoolBody,
-} from './warm-pools.js';
+import * as warmPools from './warm-pools.js';
 export type * from './warm-pools.js';
 import type { ResolvedConfig } from '../config.js';
 import { bindingHoldOverview } from './binding-holds.js';
@@ -56,6 +52,7 @@ import {
   object,
   text,
   type Output,
+  type Parser,
 } from '../schema.js';
 import {
   patchSettingsRequest,
@@ -69,6 +66,7 @@ import {
 import {
   activityAction,
   activityChannel,
+  activityPage,
   activityRecord,
   activitySummary,
   adminPage,
@@ -137,6 +135,10 @@ function bound(options: { readonly limit?: number; readonly cursor?: string }) {
 export class Administration {
   constructor(readonly config: ResolvedConfig) {}
 
+  readEffectiveConfig(service: EffectiveConfigService, options: OperationOptions = {}) {
+    return readEffectiveConfig(this.config, service, options);
+  }
+
   bindingHolds(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/runtime-binding-holds', bindingHoldOverview, {
       ...options,
@@ -145,40 +147,23 @@ export class Administration {
   }
 
   listWarmPools(options: OperationOptions = {}) {
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolList, options);
+    return warmPools.listWarmPools(this.config, options);
   }
   configureWarmPool(
-    body: ConfigureWarmPoolBody,
+    body: warmPools.ConfigureWarmPoolBody,
     options: OperationOptions & { readonly idempotencyKey: string },
   ) {
-    validateWarmPoolTarget(body);
-    if (
-      !options.idempotencyKey ||
-      options.idempotencyKey.length > 128 ||
-      !/^[\x21-\x7e]+$/.test(options.idempotencyKey)
-    )
-      throw new ValidationError('a valid Idempotency-Key is required');
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolView, {
-      ...options,
-      method: 'POST',
-      expectedStatus: 202,
-      body,
-      headers: { 'Idempotency-Key': options.idempotencyKey },
-    });
+    return warmPools.configureWarmPool(this.config, body, options);
   }
-  resizeWarmPool(id: string, body: ResizeWarmPoolBody, options: OperationOptions = {}) {
-    validateWarmPoolTarget(body);
-    return read(
-      this.config,
-      `/api/v1/admin/warm-pools/${segment(id)}`,
-      identity(warmPoolView, id),
-      {
-        ...options,
-        method: 'PUT',
-        expectedStatus: 202,
-        body,
-      },
-    );
+  resizeWarmPool(id: string, body: warmPools.ResizeWarmPoolBody, options: OperationOptions = {}) {
+    return warmPools.resizeWarmPool(this.config, id, body, options);
+  }
+  reconcileWarmPool(
+    id: string,
+    body: warmPools.ReconcileWarmPoolBody,
+    options: OperationOptions = {},
+  ) {
+    return warmPools.reconcileWarmPool(this.config, id, body, options);
   }
   listSandboxes(options: AdminSandboxListOptions = {}) {
     bound(options);
@@ -431,27 +416,8 @@ export class Administration {
   }
   /** Table fields only; use listActivity for the complete retained audit details. */
   listActivitySummary(options: ActivityListOptions = {}) {
-    bound(options);
-    if (options.action !== undefined) input(activityAction, options.action);
-    if (options.channel !== undefined) input(activityChannel, options.channel);
     const request = (excludeSuccessfulReads: boolean) =>
-      read(
-        this.config,
-        query('/api/v1/admin/activity', {
-          view: 'summary',
-          actor: options.actor,
-          action: options.action,
-          channel: options.channel,
-          result: options.result,
-          recorded_from: options.recordedFrom,
-          recorded_before: options.recordedBefore,
-          exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
-          cursor: options.cursor,
-          limit: options.limit,
-        }),
-        adminPage(activitySummary),
-        options,
-      );
+      this.activityPage(activitySummary, options, excludeSuccessfulReads, 'summary');
     if (options.excludeSuccessfulReads !== true) return request(false);
     return request(true).catch((error: unknown) => {
       // Older Agent Managers reject unknown query options during a mixed rollout.
@@ -467,23 +433,32 @@ export class Administration {
     });
   }
   listActivity(options: ActivityListOptions = {}) {
+    return this.activityPage(activityRecord, options, options.excludeSuccessfulReads === true);
+  }
+  private activityPage<T>(
+    item: Parser<T>,
+    options: ActivityListOptions,
+    excludeSuccessfulReads: boolean,
+    view?: 'summary',
+  ) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
     if (options.channel !== undefined) input(activityChannel, options.channel);
     return read(
       this.config,
       query('/api/v1/admin/activity', {
+        view,
         actor: options.actor,
         action: options.action,
         channel: options.channel,
         result: options.result,
         recorded_from: options.recordedFrom,
         recorded_before: options.recordedBefore,
-        exclude_successful_reads: options.excludeSuccessfulReads === true ? 'true' : undefined,
+        exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
         cursor: options.cursor,
         limit: options.limit,
       }),
-      adminPage(activityRecord),
+      activityPage(item),
       options,
     );
   }

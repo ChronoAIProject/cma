@@ -8,9 +8,20 @@ use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::{api::DynamicObject, Resource, ResourceExt};
 use std::collections::{BTreeMap, BTreeSet};
 
-const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
+pub(super) const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
 const ASSIGNMENT: &str = "agents.x-k8s.io/sandbox-name";
-const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+pub(super) const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+
+pub(super) fn warm_pool_label_matches<K: Resource>(
+    resource: &K,
+    pool_name: &str,
+    pool_hash: &str,
+) -> bool {
+    resource
+        .labels()
+        .get(POOL_LABEL)
+        .is_some_and(|value| value == pool_hash || value == pool_name)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct UnclaimedSpare {
@@ -63,7 +74,13 @@ pub(super) fn prove_detached_from_pool(
     let name = member.name_any();
     let pool_hash = super::super::pods::name_hash(&binding.name);
     if member.metadata.deletion_timestamp.is_some()
-        || member.labels().contains_key(POOL_LABEL)
+        || assignment_names(claim).any(|assigned| assigned != name)
+    {
+        return Err(rejected(
+            "native drain retained Sandbox is terminating or its assignment changed",
+        ));
+    }
+    if member.labels().contains_key(POOL_LABEL)
         || member
             .labels()
             .values()
@@ -73,11 +90,8 @@ pub(super) fn prove_detached_from_pool(
                 || owner.name == binding.name
                 || owner.kind == "SandboxWarmPool"
         })
-        || assignment_names(claim).any(|assigned| assigned != name)
     {
-        return Err(rejected(
-            "native drain retained Sandbox is still attached to warm pool",
-        ));
+        return Err(crate::AdapterError::NativePoolDrainAttachedMember);
     }
     Ok(())
 }
@@ -90,10 +104,7 @@ pub(super) fn prove_unclaimed_spare(
     member: &DynamicObject,
 ) -> Result<Option<UnclaimedSpare>> {
     let pool_hash = super::super::pods::name_hash(&binding.name);
-    let has_pool_label = member
-        .labels()
-        .get(POOL_LABEL)
-        .is_some_and(|value| value == &pool_hash || value == &binding.name);
+    let has_pool_label = warm_pool_label_matches(member, &binding.name, &pool_hash);
     let pool_associated = associated(member, binding) || has_pool_label;
     if !pool_associated {
         return Ok(None);
@@ -118,9 +129,7 @@ pub(super) fn prove_unclaimed_spare(
             .pointer("/spec/podTemplate/metadata/labels/agents.x-k8s.io~1claim-uid")
             .is_some()
     {
-        return Err(rejected(
-            "native drain found a claimed or unrecorded Sandbox attached to the pool",
-        ));
+        return Err(crate::AdapterError::NativePoolDrainAttachedMember);
     }
     let uid = member
         .uid()
@@ -217,11 +226,7 @@ fn dependent_spare<K: Resource>(
         else {
             return Ok(true);
         };
-        if associated(member, binding)
-            || member
-                .labels()
-                .get(POOL_LABEL)
-                .is_some_and(|value| value == pool_hash || value == &binding.name)
+        if associated(member, binding) || warm_pool_label_matches(member, &binding.name, pool_hash)
         {
             return Ok(true);
         }
@@ -229,7 +234,7 @@ fn dependent_spare<K: Resource>(
     Ok(false)
 }
 
-fn assignment_names(claim: &DynamicObject) -> impl Iterator<Item = &str> {
+pub(super) fn assignment_names(claim: &DynamicObject) -> impl Iterator<Item = &str> {
     [
         claim
             .data

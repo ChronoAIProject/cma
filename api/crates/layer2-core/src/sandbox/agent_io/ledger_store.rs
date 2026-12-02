@@ -117,6 +117,17 @@ pub trait AgentCommandStore: Send + Sync {
         Ok(self.get_command(id).await?.map(|command| (command, false)))
     }
 
+    /// Read one owner-scoped page of parked response commands from the ledger.
+    async fn command_review_page(
+        &self,
+        _agent: &crate::AgentId,
+        _owner: &crate::SubjectId,
+        _after: u64,
+        _limit: usize,
+    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Detect an existing mismatch before opening replay. Output reads must
     /// independently verify the binding in their own capture.
     async fn response_source_matches(

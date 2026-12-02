@@ -53,16 +53,23 @@ impl TryFrom<&crate::agent_sandbox::PodBinding> for RetirementPod {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementReceiverProbe {
+    Reachable(RetirementPod),
+    Unreachable(RetirementPod),
+    Inconclusive,
+}
+
 #[async_trait::async_trait]
 pub trait RuntimeRetirement: Send + Sync {
-    /// Observe three consecutive failures against an unchanged owned Pod.
+    /// Observe a valid challenge or three consecutive failures on an unchanged owned Pod.
     /// This probe grants no authority to confirm or renew a runtime lease.
-    async fn probe_unreachable_receiver(
+    async fn probe_retirement_receiver(
         &self,
         _request: &RuntimeAdoptionRequest,
         _owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<Option<RetirementPod>> {
-        Ok(None)
+    ) -> Result<RetirementReceiverProbe> {
+        Ok(RetirementReceiverProbe::Inconclusive)
     }
 
     /// Repeat one ownership challenge without confirming or renewing it.

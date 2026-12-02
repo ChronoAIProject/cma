@@ -60,7 +60,7 @@ describe('Trigger publisher flow', () => {
     expect(title).toHaveFocus();
     await user.keyboard('Project notes');
     expect(title).toHaveValue('Project notes');
-    expect(title).toHaveAttribute('aria-invalid', 'false');
+    expect(title).not.toHaveAttribute('aria-invalid');
     expect(title).not.toHaveAccessibleDescription();
   });
 
@@ -244,6 +244,32 @@ describe('Trigger publisher flow', () => {
     expect(calls[1]?.[2].idempotencyKey).toBe(calls[0]?.[2].idempotencyKey);
   });
 
+  it('drops a server field refusal when the rejected draft is edited', async () => {
+    const user = userEvent.setup();
+    const test = publisherFixture(draft);
+    render(<RoutedPublisher client={test.client} initial={draft} />);
+    await screen.findByRole('heading', { name: 'What it opens' });
+    await toPresentation(user);
+    const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'title' });
+    await user.type(title, ' updated');
+    const message = 'Choose a different title.';
+    test.triggers.save.mockRejectedValueOnce(
+      new ApiError(422, message, 'validation_error', undefined, undefined, {
+        field: 'presentation.title',
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(title).toHaveFocus());
+    expect(title).toHaveAccessibleDescription(message);
+    expect(title.validationMessage).toBe(message);
+
+    await user.type(title, ' again');
+    expect(title).not.toHaveAttribute('aria-invalid');
+    expect(title).not.toHaveAttribute('aria-describedby');
+    expect(title.validity.valid).toBe(true);
+    expect(test.triggers.save).toHaveBeenCalledOnce();
+  });
+
   it('shows server private-profile refusals beside the exact target picker', async () => {
     const user = userEvent.setup();
     const test = publisherFixture(draft);
@@ -371,5 +397,58 @@ describe('Trigger publisher flow', () => {
     const calls = vi.mocked(test.client.triggers.retire).mock.calls;
     expect(calls[0]?.[1].idempotencyKey).toBe(calls[1]?.[1].idempotencyKey);
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  });
+
+  it('exposes aria-current="step" and current-step text exclusively on the active wizard step', async () => {
+    const user = userEvent.setup();
+    const { client } = publisherFixture();
+    render(<RoutedPublisher client={client} />);
+    await screen.findByRole('heading', { name: 'What it opens' });
+
+    const expectedNames = [
+      'What it opens',
+      'When someone clicks again',
+      'What it says',
+      'Where it lives',
+      'Publish',
+    ];
+    const expectCurrentStep = (activeIndex: number) => {
+      const list = screen.getByRole('list', { name: 'Publishing steps' });
+      const items = within(list).getAllByRole('listitem');
+      expect(items).toHaveLength(expectedNames.length);
+      items.forEach((item, index) => {
+        if (index === activeIndex) {
+          expect(item).toHaveAttribute('aria-current', 'step');
+          expect(item).toHaveTextContent(
+            `${String(index + 1)}${expectedNames[index]!} (current step)`,
+          );
+        } else {
+          expect(item).not.toHaveAttribute('aria-current');
+          expect(item).not.toHaveTextContent('current step');
+        }
+      });
+      expect(
+        screen.getByRole('heading', { level: 2, name: expectedNames[activeIndex]! }),
+      ).toBeVisible();
+    };
+
+    expectCurrentStep(0);
+    await next(user);
+    expectCurrentStep(1);
+    await next(user);
+    expectCurrentStep(2);
+    // Validation failure keeps the active step indicator on step 3.
+    await next(user);
+    expectCurrentStep(2);
+    await user.type(screen.getByRole('textbox', { name: 'title' }), 'Wizard step check');
+    await next(user);
+    expectCurrentStep(3);
+    await next(user);
+    expectCurrentStep(4);
+
+    for (let index = 3; index >= 0; index -= 1) {
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      expectCurrentStep(index);
+    }
   });
 });

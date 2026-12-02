@@ -36,7 +36,19 @@ impl ReceiverRevocation for ReceiverFence {
         custody: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
-        match self.settlement_exchange(custody).await {
+        #[cfg(feature = "qualification-hooks")]
+        let injected = self
+            .authority
+            .upgrade()
+            .and_then(|authority| authority.qualification_revoke_fault(&self.identity));
+        #[cfg(feature = "qualification-hooks")]
+        let result = match injected {
+            Some(fault) => Err(qualification_failure(fault)),
+            None => self.settlement_exchange(custody).await,
+        };
+        #[cfg(not(feature = "qualification-hooks"))]
+        let result = self.settlement_exchange(custody).await;
+        match result {
             Ok(cleanup) => Ok(cleanup),
             Err(failure) => {
                 let kind = failure.settlement_failure();
@@ -48,6 +60,44 @@ impl ReceiverRevocation for ReceiverFence {
                 Err(kind)
             }
         }
+    }
+}
+
+#[cfg(feature = "qualification-hooks")]
+fn qualification_failure(
+    fault: crate::owner_protocol::RevokeQualificationFault,
+) -> OwnershipExchangeFailure {
+    use crate::owner_protocol::RevokeQualificationFault;
+    let failure = OwnershipExchangeFailure::from(OwnershipFailure::new(
+        Phase::Revoke,
+        Reason::TransportUnavailable,
+    ));
+    match fault {
+        RevokeQualificationFault::Stale => {
+            failure.with_settlement_origin(ReceiverSettlementFailure::AuthorityLost)
+        }
+        RevokeQualificationFault::Invalid => failure,
+    }
+}
+
+#[cfg(all(test, feature = "qualification-hooks"))]
+#[test]
+fn qualification_faults_preserve_the_incident_classifications() {
+    use crate::owner_protocol::RevokeQualificationFault;
+    for (fault, expected) in [
+        (
+            RevokeQualificationFault::Stale,
+            ReceiverSettlementFailure::AuthorityLost,
+        ),
+        (
+            RevokeQualificationFault::Invalid,
+            ReceiverSettlementFailure::Unclassified,
+        ),
+    ] {
+        let result = qualification_failure(fault);
+        assert_eq!(result.settlement_failure(), expected);
+        assert_eq!(result.observation.phase, Phase::Revoke);
+        assert_eq!(result.observation.reason, Reason::TransportUnavailable);
     }
 }
 

@@ -15,7 +15,9 @@ pub(crate) enum ReportStatusClass {
 
 impl ReportStatusClass {
     pub(crate) fn from_inventory(item: &Inventory) -> Self {
-        if let Some(sandbox) = item.authoritative_sandbox() {
+        if item.sandbox_quarantined {
+            Self::Unavailable
+        } else if let Some(sandbox) = item.authoritative_sandbox() {
             if runtime_update_parked(sandbox) {
                 Self::Known("failed")
             } else {
@@ -58,6 +60,7 @@ impl ReportStatusClass {
 
 enum ObservedSandbox {
     Authoritative(Box<Sandbox>),
+    Quarantined,
     Unreadable,
 }
 
@@ -88,9 +91,7 @@ impl ReportingStore {
     ) -> std::result::Result<HashMap<String, ObservedSandbox>, mongodb::error::Error> {
         let mut cursor = self
             .collection("sandboxes")
-            .find(super::super::sandbox_quarantine::exclude(
-                doc! {"_id": {"$in": ids}},
-            ))
+            .find(doc! {"_id": {"$in": ids}})
             .batch_size(u32::try_from(ids.len()).unwrap_or(200))
             .max_time(DB_DEADLINE)
             .await?;
@@ -99,6 +100,10 @@ impl ReportingStore {
             let Some(id) = doc.get_str("_id").ok().map(str::to_owned) else {
                 continue;
             };
+            if super::super::sandbox_quarantine::contains(&doc) {
+                observed.insert(id, ObservedSandbox::Quarantined);
+                continue;
+            }
             match super::super::sandboxes::read_sandbox(&doc) {
                 Ok(sandbox) => {
                     observed.insert(
@@ -139,7 +144,9 @@ fn apply_live_observation(row: &mut Row, observed: Option<&ObservedSandbox>) {
                 parked_runtime_update: Some(runtime_update_parked(sandbox)),
             });
         }
-        Some(ObservedSandbox::Authoritative(_)) | Some(ObservedSandbox::Unreadable) => {
+        Some(ObservedSandbox::Authoritative(_))
+        | Some(ObservedSandbox::Quarantined)
+        | Some(ObservedSandbox::Unreadable) => {
             row.lifecycle = Some(UsageMetricLifecycle::unavailable());
         }
         None if row.status == "retired" => {

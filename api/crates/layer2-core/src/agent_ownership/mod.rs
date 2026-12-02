@@ -136,6 +136,14 @@ pub trait OwnershipStore: Send + Sync {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError>;
+    /// Use the caller's cutoff for admission, the serving write and its readback.
+    async fn heartbeat_until(
+        &self,
+        instance_id: &str,
+        _until: tokio::time::Instant,
+    ) -> Result<Membership, OwnershipError> {
+        self.heartbeat(instance_id, false).await
+    }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     async fn owner(&self, agent_id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError>;
     /// A page of observations may defer background work. Missing observations

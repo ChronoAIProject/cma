@@ -35,6 +35,7 @@ async function open(page: Page, baseURL: string) {
   });
   fixture.append({ type: 'turn_completed', turn_sequence: 1 });
   await fixture.route(page, baseURL);
+  await fixture.suggestReply(page, text);
   await page.route('**/api/v1/agents/agt_contract/answers/*/deliverables', (route) =>
     route.fulfill({
       json: { agent_id: 'agt_contract', answer_id: 'event:3', turn_sequence: 1, items: [] },
@@ -53,6 +54,84 @@ async function open(page: Page, baseURL: string) {
     }),
   );
   return fixture;
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL suggestion timeout and confirmed failure at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = await open(page, baseURL!);
+      const endpoint = '**/api/v1/agents/agt_contract/suggestions?*';
+      let reads = 0;
+      let confirmedFailure = false;
+      await page.route(endpoint, (route) => {
+        expect(route.request().method()).toBe('GET');
+        const query = new URL(route.request().url()).searchParams;
+        expect(query.get('turn_sequence')).toBe('1');
+        expect(query.get('answer_sequence')).toBe('3');
+        reads += 1;
+        if (confirmedFailure) {
+          return route.fulfill({
+            json: {
+              status: 'failed',
+              set: null,
+              observation: {
+                failure: 'timeout',
+                elapsed_ms: 60_000,
+                usage: {
+                  model: null,
+                  input_tokens: null,
+                  cached_input_tokens: null,
+                  output_tokens: null,
+                  cost: null,
+                },
+              },
+            },
+          });
+        }
+        if (reads === 1) return route.fulfill({ status: 504 });
+        return route.fulfill({ json: reads === 2 ? { status: 'running', set: null } : saved });
+      });
+
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        const timeout = page.waitForResponse(
+          (response) => response.url().includes('/suggestions?') && response.status() === 504,
+        );
+        await page.goto('/agents/agt_contract');
+        await timeout;
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        const field = page.getByRole('textbox', { name: 'Message', exact: true });
+        await field.fill('Keep this draft.');
+        const choice = page.getByRole('button', { name: text, exact: true });
+        await expect(choice).toBeEnabled({ timeout: 10_000 });
+        await expect(choice).toBeInViewport({ ratio: 1 });
+        await expect(field).toHaveValue('Keep this draft.');
+        expect(reads).toBe(3);
+        await page.screenshot({ path: info.outputPath('late-suggestion.png') });
+
+        confirmedFailure = true;
+        await page.clock.install();
+        const failure = page.waitForResponse(endpoint);
+        await page.reload();
+        await expect((await failure).json()).resolves.toMatchObject({ status: 'failed' });
+        await expect(field).toBeEnabled();
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.clock.runFor(3500);
+        await expect(page.getByRole('region', { name: 'Next you can ask' })).toHaveCount(0);
+        expect(reads).toBe(4);
+        await page.screenshot({ path: info.outputPath('confirmed-failure.png') });
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
 }
 
 for (const width of [1440, 320]) {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::{replay_corpus, Corpus};
+use super::{corpus::replay_corpus, Corpus};
 mod agent_list_privacy;
 mod desktop_privacy;
 mod desktop_privacy_tests;

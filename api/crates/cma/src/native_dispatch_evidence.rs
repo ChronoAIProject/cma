@@ -20,6 +20,8 @@ struct Evidence {
     dispatch_audit: Journal,
     completions: Vec<Completion>,
     watches: Vec<Watch>,
+    #[serde(default)]
+    template_snapshots: Vec<TemplateSnapshot>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +83,37 @@ struct Event {
     object: Value,
 }
 
+// The qualified exporter attests that the pool and template share one
+// resource-version domain and preserves both the exact LIST request and response.
+#[derive(Deserialize)]
+struct TemplateSnapshot {
+    audit_id: String,
+    scope: HomeVolumeScope,
+    path: String,
+    name: String,
+    requested_version: String,
+    resource_version_match: String,
+    shared_resource_version_domain: bool,
+    list: TemplateList,
+}
+
+#[derive(Deserialize)]
+struct TemplateList {
+    #[serde(rename = "apiVersion")]
+    api_version: String,
+    kind: String,
+    metadata: TemplateListMetadata,
+    items: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateListMetadata {
+    resource_version: String,
+    #[serde(rename = "continue")]
+    continuation: Option<String>,
+}
+
 pub(crate) fn command(arguments: &[String]) -> Result<usize, &'static str> {
     let [_, path] = arguments else {
         return Err("usage: cma --verify-native-dispatch-evidence PRIVATE_INPUT");
@@ -105,6 +138,11 @@ impl Evidence {
     fn verify(&self) -> Result<usize, &'static str> {
         let journal = &self.dispatch_audit;
         let count = journal.requests.len();
+        let resize_count = journal
+            .requests
+            .iter()
+            .filter(|request| request.method == "PATCH")
+            .count();
         if self.state != "dispatched"
             || journal.version != 1
             || !journal.sealed
@@ -115,6 +153,9 @@ impl Evidence {
             || self.watches.len() != count
         {
             return Err("native dispatch permit held: incomplete sealed history");
+        }
+        if self.template_snapshots.len() != resize_count {
+            return Err("native dispatch permit held: incomplete template history");
         }
         let mut audit_ids = HashSet::new();
         let mut markers = HashSet::new();
@@ -147,8 +188,86 @@ impl Evidence {
             if !matches_request(journal, request, completion, watch) {
                 return Err("native dispatch permit held: original write is unproved");
             }
+            if request.method == "PATCH" && !self.matches_template_at_resize(request, completion) {
+                return Err("native dispatch permit held: template UID at resize is unproved");
+            }
         }
         Ok(count)
+    }
+
+    fn matches_template_at_resize(
+        &self,
+        request: &NativePoolAuditRequest,
+        completion: &Completion,
+    ) -> bool {
+        let mut snapshots = self
+            .template_snapshots
+            .iter()
+            .filter(|snapshot| snapshot.audit_id == request.audit_id);
+        let (Some(snapshot), None, Some((_, committed_version))) = (
+            snapshots.next(),
+            snapshots.next(),
+            identity(&completion.response),
+        ) else {
+            return false;
+        };
+        snapshot.matches(&self.dispatch_audit.scope, request, committed_version)
+    }
+}
+
+impl TemplateSnapshot {
+    fn matches(
+        &self,
+        scope: &HomeVolumeScope,
+        request: &NativePoolAuditRequest,
+        committed_version: &str,
+    ) -> bool {
+        let Some((pool, spec)) = request.marker.as_ref().and_then(|marker| {
+            marker
+                .patch_identity
+                .as_ref()
+                .zip(marker.patch_spec.as_ref())
+        }) else {
+            return false;
+        };
+        let (Some(namespace), Some(name), Some(expected_uid), [template]) = (
+            pool.namespace.as_deref(),
+            spec.pointer("/sandboxTemplateRef/name")
+                .and_then(Value::as_str),
+            pool.annotations
+                .as_ref()
+                .and_then(|annotations| annotations.get("cma/pool-template-uid")),
+            self.list.items.as_slice(),
+        ) else {
+            return false;
+        };
+        self.scope == *scope
+            && self.shared_resource_version_domain
+            && self.path == format!("{PROVIDER_PATH}{namespace}/sandboxtemplates")
+            && self.name == name
+            && self.resource_version_match == "Exact"
+            && self.requested_version == committed_version
+            && self.list.metadata.resource_version == committed_version
+            && self
+                .list
+                .metadata
+                .continuation
+                .as_deref()
+                .is_none_or(str::is_empty)
+            && self.list.api_version == "extensions.agents.x-k8s.io/v1beta1"
+            && self.list.kind == "SandboxTemplateList"
+            && template.get("apiVersion").and_then(Value::as_str)
+                == Some(self.list.api_version.as_str())
+            && template.get("kind").and_then(Value::as_str) == Some("SandboxTemplate")
+            && template.pointer("/metadata/name").and_then(Value::as_str) == Some(name)
+            && template
+                .pointer("/metadata/namespace")
+                .and_then(Value::as_str)
+                == Some(namespace)
+            && template
+                .pointer("/metadata/deletionTimestamp")
+                .is_none_or(Value::is_null)
+            && identity(template).is_some_and(|(uid, _)| uid == expected_uid)
     }
 }
 

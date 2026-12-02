@@ -93,7 +93,7 @@ async fn finish(store: &MongoSandboxStore, agent: &Agent, chunks: usize) {
                 &agent.id,
                 1,
                 &mut assembly,
-                chunk(&format!("output {offset} ")),
+                &chunk(&format!("output {offset} ")),
                 layer2_core::now_rfc3339(),
             )
             .await
@@ -104,7 +104,7 @@ async fn finish(store: &MongoSandboxStore, agent: &Agent, chunks: usize) {
             &agent.id,
             1,
             &mut assembly,
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

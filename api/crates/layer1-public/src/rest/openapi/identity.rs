@@ -87,7 +87,11 @@ pub(super) fn secure_operations(document: &mut utoipa::openapi::OpenApi) {
                     SecurityRequirement::new("sessionCookie", std::iter::empty::<String>()),
                     SecurityRequirement::new("nyxidProxyIdentity", std::iter::empty::<String>()),
                 ]
-            } else if path == crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH {
+            } else if matches!(
+                path.as_str(),
+                crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH
+                    | crate::rest::admin::runtime_switches::PROJECTION_PATH
+            ) {
                 vec![SecurityRequirement::new(
                     "bearerAuth",
                     std::iter::empty::<String>(),

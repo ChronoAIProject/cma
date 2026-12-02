@@ -13,6 +13,7 @@ import { v2ResponseFrames } from './responses-v2/stream.js';
 import { submitResponseStream, type V2RecoveryNotice } from './responses-v2/recovery.js';
 export type { V2RecoveryNotice } from './responses-v2/recovery.js';
 import * as controls from './responses-v2/controls.js';
+import { readCommandReviews } from './responses-v2/command-review.js';
 import * as interruption from './responses-v2/interruption.js';
 import type { V2ResponseInterruptionRequest } from './responses-v2/interruption.js';
 import * as queuedCancellation from './responses-v2/queued-cancellation.js';
@@ -105,6 +106,13 @@ export class ResponsesV2 {
     options: CommandOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
+  }
+  /** Owner-only parked Responses discovery, independent of turn history. */
+  listCommandReviews(
+    agentId: string,
+    options: OperationOptions & { readonly after?: string } = {},
+  ) {
+    return readCommandReviews(this.config, agentId, options);
   }
   /** One safe command-status poll. Completed control means delivery; inspect the target outcome separately. */
   readCommand(commandId: string, options: OperationOptions = {}) {

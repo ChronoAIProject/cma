@@ -27,8 +27,9 @@
 /*
  * A drag writes widths at pointer cadence. Easing them would leave the column
  * trailing the handle, which reads as lag rather than as smoothness. A frame
- * still resolving its first measured width has no earlier layout to ease from:
- * animating its placeholder slid every control under the pointer on arrival.
+ * resolving a new measured width — on first mount or after a viewport resize —
+ * must snap immediately rather than easing fixed tracks across the narrower
+ * viewport and clipping the centre.
  */
 .frame[data-dragging],
 .frame[data-measuring] {

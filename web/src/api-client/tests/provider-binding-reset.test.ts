@@ -110,6 +110,7 @@ const inspection = {
   agent_id: 'agt_current',
   state: 'ready',
   agent_status: 'ready',
+  reset_advice: { eligible: false, reason: 'partition_reset_agent_not_deleted' },
 };
 
 it.each([0, 1, Number.MAX_SAFE_INTEGER])(

@@ -1,7 +1,10 @@
 mod access;
 mod account_deletion;
+mod account_quota;
 pub(crate) mod activity;
 mod adapter;
+#[cfg(test)]
+pub(crate) use adapter::LEGACY_KUBE_FIXTURE;
 mod agent_manager;
 pub(crate) mod backend_free;
 mod binding_diagnostics;

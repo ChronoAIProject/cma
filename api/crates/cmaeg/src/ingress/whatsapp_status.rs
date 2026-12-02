@@ -114,6 +114,8 @@ impl IngressState {
             observed_at: crate::activity::now(),
             confirmed_at: Some(occurred),
             answer_response_id: None,
+            effect_id: None,
+            confirmed_part_ids: Vec::new(),
             platform_message_id: Some(status.message_id.clone()),
             recipients,
         });

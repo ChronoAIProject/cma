@@ -174,7 +174,7 @@ pub(super) async fn retained_completed_response(f: &Fixture) -> String {
             id,
             generation,
             &mut AgentMessageAssembly::default(),
-            complete,
+            &complete,
             layer2_core::now_rfc3339(),
         )
         .await

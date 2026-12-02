@@ -124,7 +124,7 @@ async fn record(
             &AgentId(AGENT.into()),
             1,
             assembly,
-            update,
+            &update,
             layer2_core::now_rfc3339(),
         )
         .await

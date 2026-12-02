@@ -181,7 +181,7 @@ async fn committed_approval_timeout_projects_the_same_order_in_snapshot_and_repl
                 &id,
                 dispatch.runtime_generation,
                 &mut AgentMessageAssembly::default(),
-                AgentRuntimeUpdate::Said(
+                &AgentRuntimeUpdate::Said(
                     serde_json::from_value(json!({
                         "sessionUpdate": "agent_message_chunk",
                         "content": {"type": "text", "text": "Synthetic partial answer"}
@@ -291,7 +291,7 @@ async fn committed_approval_timeout_projects_the_same_order_in_snapshot_and_repl
                     &id,
                     dispatch.runtime_generation,
                     &mut AgentMessageAssembly::default(),
-                    update,
+                    &update,
                     layer2_core::now_rfc3339(),
                 )
                 .await

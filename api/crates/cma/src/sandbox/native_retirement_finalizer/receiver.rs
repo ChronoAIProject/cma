@@ -4,6 +4,13 @@ use crate::store::native_retirement_action::RetirementObservation;
 use layer2_core::sandbox::Agent;
 use layer3_adapter::owner_protocol::{TransportOwner, OWNER_PROTOCOL_VERSION};
 use layer3_adapter::receiver_failure::RetirementReceiver;
+use layer3_adapter::RetirementReceiverProbe;
+
+enum ReceiverAdmission {
+    Admitted(Box<RetirementAction>),
+    Reachable,
+    Inconclusive,
+}
 
 impl NativeRetirementFinalizer {
     async fn admit_unreachable(
@@ -12,7 +19,7 @@ impl NativeRetirementFinalizer {
         provider: &dyn RuntimeRetirement,
         request: &RuntimeAdoptionRequest,
         children: &[Agent],
-    ) -> Result<Option<RetirementAction>, SandboxStoreError> {
+    ) -> Result<ReceiverAdmission, SandboxStoreError> {
         let Some(child) = children.iter().find(|child| {
             child.status.is_live()
                 && !child.has_no_runtime_effects()
@@ -21,7 +28,7 @@ impl NativeRetirementFinalizer {
                     .runtime_generation
                     .is_some_and(|generation| generation > 0)
         }) else {
-            return Ok(None);
+            return Ok(ReceiverAdmission::Inconclusive);
         };
         let lease = parent
             .work
@@ -36,17 +43,31 @@ impl NativeRetirementFinalizer {
             instance_id: lease.holder.clone(),
             epoch: lease.fence,
         };
-        let Ok(Ok(Some(pod))) = tokio::time::timeout(
+        let Ok(Ok(probe)) = tokio::time::timeout(
             Duration::from_secs(15),
-            provider.probe_unreachable_receiver(request, &owner),
+            provider.probe_retirement_receiver(request, &owner),
         )
         .await
         else {
-            return Ok(None);
+            return Ok(ReceiverAdmission::Inconclusive);
         };
-        if !pod.is_uid_only() || !self.current(parent, &lease.holder).await? {
-            return Ok(None);
+        if !self.current(parent, &lease.holder).await? {
+            return Ok(ReceiverAdmission::Inconclusive);
         }
+        let pod = match probe {
+            RetirementReceiverProbe::Reachable(pod) if !pod.uid.is_empty() => {
+                self.records
+                    .resume_close_retry(parent, None, Some(child), &rfc3339_at((self.clock)()))
+                    .await?;
+                return Ok(ReceiverAdmission::Reachable);
+            }
+            RetirementReceiverProbe::Unreachable(pod)
+                if pod.is_uid_only() && !pod.uid.is_empty() =>
+            {
+                pod
+            }
+            _ => return Ok(ReceiverAdmission::Inconclusive),
+        };
         let observation = RetirementObservation {
             owner: parent.owner.clone(),
             binding: parent.runtime.clone().ok_or(SandboxStoreError::Conflict)?,
@@ -72,7 +93,7 @@ impl NativeRetirementFinalizer {
             pod_uid = %action.observation.receiver.pod.uid,
             "Retirement admitted for an unreachable native receiver"
         );
-        Ok(Some(action))
+        Ok(ReceiverAdmission::Admitted(Box::new(action)))
     }
 
     pub(in crate::sandbox) async fn offer_capture(
@@ -133,11 +154,13 @@ impl NativeRetirementFinalizer {
             .await
             .map_err(|_| SandboxStoreError::Conflict)?;
         if self.probe_unreachable {
-            if let Some(action) = self
+            match self
                 .admit_unreachable(sandbox, provider, request, &children)
                 .await?
             {
-                return Ok(Some(action));
+                ReceiverAdmission::Admitted(action) => return Ok(Some(*action)),
+                ReceiverAdmission::Reachable => return Ok(None),
+                ReceiverAdmission::Inconclusive => (),
             }
             if !self.runtime_identity_unchanged(sandbox, request).await {
                 return Ok(None);

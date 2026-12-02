@@ -182,7 +182,7 @@ fn validate_consumer<'a>(
     }
     validate_name(&consumer.name, bots, &format!("{pointer}/name"))?;
     validate_label(consumer.label.as_deref(), &format!("{pointer}/label"))?;
-    consumer.profile.validate().map_err(|error| {
+    consumer.profile.validate_retained().map_err(|error| {
         ValidationError::new(format!("{pointer}/profile{}", error.pointer), error.message)
     })?;
     if consumer.profile_digest != consumer.profile.digest() {

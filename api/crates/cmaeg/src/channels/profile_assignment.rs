@@ -275,16 +275,28 @@ pub(crate) async fn execution_channel(
     consumer: &ConsumerId,
     conversation: &ConversationId,
 ) -> Result<std::sync::Arc<ResolvedChannel>, super::resolver::ResolveError> {
+    partition_execution(resolver, current, consumer, conversation)
+        .await
+        .map(|(channel, _)| channel)
+}
+
+pub(crate) async fn partition_execution(
+    resolver: &super::resolver::ChannelResolver,
+    current: std::sync::Arc<ResolvedChannel>,
+    consumer: &ConsumerId,
+    conversation: &ConversationId,
+) -> Result<(std::sync::Arc<ResolvedChannel>, bool), super::resolver::ResolveError> {
     use super::resolver::ResolveError;
     if current.definition.secrets.profile_revisions.is_none() || !consumer.is_default() {
-        return Ok(current);
+        return Ok((current, false));
     }
     let store = resolver.profile_assignment_store()?;
     let (assignment, _) = prepare(&store, &current, consumer, conversation, false)
         .await
         .map_err(|_| ResolveError::Unavailable)?
         .ok_or(ResolveError::InvalidDefinition)?;
-    project(&current, &assignment).map_err(|_| ResolveError::InvalidDefinition)
+    let channel = project(&current, &assignment).map_err(|_| ResolveError::InvalidDefinition)?;
+    Ok((channel, assignment.pending_operation.is_some()))
 }
 
 /// Even an event using the original binding must serialize its event root

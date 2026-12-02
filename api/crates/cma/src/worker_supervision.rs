@@ -37,6 +37,8 @@ impl Workers {
                 ("agent_stale_turn_reconciliation", false),
                 ("agent_turn_timeout", true),
                 ("native_warm_pools", false),
+                ("runtime_switch_refresh", false),
+                ("runtime_switch_activity", false),
                 #[cfg(test)]
                 ("home_backup_expiry", false),
             ]

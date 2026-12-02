@@ -141,8 +141,12 @@ impl Bridge {
             });
         }
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
+        let spawn_started = Instant::now();
         let mut child = process.spawn()?;
+        let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
+        let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
+        open_diagnostics.process_spawned(spawn_elapsed);
         let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
         let stdin = child
             .stdin
@@ -167,7 +171,6 @@ impl Bridge {
             .then(|| Arc::new(Mutex::new(None)));
         let observation = (recovery_enabled || stale_turn.is_some())
             .then(|| Arc::new(Mutex::new(observation::NativeObservation::default())));
-        let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
         input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
         let reader = spawn_reader(
             stdout,
