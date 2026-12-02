@@ -217,12 +217,10 @@ impl DocumentService {
                 outcome.document.access = access(caller, token, &record)?;
                 return Ok(outcome);
             }
-            let display_name = if let Command::Grant(subject, _) = &command {
+            if let Command::Grant(subject, _) = &command {
                 // A replay never depends on the recipient's current registration.
-                self.require_share_recipient(caller, subject).await?
-            } else {
-                None
-            };
+                self.require_share_recipient(caller, subject).await?;
+            }
             let reserve = self.revocation_reserve_enabled && command.revokes_access();
             if !reserve && record.receipts.len() >= MAX_RECEIPTS {
                 return Err(DocumentError::Capacity);
@@ -236,9 +234,7 @@ impl DocumentService {
             }
             record.metadata.revision = previous.checked_add(1).ok_or(DocumentError::Capacity)?;
             record.metadata.updated_at = crate::now_rfc3339();
-            let (mut outcome, source) = self
-                .apply(caller, key, &command, &mut record, display_name)
-                .await?;
+            let (mut outcome, source) = self.apply(caller, key, &command, &mut record).await?;
             outcome.document = view(caller, token, &record)?;
             record.receipts.insert(
                 receipt_key.clone(),
@@ -279,7 +275,6 @@ impl DocumentService {
         key: &str,
         command: &Command,
         record: &mut StoredDocument,
-        display_name: Option<String>,
     ) -> Result<(DocumentMutation, Option<DocumentSourceWrite>), DocumentError> {
         let mut comment = None;
         let mut link = None;
@@ -324,9 +319,6 @@ impl DocumentService {
             Command::Grant(subject, body) => {
                 if let Some(share) = record.shares.iter_mut().find(|s| &s.subject == subject) {
                     share.permission = body.permission;
-                    if display_name.is_some() {
-                        share.display_name = display_name;
-                    }
                 } else {
                     if record.shares.len() >= MAX_GRANTS {
                         return Err(DocumentError::Capacity);
@@ -334,7 +326,6 @@ impl DocumentService {
                     record.shares.push(DocumentShare {
                         subject: subject.clone(),
                         permission: body.permission,
-                        display_name,
                     });
                 }
             }

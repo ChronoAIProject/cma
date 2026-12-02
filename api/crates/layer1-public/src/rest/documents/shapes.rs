@@ -76,7 +76,7 @@ pub(crate) struct DocumentCommentPage {
 pub(crate) struct DocumentShare {
     subject: String,
     permission: DocumentPermission,
-    /// Public display name recorded when the grant was saved.
+    /// Current public display name, when the recipient can be resolved.
     display_name: Option<String>,
 }
 #[derive(ToSchema)]

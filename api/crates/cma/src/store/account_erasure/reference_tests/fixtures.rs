@@ -50,12 +50,10 @@ pub(super) fn document() -> StoredDocument {
             DocumentShare {
                 subject: "erased".into(),
                 permission: DocumentPermission::Comment,
-                display_name: None,
             },
             DocumentShare {
                 subject: "other".into(),
                 permission: DocumentPermission::Comment,
-                display_name: None,
             },
         ],
         links: vec![],

@@ -70,6 +70,7 @@ for (const width of [390, 1600]) {
     }) => {
       const fixture = new LocalDocuments();
       fixture.markdown = '# Product brief';
+      fixture.recipientNames.delete('Reviewer-A');
       fixture.shares.push({ subject: 'Reviewer-A', permission: 'read' });
       fixture.links.push({
         id: 'link_1',

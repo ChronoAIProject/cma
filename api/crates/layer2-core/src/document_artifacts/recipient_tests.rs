@@ -108,31 +108,6 @@ async fn owner_selects_an_exact_registered_recipient_and_replays_the_grant_durin
     assert_eq!(stored.shares.len(), 1);
     assert_eq!(stored.shares[0].subject, "Recipient-A");
     assert_eq!(
-        stored.shares[0].display_name.as_deref(),
-        Some("Name Recipient-A")
-    );
-    // A newly constructed service reads the saved grant even while the directory is down.
-    let reopened = DocumentService::new(
-        rows.clone(),
-        Arc::new(memory::MemoryDocumentBlobs::default()),
-    )
-    .with_directory(UserDirectory::new(directory));
-    assert_eq!(
-        reopened.shares(&owner, &document.id).await.unwrap(),
-        stored.shares
-    );
-    assert_eq!(
-        reopened.shares(&caller("Recipient-A"), &document.id).await,
-        Err(DocumentError::NotFound),
-    );
-    let legacy: DocumentShare = serde_json::from_value(serde_json::json!({
-        "subject": "legacy-person",
-        "permission": "read",
-    }))
-    .unwrap();
-    assert_eq!(legacy.display_name, None);
-
-    assert_eq!(
         service
             .list(&caller("Recipient-A"), &DocumentQuery::default())
             .await
@@ -141,6 +116,75 @@ async fn owner_selects_an_exact_registered_recipient_and_replays_the_grant_durin
             .len(),
         1,
     );
+}
+
+#[tokio::test]
+async fn share_inventory_resolves_names_at_read_time_for_the_owner() {
+    let (service, rows, directory, document) = fixture(RECIPIENTS).await;
+    let owner = caller("owner");
+    service
+        .grant(&owner, &document.id, "grant", "Recipient-A", command())
+        .await
+        .unwrap();
+    let stored = rows.get(&document.id).await.unwrap().unwrap().shares;
+    assert_eq!(
+        serde_json::to_value(&stored).unwrap(),
+        serde_json::json!([{ "subject": "Recipient-A", "permission": "read" }])
+    );
+
+    let reopened = DocumentService::new(
+        rows.clone(),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_directory(UserDirectory::new(directory.clone()));
+    let named = reopened.shares(&owner, &document.id).await.unwrap();
+    assert_eq!(named[0].grant, stored[0]);
+    assert_eq!(named[0].display_name.as_deref(), Some("Name Recipient-A"));
+    assert_eq!(
+        reopened.shares(&caller("Recipient-A"), &document.id).await,
+        Err(DocumentError::NotFound)
+    );
+
+    directory.unavailable.store(true, Ordering::SeqCst);
+    let without_directory = reopened.shares(&owner, &document.id).await.unwrap();
+    assert_eq!(without_directory[0].grant, stored[0]);
+    assert_eq!(without_directory[0].display_name, None);
+
+    let unregistered = DocumentService::new(
+        rows.clone(),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_directory(memory::recipient_directory(&[]));
+    assert_eq!(
+        unregistered.shares(&owner, &document.id).await.unwrap(),
+        without_directory
+    );
+
+    let admitted = DocumentService::new(
+        rows.clone(),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_directory(memory::recipient_directory(RECIPIENTS));
+    admitted
+        .grant(
+            &owner,
+            &document.id,
+            "second-grant",
+            "Recipient-Deleted",
+            GrantDocument {
+                expected_revision: 2,
+                permission: DocumentPermission::Comment,
+            },
+        )
+        .await
+        .unwrap();
+    directory.unavailable.store(false, Ordering::SeqCst);
+    let grants = service.shares(&owner, &document.id).await.unwrap();
+    assert_eq!(grants.len(), 2);
+    assert_eq!(grants[0].display_name.as_deref(), Some("Name Recipient-A"));
+    assert_eq!(grants[1].grant.subject, "Recipient-Deleted");
+    assert_eq!(grants[1].grant.permission, DocumentPermission::Comment);
+    assert_eq!(grants[1].display_name, None);
 }
 
 #[tokio::test]

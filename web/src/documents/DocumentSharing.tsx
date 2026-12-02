@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { DocumentShareRecipient } from '@cma/client';
 import {
   DocumentError,
@@ -37,6 +37,7 @@ export function DocumentSharing({
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
 }) {
+  const shareLabelId = useId();
   const [shares, setShares] = useState<readonly DocumentShare[]>([]);
   const [links, setLinks] = useState<readonly DocumentLink[]>([]);
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
@@ -164,6 +165,7 @@ export function DocumentSharing({
   };
   const close = () => {
     setInventoryReady(false);
+    setShares([]);
     onClose();
   };
   const refresh = async () => {
@@ -197,6 +199,16 @@ export function DocumentSharing({
       return value.document;
     });
   };
+  const names = new Map<string, number>();
+  for (const share of shares) {
+    const name = share.display_name?.trim();
+    if (name) names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const references = new Map<string, number>();
+  for (const { subject } of shares) {
+    const suffix = subject.slice(-6);
+    references.set(suffix, (references.get(suffix) ?? 0) + 1);
+  }
   return (
     <Modal
       open={open}
@@ -251,27 +263,34 @@ export function DocumentSharing({
           </Button>
         </form>
         <ul className="document-sharing__list" aria-label="People with access">
-          {shares.map((share) => (
-            <li key={share.subject}>
-              <span>
-                {share.display_name?.trim() || `Name unavailable (…${share.subject.slice(-6)})`}
-              </span>
-              <small>{share.permission === 'comment' ? 'Can comment' : 'Can view'}</small>
-              <Button
-                size="sm"
-                disabled={locked}
-                onClick={() =>
-                  void run(
-                    (options) =>
-                      client.revoke(document.id, share.subject, document.revision, options),
-                    { kind: 'person', id: share.subject },
-                  )
-                }
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
+          {shares.map((share, index) => {
+            const name = share.display_name?.trim();
+            const suffix = share.subject.slice(-6);
+            const reference = references.get(suffix) === 1 ? `…${suffix}` : share.subject;
+            const label =
+              name && names.get(name) === 1 ? name : `${name || 'Name unavailable'} (${reference})`;
+            const labelId = `${shareLabelId}-${String(index)}`;
+            return (
+              <li key={share.subject}>
+                <span id={labelId}>{label}</span>
+                <small>{share.permission === 'comment' ? 'Can comment' : 'Can view'}</small>
+                <Button
+                  size="sm"
+                  aria-describedby={labelId}
+                  disabled={locked}
+                  onClick={() =>
+                    void run(
+                      (options) =>
+                        client.revoke(document.id, share.subject, document.revision, options),
+                      { kind: 'person', id: share.subject },
+                    )
+                  }
+                >
+                  Remove
+                </Button>
+              </li>
+            );
+          })}
         </ul>
         <section>
           <h2>Share links</h2>

@@ -3,7 +3,7 @@ import { LocalDocuments, documentId } from './documents.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark']) {
-    test(`LOCAL document recipient names persist after sharing and reopening at ${width}px ${theme}`, async ({
+    test(`LOCAL document share inventory resolves current recipient names and preserves focus at ${width}px ${theme}`, async ({
       page,
       baseURL,
     }) => {
@@ -19,6 +19,10 @@ for (const width of [390, 1600]) {
       await share.focus();
       await page.keyboard.press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Share Product brief' });
+      const expectDialogFocus = () =>
+        expect
+          .poll(() => dialog.evaluate((panel) => panel.contains(panel.ownerDocument.activeElement)))
+          .toBe(true);
       const search = dialog.getByRole('textbox', { name: 'Find share recipients' });
       const add = dialog.getByRole('button', { name: 'Add person' });
       const grants = dialog.getByRole('list', { name: 'People with access' }).getByRole('listitem');
@@ -66,23 +70,44 @@ for (const width of [390, 1600]) {
           path: `/api/v1/documents/${documentId}/shares/Reviewer-A`,
         }),
       ]);
-      await expect(dialog.locator(':focus')).toBeVisible();
+      await expectDialogFocus();
       await page.keyboard.press('Escape');
       await expect(share).toBeFocused();
-      fixture.reviewer.display_name = 'Renamed directory profile';
-      fixture.shares.push({ subject: 'legacy-person-123456', permission: 'read' });
+      fixture.recipientNames.set('Reviewer-A', 'Renamed reviewer');
+      fixture.recipientNames.set('Reviewer-B', 'Renamed reviewer');
+      fixture.shares.push(
+        { subject: 'Reviewer-B', permission: 'comment' },
+        { subject: 'legacy-person-123456', permission: 'read' },
+      );
       for (const reload of [false, true]) {
         if (reload) await page.reload();
         await share.press('Enter');
-        await expect(grants).toHaveCount(2);
-        await expect(grants.first().getByText('Local Reviewer', { exact: true })).toBeVisible();
-        await expect(grants.last()).toContainText('Name unavailable (…123456)');
-        await expect(grants.last()).not.toContainText('legacy-person-123456');
-        await expect(dialog.locator(':focus')).toBeVisible();
+        await expect(grants).toHaveCount(3);
+        await expect(grants.nth(0)).toContainText('Renamed reviewer (…ewer-A)');
+        await expect(grants.nth(0)).toContainText('Can view');
+        await expect(grants.nth(1)).toContainText('Renamed reviewer (…ewer-B)');
+        await expect(grants.nth(1)).toContainText('Can comment');
+        await expect(grants.nth(2)).toContainText('Name unavailable (…123456)');
+        await expect(grants.nth(2)).not.toContainText('legacy-person-123456');
+        await expectDialogFocus();
         await page.keyboard.press('Escape');
         await expect(share).toBeFocused();
       }
-      expect(fixture.writes).toHaveLength(1);
+      fixture.recipientNames.delete('Reviewer-A');
+      await share.press('Enter');
+      await expect(grants.nth(0)).toContainText('Name unavailable (…ewer-A)');
+      await expect(grants.nth(1)).toContainText('Renamed reviewer');
+      const remove = grants.nth(0).getByRole('button', { name: 'Remove' });
+      await expect(remove).toHaveAccessibleDescription('Name unavailable (…ewer-A)');
+      await remove.press('Enter');
+      await expect(grants).toHaveCount(2);
+      await expect(grants.nth(0)).toContainText('Renamed reviewer');
+      await expectDialogFocus();
+      expect(fixture.writes).toHaveLength(2);
+      expect(fixture.writes[1]).toMatchObject({
+        method: 'DELETE',
+        path: `/api/v1/documents/${documentId}/shares/Reviewer-A`,
+      });
       expect(fixture.boundary.errors).toEqual([]);
     });
   }

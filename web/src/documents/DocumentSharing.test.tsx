@@ -212,7 +212,7 @@ describe('Document share revocation', () => {
     expect(onUpdated).toHaveBeenCalledWith(next);
   });
 
-  it('uses the saved display name and sends the original subject when removing the grant', async () => {
+  it('uses the current display name and sends the original subject when removing the grant', async () => {
     const { client } = mount([{ ...grant, display_name: 'Example Reader' }]);
     const people = screen.getByRole('list', { name: 'People with access' });
     expect(await within(people).findByText('Example Reader')).toBeVisible();

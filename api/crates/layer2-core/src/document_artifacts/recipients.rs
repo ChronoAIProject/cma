@@ -1,6 +1,9 @@
-use super::{types::valid_subject, DocumentError, DocumentService, DocumentShareRecipient};
+use super::{
+    types::valid_subject, DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView,
+};
 use crate::{Caller, PublicIdentity, StoreError, SubjectId, UserDirectory};
-use std::sync::Arc;
+use futures_util::{stream, StreamExt};
+use std::{collections::BTreeMap, sync::Arc};
 
 impl From<PublicIdentity> for DocumentShareRecipient {
     fn from(identity: PublicIdentity) -> Self {
@@ -17,6 +20,68 @@ impl DocumentService {
             .expect("document directory is configured before sharing")
             .directory = Some(directory);
         self
+    }
+
+    pub async fn shares(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<Vec<DocumentShareView>, DocumentError> {
+        let record = self.owner(caller, id).await?;
+        let (shares, mut names) = match &self.directory {
+            Some(directory) if !record.shares.is_empty() => {
+                let subjects: Vec<_> = record
+                    .shares
+                    .iter()
+                    .map(|share| SubjectId::new(&share.subject))
+                    .collect();
+                let names = self.share_display_names(directory, &subjects).await;
+                // The directory read must not publish a grant removed while it was pending.
+                (self.owner(caller, id).await?.shares, names)
+            }
+            _ => (record.shares, BTreeMap::new()),
+        };
+        Ok(shares
+            .into_iter()
+            .map(|grant| DocumentShareView {
+                display_name: names.remove(&grant.subject),
+                grant,
+            })
+            .collect())
+    }
+
+    async fn share_display_names(
+        &self,
+        directory: &UserDirectory,
+        subjects: &[SubjectId],
+    ) -> BTreeMap<String, String> {
+        let names = match directory.display_names(subjects).await {
+            Ok(names) => names,
+            Err(_) => {
+                tracing::warn!("document share inventory directory unavailable");
+                // The owner still needs the grant inventory to remove access.
+                return BTreeMap::new();
+            }
+        };
+        stream::iter(names)
+            .map(|(subject, name)| async move {
+                let name = name.trim();
+                if name.len() > 256 || name.chars().any(char::is_control) {
+                    return None;
+                }
+                match self.standing.authoritative(&SubjectId::new(&subject)).await {
+                    Ok(false) => Some((subject, name.to_owned())),
+                    Ok(true) => None,
+                    Err(_) => {
+                        tracing::warn!("document share recipient standing unavailable");
+                        None
+                    }
+                }
+            })
+            .buffer_unordered(8)
+            .filter_map(std::future::ready)
+            .collect()
+            .await
     }
 
     pub async fn share_recipients(
@@ -73,7 +138,7 @@ impl DocumentService {
         &self,
         caller: &Caller,
         subject: &str,
-    ) -> Result<Option<String>, DocumentError> {
+    ) -> Result<(), DocumentError> {
         if !valid_recipient(caller, subject) {
             return Err(DocumentError::InvalidShareRecipient);
         }
@@ -83,24 +148,16 @@ impl DocumentService {
             .authoritative(&subject)
             .await
             .map_err(|_| DocumentError::Unavailable)?
+            || self
+                .recipient_directory()?
+                .exact_user(&subject)
+                .await
+                .map_err(directory_error)?
+                .is_none()
         {
             return Err(DocumentError::ShareRecipientUnavailable);
         }
-        let recipient = self
-            .recipient_directory()?
-            .exact_user(&subject)
-            .await
-            .map_err(directory_error)?
-            .ok_or(DocumentError::ShareRecipientUnavailable)?;
-        Ok(recipient.identity.display_name.and_then(|name| {
-            let name = name.trim();
-            // Keep optional presentation data bounded without refusing a valid grant.
-            (!name.is_empty()
-                && name != subject.as_str()
-                && name.len() <= 256
-                && !name.chars().any(char::is_control))
-            .then(|| name.to_owned())
-        }))
+        Ok(())
     }
 
     fn recipient_directory(&self) -> Result<&UserDirectory, DocumentError> {
