@@ -403,12 +403,12 @@ async fn lost_mint_reply_then_retire_closes_late_issuance() {
     rollback::lost_mint_reply_then_retire_closes_late_issuance().await;
 }
 
-async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-    let name = format!("cma_b2_{}", uuid::Uuid::new_v4().simple());
-    let database = client.database(&name);
-    let profiles = MongoProfileStore::open(&client, &name).await.unwrap();
+pub(in crate::sandbox::worker_tests) async fn create_store(
+) -> (MongoSandboxStore, mongodb::Database) {
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let profiles = MongoProfileStore::open(database.client(), database.name())
+        .await
+        .unwrap();
     profiles
         .seed_default_profiles(
             &crate::store::DefaultProfileSpec {
@@ -427,7 +427,6 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
         )
         .await
         .unwrap();
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
     (store, database)
 }
@@ -439,7 +438,11 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
         .await;
 }
 
-async fn admit(store: &MongoSandboxStore, mut admitted: Sandbox, at: &str) -> OperationContext {
+pub(in crate::sandbox::worker_tests) async fn admit(
+    store: &MongoSandboxStore,
+    mut admitted: Sandbox,
+    at: &str,
+) -> OperationContext {
     let id = admitted.id.clone();
     admitted.name = "create-fixture".into();
     store

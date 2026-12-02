@@ -1,6 +1,8 @@
 use super::credential_fixture::BlockingCredentials;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::WorkspaceStore as _;
+use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceStatus};
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
@@ -51,14 +53,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     // Layer 4's proxy_is_absent_during_install_and_binds_after_credential
     // observes the ordering inside the actual v4 receiver.
-    assert_eq!(
-        harness.actions.snapshot(),
-        [
-            "mint:1",
-            "workspace:0:wkp_worker_0",
-            "workspace:1:wkp_worker_1",
-        ]
-    );
+    assert_eq!(harness.actions.snapshot(), ["mint:1"]);
     let binding = active.runtime.as_ref().unwrap();
     let runtime = harness
         .backend
@@ -78,10 +73,85 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap();
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    assert_cold_workspace_publication_order(
-        &events,
-        &bootstrap.request.default_workspace.workspace_id,
+    let page = harness
+        .store
+        .list_workspaces(&created.id, &PageRequest::default())
+        .await
+        .unwrap();
+    assert!(page.next.is_none());
+    assert_eq!(page.items.len(), 2);
+    let keys = layer2_core::DeterministicKeyTree::new(
+        created.id.as_str(),
+        &admitted.op_id,
+        admitted.originating_fence(),
     );
+    let default_id = format!("wks_{}", keys.supervisor_operation_key("default-workspace"));
+    let additional_id = format!(
+        "wks_{}",
+        keys.supervisor_operation_key("profile-workspace-1")
+    );
+    assert_eq!(bootstrap.request.default_workspace.workspace_id, default_id);
+    let find_workspace = |id: &str| {
+        page.items
+            .iter()
+            .find(|workspace| workspace.id.as_str() == id)
+            .expect("published profile Workspace")
+    };
+    let default = find_workspace(default_id.as_str());
+    let additional = find_workspace(additional_id.as_str());
+    for (index, workspace) in [(0, default), (1, additional)] {
+        let profile = &created.profile.content.workspace_profiles[usize::from(index)];
+        assert_eq!(workspace.sandbox_id, created.id);
+        assert_eq!(workspace.owner, created.owner);
+        assert_eq!(workspace.profile.id, profile.id);
+        assert_eq!(workspace.profile.revision, profile.revision);
+        assert_eq!(workspace.origin, WorkspaceOrigin::SandboxProfile { index });
+    }
+    assert_eq!(default.status, WorkspaceStatus::Ready);
+    assert_eq!(additional.status, WorkspaceStatus::Preparing);
+    let pending = additional.operation_lease().unwrap();
+    assert_eq!(pending.op_kind, MajorOpKind::CreateWorkspace);
+    assert_eq!(pending.phase, OpExecPhase::Executing);
+
+    let mut published = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                SandboxEventKind::WorkspaceCreated { .. }
+                    | SandboxEventKind::WorkspaceReady { .. }
+                    | SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Provisioning,
+                        to: SandboxStatus::Active,
+                    }
+            )
+        })
+        .map(|event| &event.kind);
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::WorkspaceCreated {
+            workspace_id: default.id.clone()
+        })
+    );
+    assert!(matches!(
+        published.next(),
+        Some(SandboxEventKind::WorkspaceReady { workspace_id, resolved_commit })
+            if workspace_id == &default.id && !resolved_commit.is_empty()
+    ));
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::WorkspaceCreated {
+            workspace_id: additional.id.clone()
+        })
+    );
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
+            to: SandboxStatus::Active,
+        }),
+    );
+    assert!(published.next().is_none());
 }
 
 pub(super) fn assert_cold_workspace_publication_order(
