@@ -200,7 +200,12 @@ mod b5b_mongo_contracts {
             .seed_b5_owned_route(&database, &original, "stale-create", "d")
             .await
             .1;
-        seed_accepted_mint(&database, &original, "fixture-original-create-mint").await;
+        seed_accepted_mint(
+            &database,
+            &original,
+            "mint_00000000-0000-4000-8000-000000000037",
+        )
+        .await;
         let rows = database.collection::<Document>("sandboxes");
         let filter = doc! { "_id": original.id.as_str() };
         assert_eq!(rows.update_one(filter.clone(), doc! { "$set": {

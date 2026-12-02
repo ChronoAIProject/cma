@@ -32,7 +32,7 @@ const CRASH_SANDBOX: &str = "sbx_b5b_process_loss";
 const CRASH_MEMBER: &str = "fixture-retire-child";
 const SURVIVOR: &str = "fixture-retire-survivor";
 const CRASH_OPERATION: &str = "fixture-owner-delete";
-const ORIGINAL_MINT: &str = "fixture-original-mint";
+const ORIGINAL_MINT: &str = "mint_00000000-0000-4000-8000-000000000031";
 const BOUND: Duration = Duration::from_secs(25);
 const RETENTION: Duration = Duration::from_secs(3_600);
 
