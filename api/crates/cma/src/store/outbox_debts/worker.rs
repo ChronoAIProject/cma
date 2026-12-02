@@ -11,6 +11,7 @@ use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
 mod candidate;
+mod custody;
 mod hold;
 
 use candidate::candidate;
@@ -68,6 +69,8 @@ const EFFECT_FIELDS: &[&str] = &[
     "retirement_successor",
     "settlement",
     "attempts",
+    custody::LINEAGE_FIELDS[0],
+    custody::LINEAGE_FIELDS[1],
 ];
 
 fn restrict_effect(filter: &mut Document, effect: &Document) {
@@ -378,15 +381,13 @@ impl OutboxDebtStore {
         if result == SETTLED {
             unset.insert("last_error", "");
         }
-        let changed = self
-            .rows
-            .update_one(
-                filter,
-                doc! {
-                    "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
-                },
-            )
-            .await?;
+        let update = doc! {
+            "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
+        };
+        if result == SETTLED && custody::credential(&claim.stored_effect) {
+            return self.settle_with_custody(filter, update, claim).await;
+        }
+        let changed = self.rows.update_one(filter, update).await?;
         Ok(if changed.matched_count == 1 {
             WriteDisposition::Applied(result)
         } else {
