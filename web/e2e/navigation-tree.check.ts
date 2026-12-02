@@ -137,7 +137,9 @@ for (const width of [390, 1600]) {
         agents: boundary.workspace.agents.filter(({ id }) => id !== second.id),
         agent_count: 1,
       };
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+      );
       await expect(environmentAgent).toHaveCount(0);
       await expect(workspace).toBeFocused();
 

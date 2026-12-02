@@ -9,7 +9,10 @@ import {
   contracts,
   validateInventory,
 } from "../../web/scripts/ui-contracts/inventory.mjs";
-import { verifyCoverageFloor } from "../../web/scripts/ui-contracts/coverage-floor.mjs";
+import {
+  loadCoverageBaseline,
+  verifyCoverageFloor,
+} from "../../web/scripts/ui-contracts/coverage-floor.mjs";
 import { verifyContractSources } from "../../web/scripts/ui-contracts/source-contracts.mjs";
 import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-report.mjs";
 import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
@@ -18,6 +21,42 @@ const root = fileURLToPath(new URL("../../web/", import.meta.url));
 const require = createRequire(
   new URL("../../web/package.json", import.meta.url),
 );
+
+test("session and history contracts register every viewport and theme", () => {
+  const config = "e2e/ui-primitives.config.ts";
+  const registered = browserCoordinates(config);
+  const scenarios = [
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by revocation",
+    ],
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by logout race",
+    ],
+    [
+      "documents-unsaved",
+      "LOCAL unsaved Back restores an older entry without the app history marker",
+    ],
+  ];
+  for (const [spec, title] of scenarios) {
+    for (const width of [390, 1600]) {
+      for (const theme of ["light", "dark"]) {
+        const fullTitle = `${title} at ${width}px in ${theme}`;
+        const key = JSON.stringify([
+          config,
+          "chromium",
+          `e2e/${spec}.check.ts`,
+          fullTitle,
+        ]);
+        assert.ok(
+          registered.has(key),
+          `Missing session or history browser contract: ${fullTitle}`,
+        );
+      }
+    }
+  }
+});
 
 test("migrated entries use the actual primitive in the registered source", () => {
   verifyContractSources(root);
@@ -67,18 +106,7 @@ test("missing source, missing entry and a removed primitive import fail validati
 
 test("PR inventory keeps existing coverage and bounded exceptions", () => {
   const base = process.env.CMA_UI_CONTRACT_BASE;
-  if (base) {
-    assert.match(base, /^[a-f0-9]{40}$/);
-    const previous = execFileSync(
-      "git",
-      ["show", `${base}:web/scripts/ui-contract-inventory.json`],
-      {
-        cwd: root,
-        encoding: "utf8",
-      },
-    );
-    verifyCoverageFloor(JSON.parse(previous));
-  }
+  if (base) verifyCoverageFloor(loadCoverageBaseline(base));
   for (const mutate of [
     (data) => data.entries.shift(),
     (data) => {
@@ -101,6 +129,45 @@ test("PR inventory keeps existing coverage and bounded exceptions", () => {
   const duplicate = structuredClone(contracts);
   duplicate.entries.push(duplicate.entries[0]);
   assert.throws(() => validateInventory(duplicate), /Duplicate contract ID/);
+});
+
+test("the historical floor protects migrated slice browser coverage", () => {
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const base = loadCoverageBaseline(revision);
+  const historicalSlice = base.entries.find(
+    ({ id, status, browser }) =>
+      id.startsWith("slice-") &&
+      status === "migrated" &&
+      browser[0]?.cases.length > 1,
+  );
+  assert.ok(
+    historicalSlice,
+    "The baseline must include a migrated slice matrix",
+  );
+  const { id } = historicalSlice;
+  const removed = structuredClone(base);
+  removed.entries = removed.entries.filter((entry) => entry.id !== id);
+  assert.throws(() => verifyCoverageFloor(base, removed), /Removed or demoted/);
+
+  const demoted = structuredClone(base);
+  demoted.entries.find((entry) => entry.id === id).status = "planned";
+  assert.throws(() => verifyCoverageFloor(base, demoted), /Removed or demoted/);
+
+  const missingCell = structuredClone(base);
+  missingCell.entries.find((entry) => entry.id === id).browser[0].cases.pop();
+  assert.throws(
+    () => verifyCoverageFloor(base, missingCell),
+    /Removed browser matrix case/,
+  );
+
+  const expanded = structuredClone(base);
+  expanded.entries
+    .find((entry) => entry.id === id)
+    .browser[0].cases.push({ project: "chromium", suffix: " additional case" });
+  assert.doesNotThrow(() => verifyCoverageFloor(base, expanded));
 });
 
 function registeredCase(report, config) {

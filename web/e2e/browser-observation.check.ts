@@ -83,13 +83,18 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
     'aria-selected',
     'true',
   );
-  const live = page.getByRole('figure', { name: 'Live browser page' });
+  const observation = page.getByRole('region', { name: 'Browser observation' });
+  const live = observation.getByRole('figure', { name: 'Live browser page' });
+  const reconnectAnnouncements = page
+    .locator('[data-live-announcer] [aria-live="polite"]')
+    .getByText('Last frame · Reconnecting…', { exact: true });
   await expect(live).toBeVisible();
-  const image = page.getByAltText('Agent browser page');
+  const image = observation.getByAltText('Agent browser page');
   await expect(image).toHaveJSProperty('naturalWidth', 1280);
   await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${images[0]}`);
   current = 1;
   await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${images[1]}`);
+  await expect(reconnectAnnouncements).toHaveCount(0);
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
@@ -113,11 +118,8 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
   }
   disconnected = true;
   await expect(live).not.toBeVisible({ timeout: 5000 });
-  await expect(
-    page
-      .getByRole('region', { name: 'Browser observation' })
-      .getByText('Last frame · Reconnecting…'),
-  ).toBeVisible();
+  await expect(observation.getByText('Last frame · Reconnecting…', { exact: true })).toBeVisible();
+  await expect(reconnectAnnouncements).toHaveCount(1);
   await page.getByRole('button', { name: 'Close computer' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'Keep this conversation draft',

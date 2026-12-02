@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button, type ButtonVariant } from '../ui/Button';
 import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
@@ -18,6 +19,28 @@ const options = [
   { value: 'priority', label: 'Priority', unavailable: 'No priorities assigned' },
 ];
 const noop = () => undefined;
+
+function FormExample() {
+  const fieldId = useId();
+  const [saved, setSaved] = useState<string>();
+  return (
+    <Sample state="Native submit">
+      <Form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const name = new FormData(event.currentTarget).get('name');
+          if (typeof name === 'string') setSaved(name);
+        }}
+      >
+        <FieldFrame id={fieldId} label="Example project name">
+          <Input id={fieldId} name="name" required />
+        </FieldFrame>
+        <Button type="submit">Save sample</Button>
+        {saved && <AsyncStatus kind="complete" message={`Saved sample project “${saved}”`} />}
+      </Form>
+    </Sample>
+  );
+}
 
 function PickerExamples() {
   const [value, setValue] = useState('recent');
@@ -182,17 +205,7 @@ export const controlExamples: readonly Example[] = [
       </Sample>
     ),
   },
-  {
-    name: 'Form',
-    render: () => (
-      <Sample state="Native submit">
-        <Form onSubmit={(event) => event.preventDefault()}>
-          <Input aria-label="Example project name" name="name" required />
-          <Button type="submit">Save sample</Button>
-        </Form>
-      </Sample>
-    ),
-  },
+  { name: 'Form', render: FormExample },
   {
     name: 'FormField',
     render: () => (

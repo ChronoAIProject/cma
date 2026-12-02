@@ -108,6 +108,40 @@ test('a migration descriptor can register every case in an existing browser matr
   ]);
 });
 
+test('registers and requires the partition advice and recovery browser cases', () => {
+  const config = 'e2e/ui-primitives.config.ts';
+  const spec = 'e2e/migration/s2b-08.check.ts';
+  const adviceOwners = [
+    'slice-src-services-usechannelprofilerevision-ts-data',
+    'slice-src-services-partitioncomparison-tsx-data',
+  ];
+  const recoveryOwners = [
+    'slice-src-services-channelpartitionrecovery-tsx-data',
+    'slice-src-services-channelpartitionrecovery-tsx-state',
+  ];
+  const coordinates = browserCoordinates(config);
+  for (const [width, theme] of [
+    [390, 'light'],
+    [390, 'dark'],
+    [1600, 'light'],
+    [1600, 'dark'],
+  ]) {
+    const advice = `LOCAL future partition scope and keyboard recovery at ${width}px in ${theme}`;
+    const recovery = `LOCAL partition recovery ${width}px ${theme}`;
+    expect(coordinates.get(JSON.stringify([config, 'chromium', spec, advice]))).toEqual(
+      new Set(adviceOwners),
+    );
+    expect(coordinates.get(JSON.stringify([config, 'chromium', spec, recovery]))).toEqual(
+      new Set(recoveryOwners),
+    );
+  }
+  const uncertainReset =
+    'LOCAL partition recovery after a lost response retries the original request';
+  expect(coordinates.get(JSON.stringify([config, 'chromium', spec, uncertainReset]))).toEqual(
+    new Set(recoveryOwners),
+  );
+});
+
 test('action and focus descriptors reach the active lint guards and the primitive browser runner', async () => {
   const source = 'src/bots/Example.tsx';
   const browserSpec = 'migration/s2b-01.check.ts';

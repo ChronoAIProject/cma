@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useNavigationFilterState } from './navigationFilterState';
+import { clearPersistedOnSignOut } from '../state/persisted';
 
 const key = (viewer = 'viewer-one', scope = '', origin = location.origin, version = 1) =>
   `cma:navigation-filters:v${version}:${JSON.stringify([origin, viewer, scope])}`;
@@ -112,3 +113,24 @@ it.each(['getItem', 'setItem', 'removeItem'] as const)(
     if (method === 'removeItem') expect(hook.result.current.unavailable).toBe(true);
   },
 );
+
+it('clears mounted and unopened navigation scopes after confirmed sign-out', () => {
+  const hook = renderHook(() => useNavigationFilterState('viewer-one', ''));
+  act(() => hook.result.current.select('agent', 'working'));
+  const saved = sessionStorage.getItem(key())!;
+  const otherScope = key('viewer-one', 'shared');
+  const foreignOrigin = key('viewer-one', '', 'https://other.invalid');
+  const otherVersion = key('viewer-one', '', location.origin, 2);
+  const malformed = 'cma:navigation-filters:v1:extra';
+  for (const name of [otherScope, foreignOrigin, otherVersion, malformed])
+    sessionStorage.setItem(name, saved);
+  const staleSelect = hook.result.current.select;
+
+  act(() => clearPersistedOnSignOut());
+  expect(hook.result.current.statuses).toEqual(defaults);
+  act(() => staleSelect('agent', 'working'));
+  expect(sessionStorage.getItem(key())).toBeNull();
+  expect(sessionStorage.getItem(otherScope)).toBeNull();
+  for (const name of [foreignOrigin, otherVersion, malformed])
+    expect(sessionStorage.getItem(name)).toBe(saved);
+});

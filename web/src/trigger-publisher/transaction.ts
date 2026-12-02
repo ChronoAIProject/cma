@@ -112,6 +112,7 @@ export function usePublisherCommand<Result, Progress = never>(
   return {
     pending,
     failure,
+    hasIntent: saved !== undefined,
     locked: !allowed || saved !== undefined,
     submit: async (operation: PublisherOperation<Result, Progress>) => {
       if (!canRun() || intents.read(key)) return;

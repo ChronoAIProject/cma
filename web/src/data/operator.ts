@@ -1,10 +1,11 @@
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext } from 'react';
-import { ApiError } from '@cma/client';
+import { ApiError, TransportError } from '@cma/client';
 import type {
   EffectiveConfigService,
   MarketplaceSummary,
   ProfileKind,
+  StoredPlatformSettings,
   WarmPoolList,
   WarmPoolView,
 } from '@cma/client';
@@ -36,18 +37,34 @@ export function useEffectiveConfig(
 
 export function usePlatformSettings(client: OperatorClient) {
   const clientCache = useQueryClient();
-  const query = useDomainQuery(
+  type Observation =
+    { kind: 'current'; value: StoredPlatformSettings } | { kind: 'unavailable'; error: unknown };
+  const query = useDomainQuery<Observation>(
     'operator',
     client,
     ['platform-settings'],
-    (signal) => client.admin.readSettings({ signal }),
+    async (signal) => {
+      try {
+        return { kind: 'current', value: await client.admin.readSettings({ signal }) };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof TransportError || (error instanceof ApiError && error.isRetryable))
+          throw error;
+        // Replace the last observation on refusal so a later outage cannot expose it.
+        return { kind: 'unavailable', error };
+      }
+    },
     { retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
+  const observation = query.authority.ready
+    ? query.data
+    : clientCache.getQueryData<Observation>(query.queryKey);
   return {
     ...query,
-    editorBasis: query.authority.ready
-      ? query.data
-      : clientCache.getQueryData<NonNullable<typeof query.data>>(query.queryKey),
+    data: query.data?.kind === 'current' ? query.data.value : undefined,
+    error: query.error ?? (query.data?.kind === 'unavailable' ? query.data.error : null),
+    editorBasis: observation?.kind === 'current' ? observation.value : undefined,
+    editorScope: hashKey(query.queryKey),
   };
 }
 

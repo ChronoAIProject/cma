@@ -39,3 +39,32 @@ it('keeps the in-memory collapse choice if persistence fails', () => {
   expect(write).toHaveBeenCalledTimes(2);
   expect(hook.result.current.collapsed).toEqual(new Set(['workspace:saved']));
 });
+
+it('updates only the active viewer when a collapse preference changes in another tab', () => {
+  const key = 'cma:tree:viewer-one:collapsed';
+  const other = 'cma:tree:viewer-two:collapsed';
+  const hook = renderHook(({ viewer }) => useTreeCollapse(viewer), {
+    initialProps: { viewer: 'viewer-one' },
+  });
+  const receive = (name: string, value: string) => {
+    localStorage.setItem(name, value);
+    window.dispatchEvent(new StorageEvent('storage', { key: name }));
+  };
+  act(() => receive(other, '["workspace:two"]'));
+  expect(hook.result.current.collapsed).toEqual(new Set());
+  act(() => receive(key, '["workspace:one"]'));
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:one']));
+  hook.rerender({ viewer: 'viewer-two' });
+  act(() => receive(key, '[]'));
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:two']));
+});
+
+it('applies the rendered collapse action when storage changes before its notification', () => {
+  const key = 'cma:tree:viewer-one:collapsed';
+  const hook = renderHook(() => useTreeCollapse('viewer-one'));
+  expect(hook.result.current.collapsed.has('workspace:one')).toBe(false);
+  localStorage.setItem(key, '["workspace:one","workspace:remote"]');
+  act(() => hook.result.current.toggle('workspace:one'));
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:one', 'workspace:remote']));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(['workspace:one', 'workspace:remote']);
+});
