@@ -378,9 +378,10 @@ export class AdminMatrix {
       check(await fixture.verifyHome('after')===home,'runtime_upgrade_home_changed');
     });
   }
-  async usage(iteration) {
+  async usage(iteration, onReport) {
     const am=iteration%2?'a':'b',peer=other(am),path=`${P}/usage/metrics/reports`;
-    for(const [window,seconds] of [['24h',86400],['7d',604800],['30d',2592000]])
+    for(const [window,seconds] of [['24h',86400],['7d',604800],['30d',2592000]]) {
+      let completed;
       await this.runCase('admin_usage_'+window,iteration,async()=>{
         const to=Math.floor(Date.now()/1000),start=performance.now();
         let report=await this.call(am,'POST',path,{from:to-seconds,to},[200,202]);
@@ -398,7 +399,11 @@ export class AdminMatrix {
           const value=await this.call(peer,'GET',`${path}/${id}/${suffix}`);
           check(value.report_id===decodeURIComponent(id),'usage_projection_report_identity');
         }
+        completed=report;
       });
+      // A follow-up case owns its own row after the completed report is recorded.
+      await onReport?.(window, completed);
+    }
   }
   async run({iterations=3,groups=['reads','denials','settings','triggers','admission'],sandboxFixtures=[],warmPoolFixtures=[],profileFixtures=[],runtimeFixtures=[],verifyAdmission,verifyRuntimeInventory}={}) {
     check(Number.isInteger(iterations)&&iterations>=3&&iterations<=10,'minimum_three_bounded_iterations');
