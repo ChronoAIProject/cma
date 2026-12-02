@@ -153,7 +153,7 @@ export function Picker<Value extends string>({
         isNonModal
         className="picker__popup"
         aria-label={label}
-        offset={4}
+        offset={8}
         containerPadding={8}
       >
         {searchable ? (
