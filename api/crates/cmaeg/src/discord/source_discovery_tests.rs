@@ -16,6 +16,7 @@ impl SourcePort for Port {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         _: watch::Receiver<bool>,
         _: super::super::status::StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -112,6 +113,7 @@ impl SourcePort for BackingOffSource {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        _: Option<&'a str>,
         mut stop: watch::Receiver<bool>,
         _: super::super::status::StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
