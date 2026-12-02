@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { scopeValue } from './scope';
 import { useAccessSummaries } from './useAccessSummaries';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
@@ -63,7 +64,9 @@ export function SharedAgentNavigation({
         Refresh Agents
       </Button>
       {current.state.status === 'loading' ? (
-        <p role="status">Loading Agents</p>
+        <AsyncStatus as="p" live="polite">
+          Loading Agents
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (
@@ -74,9 +77,9 @@ export function SharedAgentNavigation({
           ) : (
             <>
               {accessPending ? (
-                <p className="sr-only" role="status">
+                <AsyncStatus as="p" live="polite" className="sr-only">
                   Checking Agent access…
-                </p>
+                </AsyncStatus>
               ) : null}
               <NavigationTree
                 className="agent-navigation shared-agent-navigation"
