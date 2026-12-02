@@ -1,9 +1,10 @@
+use super::super::super::lifecycle_agent_validation::prepare_paused_agent;
 use super::{Sandbox, SandboxEventKind, SandboxStoreError, State};
 use crate::sandbox::store::{
-    SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
-    SandboxMutationGuard, MAX_SANDBOX_LIFECYCLE_AGENTS,
+    SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
+    MAX_SANDBOX_LIFECYCLE_AGENTS,
 };
-use crate::sandbox::{AgentLogKind, AgentStatus};
+use crate::sandbox::AgentStatus;
 
 pub(super) fn prepare(
     state: &State,
@@ -35,44 +36,13 @@ pub(super) fn prepare(
             }
             continue;
         }
-        let mut agent = previous.clone();
-        let mut logs = Vec::with_capacity(2);
-        logs.extend(agent.conversation.interrupt_active_turn());
-        agent.conversation.turn_timeout = None;
-        agent
-            .transition(AgentStatus::Paused, at.to_owned(), None)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        logs.push(AgentLogKind::StatusChanged {
-            from: previous.status,
-            to: AgentStatus::Paused,
-        });
-        agent.conversation.last_seq = agent
-            .conversation
-            .last_seq
-            .checked_add(logs.len() as u64)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        agent.work.settle(at.to_owned());
-        agent.work.next_fence = agent
-            .work
-            .next_fence
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        agent.hydrate_operation_fence(
-            previous
-                .operation_fence()
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?,
-        );
+        let mutation = prepare_paused_agent(previous, at)?;
         events.push(SandboxEventKind::AgentStatusChanged {
             agent_id: previous.id.clone(),
             from: previous.status,
             to: AgentStatus::Paused,
         });
-        agents.push(SandboxLifecycleAgentMutation {
-            expected_revision: previous.revision,
-            agent,
-            logs,
-        });
+        agents.push(mutation);
     }
     Ok(SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(current),
