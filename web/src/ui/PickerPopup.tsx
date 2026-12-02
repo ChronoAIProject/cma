@@ -2,9 +2,11 @@ import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-ar
 import { PopoverContext } from 'react-aria-components/Popover';
 import { SelectStateContext } from 'react-aria-components/Select';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { usePresenceExiting } from './Presence';
 
 export function PickerPopup({ children }: { readonly children: ReactNode }) {
   const select = useContext(SelectStateContext);
+  const ownerExiting = usePresenceExiting();
   const context = useContext(PopoverContext);
   const triggerRef = context && 'triggerRef' in context ? context.triggerRef : undefined;
   const [modal, setModal] = useState<HTMLElement | null>();
@@ -13,10 +15,14 @@ export function PickerPopup({ children }: { readonly children: ReactNode }) {
     // wrapper, outside its scrolling card, so its options stay accessible.
     setModal(triggerRef?.current?.closest<HTMLElement>('.react-aria-Modal') ?? null);
   }, [triggerRef]);
+  useLayoutEffect(() => {
+    // Discard the previous opening so a retained owner can reopen with a closed list.
+    if (ownerExiting && select?.isOpen) select.close();
+  }, [ownerExiting, select]);
 
   // Select first renders its children without its state to build the collection.
   if (!select) return children;
-  if (!select.isOpen || !triggerRef || modal === undefined) return null;
+  if (ownerExiting || !select.isOpen || !triggerRef || modal === undefined) return null;
 
   return (
     <OpenPickerPopup triggerRef={triggerRef} close={select.close} modal={modal}>

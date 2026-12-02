@@ -9,6 +9,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   type CSSProperties,
   type ComponentProps,
   type HTMLAttributes,
@@ -17,6 +18,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { usePresenceExiting } from './Presence';
 
 type TooltipTriggerElement = ReactElement<HTMLAttributes<HTMLElement> & RefAttributes<HTMLElement>>;
 
@@ -45,6 +47,7 @@ export function Tooltip({
   disabledTrigger,
   pressToToggle = false,
 }: TooltipProps) {
+  const ownerExiting = usePresenceExiting();
   return (
     <TooltipTrigger
       trigger="focus"
@@ -55,16 +58,18 @@ export function Tooltip({
       <TooltipTriggerArea disabled={disabledTrigger} pressToToggle={pressToToggle}>
         {trigger}
       </TooltipTriggerArea>
-      <TooltipContent
-        className={className}
-        placement={placement}
-        offset={offset}
-        triggerRef={anchorRef}
-        style={style}
-        hoverable={hoverable}
-      >
-        {children}
-      </TooltipContent>
+      {!ownerExiting && (
+        <TooltipContent
+          className={className}
+          placement={placement}
+          offset={offset}
+          triggerRef={anchorRef}
+          style={style}
+          hoverable={hoverable}
+        >
+          {children}
+        </TooltipContent>
+      )}
     </TooltipTrigger>
   );
 }
@@ -79,14 +84,21 @@ function TooltipTriggerArea({
   readonly pressToToggle: boolean;
 }) {
   const state = useContext(TooltipTriggerStateContext);
+  const ownerExiting = usePresenceExiting();
   const triggerRef = useObjectRef(children.props.ref);
   const { focusableProps } = useFocusable({ isDisabled: disabled }, triggerRef);
   // React Aria's trigger suppresses hover until pointer modality is established.
   // The explicit hover hook also handles the first pointer entry after keyboard input.
   const { hoverProps } = useHover({
-    onHoverStart: () => state?.open(true),
+    isDisabled: ownerExiting,
+    onHoverStart: () => {
+      if (!ownerExiting) state?.open(true);
+    },
     onHoverEnd: () => state?.close(),
   });
+  useLayoutEffect(() => {
+    if (ownerExiting && state?.isOpen) state.close(true);
+  }, [ownerExiting, state]);
   const bindTrigger = useCallback(
     (element: HTMLElement | null) => {
       triggerRef.current = element;
@@ -94,20 +106,21 @@ function TooltipTriggerArea({
     [triggerRef],
   );
   useEffect(() => {
-    if (!pressToToggle || !state?.isOpen) return;
+    if (ownerExiting || !pressToToggle || !state?.isOpen) return;
     const dismissOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !triggerRef.current?.contains(event.target))
         state.close(true);
     };
     document.addEventListener('pointerdown', dismissOutside);
     return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [pressToToggle, state, triggerRef]);
+  }, [ownerExiting, pressToToggle, state, triggerRef]);
   const trigger = cloneElement(children, {
     ...mergeProps(focusableProps, disabled ? {} : hoverProps, children.props),
     ref: bindTrigger,
     ...(pressToToggle && {
-      'aria-expanded': state?.isOpen,
+      'aria-expanded': !ownerExiting && state?.isOpen,
       onClick: (event) => {
+        if (ownerExiting) return;
         children.props.onClick?.(event);
         if (state?.isOpen) state.close(true);
         else state?.open(true);
