@@ -1,3 +1,5 @@
+import { resolveConfig } from '../api-client/config';
+import { withOperationDeadline } from '../api-client/http';
 import { API_BASE_URL, BUILD_INFO } from '../shell/build';
 import { isPromotableVersion } from '../shell/releaseVersion';
 
@@ -12,6 +14,7 @@ type ServiceBuilds = {
 };
 
 export const BUILD_LOOKUP_TIMEOUT_MS = 2500;
+const buildLookupConfig = resolveConfig({ requestTimeoutMs: BUILD_LOOKUP_TIMEOUT_MS });
 
 function serviceBuild(value: unknown): ServiceBuild | undefined {
   if (typeof value !== 'object' || value === null) return;
@@ -33,17 +36,19 @@ async function readBuild(
 ): Promise<ServiceBuild | undefined> {
   const path = source === 'am' ? '/api/v1/build-info' : '/event-gateway/v1/readyz';
   try {
-    const response = await fetch(new URL(path, API_BASE_URL), {
-      cache: 'no-store',
-      credentials: 'omit',
-      signal,
+    return await withOperationDeadline(buildLookupConfig, { signal }, async (requestSignal) => {
+      const response = await fetch(new URL(path, API_BASE_URL), {
+        cache: 'no-store',
+        credentials: 'omit',
+        signal: requestSignal,
+      });
+      if (!response.ok && !(source === 'eg' && response.status === 503)) return;
+      const data: unknown = await response.json();
+      if (source === 'am') return serviceBuild(data);
+      if (typeof data === 'object' && data !== null && 'ready' in data && 'build' in data) {
+        if (data.ready === response.ok) return serviceBuild(data.build);
+      }
     });
-    if (!response.ok && !(source === 'eg' && response.status === 503)) return;
-    const data: unknown = await response.json();
-    if (source === 'am') return serviceBuild(data);
-    if (typeof data === 'object' && data !== null && 'ready' in data && 'build' in data) {
-      if (data.ready === response.ok) return serviceBuild(data.build);
-    }
   } catch {
     // An unreachable service or an unrelated proxy response has no build identity.
     return undefined;
