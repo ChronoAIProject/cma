@@ -216,4 +216,142 @@ mod tests {
             server.await.unwrap();
         }
     }
+
+    #[tokio::test]
+    async fn acknowledged_sandbox_owner_reaches_slotless_native_mutation() {
+        use crate::hosted::control_correlation::prepared_install_sha256;
+        use crate::hosted::provider_transport::native_transport::tests::Fixture;
+        use crate::hosted::{
+            with_acknowledged_sandbox_owner, HostedMutation, HostedMutationReceipt,
+        };
+        use crate::owner_protocol::{OWNER_HEADER, SANDBOX_OWNER_HEADER};
+        use crate::wire::{v4, FencedReceipt, FencedRequest};
+
+        let listener = listener().await;
+        let (_fixture, transport, endpoint) =
+            Fixture::forward_to(listener.local_addr().unwrap()).await;
+        let (handle, _) = endpoint.native_binding().unwrap();
+        let token = endpoint.control_token().unwrap().to_owned();
+        let owner = SandboxTransportOwner {
+            protocol: OWNER_PROTOCOL_VERSION,
+            runtime: v4::RuntimeIdentity {
+                sandbox_id: "sandbox-fixture".into(),
+                generation: 3,
+                boot_id: "fixture-boot".into(),
+                home_identity: "a".repeat(43),
+            },
+            instance_id: "fixture-member".into(),
+            epoch: 7,
+        };
+        let expected_challenge = SandboxOwnerChallenge {
+            owner: owner.clone(),
+            nonce: uuid::Uuid::new_v4().to_string(),
+            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+        };
+        let expected_confirmation = SandboxOwnerConfirmation {
+            owner: owner.clone(),
+            nonce: expected_challenge.nonce.clone(),
+        };
+        let expected_acknowledgement = SandboxOwnerAcknowledgement {
+            owner: owner.clone(),
+        };
+        let fence = 9;
+        let bootstrap = FencedRequest::new_v4(
+            fence,
+            v4::BootstrapPreparedRuntimePayload {
+                rt_op_id: "b".repeat(64),
+                install: v4::CommandPlan {
+                    commands: vec![],
+                    timeout_seconds: 1,
+                    total_timeout_seconds: 2,
+                    output_limit_bytes: 1024,
+                },
+            },
+            v4::MutationProvenance {
+                originating_fence: fence,
+                runtime: owner.runtime.clone(),
+                workspace_id: None,
+            },
+        );
+        let receipt = FencedReceipt::new(
+            fence,
+            v4::BootstrapPreparedRuntimeReceipt {
+                rt_op_id: bootstrap.request.rt_op_id.clone(),
+                install_request_sha256: prepared_install_sha256(&bootstrap.request.install),
+                install_commands: vec![],
+            },
+        );
+        let exchanges = [
+            (
+                SANDBOX_OWNER_CHALLENGE_PATH,
+                serde_json::to_value(&owner).unwrap(),
+                None,
+                json_response(&expected_challenge),
+            ),
+            (
+                SANDBOX_OWNER_CONFIRM_PATH,
+                serde_json::to_value(&expected_confirmation).unwrap(),
+                None,
+                json_response(&expected_acknowledgement),
+            ),
+            (
+                v4::BOOTSTRAP_PREPARED_RUNTIME_PATH,
+                serde_json::to_value(&bootstrap).unwrap(),
+                Some(owner.clone()),
+                json_response(&receipt),
+            ),
+        ];
+        let server = tokio::spawn(async move {
+            for (path, expected_body, expected_owner, response) in exchanges {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let request = request_text(read_request(&mut stream).await);
+                let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+                assert!(headers.starts_with(&format!("POST {path} ")));
+                let headers = headers.lines().filter_map(|line| line.split_once(':'));
+                assert!(headers.clone().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("x-cma-runtime-token")
+                        && value.trim() == token.as_str()
+                }));
+                assert!(!headers
+                    .clone()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(OWNER_HEADER)));
+                let mut sandbox_owner = headers
+                    .filter(|(name, _)| name.eq_ignore_ascii_case(SANDBOX_OWNER_HEADER))
+                    .map(|(_, value)| SandboxTransportOwner::from_header(value.trim()).unwrap());
+                assert_eq!(sandbox_owner.next(), expected_owner);
+                assert!(sandbox_owner.next().is_none());
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                    expected_body
+                );
+                stream.write_all(&response).await.unwrap();
+            }
+        });
+        let challenge = transport
+            .challenge_sandbox_owner(handle, &owner)
+            .await
+            .unwrap();
+        assert_eq!(challenge, expected_challenge);
+        let acknowledged = transport
+            .confirm_sandbox_owner(
+                handle,
+                &SandboxOwnerConfirmation {
+                    owner: challenge.owner,
+                    nonce: challenge.nonce,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(acknowledged, expected_acknowledgement);
+        let mutation = HostedMutation::BootstrapPrepared(bootstrap);
+        let actual = with_acknowledged_sandbox_owner(
+            handle,
+            &acknowledged,
+            transport.exchange_mutation(handle, &mutation),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual, HostedMutationReceipt::BootstrapPrepared(receipt));
+        server.await.unwrap();
+    }
 }
