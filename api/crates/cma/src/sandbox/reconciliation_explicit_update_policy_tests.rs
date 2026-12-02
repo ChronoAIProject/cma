@@ -284,6 +284,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
 
     let (db, store, _) = traced_mongo().await;
     let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let unrelated = retained(0, true);
     let mut manual = retained(1, false);
     for row in [&unrelated, &manual] {
