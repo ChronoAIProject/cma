@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
 import { AGENT_DETAIL } from '../test/agent';
+import { bootstrapSandbox } from '../test/bootstrap';
 import { sandboxFixture } from '../test/hierarchy';
 import { useAgentController } from './controller';
 import { accepted, harness, json, page } from './transport/controller.fixture';
@@ -162,9 +163,7 @@ it('requires a new paired Agent and parent observation when loading reveals boot
   await act(async () => history.resolve(json(page([], 0))));
   expect(view.result.current.state.status).toBe('ready');
   expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(async () =>
-    bootstrapParent.resolve({ ...sandboxFixture('provisioning'), owner: 'alice' }),
-  );
+  await act(async () => bootstrapParent.resolve(bootstrapSandbox()));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
 });
 

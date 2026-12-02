@@ -178,3 +178,109 @@ async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writ
         .is_err());
     fixture.cleanup().await;
 }
+
+pub(super) async fn refuse_foreign_retained_output() {
+    use layer2_core::sandbox::store::AgentConversationStore as _;
+    use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let fixture = ScopedStartupFixture::with_segment_adoption(client.clone(), true).await;
+    let agent = fixture.admit("foreign-retained-output", None).await;
+    assert_eq!(
+        fixture.run_startup(&agent.id).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = fixture.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    fill_count_boundary(&fixture.database, &ready).await;
+    adoption_policy(&client, fixture.database.name(), ready.id.as_str(), 0, true).await;
+    let before = fixture.stored(&ready.id).await;
+    assert_eq!(before.conversation.last_seq, 10_000);
+    adoption_races::assert_no_publication(&fixture.database, &ready.id).await;
+    let store = fixture.store();
+    let authority = fixture.authority(&ready).await;
+    let witness = store
+        .read_runtime_attachment(&authority.token, None)
+        .await
+        .unwrap()
+        .unwrap();
+    fixture.detach(&authority);
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: witness.attachment.conversation_id,
+        runtime_generation: witness.attachment.conversation_generation,
+    };
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(fixture.coordinator.clone());
+    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+    let stream = witness.attachment.stream_id.map_or_else(
+        || "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+        |id| id.to_string(),
+    );
+    let source = |cursor, conversation_id| RuntimeOutputSource {
+        stream_id: stream.clone(),
+        cursor,
+        native_conversation_id: conversation_id,
+        payload_sha256: format!("{cursor:064x}"),
+    };
+    let (updates, input) = tokio::sync::mpsc::channel(1);
+    let (ack, mut received_ack) = tokio::sync::mpsc::channel(1);
+    let checkpoint = authority
+        .run(async {
+            let mut recovery = registry
+                .begin_recovery(
+                    &target,
+                    witness.attachment.authority_fence,
+                    ready.capabilities.clone(),
+                    input,
+                    recorder,
+                )
+                .unwrap();
+            let accepted = source(1, target.conversation_id.clone());
+            updates
+                .send(ConversationUpdate::RuntimeOutput {
+                    receipt: RuntimeOutputReceipt::new(accepted.clone(), ack.clone()),
+                    update: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), received_ack.recv())
+                    .await
+                    .expect("the recorder must acknowledge the retained conversation"),
+                Some(accepted.clone()),
+            );
+            let checkpoint = store.agent_message_checkpoint(&ready.id).await.unwrap();
+            assert_eq!(
+                checkpoint.as_ref().and_then(|value| value.output.as_ref()),
+                Some(&accepted),
+            );
+            updates
+                .send(ConversationUpdate::RuntimeOutput {
+                    receipt: RuntimeOutputReceipt::new(
+                        source(2, "different-synthetic-conversation".into()),
+                        ack,
+                    ),
+                    update: None,
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), recovery.stopped())
+                .await
+                .expect("the live recorder must reject the foreign output");
+            drop(updates);
+            assert!(received_ack.try_recv().is_err());
+            assert!(!registry.target_is_attached(&target));
+            checkpoint
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.stored(&ready.id).await, before);
+    assert_eq!(
+        store.agent_message_checkpoint(&ready.id).await.unwrap(),
+        checkpoint
+    );
+    adoption_races::assert_no_publication(&fixture.database, &ready.id).await;
+    fixture.database.drop().await.unwrap();
+}

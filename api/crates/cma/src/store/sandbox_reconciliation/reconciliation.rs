@@ -38,12 +38,14 @@ pub(super) async fn reconcile(
     if !crate::store::work_lease_update::sandbox_matches(sandbox.as_ref(), &receipt.sandbox) {
         return Ok(false);
     }
+    let mut segmented_agents = BTreeSet::new();
     for recorded in &receipt.segmented {
         let original_logs = receipt
             .logs
             .iter()
             .filter(|entry| entry.agent_id == recorded.next.id);
-        if !receipt.agents.contains(&recorded.next)
+        if !segmented_agents.insert(recorded.next.id.clone())
+            || !receipt.agents.contains(&recorded.next)
             || !original_logs.eq(recorded.logs.iter())
             || !recorded.matches(store, &mut session).await?
         {
@@ -57,15 +59,25 @@ pub(super) async fn reconcile(
             .read_concern(ReadConcern::snapshot())
             .session(&mut session)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_agent)
-            .transpose()?;
-        if actual.as_ref() != Some(expected) {
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let Some(row) = actual else {
+            return Ok(false);
+        };
+        if read_agent(&row)? != *expected
+            || receipt
+                .retired_stops
+                .get(&expected.id)
+                .is_some_and(|stop| !stop.matches(&row))
+        {
             return Ok(false);
         }
     }
     for expected in &receipt.logs {
+        // The segmented receipt already proved these exact entries in the
+        // same snapshot. Only ordinary log entries have a legacy row.
+        if segmented_agents.contains(&expected.agent_id) {
+            continue;
+        }
         let actual = store.agent_log.find_one(doc! {
             "agent_id": expected.agent_id.as_str(),
             "seq": signed(expected.seq, "reconciled runtime-loss log sequence").map_err(SandboxStoreError::Corrupt)?,

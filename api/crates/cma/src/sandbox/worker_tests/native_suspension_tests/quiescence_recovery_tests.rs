@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::worker_tests::native_suspension_tests::backend::RetirementProbePause;
-use layer2_core::sandbox::SandboxStoreError;
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 
 #[tokio::test]
 async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt() {
@@ -19,19 +20,14 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
 
     let scheduled = fixture.harness.stored(&admitted.id).await;
     now = now.max(stamp_time(&scheduled.work.ready_at));
-    let expires = now + Duration::from_secs(60);
-    let first_claim = fixture
-        .harness
-        .store
-        .claim_sandbox_work(
-            &admitted.id,
-            "first-manager",
-            rfc3339_at(now),
-            rfc3339_at(expires),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let incumbent = scheduled.in_flight_operation().unwrap();
+    if incumbent.owner_member != "first-manager" {
+        now = now.max(
+            SystemTime::UNIX_EPOCH
+                + Duration::from_millis(u64::try_from(incumbent.lease_until_ms).unwrap() + 1),
+        );
+    }
+    let first_claim = claim_numbered_fixture(&fixture, scheduled, "first-manager", now).await;
     assert_eq!(first_claim.work.attempts, WORK_RETRY_EXTERNAL_BUDGET);
 
     let pause = Arc::new(RetirementProbePause::default());
@@ -40,32 +36,31 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
         .nonexecuting_inspection_pause
         .lock()
         .unwrap() = Some(pause.clone());
-    let settle = worker.quiesce_unpublished_runtime_for_test(first_claim.clone(), now);
+    let settle = worker.quiesce_numbered_fixture(&fixture.harness.store, &first_claim, now);
     tokio::pin!(settle);
     tokio::select! {
         () = pause.entered.notified() => {}
         result = &mut settle => panic!("provider inspection did not wait: {result:?}"),
     }
 
-    let takeover_at = expires + Duration::from_secs(1);
+    let first_lease = first_claim.in_flight_operation().unwrap();
+    let takeover_at = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(first_lease.lease_until_ms).unwrap() + 1);
     let successor = fixture.harness.worker_with_runtime_image(
         "second-manager",
         fixture.adapter(TARGET),
         TARGET,
     );
-    let winning_claim = fixture
-        .harness
-        .store
-        .claim_sandbox_work(
-            &admitted.id,
-            "second-manager",
-            rfc3339_at(takeover_at),
-            rfc3339_at(takeover_at + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(winning_claim.work.next_fence > first_claim.work.next_fence);
+    let winning_claim =
+        claim_numbered_fixture(&fixture, first_claim.clone(), "second-manager", takeover_at).await;
+    let winning_lease = winning_claim.in_flight_operation().unwrap();
+    assert!(winning_lease.op_fence > first_lease.op_fence);
+    assert_eq!(winning_lease.op_id, first_lease.op_id);
+    assert_eq!(
+        winning_lease.originating_fence(),
+        first_lease.originating_fence()
+    );
+    assert_eq!(winning_lease.deadline_at_ms, first_lease.deadline_at_ms);
     pause.release.notify_one();
     assert_eq!(settle.await, Err(SandboxStoreError::Conflict));
     assert_eq!(fixture.harness.stored(&admitted.id).await, winning_claim);
@@ -74,7 +69,7 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     fixture.backend.nonexecuting.store(true, Ordering::SeqCst);
     assert_eq!(provider_suspends(&fixture), 0);
     successor
-        .quiesce_unpublished_runtime_for_test(winning_claim, takeover_at)
+        .quiesce_numbered_fixture(&fixture.harness.store, &winning_claim, takeover_at)
         .await
         .unwrap();
     let quiesced = fixture.harness.stored(&admitted.id).await;
@@ -146,4 +141,49 @@ fn provider_suspends(fixture: &Fixture) -> usize {
         .iter()
         .filter(|call| call.as_str() == "suspend")
         .count()
+}
+
+// The in-memory fixture persists the model's numbered custody change using
+// the exact current revision, independently of the production Mongo scheduler.
+async fn claim_numbered_fixture(
+    fixture: &Fixture,
+    current: Sandbox,
+    holder: &str,
+    now: SystemTime,
+) -> Sandbox {
+    let now_ms = clock_ms(now);
+    let lease = current.in_flight_operation().unwrap();
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert!(now_ms < lease.deadline_at_ms);
+    if lease.owner_member == holder && now_ms < lease.lease_until_ms {
+        return current;
+    }
+    assert!(now_ms >= lease.lease_until_ms);
+    let successor = if lease.owner_member == holder {
+        lease.reacquire_expired(now_ms)
+    } else {
+        lease.take_over(holder.to_owned(), now_ms)
+    }
+    .unwrap();
+    let revision = current.revision;
+    let mut next = current;
+    next.revision += 1;
+    next.updated_at = rfc3339_at(now);
+    next.hydrate_operation_lease(Some(successor));
+    fixture
+        .harness
+        .store
+        .save_sandbox(revision, next.clone())
+        .await
+        .unwrap();
+    next
+}
+
+fn clock_ms(now: SystemTime) -> i64 {
+    i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
 }

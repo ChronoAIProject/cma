@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::doc;
 
-use super::{materialize_logs, ApplyError};
+use super::{materialize_logs, ApplyError, RetiredStopReceipt};
 use crate::store::{
     agent_capacity_recovery::source::fence_filter_scoped,
     agent_log_integrity::AppendCapacity,
@@ -23,6 +23,7 @@ pub(in crate::store::sandbox_reconciliation) struct PublishedAgent {
     pub agent: Agent,
     pub logs: Vec<AgentLogEntry>,
     pub recorded: Option<Recorded>,
+    pub retired_stop: Option<RetiredStopReceipt>,
 }
 
 /// The caller aborts every error. Captured proof belongs to this scope. No
@@ -56,6 +57,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
             agent: current.clone(),
             logs: Vec::new(),
             recorded: None,
+            retired_stop: None,
         });
     };
     let batch = materialize_logs(change, &request.observed_at)?;
@@ -78,6 +80,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         None => (change.agent.clone(), None, None),
     };
     let mut fields = agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
+    let retired_stop = super::settle_retired_stop(current, &next_agent, &mut filter, &mut fields)?;
     if let Some(extra_fields) = extra_fields {
         fields.extend(extra_fields);
     }
@@ -137,5 +140,6 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         agent: next_agent,
         logs: batch,
         recorded: Some(recorded),
+        retired_stop,
     })
 }

@@ -3,11 +3,9 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{execution_authority, WorkScope};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus};
 
 use super::attempt::scoped_store_unavailable;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
-use super::support::{AgentContext, WorkerFailure};
 use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
@@ -54,34 +52,6 @@ impl AgentWorker {
             .connections
             .reconcile_slice_in(scope, now, sweep)
             .await
-    }
-
-    pub(super) async fn connection_context(
-        &self,
-        agent: &Agent,
-    ) -> Result<AgentContext, WorkerFailure> {
-        if !matches!(
-            agent.status,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-        ) || agent.requested_stop_reason.is_some()
-        {
-            return Err(WorkerFailure::terminal(
-                "agent_connection_state_invalid",
-                "connection publication requires an attachable live agent without stop intent",
-            ));
-        }
-        let context = self.context(agent).await?;
-        if (context.sandbox.status != SandboxStatus::Active
-            && !context.sandbox.restored_connection_is_ready(agent))
-            || context.workspace.status != WorkspaceStatus::Ready
-            || context.worktree.status != layer2_core::sandbox::WorktreeStatus::Ready
-        {
-            return Err(WorkerFailure::retryable(
-                "agent_parent_not_ready",
-                "the sandbox, workspace, or worktree is not ready for connection publication",
-            ));
-        }
-        Ok(context)
     }
 }
 

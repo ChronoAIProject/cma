@@ -2,6 +2,15 @@ use super::*;
 use crate::agent_manager::relay::tests::Instance;
 use layer2_core::sandbox::{Agent, AgentStatus};
 
+#[tokio::test]
+async fn lifecycle_worker_future_stays_within_the_stack_budget() {
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let created = harness.create().await;
+    let future = harness.worker.run_one(&created.id, start_time(&created));
+    let bytes = std::mem::size_of_val(&future);
+    assert!(bytes <= 64 * 1024, "worker future occupies {bytes} bytes");
+}
+
 pub(super) fn workers_with_renewal(
     harness: &Harness,
     instances: &[Instance],
@@ -45,7 +54,6 @@ async fn unchanged_retained_dispatch_replays_and_only_acknowledges_its_original_
 }
 
 mod b3b_mongo_contracts {
-    use super::super::checkpoint_maintenance_tests::verify_offline_export_in_mongo;
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, OperationResource, QuiescenceTarget,
@@ -394,36 +402,6 @@ mod b3b_mongo_contracts {
             panic!("the retained input must contain its original text");
         };
         assert_eq!(&text.text, expected_text);
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn b3b_offline_snapshot_export_keeps_receipt_and_deletion_proof() {
-        let (client, database) = database("export").await;
-        verify_offline_export_in_mongo(&client, &database).await;
-        client.database(&database).drop().await.unwrap();
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn b3b_snapshot_archive_retries_and_preserves_read_only_history() {
-        let (client, database) = database("archive_retry").await;
-        let store = crate::store::MongoCheckpointObjectStore::open(&client, &database)
-            .await
-            .unwrap();
-        store.verify_export_retry_fixture().await;
-        client.database(&database).drop().await.unwrap();
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn b3b_snapshot_export_reuses_one_archive_with_a_receipt_per_claim() {
-        let (client, database) = database("archive_reuse").await;
-        let store = crate::store::MongoCheckpointObjectStore::open(&client, &database)
-            .await
-            .unwrap();
-        store.verify_shared_archive_receipts().await;
-        client.database(&database).drop().await.unwrap();
     }
 }
 
