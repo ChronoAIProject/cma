@@ -22,6 +22,7 @@ function RoutedPublisher({
     route.kind === 'trigger' || route.kind === 'trigger_embed' ? route.triggerId : undefined;
   return (
     <TriggerPublisherPage
+      owner="fixture-owner"
       key={id ?? 'new'}
       client={client}
       triggerId={id}
@@ -89,7 +90,9 @@ describe('Trigger publisher flow', () => {
     const fixture = publisherFixture(published);
     const navigate = vi.fn();
     const user = userEvent.setup();
-    render(<TriggerPublisherPage client={fixture.client} onNavigate={navigate} />);
+    render(
+      <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />,
+    );
     const link = await screen.findByRole('link', { name: /trureturing/ });
     expect(link).toHaveAttribute('href', `/triggers/manage/${published.id}/embed`);
     await user.click(link);
@@ -107,6 +110,7 @@ describe('Trigger publisher flow', () => {
       const fixture = publisherFixture(document);
       render(
         <TriggerPublisherPage
+          owner="fixture-owner"
           client={fixture.client}
           triggerId={document.id}
           view="embed"
@@ -123,7 +127,9 @@ describe('Trigger publisher flow', () => {
 
   it('names no status in the header while authoring a new Trigger', async () => {
     const fixture = publisherFixture(published);
-    render(<TriggerPublisherPage client={fixture.client} onNavigate={vi.fn()} />);
+    render(
+      <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
+    );
     await screen.findByRole('link', { name: /trureturing/ });
     const header = screen.getByRole('heading', { name: 'Triggers' }).closest('header')!;
     expect(header.querySelector('.badge')).toBeNull();
@@ -132,7 +138,9 @@ describe('Trigger publisher flow', () => {
   it('reports a list that could not be read as an alert with Try again', async () => {
     const fixture = publisherFixture();
     fixture.triggers.list.mockRejectedValueOnce(new TypeError('offline'));
-    render(<TriggerPublisherPage client={fixture.client} onNavigate={vi.fn()} />);
+    render(
+      <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
+    );
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Triggers could not be loaded.');
     expect(within(alert).getByRole('button', { name: 'Try again' })).toBeEnabled();
@@ -343,7 +351,9 @@ describe('Trigger publisher flow', () => {
     const user = userEvent.setup();
     const test = publisherFixture();
     const navigate = vi.fn();
-    render(<TriggerPublisherPage client={test.client} onNavigate={navigate} />);
+    render(
+      <TriggerPublisherPage owner="fixture-owner" client={test.client} onNavigate={navigate} />,
+    );
     await screen.findByRole('heading', { name: 'What it opens' });
     await toPresentation(user);
     await user.type(screen.getByRole('textbox', { name: 'title' }), 'Saved draft');

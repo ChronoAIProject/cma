@@ -163,7 +163,7 @@
   },
   "resources": {
     "focus": 3,
-    "statusRole": 27,
+    "statusRole": 26,
     "busyState": 4,
     "abortController": 17,
     "visibilityListener": 2,
@@ -190,7 +190,7 @@
   },
   "services": {
     "focus": 21,
-    "statusRole": 40,
+    "statusRole": 38,
     "busyState": 13,
     "abortController": 12,
     "visibilityListener": 0,

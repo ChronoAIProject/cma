@@ -1,11 +1,19 @@
-import { useEffect, useId, useRef, useState, type Ref } from 'react';
-import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
+import { useId, useRef, useState, type Ref } from 'react';
+import type {
+  DocumentsClient,
+  DocumentView,
+  DocumentComment,
+  DocumentMutation,
+} from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
+
+import { useDocumentQuery } from '../data/documents/query';
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 
 const MAX_COMMENT_BYTES = 8192;
 
@@ -30,7 +38,7 @@ export function DocumentComments({
 }) {
   const { present, exiting } = usePresence(open);
   const [wasOpen, setWasOpen] = useState(open);
-  const [comments, setComments] = useState<readonly DocumentComment[]>([]);
+  const [retainedComments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
   const lengthErrorId = useId();
   const body = text.trim();
@@ -47,6 +55,7 @@ export function DocumentComments({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
+      setReload((previous) => previous + 1);
       setComments([]);
       setCursor(undefined);
       setNext(null);
@@ -62,54 +71,67 @@ export function DocumentComments({
     fallbackRef: input,
     active: open && document.access !== 'read',
   });
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (!open) return;
-    const read = new AbortController();
-    void client
-      .comments(document.id, { shareToken, cursor, signal: read.signal })
-      .then(
-        (page) => {
-          if (read.signal.aborted) return;
-          setComments((old) =>
-            cursor
-              ? [
-                  ...old,
-                  ...page.items.filter((item) => !old.some((comment) => comment.id === item.id)),
-                ]
-              : page.items,
-          );
-          setNext(page.next);
-          setReadError(undefined);
-        },
-        (cause) => {
-          if (!read.signal.aborted)
-            setReadError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
-        },
-      )
-      .finally(() => {
-        if (!read.signal.aborted) setLoading(false);
-      });
-    return () => read.abort();
-  }, [client, document.id, shareToken, cursor, reload, open]);
+  const request = useDocumentRequest(client, document.id, viewer, shareToken);
+  const runComment = useDocumentCommand<DocumentMutation>();
+  const read = useDocumentQuery(
+    client,
+    ['comments', document.id, cursor, reload],
+    open && wasOpen
+      ? (signal) => client.comments(document.id, { shareToken, cursor, signal })
+      : undefined,
+    viewer,
+  );
+  const comments = read.enabled ? retainedComments : [];
+  const { data: page, error: queryError, pending: queryPending } = read;
+  const [lastRead, setLastRead] = useState({ cursor, page, queryError, queryPending });
+  if (
+    lastRead.cursor !== cursor ||
+    lastRead.page !== page ||
+    lastRead.queryError !== queryError ||
+    lastRead.queryPending !== queryPending
+  ) {
+    setLastRead({ cursor, page, queryError, queryPending });
+    setLoading(queryPending);
+    if (page) {
+      setComments((old) =>
+        cursor
+          ? [...new Map([...old, ...page.items].map((item) => [item.id, item])).values()]
+          : page.items,
+      );
+      setNext(page.next);
+      setReadError(undefined);
+    } else if (queryError) {
+      if (queryError instanceof DocumentError && [401, 403, 404, 410].includes(queryError.status)) {
+        setComments([]);
+        setNext(null);
+      }
+      setReadError(
+        queryError instanceof Error ? queryError.message : 'Comments could not be loaded.',
+      );
+    }
+  }
   const post = async () => {
-    if (!open || request.current || document.access === 'read' || !body || exceedsLimit) return;
+    if (!open || request.pending() || document.access === 'read' || !body || exceedsLimit) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
       text: body,
       revision: document.source_revision,
     };
-    const mutation = new AbortController();
-    request.current = mutation;
+    const mutation = request.begin();
+    if (!mutation) return;
     setBusy(true);
     setIntent(retained);
     if (intent === undefined) setPostError(undefined);
     try {
-      const value = await client.comment(
-        document.id,
-        { body: retained.text, document_revision: retained.revision },
-        { idempotencyKey: retained.key, signal: mutation.signal, shareToken },
+      const value = await runComment(
+        (options) =>
+          client.comment(
+            document.id,
+            { body: retained.text, document_revision: retained.revision },
+            { ...options, shareToken },
+          ),
+        mutation.signal,
+        retained.key,
       );
       if (mutation.signal.aborted) return;
       onUpdated(value.document);
@@ -129,7 +151,7 @@ export function DocumentComments({
         );
       }
     } finally {
-      request.current = undefined;
+      mutation.finish();
       if (!mutation.signal.aborted) setBusy(false);
     }
   };

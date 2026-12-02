@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
 import { ApiError, type DocumentQuota as Snapshot } from '@cma/client';
 import type { DocumentsClient } from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { useDocumentQuery } from '../data/documents/query';
 
 const refreshDelayMs = 3_000;
 const refreshAttempts = 5;
@@ -11,44 +11,23 @@ export function useDocumentQuota(
   client: DocumentsClient,
   deletedDocumentId: string | undefined,
   revision: number,
+  viewer: string,
 ) {
-  const [result, setResult] = useState<{
-    deletedDocumentId?: string;
-    snapshot?: Snapshot;
-    failed: boolean;
-  }>();
-  useEffect(() => {
-    const quota = client.quota;
-    if (!quota) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = async (attempt: number) => {
-      try {
-        const next = await quota({ deletedDocumentId, signal: controller.signal });
-        if (controller.signal.aborted) return;
-        setResult({ deletedDocumentId, snapshot: next, failed: false });
-        if (next.state === 'ready' && next.reclaim_state === 'pending' && attempt < refreshAttempts)
-          timer = setTimeout(() => void read(attempt + 1), refreshDelayMs);
-      } catch (cause) {
-        if (controller.signal.aborted) return;
-        const status = cause instanceof ApiError ? cause.status : undefined;
-        // Older servers can omit the additive endpoint.
-        setResult({
-          deletedDocumentId,
-          failed: status !== 404 || deletedDocumentId !== undefined,
-        });
-        console.warn('Document quota could not be read.', { status });
-      }
-    };
-    void read(0);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [client, deletedDocumentId, revision]);
-  return result?.deletedDocumentId === deletedDocumentId && result
-    ? { snapshot: result.snapshot, failed: result.failed }
-    : { failed: false };
+  const quota = client.quota;
+  const { data, error } = useDocumentQuery(
+    client,
+    ['quota', deletedDocumentId, revision],
+    quota ? (signal) => quota({ deletedDocumentId, signal }) : undefined,
+    viewer,
+    (value, updates) =>
+      value?.state === 'ready' && value.reclaim_state === 'pending' && updates <= refreshAttempts
+        ? refreshDelayMs
+        : false,
+  );
+  // Older servers can omit the additive endpoint.
+  const absent =
+    error instanceof ApiError && error.status === 404 && deletedDocumentId === undefined;
+  return { snapshot: data, failed: Boolean(error && !absent) };
 }
 
 const numbers = new Intl.NumberFormat();

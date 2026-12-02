@@ -14,6 +14,8 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [valueRevision, setValueRevision] = useState(0);
+  const [errorRevision, setErrorRevision] = useState(0);
   const [cursor, setCursor] = useState('');
   const refresh = useCallback(() => {
     setBusy(true);
@@ -33,6 +35,7 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
             cursor ? { ...next, items: [...(previous?.items ?? []), ...next.items] } : next,
           );
           setError(undefined);
+          setValueRevision((previous) => previous + 1);
         }
       })
       .catch((e: unknown) => {
@@ -42,6 +45,7 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
             if ([401, 403].includes(e.status)) denied(e.status);
           }
           setError(e instanceof Error ? e.message : 'Service unavailable.');
+          setErrorRevision((previous) => previous + 1);
         }
       })
       .finally(() => {
@@ -52,6 +56,8 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
   return {
     value,
     error,
+    valueRevision,
+    errorRevision,
     busy,
     refresh,
     firstPage: cursor === '',
@@ -66,10 +72,12 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
 export function PageStatus({
   busy = false,
   error,
+  errorRevision,
   retry,
 }: {
   readonly busy?: boolean;
   readonly error?: string;
+  readonly errorRevision?: number;
   readonly retry: () => void;
 }) {
   return (
@@ -85,7 +93,7 @@ export function PageStatus({
             </Button>
           }
         >
-          <AsyncStatus kind="error" as="span" message={error} />
+          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
         </Alert>
       ) : null}
     </>

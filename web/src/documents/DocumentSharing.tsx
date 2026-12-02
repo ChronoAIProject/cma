@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DocumentShareRecipient } from '@cma/client';
 import {
   DocumentError,
@@ -17,6 +17,9 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { Picker } from '../ui/Picker';
 import { ShareRecipientSearch } from '../ui/ShareRecipientSearch';
+
+import { useDocumentQuery } from '../data/documents/query';
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 
 type Revocation = { kind: 'person' | 'link'; id: string };
 type Intent = {
@@ -37,8 +40,8 @@ export function DocumentSharing({
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
 }) {
-  const [shares, setShares] = useState<readonly DocumentShare[]>([]);
-  const [links, setLinks] = useState<readonly DocumentLink[]>([]);
+  const [retainedShares, setShares] = useState<readonly DocumentShare[]>([]);
+  const [retainedLinks, setLinks] = useState<readonly DocumentLink[]>([]);
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
   const [recipients, setRecipients] = useState<readonly DocumentShareRecipient[]>([]);
   const [recipient] = recipients;
@@ -54,30 +57,35 @@ export function DocumentSharing({
   const [inventoryReady, setInventoryReady] = useState(false);
   const [refreshTarget, setRefreshTarget] = useState<Revocation>();
   const [intent, setIntent] = useState<Intent>();
-  const request = useRef<AbortController | undefined>(undefined);
-  const locked = busy || intent !== undefined || !inventoryReady;
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (!open) return;
-    const read = new AbortController();
-    void Promise.all([
-      client.shares(document.id, { signal: read.signal }),
-      client.links(document.id, { signal: read.signal }),
-    ]).then(
-      ([users, values]) => {
-        if (!read.signal.aborted) {
-          setShares(users);
-          setLinks(values);
-          setInventoryReady(true);
-        }
-      },
-      (cause) => {
-        if (!read.signal.aborted)
-          setError(cause instanceof Error ? cause.message : 'Sharing could not be loaded.');
-      },
-    );
-    return () => read.abort();
-  }, [client, document.id, open, reload]);
+  const request = useDocumentRequest(client, document.id);
+  const runShare = useDocumentCommand<DocumentView>();
+  const inventory = useDocumentQuery(
+    client,
+    ['sharing', document.id, reload],
+    open && document.access === 'owner'
+      ? (signal) =>
+          Promise.all([
+            client.shares(document.id, { signal }),
+            client.links(document.id, { signal }),
+          ])
+      : undefined,
+  );
+  const { data: access, error: accessError, enabled } = inventory;
+  const shares = enabled ? retainedShares : [];
+  const links = enabled ? retainedLinks : [];
+  const locked = busy || intent !== undefined || !inventoryReady || !enabled;
+  const [lastRead, setLastRead] = useState({ access, accessError });
+  if (lastRead.access !== access || lastRead.accessError !== accessError) {
+    setLastRead({ access, accessError });
+    if (access) {
+      setShares(access[0]);
+      setLinks(access[1]);
+      setInventoryReady(true);
+    } else if (accessError) {
+      setInventoryReady(false);
+      setError(accessError instanceof Error ? accessError.message : 'Sharing could not be loaded.');
+    }
+  }
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(undefined), 3000);
@@ -111,18 +119,24 @@ export function DocumentSharing({
     setNotice(target && !present ? 'This share is no longer active.' : 'Access refreshed.');
   };
   const run = async (action?: Intent['action'], revocation?: Revocation) => {
-    if (request.current || document.access !== 'owner' || (!intent && !inventoryReady)) return;
+    if (
+      request.pending() ||
+      !enabled ||
+      document.access !== 'owner' ||
+      (!intent && !inventoryReady)
+    )
+      return;
     const retained =
       intent ?? (action ? { key: crypto.randomUUID(), action, revocation } : undefined);
     if (!retained) return;
-    const mutation = new AbortController();
-    request.current = mutation;
+    const mutation = request.begin();
+    if (!mutation) return;
     setIntent(retained);
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
     try {
-      const next = await retained.action({ signal: mutation.signal, idempotencyKey: retained.key });
+      const next = await runShare(retained.action, mutation.signal, retained.key);
       if (mutation.signal.aborted) return;
       onUpdated(next);
       setIntent(undefined);
@@ -158,18 +172,18 @@ export function DocumentSharing({
         }
       }
     } finally {
-      request.current = undefined;
+      mutation.finish();
       if (!mutation.signal.aborted) setBusy(false);
     }
   };
   const close = () => {
+    setReload((value) => value + 1);
     setInventoryReady(false);
     onClose();
   };
   const refresh = async () => {
-    if (request.current) return;
-    const read = new AbortController();
-    request.current = read;
+    const read = request.begin();
+    if (!read) return;
     setBusy(true);
     setInventoryReady(false);
     setNotice(undefined);
@@ -180,7 +194,7 @@ export function DocumentSharing({
       if (!read.signal.aborted)
         setError(cause instanceof Error ? cause.message : 'Sharing could not be refreshed.');
     } finally {
-      request.current = undefined;
+      read.finish();
       if (!read.signal.aborted) setBusy(false);
     }
   };

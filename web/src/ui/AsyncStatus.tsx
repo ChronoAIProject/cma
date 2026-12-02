@@ -2,8 +2,10 @@ import { useEffect, useId, useRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
 interface AsyncStatusProps {
-  readonly kind: 'loading' | 'error' | 'empty';
+  readonly kind: 'loading' | 'error' | 'empty' | 'refresh' | 'complete';
   readonly message: string;
+  /** A new completed result may have the same message as the previous one. */
+  readonly revision?: number;
   readonly className?: string;
   readonly as?: 'p' | 'span';
 }
@@ -11,7 +13,9 @@ interface AsyncStatusProps {
 export function AsyncStatus(props: AsyncStatusProps) {
   // Each message gets its own reference so a deferred announcement cannot
   // accidentally read a later result.
-  return <StatusMessage key={JSON.stringify([props.kind, props.message])} {...props} />;
+  return (
+    <StatusMessage key={JSON.stringify([props.kind, props.message, props.revision])} {...props} />
+  );
 }
 
 function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
