@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::checkpoint_capture::seed_historical_capture;
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, NOW};
 use crate::sandbox::lifecycle_tests::lease;
@@ -87,7 +88,7 @@ fn periodic_quiet_debounce_considers_every_live_agent_and_does_not_gate_manual_p
 }
 
 #[tokio::test]
-async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_debt() {
+async fn memory_refuses_live_capture_even_after_the_quiet_boundary() {
     let store = InMemorySandboxStore::default();
     let mut current = sandbox();
     current.revision = 1;
@@ -110,7 +111,12 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
         .unwrap();
     for at in [NOW, BEFORE, BOUNDARY] {
         let mut next = current.clone();
-        next.begin_checkpoint_capture(at.into()).unwrap();
+        seed_historical_capture(&mut next, at);
+        let evidence = SandboxAgentActivity::from_live_agent(&writer, Some(&event)).unwrap();
+        assert_eq!(
+            validate_checkpoint_capture_quiet(&current, &[evidence], at).is_ok(),
+            at == BOUNDARY
+        );
         let request = SandboxLifecycleMutation {
             guard: SandboxMutationGuard::capture(&current),
             sandbox: next.clone(),
@@ -119,24 +125,19 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
             appended_at: at.into(),
             events: Vec::new(),
         };
-        if at == BOUNDARY {
-            store.commit_sandbox_lifecycle(request).await.unwrap();
-            assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
-        } else {
-            assert_eq!(
-                store.commit_sandbox_lifecycle(request).await,
-                Err(SandboxStoreError::Conflict)
-            );
-            assert_eq!(
-                store.get_sandbox(&current.id).await.unwrap(),
-                Some(current.clone())
-            );
-            assert!(store
-                .sandbox_events(&current.id, 0, 10)
-                .await
-                .unwrap()
-                .is_empty());
-        }
+        assert_eq!(
+            store.commit_sandbox_lifecycle(request).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            store.get_sandbox(&current.id).await.unwrap(),
+            Some(current.clone())
+        );
+        assert!(store
+            .sandbox_events(&current.id, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
         assert_eq!(
             store.agent_log(&writer.id, 0, 10).await.unwrap(),
             vec![event.clone()]
