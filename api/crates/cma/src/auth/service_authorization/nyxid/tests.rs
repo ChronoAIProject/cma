@@ -147,13 +147,12 @@ impl Fixture {
             Some("https://login.identity.example".into()),
         )
         .with_browser_origins(&["https://app.example".parse().unwrap()])
-        .with_service_authorization(
-            true,
-            Some(&cma_am_auth::service_config::ServiceAuthorizationConfig {
+        .with_service_authorization(Some(
+            &cma_am_auth::service_config::ServiceAuthorizationConfig {
                 issuer: Url::parse("https://identity.example/").unwrap(),
                 api_origin: Url::parse("https://api.identity.example/").unwrap(),
-            }),
-        );
+            },
+        ));
         store
             .put_subject(SubjectAuthState::new(
                 SubjectId::new("owner"),
