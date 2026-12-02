@@ -299,10 +299,14 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
         Err(WorkspaceServiceError::NameConflict)
     );
     assert_eq!(f.remove(&alpha.id).await, Ok(pending));
-    assert!(worker
-        .run_one(&alpha.id, run_at + RETRY_DELAY)
-        .await
-        .unwrap());
+    let expiry = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(fence.lease_until_ms).unwrap());
+    let eligible_at = expiry.max(run_at + RETRY_DELAY);
+    // The numbered claim uses Mongo's clock and outlives the retry backoff.
+    if let Ok(wait) = eligible_at.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait + Duration::from_millis(100)).await;
+    }
+    assert!(worker.run_one(&alpha.id, SystemTime::now()).await.unwrap());
 
     let removed = f.stored_workspace(&alpha.id).await;
     assert_eq!(removed.status, WorkspaceStatus::Removed);
