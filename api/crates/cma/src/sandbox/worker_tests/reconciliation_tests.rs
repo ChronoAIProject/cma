@@ -204,6 +204,7 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
     let harness = &fixture.harness;
     let (mut active, _initial_now) = fixture.active_snapshot().await;
     active.lifecycle.home = None;
+    active.runtime.as_mut().unwrap().boot_id = None;
     fixture.seed(&active).await;
     let runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     harness.adapter.teardown(&runtime).await.unwrap();
@@ -233,7 +234,8 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
     let (active, now) = fixture.active().await;
-    let agent = lifecycle_queue_tests::ready_agent(&active, now);
+    let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
+    agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;
     fixture.store.create_agent(agent.clone()).await.unwrap();
     fixture
         .store
@@ -314,27 +316,10 @@ async fn startup_reclaims_only_provider_rows_without_a_durable_sandbox() {
 async fn obsolete_provider_generation_is_reclaimed_below_durable_high_water() {
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
+    harness.backend.record_credential_requests();
     let (mut active, now) = fixture.active_snapshot().await;
     let old = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
-    let replacement = harness
-        .adapter
-        .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-            2,
-            sandbox_spec(&active, "test").unwrap(),
-        ))
-        .await
-        .unwrap();
-    active.runtime.as_mut().unwrap().runtime_id = replacement.0.clone();
-    active.runtime.as_mut().unwrap().provision_generation = Some(2);
-    active.runtime.as_mut().unwrap().boot_id = Some(
-        harness
-            .adapter
-            .runtime_status(&replacement)
-            .await
-            .unwrap()
-            .boot_id,
-    );
-    active.lifecycle.runtime_generation_high_water = 2;
+    let replacement = fixture.ready_successor(&mut active, &old).await;
     fixture.seed(&active).await;
     let adapter = fixture.adapter(&pinned_runtime_image());
     fixture.reconciler(adapter).initialize(now).await.unwrap();
@@ -359,13 +344,7 @@ async fn newer_unbound_generation_is_not_reclaimed_during_provisioning() {
         create.ctx.lease.op_fence
     );
     let now = SystemTime::now();
-    let pending = adapter
-        .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-            2,
-            sandbox_spec(&active, "test").unwrap(),
-        ))
-        .await
-        .unwrap();
+    let (_, pending) = fixture.provision_next(&active, adapter.as_ref()).await;
     fixture
         .reconciler(adapter.clone())
         .initialize(now)
@@ -414,14 +393,9 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         let harness = &fixture.harness;
         let (mut current, now) = fixture.active_snapshot().await;
         let obsolete = RuntimeHandle(current.runtime.as_ref().unwrap().runtime_id.clone());
-        let newer = harness
-            .adapter
-            .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                2,
-                sandbox_spec(&current, "test").unwrap(),
-            ))
-            .await
-            .unwrap();
+        let (_, newer) = fixture
+            .provision_next(&current, harness.adapter.as_ref())
+            .await;
         current.runtime = None;
         current.lifecycle.home = None;
         fixture.homes.0.lock().unwrap().clear();
