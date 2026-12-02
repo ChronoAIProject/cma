@@ -24,10 +24,15 @@ impl NativeBackend {
         };
         let mut permits = self.numbered_permits.lock().unwrap();
         if let Some((prior, source)) = permits.get(operation_id) {
-            if *prior != proposed || source != request {
+            let mut refreshed = prior.clone();
+            if action == RuntimeTransitionAction::Suspend {
+                refreshed
+                    .resource_version
+                    .clone_from(&proposed.resource_version);
+            }
+            if refreshed != proposed || source != request {
                 return Err(absent());
             }
-            return Ok(prior.clone());
         }
         permits.insert(operation_id.to_owned(), (proposed.clone(), request.clone()));
         Ok(proposed)

@@ -1,4 +1,4 @@
-use super::adapter_runtime_transition::validate_transition_permit;
+use super::runtime_lifecycle::validate_transition_permit;
 use super::HostedAdapter;
 use crate::hosted::NonexecutingRuntimeProof;
 use crate::{

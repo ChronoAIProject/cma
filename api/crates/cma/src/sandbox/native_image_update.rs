@@ -308,7 +308,30 @@ impl NativeImageUpdate {
             .verify_nonexecuting_recovery(&verification)
             .await
             .map_err(retry_refusal)?;
-        let permit = self.reserve_permit(ctx, source, effect).await?;
+        let permit = if let Some(prior) = &prior {
+            super::worker::require_sandbox_provider_placement(ctx)?;
+            let transition = self
+                .adapter
+                .prepare_runtime_transition(
+                    source,
+                    &prior.transition.operation_id,
+                    RuntimeTransitionAction::Suspend,
+                )
+                .await
+                .map_err(retry_refusal)?;
+            let proposed = ImageUpdatePermit {
+                transition,
+                predecessor: None,
+            };
+            self.store
+                .refresh_unpublished_suspend_permit(ctx, effect, prior, &proposed)
+                .await
+                .map_err(store_error)
+                .and_then(confirmed_permit)?
+                .ok_or(PhaseBError::CustodyLost)?
+        } else {
+            self.reserve_permit(ctx, source, effect).await?
+        };
         let current = self
             .store
             .read_image_update_unlaunched_source(ctx)
