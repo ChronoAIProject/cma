@@ -8,7 +8,7 @@ import type {
 
 export type { AgentStatus, SandboxLifecycleEligibility, SandboxStatus, WorkspaceStatus };
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
-type SandboxOperation = NonNullable<WireSandboxLifecycle['operation']>;
+type SandboxOperation = Extract<NonNullable<WireSandboxLifecycle['operation']>, { op_id: unknown }>;
 
 export interface ProfileReference {
   readonly id: string;
