@@ -423,8 +423,10 @@ impl ManagedSandboxCredentials {
             CredentialError::Uncertain
         })?;
         let grant_fingerprint = match &grant {
+            // The issuer has verified the exact returned grant. Admitted Create
+            // custody records the admitted scope witness Bootstrap validates.
             IssuanceGrant::Admitted {
-                fence: CredentialIssuanceFence::Active(_),
+                fence: CredentialIssuanceFence::Active(_) | CredentialIssuanceFence::Create(_),
                 ..
             } => layer2_core::profiles::content_digest(&services)
                 .map_err(|_| CredentialError::Uncertain)?,
