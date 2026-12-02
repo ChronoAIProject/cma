@@ -321,25 +321,16 @@ impl Authority {
         let mut first_error = None;
         for (identity, receiver) in receivers {
             let result = if self.policy == super::MaintenancePolicy::ContainFailures {
-                let custody = if after_local_drain {
-                    receiver.confirmation
-                } else {
-                    ReceiverConfirmationCustody::PossiblyDelivered
-                };
                 receiver
                     .revocation
-                    .settle_typed(custody, &receiver.settlement_watch)
+                    .settle_typed(&receiver.settlement_watch)
                     .await
                     .map_err(|failure| {
                         receiver.settlement_watch.record(failure);
                         settlement_error(failure)
                     })
             } else if after_local_drain {
-                receiver
-                    .revocation
-                    .settle(receiver.confirmation)
-                    .await
-                    .map_err(|_| unsettled())
+                receiver.revocation.settle().await.map_err(|_| unsettled())
             } else {
                 receiver
                     .revocation
@@ -360,7 +351,8 @@ impl Authority {
                     }
                 }
                 Ok(ReceiverCleanup::NoReceiver)
-                    if receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
+                    if after_local_drain
+                        && receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
                 {
                     // Keep only negative evidence in the retry set. Its
                     // incumbent runtime must still be proven on the next attempt.

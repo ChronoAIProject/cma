@@ -39,6 +39,9 @@ async fn catalogue_admission_rechecks_current_caps_after_operator_cutoff() {
                 crate::store::MongoSandboxStore::open(&observed, &fixture.seed.database)
                     .await
                     .unwrap();
+            candidate
+                .install_sandbox_admission_routing_fixture()
+                .unwrap();
             let release = pause.arm(Point::Snapshot);
             let admitting =
                 tokio::spawn(async move { candidate.admit_catalogue_sandbox(admission).await });

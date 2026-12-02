@@ -14,15 +14,10 @@ impl ReceiverRevocation for ReceiverFence {
     }
 
     async fn revoke(&self) -> crate::Result<()> {
-        self.settle(ReceiverConfirmationCustody::PossiblyDelivered)
-            .await?;
-        Ok(())
+        self.settle().await.map(|_| ())
     }
 
-    async fn settle(
-        &self,
-        _custody: ReceiverConfirmationCustody,
-    ) -> crate::Result<ReceiverCleanup> {
+    async fn settle(&self) -> crate::Result<ReceiverCleanup> {
         match self.settlement_exchange().await {
             Ok(outcome) => Ok(outcome),
             Err(failure) => {
@@ -36,7 +31,6 @@ impl ReceiverRevocation for ReceiverFence {
 
     async fn settle_typed(
         &self,
-        _custody: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
         #[cfg(feature = "qualification-hooks")]

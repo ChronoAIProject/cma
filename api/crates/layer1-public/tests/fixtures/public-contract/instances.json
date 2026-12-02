@@ -611,8 +611,11 @@
           "lifecycle": {
             "result": {
               "state": "in_progress",
+              "operation_id": "e2abb02a513e17257a01f5fb22e4ab37a70484e5e752c6ed3c0da127164c539d",
+              "started_at": "2026-09-05T00:00:00Z",
+              "result_due_at": "2026-09-05T00:01:30Z",
               "continuing": true,
-              "owner_slot_released": false,
+              "owner_slot_released": true,
               "actions": [
                 "observe"
               ],
@@ -625,6 +628,11 @@
             "revive": {
               "allowed": false,
               "reason": "not_paused"
+            },
+            "operation": {
+              "op_id": "e2abb02a513e17257a01f5fb22e4ab37a70484e5e752c6ed3c0da127164c539d",
+              "op_kind": "retire_sandbox",
+              "phase": "executing"
             }
           },
           "last_activity_at": "2026-09-05T00:00:00Z",
@@ -635,6 +643,8 @@
         "bodyKind": "json"
       },
       "captures": {
+        "retire_due": "/lifecycle/result/result_due_at",
+        "retire_operation_id": "/lifecycle/result/operation_id",
         "sandbox_deleted_updated": "/updated_at"
       }
     },

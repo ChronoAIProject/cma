@@ -23,7 +23,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "operation_id": "sandbox-lifecycle-v1:sbx_update:1",
+          "operation_id": "sbx_update:revision:1",
           "revision": 2,
           "accepted_at": "2026-09-05T01:00:00Z"
         },
@@ -55,7 +55,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "operation_id": "sandbox-lifecycle-v1:sbx_update:1",
+          "operation_id": "sbx_update:revision:1",
           "revision": 2,
           "accepted_at": "2026-09-05T01:00:00Z"
         },

@@ -6,7 +6,7 @@ use mongodb::{
 
 use crate::{database_error, effects, schema, Result, IO};
 
-use super::debts;
+use super::{capture_hold_release, debts};
 
 pub(super) const SANDBOXES: &str = "sandboxes";
 const PROVISIONING: &str = "provisioning";
@@ -44,7 +44,20 @@ pub(super) fn allocation_evidence() -> Document {
     ]}
 }
 
+fn capture_hold_candidates() -> Document {
+    // Include malformed non-null holds in the postcondition. The release
+    // transition must validate the exact predecessor before clearing it.
+    doc! {
+        "$expr": { "$not": [{ "$in": [
+            { "$type": "$record.lifecycle.checkpoint_capture" }, ["missing", "null"],
+        ] }] },
+    }
+}
+
 pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
+    schema::absent(db, SANDBOXES, capture_hold_candidates())
+        .await
+        .map_err(database_error)?;
     // Check both projections without the candidate filter. A malformed row
     // that is unsafe to rewrite must still prevent the reader cutover.
     schema::absent(
@@ -73,6 +86,7 @@ pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
 }
 
 pub(super) async fn apply(db: &Database) -> Result<()> {
+    release_capture_holds(db).await?;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     let mut rows = sandboxes
         .find(candidates())
@@ -90,6 +104,33 @@ pub(super) async fn apply(db: &Database) -> Result<()> {
         changed += u64::from(count);
     }
     tracing::info!(changed, "Legacy sandbox lifecycle convergence finished");
+    Ok(())
+}
+
+async fn release_capture_holds(db: &Database) -> Result<()> {
+    let sandboxes = db.collection::<Document>(SANDBOXES);
+    let mut rows = sandboxes
+        .find(capture_hold_candidates())
+        .projection(doc! {"_id": 1})
+        .max_time(IO)
+        .await
+        .map_err(database_error)?;
+    while let Some(row) = rows.try_next().await.map_err(database_error)? {
+        let mut filter = capture_hold_candidates();
+        filter.insert("_id", required_string(&row, "_id")?);
+        effects::fenced_transaction(db, "release predecessor checkpoint hold", async |session| {
+            if let Some(row) = sandboxes
+                .find_one(filter)
+                .session(&mut *session)
+                .await
+                .map_err(database_error)?
+            {
+                capture_hold_release::release(db, session, &row).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    }
     Ok(())
 }
 
