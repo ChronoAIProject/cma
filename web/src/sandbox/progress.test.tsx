@@ -173,7 +173,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1500);
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('Progress could not be refreshed');
+  expect(screen.getByText('Progress could not be refreshed. Reconnecting.')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Sandbox preparation' })).toBeInTheDocument();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);

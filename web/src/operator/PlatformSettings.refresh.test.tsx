@@ -7,12 +7,12 @@ import { expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
 
-it('retains a dirty Platform Settings draft after a reconnect outage until explicit review', async () => {
+it.each([408, 503])('retains drafts until review after HTTP %i', async (status) => {
   const client = operatorClient();
   const latest = { ...stored, revision: 9, settings: { ...settings, future: 'newer' } };
   client.admin.readSettings
     .mockResolvedValueOnce(stored)
-    .mockRejectedValueOnce(new ApiError(503, 'Settings unavailable'))
+    .mockRejectedValueOnce(new ApiError(status, 'Settings unavailable'))
     .mockResolvedValue(latest);
   render(<PlatformSettings client={client} />);
   await openSettingsEditors();
@@ -38,17 +38,20 @@ it('retains a dirty Platform Settings draft after a reconnect outage until expli
   await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   await waitFor(() =>
     expect(client.admin.replaceSettings).toHaveBeenCalledExactlyOnceWith(
-      { expected_revision: 9, settings: { ...latest.settings, retention: { agent_log_days: 45 } } },
+      {
+        expected_revision: 9,
+        settings: { ...latest.settings, retention: { agent_log_days: 45 } },
+      },
       { signal: expect.any(AbortSignal) },
     ),
   );
 });
 
-it('withdraws the settings draft after a refusal and keeps it withdrawn through a later outage', async () => {
+it.each([401, 403])('keeps drafts withdrawn after HTTP %i', async (status) => {
   const client = operatorClient();
   client.admin.readSettings
     .mockResolvedValueOnce(stored)
-    .mockRejectedValueOnce(new ApiError(403, 'Settings forbidden'))
+    .mockRejectedValueOnce(new ApiError(status, 'Settings access denied'))
     .mockRejectedValueOnce(new ApiError(503, 'Settings unavailable'))
     .mockResolvedValue(stored);
   render(<PlatformSettings client={client} />);
@@ -62,7 +65,7 @@ it('withdraws the settings draft after a refusal and keeps it withdrawn through 
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
   });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Settings forbidden');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings access denied');
   expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');

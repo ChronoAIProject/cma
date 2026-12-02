@@ -27,13 +27,18 @@
   box-shadow: var(--dsw-shadow-lv3);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .popover-positioner[data-entering] {
-    animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
-  }
+.popover-positioner[data-entering] {
+  animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
+}
 
+.popover-positioner[data-exiting] {
+  animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover-positioner[data-entering],
   .popover-positioner[data-exiting] {
-    animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
-    pointer-events: none;
+    animation: none;
   }
 }
