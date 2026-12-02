@@ -58,11 +58,13 @@ impl ManagedSandboxCredentials {
                 KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599) => {
                     true
                 }
-                KeyIssuerError::Refused(404 | 409) => match self.issuer.owned_keys(token).await {
-                    Ok(keys) if keys.iter().all(|key| key.id != id) => return Ok(()),
-                    Ok(_) => true,
-                    Err(_) => false,
-                },
+                KeyIssuerError::Refused(404 | 409) => {
+                    match self.issuer.owner_has_active_key(id, token).await {
+                        Ok(false) => return Ok(()),
+                        Ok(true) => true,
+                        Err(_) => false,
+                    }
+                }
                 _ => false,
             };
             if !retry_available || !retry {
