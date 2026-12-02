@@ -192,7 +192,10 @@ pub(in crate::store) async fn replay(
         require_personal(policy.as_ref(), &read_sandbox(&row)?)?;
         return Ok(pair(&row)?.map(Into::into));
     }
-    Ok(transaction::read_receipt(&row)?.map(Into::into))
+    history::read_original(store, &row, &mut session, Some(ReadConcern::snapshot()))
+        .await
+        .map(|receipt| receipt.map(Into::into))
+        .map_err(ApplyError::domain)
 }
 
 enum Applied {
