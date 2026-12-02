@@ -418,36 +418,42 @@ mod tests {
 
     #[test]
     fn admission_write_families_use_typed_events_and_skip_text() {
+        let idle_family = |event| admission_write_family(&event, true);
         assert_eq!(
-            admission_write_family(
-                &AgentLogKind::RuntimeMetadataChanged {
-                    metadata: layer2_core::sandbox::AgentRuntimeMetadata::default(),
-                },
-                true
-            ),
+            idle_family(AgentLogKind::RuntimeMetadataChanged {
+                metadata: layer2_core::sandbox::AgentRuntimeMetadata::default(),
+            }),
             Some("runtime_metadata")
         );
         assert_eq!(
-            admission_write_family(
-                &AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: 1,
-                    operation: AgentOperationKind::RefreshContext,
-                    state: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
-                },
-                true
-            ),
+            idle_family(AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: 1,
+                operation: AgentOperationKind::RefreshContext,
+                state: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
+            }),
             Some("managed_context")
         );
         assert_eq!(
-            admission_write_family(
-                &AgentLogKind::AgentMessageDelta {
-                    offset: 0,
-                    content: "example text".into(),
-                },
-                false
-            ),
-            None
+            idle_family(AgentLogKind::ConversationOpened {
+                conversation_id: "fixture-conversation".into(),
+                runtime_generation: 1,
+            }),
+            Some("publish_connection")
         );
+        for from in [AgentStatus::Starting, AgentStatus::Restarting] {
+            assert_eq!(
+                idle_family(AgentLogKind::StatusChanged {
+                    from,
+                    to: AgentStatus::Ready
+                }),
+                Some("publish_ready")
+            );
+        }
+        let text = AgentLogKind::AgentMessageDelta {
+            offset: 0,
+            content: "example text".into(),
+        };
+        assert_eq!(admission_write_family(&text, false), None);
     }
 
     #[test]
