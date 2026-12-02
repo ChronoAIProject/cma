@@ -188,7 +188,10 @@ for (const change of ['title', 'body', 'both']) {
       await page.evaluate(() => ({ state: window.history.state, length: window.history.length })),
     ).toEqual(history);
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect(titleOf(page)).toBeDisabled();
+    await expect(page.locator('header').getByRole('heading', { level: 1 })).toHaveText(
+      expectedTitle,
+    );
+    await expect(titleOf(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
     await page.getByRole('link', { name: 'Artifacts', exact: true }).click();
     await stay(page);
