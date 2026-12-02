@@ -4,6 +4,7 @@ import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { triggerContent } from '../api-client/trigger-authoring/types';
 import { object, text } from '../api-client/schema';
 import type { TriggerContent, TriggerDocument } from '@cma/client';
+import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { createDraftsStore } from '../state/drafts';
 import { formDraftDefaults, useFormDraft } from '../ui/forms/useFormDraft';
 import { structuredResolver, triggerFormStep } from '../ui/forms/structuredResolver';
@@ -88,8 +89,7 @@ export function useWizardForm(
   const [restored] = useState(() => formDraftDefaults(store, scope, initial, parse));
   const form = useForm<WizardValues>({
     defaultValues: initial,
-    values: restored,
-    resetOptions: { keepDefaultValues: true },
+
     resolver: structuredResolver(parse, (values) => [
       ...contentIssues(0, values.content, profiles),
       ...contentIssues(2, values.content, profiles),
@@ -97,6 +97,9 @@ export function useWizardForm(
     ]),
     shouldFocusError: false,
   });
+  useEffect(() => {
+    if (restored !== initial) form.reset(restored, { keepDefaultValues: true });
+  }, [form, initial, restored]);
   const content = useWatch({ control: form.control, name: 'content' });
   const sourceDraft = useWatch({ control: form.control, name: 'source' });
   const draft = useFormDraft(form, scope, {
@@ -155,6 +158,7 @@ export function useWizardForm(
       draft.clearDraft();
       setScope(`trigger:${document.id}:${document.draft_version}`);
     });
+    releaseNavigationGuard();
   }
 
   function discardDraft() {
@@ -162,6 +166,7 @@ export function useWizardForm(
       form.reset({ content: blankContent(), source: emptySourceDraft });
       draft.clearDraft();
     });
+    releaseNavigationGuard();
   }
 
   return {

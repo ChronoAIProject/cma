@@ -32,8 +32,14 @@ it('restores unsaved edits for the same owner and revision and protects them fro
 
 it('clears submitted drafts and stores the next edit against the saved revision', async () => {
   const first = renderHook(() => useWizardForm('fixture-owner', draft, {}, 0));
+  act(() =>
+    first.result.current.form.setValue('content.presentation.title', 'Saved edit', {
+      shouldDirty: true,
+    }),
+  );
   const updated = { ...draft, draft_version: draft.draft_version + 1 };
   act(() => first.result.current.resetSaved(updated));
+  expect(needsNavigationConfirmation({ url: '/elsewhere', state: null })).toBe(false);
   act(() =>
     first.result.current.form.setValue('content.presentation.title', 'Later edit', {
       shouldDirty: true,
