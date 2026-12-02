@@ -66,6 +66,8 @@ async fn initial_task_public_service_process_exit_preserves_admission() {
     assert_eq!(replay["id"], saved["receipt"]["id"]);
     let identity = admitted_identity(&service, &replay).await;
     assert_eq!(identity.0, saved["agent_id"].as_str().unwrap());
+    let command =
+        first_task::BoundFirstTask::open(&harness, &identity, "task-process-reopened").await;
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             harness
@@ -73,6 +75,7 @@ async fn initial_task_public_service_process_exit_preserves_admission() {
                 .run_one(&identity, SystemTime::now())
                 .await
                 .unwrap();
+            command.run().await;
             let transcript: Value = serde_json::from_str(
                 &cross_interface_tests::read(
                     &service,

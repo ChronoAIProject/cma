@@ -164,7 +164,7 @@ for (const admin of [false, true]) {
       await expect(history.locator('summary')).toContainText(summary);
       if ((await history.getAttribute('open')) === null) await history.locator('summary').click();
       for (const [label, duration] of [
-        ['Missing intervals', missing],
+        ['Missing intervals across Sandboxes', missing],
         [
           'Projection from last known state',
           projected === 'None' ? 'None' : `${projected} (estimated)`,
@@ -203,7 +203,12 @@ for (const admin of [false, true]) {
     );
     daily = { ...daily, unknown_seconds: 3600, projected_tail_seconds: 120 };
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-    await assertHistory('Missing intervals confirmed', 'Confirmed missing duration', '1h', '2m');
+    await assertHistory(
+      'Missing intervals confirmed',
+      'Confirmed missing duration (sum across Sandboxes)',
+      '1h',
+      '2m',
+    );
     await expect(
       history.getByText(/Missing intervals are excluded.*does not mean zero/),
     ).toBeVisible();

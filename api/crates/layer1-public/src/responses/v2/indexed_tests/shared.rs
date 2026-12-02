@@ -282,7 +282,7 @@ async fn cached_indexed_metadata_does_not_erase_a_lazy_capture_advance() {
     // Opening pages need only certified metadata, so their committed memo has
     // neither changes nor payload points. Prime that actual MemoReader state.
     assert!(reads
-        .read_response_observation(&auth, 3, None, |source| {
+        .read_response_observation(&auth, 3, None, None, |source| {
             Box::pin(async move { Ok(source.metadata().through) })
         })
         .await
@@ -314,7 +314,7 @@ async fn cached_indexed_metadata_does_not_erase_a_lazy_capture_advance() {
                 let reading = cycle.reading.clone();
                 let result = cycle
                     .reads
-                    .read_response_observation(cycle.auth, 3, Some([1; 32]), move |source| {
+                    .read_response_observation(cycle.auth, 3, Some([1; 32]), None, move |source| {
                         Box::pin(async move {
                             stream_page::read(
                                 source,
@@ -350,7 +350,7 @@ async fn cached_indexed_metadata_does_not_erase_a_lazy_capture_advance() {
     assert_eq!(source.opens.load(Ordering::SeqCst), 3);
     let reading = f.reading.clone();
     let warm = reads
-        .read_response_observation(&auth, 3, Some([1; 32]), move |source| {
+        .read_response_observation(&auth, 3, Some([1; 32]), None, move |source| {
             Box::pin(async move {
                 stream_page::read(
                     source,
@@ -368,4 +368,62 @@ async fn cached_indexed_metadata_does_not_erase_a_lazy_capture_advance() {
         3,
         "covered page reopened the store"
     );
+}
+
+#[tokio::test]
+async fn bound_indexed_cache_never_adds_rows_from_an_uncertified_capture() {
+    use layer2_core::sandbox::{
+        agent_io::CommandOutputBinding, AgentResponseObservation, AgentResponseObservationError,
+    };
+
+    let mut kinds = beginning();
+    kinds.push(message("certified answer"));
+    let f = make_bound(kinds).await;
+    let (reads, custody, _) =
+        super::super::shared_tests::install(f.reads.clone(), f.store.clone(), &f.agent);
+    let mut auth = reads
+        .authorize_event_stream(&context("owner-a"), None, &f.agent.id)
+        .await
+        .unwrap();
+    let _watch = observation_scope(custody, async {
+        reads.observe_output_stream(&mut auth).unwrap().unwrap()
+    })
+    .await;
+    let binding = CommandOutputBinding {
+        agent_id: f.agent.id.clone(),
+        command_id: layer2_core::ids::AgentCommandId(COMMAND_ID.into()),
+        operation_sequence: 3,
+        turn_sequence: 4,
+        fenced_at: AT.into(),
+        operation: layer2_core::sandbox::AgentOperationKind::SendMessage,
+    };
+    let read = |key| {
+        reads.read_response_observation(&auth, 4, Some([key; 32]), Some(&binding), |source| {
+            Box::pin(async move { source.points(&[6]).await })
+        })
+    };
+    let first = read(1).await.ok().expect("first bound capture");
+    let AgentResponseObservation::Indexed(rows) = first else {
+        panic!("expected indexed output");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(f.source.counts.opens.load(Ordering::SeqCst), 1);
+    f.source.counts.fail_binding.store(true, Ordering::SeqCst);
+
+    let cached = read(1).await.ok().expect("certified cached result");
+    let AgentResponseObservation::Indexed(cached) = cached else {
+        panic!("expected indexed output");
+    };
+    assert_eq!(
+        serde_json::to_value(&cached).unwrap(),
+        serde_json::to_value(&rows).unwrap()
+    );
+    assert_eq!(f.source.counts.opens.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        read(2).await,
+        Err(AgentResponseObservationError::Source(
+            AgentReadError::CommandOutputMismatch
+        ))
+    ));
+    assert_eq!(f.source.counts.opens.load(Ordering::SeqCst), 2);
 }

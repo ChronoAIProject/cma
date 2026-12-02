@@ -301,7 +301,7 @@ async fn replicas_recover_one_completion_from_runtime_log_after_reopening() {
             &agent.id,
             1,
             &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -340,6 +340,7 @@ async fn replicas_recover_one_completion_from_runtime_log_after_reopening() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn incomplete_log_refuses_projection_without_clearing_dispatch_custody() {
+    use crate::store::agent_commands::reconcile_park::FIELD;
     let (client, name) = database("command_evidence_gap").await;
     let (store, agent, parent) = fixture(&name, &client).await;
     store
@@ -368,9 +369,21 @@ async fn incomplete_log_refuses_projection_without_clearing_dispatch_custody() {
         .await
         .unwrap();
     assert_eq!(
-        store.reconcile_command(&claim.command_id).await,
-        Err(CommandLedgerError::Corrupt)
+        Some(store.reconcile_command(&claim.command_id).await.unwrap()),
+        before
     );
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id": claim.command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = row.get_document(FIELD).unwrap();
+    assert!(matches!(
+        marker.get_str("reason").unwrap(),
+        "missing_evidence" | "evidence_read"
+    ));
+    assert!(!marker.get_bool("parked").unwrap());
     assert_eq!(store.get_command(&claim.command_id).await.unwrap(), before);
     assert_eq!(
         store

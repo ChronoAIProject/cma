@@ -149,10 +149,14 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         LifecycleBusy { .. } => "LifecycleBusy",
         SequenceConflict => "SequenceConflict",
         CaptureAdvanced => "CaptureAdvanced",
+        CommandOutputMismatch => "CommandOutputMismatch",
+
+        AgentMessageUpdateUnpublished(_) => "AgentMessageUpdateUnpublished",
         AgentLogCapacityExceeded => "AgentLogCapacityExceeded",
         LimitReached { .. } => "LimitReached",
         GlobalCapacityReached => "GlobalCapacityReached",
         SandboxNotReady => "SandboxNotReady",
+        WorkspaceRemovalSandboxPaused => "WorkspaceRemovalSandboxPaused",
         WorkspaceNameConflict => "WorkspaceNameConflict",
         WorkspaceLimitReached { .. } => "WorkspaceLimitReached",
         WorkspaceHasLiveAgents => "WorkspaceHasLiveAgents",
@@ -166,5 +170,6 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         InvalidTransaction(_) => "InvalidTransaction",
         Unavailable(_) => "Unavailable",
         Corrupt(_) => "Corrupt",
+        FirstMessageAttributionInvalid => "FirstMessageAttributionInvalid",
     }
 }

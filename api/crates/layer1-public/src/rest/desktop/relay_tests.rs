@@ -257,6 +257,38 @@ impl std::io::Write for DiagnosticOutput {
     }
 }
 
+#[test]
+fn websocket_runtime_503_links_the_request_id_by_digest() {
+    let output = DiagnosticOutput::default();
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+    let request_id = "12345678-1234-4234-8234-123456789abc";
+    let mut headers = HeaderMap::new();
+    headers.insert("x-request-id", request_id.parse().unwrap());
+    let context = layer2_core::diagnostic_context::DiagnosticContext {
+        request_hash: "request-context".into(),
+        ..Default::default()
+    };
+    let response = tracing::subscriber::with_default(subscriber, || {
+        context.sync_scope(|| websocket_problem(DesktopError::RuntimeUnavailable, &headers))
+    });
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+    let log = output.0.lock().unwrap();
+    assert!(!String::from_utf8_lossy(&log).contains(request_id));
+    let event: serde_json::Value = serde_json::from_slice(&log).unwrap();
+    assert_eq!(event["fields"]["request_hash"], "request-context");
+    assert_eq!(
+        event["fields"]["request_sha256"],
+        format!("{:x}", Sha256::digest(request_id))
+    );
+    assert_eq!(event["fields"]["public_http_status"], 503);
+}
+
 #[tokio::test(start_paused = true)]
 async fn relay_check_intervals_distinguish_a_stall_from_independent_renewal() {
     use crate::desktop_telemetry::AUTHORIZATION_TEST_CLOCK;

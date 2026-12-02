@@ -96,6 +96,13 @@ pub(crate) async fn bind<T>(
         .await
 }
 
+pub(crate) fn acknowledged_pod(runtime: &RuntimeHandle) -> Option<PodBinding> {
+    BINDING
+        .try_with(|binding| (&binding.runtime == runtime).then(|| binding.pod.clone()))
+        .ok()
+        .flatten()
+}
+
 pub(crate) fn marker_ready() {
     let _ = MARKER.try_with(|marker| {
         marker.set(Some(Marker::Ready {

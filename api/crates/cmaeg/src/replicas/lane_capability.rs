@@ -53,9 +53,7 @@ impl Membership {
         store: &Store,
         keys: impl IntoIterator<Item = String>,
     ) -> Result<BTreeMap<String, String>, Error> {
-        if self.control.is_draining() {
-            return Err(Error::Lost);
-        }
+        self.check_admission()?;
         let mut capable = self
             .capabilities(store)
             .await?
@@ -67,6 +65,7 @@ impl Membership {
         // canonical instance ordering so independent readers choose identically.
         capable.sort();
         capable.dedup();
+        self.check_admission()?;
         if capable.is_empty() {
             return Ok(BTreeMap::new());
         }

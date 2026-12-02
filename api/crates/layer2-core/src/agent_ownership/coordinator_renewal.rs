@@ -28,7 +28,12 @@ impl OwnershipCoordinator {
         episode: Option<super::super::heartbeat_retry::TransientEpisode>,
     ) -> Result<(), OwnershipError> {
         if self.contains_failures() {
-            if let Some(error) = authority.settlement_error() {
+            // Read the receiver outcome before rechecking retirement: a
+            // concurrent retirement can register a failure between the two.
+            if let Some(error) = authority
+                .settlement_error()
+                .filter(|_| !renewal_obsolete(authority))
+            {
                 return Err(error);
             }
         }
@@ -41,12 +46,11 @@ impl OwnershipCoordinator {
         if self.contains_failures() && !authority.is_current() && normalize() {
             return Ok(());
         }
-        if self
-            .live_renewal_deadline(authority, "owner_dispatch_deadline")?
-            .is_none()
-        {
+        let Some(previous_deadline) =
+            self.live_renewal_deadline(authority, "owner_dispatch_deadline")?
+        else {
             return Ok(());
-        }
+        };
         let renewal = tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), async {
             #[cfg(feature = "qualification-hooks")]
             if let Some(hook) = self.qualification_renewal.get() {
@@ -83,6 +87,10 @@ impl OwnershipCoordinator {
             }
             result = &mut renewal => result,
         };
+        // Use the dispatch deadline so the sample shows how close the call came to losing the lease.
+        let headroom = previous_deadline.saturating_duration_since(Instant::now());
+        metrics::histogram!("cma_agent_ownership_renewal_headroom_seconds")
+            .record(headroom.as_secs_f64());
         let reason = match result {
             Err(_) => "renewal_call_timeout",
             Ok(Err(OwnershipError::Unavailable(_))) => "renewal_store_unavailable",

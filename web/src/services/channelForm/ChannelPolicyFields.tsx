@@ -16,6 +16,7 @@ import {
   sinkTypeUsedBy,
 } from './authoringRules';
 import { object, optional, records, strings, text, type Fields } from './model';
+import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
   ['fixed', 'event_subject', 'per_event'].includes(option.value),
 );
@@ -35,6 +36,7 @@ export function ChannelPolicyFields({
   retainedAckDelay?: unknown;
 }) {
   const discovery = useRelayCapabilities();
+  const hmacErrors = useHmacReferenceErrors();
   const name = text(value.name);
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
@@ -200,7 +202,10 @@ export function ChannelPolicyFields({
                       required
                     />
                     <TextField
+                      path={`/reply/sinks/${index}/hmac_key_id`}
                       label={`Destination ${index + 1} HMAC key ID`}
+                      hint="Use the exact key ID from your HMAC credentials."
+                      validationMessage={hmacErrors?.get(`/reply/sinks/${index}/hmac_key_id`)}
                       value={sink.hmac_key_id}
                       onChange={(hmac_key_id) =>
                         setReply(

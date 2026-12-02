@@ -13,9 +13,10 @@ on:
     - cron: "17 */2 * * *"
   workflow_dispatch: {}
 concurrency:
-  # Verification keeps its own active run and latest pending snapshot.
-  # Develop pushes retain their separate cache-writer group.
+  # Keep one pending snapshot during push bursts while the active develop run finishes.
+  # Scheduled and manual verification use a separate group.
   group: "ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'verification-' || '' }}${{ github.ref }}"
+  queue: single
   cancel-in-progress: "${{ github.ref != 'refs/heads/develop' }}"
 permissions:
   contents: "read"
@@ -40,6 +41,7 @@ jobs:
       eg_packages: "${{ steps.select.outputs.eg_packages }}"
       test_tracks: "${{ steps.select.outputs.test_tracks }}"
       deployables: "${{ steps.select.outputs.deployables }}"
+      pr_image_candidate: "${{ steps.select.outputs.pr_image_candidate }}"
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"

@@ -249,6 +249,7 @@ impl super::Bridge {
             let terminal = frame.prepared_terminal().ok_or_else(|| {
                 crate::AdapterError::Rejected(text("terminal has no admitted owner"))
             })?;
+            trace_terminal(&terminal);
             trace_credit_refusal(&terminal, &self.agent_correlation_digest);
             return Ok(crate::ConversationUpdate::RetainedEffect(terminal));
         }
@@ -261,6 +262,7 @@ impl super::Bridge {
                 .and_then(serde_json::Value::as_str)
                 .and_then(crate::PromptIdentity::parse),
         );
+        trace_terminal(&terminal);
         trace_credit_refusal(&terminal, &self.agent_correlation_digest);
         Ok(terminal)
     }
@@ -420,3 +422,12 @@ mod compatibility_tests;
 #[cfg(test)]
 #[path = "acp_ingress_settings_tests.rs"]
 mod settings_tests;
+
+fn trace_terminal(terminal: &crate::ConversationUpdate) {
+    use crate::terminal_observation::{self, Correlation, Details, Stage};
+    if let Some(observer) = terminal_observation::active() {
+        if let Some(correlation) = Correlation::retained_terminal(terminal) {
+            observer.record(correlation, Stage::AcpTerminalReceived, Details::default());
+        }
+    }
+}

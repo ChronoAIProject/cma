@@ -1,24 +1,93 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { IconCloseOutline16, IconPaperclipOutline16, IconPlusOutline16 } from '../ui/icons';
 import { describeAttachment, type DraftAttachment } from './attachments';
+import { isAttachmentImage, useAttachmentImage } from './attachmentPreview';
+import type { MessageMediaAccess } from './mediaSources';
 import './ComposerAttachments.css';
 
-function Preview({ file }: { readonly file: File }) {
+function AttachmentRow({
+  item,
+  access,
+  enabled,
+  locked,
+  remove,
+  retry,
+}: {
+  readonly item: DraftAttachment;
+  readonly access?: MessageMediaAccess;
+  readonly enabled: boolean;
+  readonly locked: boolean;
+  readonly remove: (key: string) => void;
+  readonly retry: (key: string) => void;
+}) {
+  const { uploaded, file } = item;
+  const description = describeAttachment(item);
+  const name = description.name;
+  const type = uploaded?.mediaType ?? description.mediaType;
+  const preview = useAttachmentImage(
+    access,
+    file === undefined && item.status === 'ready' && uploaded !== undefined
+      ? { path: uploaded.path, media_type: type, size_bytes: uploaded.size }
+      : undefined,
+  );
+  const source = file ?? preview;
   const image = useRef<HTMLImageElement>(null);
-  const supported = /^image\/(png|jpeg|gif|webp|avif)$/.test(file.type);
+  const [failed, setFailed] = useState<Blob>();
+  const supported = isAttachmentImage(type);
+  const imageSource = supported && source !== failed ? source : undefined;
   useEffect(() => {
-    if (!supported || image.current === null) return;
-    const value = URL.createObjectURL(file);
+    if (!imageSource || image.current === null) return;
+    const value = URL.createObjectURL(imageSource);
     image.current.src = value;
     return () => URL.revokeObjectURL(value);
-  }, [file, supported]);
-  return supported ? <img ref={image} alt="" /> : <IconPaperclipOutline16 />;
+  }, [imageSource]);
+
+  const previewUnavailable =
+    supported && (preview === null || (source !== undefined && failed === source));
+  const status =
+    item.status === 'ready'
+      ? 'Ready'
+      : item.status === 'error' || item.status === 'reselect'
+        ? item.error
+        : item.status === 'uploading'
+          ? 'Uploading…'
+          : 'Queued';
+  return (
+    <li className="composer-attachments__item">
+      <span className="composer-attachments__preview">
+        {imageSource ? (
+          <img ref={image} alt="" onError={() => setFailed(imageSource)} />
+        ) : (
+          <IconPaperclipOutline16 />
+        )}
+      </span>
+      <div className="composer-attachments__info">
+        <span title={name}>{name}</span>
+        <small role="status" title={item.error}>
+          {previewUnavailable && item.status === 'ready' ? 'Ready · Preview unavailable' : status}
+        </small>
+      </div>
+      {item.status === 'error' ? (
+        <Button size="sm" disabled={!enabled || locked} onClick={() => retry(item.key)}>
+          Retry
+        </Button>
+      ) : null}
+      <Button
+        size="sm"
+        icon={<IconCloseOutline16 />}
+        disabled={locked}
+        aria-label={`Remove ${name}`}
+        onClick={() => remove(item.key)}
+      />
+    </li>
+  );
 }
 
 export function ComposerAttachments({
   items,
+  attachmentMedia,
   error,
   dismissError,
   enabled,
@@ -27,6 +96,7 @@ export function ComposerAttachments({
   retry,
 }: {
   readonly items: readonly DraftAttachment[];
+  readonly attachmentMedia?: MessageMediaAccess;
   readonly error?: string;
   readonly dismissError: () => void;
   readonly enabled: boolean;
@@ -39,39 +109,15 @@ export function ComposerAttachments({
       {items.length === 0 ? null : (
         <ul className="composer-attachments__list" aria-label="Attachments">
           {items.map((item) => (
-            <li className="composer-attachments__item" key={item.key}>
-              <span className="composer-attachments__preview">
-                {item.file === undefined ? (
-                  <IconPaperclipOutline16 />
-                ) : (
-                  <Preview file={item.file} />
-                )}
-              </span>
-              <div className="composer-attachments__info">
-                <span title={describeAttachment(item).name}>{describeAttachment(item).name}</span>
-                <small role="status" title={item.error}>
-                  {item.status === 'ready'
-                    ? 'Ready'
-                    : item.status === 'error' || item.status === 'reselect'
-                      ? item.error
-                      : item.status === 'uploading'
-                        ? 'Uploading…'
-                        : 'Queued'}
-                </small>
-              </div>
-              {item.status === 'error' ? (
-                <Button size="sm" disabled={!enabled || locked} onClick={() => retry(item.key)}>
-                  Retry
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                icon={<IconCloseOutline16 />}
-                disabled={locked}
-                aria-label={`Remove ${describeAttachment(item).name}`}
-                onClick={() => remove(item.key)}
-              />
-            </li>
+            <AttachmentRow
+              key={item.key}
+              item={item}
+              access={attachmentMedia}
+              enabled={enabled}
+              locked={locked}
+              remove={remove}
+              retry={retry}
+            />
           ))}
         </ul>
       )}

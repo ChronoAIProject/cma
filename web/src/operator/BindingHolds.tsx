@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
-import { Button } from '../ui/Button';
+import { raceWithAbortSignal } from '../api-client/http';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
 import './BindingHolds.css';
 
 type ReadState = {
   readonly client: OperatorClient;
   readonly busy: boolean;
+  readonly explicit?: boolean;
   readonly data?: BindingHoldOverview;
   readonly error?: string;
   readonly denied?: boolean;
@@ -19,41 +23,58 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
   const active = useRef<AbortController | undefined>(undefined);
   const retryAt = useRef(0);
   const denied = useRef(false);
-  const refresh = useCallback(() => {
-    if (active.current || denied.current || Date.now() < retryAt.current) return;
-    const request = new AbortController();
-    active.current = request;
-    setState({ client, busy: true });
-    void client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }).then(
-      (data) => {
-        if (request.signal.aborted || active.current !== request) return;
-        active.current = undefined;
+  const statusId = useId();
+  const failureId = useId();
+  const refresh = useCallback(
+    async (explicit = false): Promise<ActionOutcome> => {
+      if (active.current || denied.current || Date.now() < retryAt.current) {
+        return { kind: 'rejected', message: 'Binding observations cannot be refreshed right now.' };
+      }
+      const request = new AbortController();
+      active.current = request;
+      setState({ client, busy: true, explicit });
+      try {
+        const data = await raceWithAbortSignal(request.signal, () =>
+          client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }),
+        );
+        request.signal.throwIfAborted();
         retryAt.current = 0;
-        setState({ client, busy: false, data });
-      },
-      (error: unknown) => {
-        if (request.signal.aborted || active.current !== request) return;
-        active.current = undefined;
+        setState({ client, busy: false, explicit, data });
+        return { kind: 'succeeded', message: 'Binding observations updated.' };
+      } catch (error) {
+        if (request.signal.aborted) {
+          return { kind: 'rejected', message: 'The binding observations read was interrupted.' };
+        }
         denied.current = error instanceof ApiError && [401, 403].includes(error.status);
         retryAt.current = Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
+        const message = denied.current
+          ? 'Current permission could not be confirmed. Check your account access to continue.'
+          : 'Runtime binding observations are unavailable. Refresh to check again.';
         setState({
           client,
           busy: false,
+          explicit,
           denied: denied.current,
           retryAt: retryAt.current,
-          error: denied.current
-            ? 'Current permission could not be confirmed. Check your account access to continue.'
-            : 'Runtime binding observations are unavailable. Refresh to check again.',
+          error: message,
         });
-      },
-    );
-  }, [client]);
+        return { kind: 'rejected', message };
+      } finally {
+        if (active.current === request) active.current = undefined;
+      }
+    },
+    [client],
+  );
 
   useEffect(() => {
+    let current = true;
     retryAt.current = 0;
     denied.current = false;
-    refresh();
+    queueMicrotask(() => {
+      if (current) void refresh();
+    });
     return () => {
+      current = false;
       active.current?.abort();
       active.current = undefined;
     };
@@ -72,17 +93,36 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
 
   const current = state.client === client ? state : undefined;
   const data = current?.data;
+  const showVisibleBusy = !current || current.busy;
+  const refreshAction = useAsyncAction({
+    execute: () => refresh(true),
+    availability:
+      current?.denied || waiting
+        ? { allowed: false, reasonId: failureId }
+        : showVisibleBusy && !current?.explicit
+          ? { allowed: false, reasonId: statusId }
+          : { allowed: true },
+    pendingLabel: 'Refreshing binding observations…',
+    unknownMessage: 'The binding observations refresh did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected binding observations refresh failure.'),
+  });
+  const statusAnnouncement = showVisibleBusy
+    ? current?.explicit
+      ? 'Refreshing binding observations…'
+      : 'Reading binding observations…'
+    : !current.explicit
+      ? ''
+      : current.error
+        ? 'Binding observations refresh failed.'
+        : data
+          ? `Binding observations updated: ${data.observed_sandboxes} held (${data.reports.length} of ${data.registered_reporters} reporters, read at ${formatObservationTime(data.observed_at)}).${data.unavailable_reporters > 0 || data.truncated ? ' Some reporters unavailable.' : ''}`
+          : '';
   return (
     <section className="binding-holds" aria-label="Deferred runtime bindings">
       <header className="binding-holds__header">
         <h2>Deferred runtime bindings</h2>
         <div className="operator-actions">
-          <Button
-            onClick={refresh}
-            disabled={!current || current.busy || current.denied || waiting}
-          >
-            Refresh binding observations
-          </Button>
+          <ActionButton action={refreshAction}>Refresh binding observations</ActionButton>
         </div>
       </header>
       <p className="operator-notice">
@@ -90,16 +130,24 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
         reporters may omit starting or unreachable processes. Reading this panel does not retry a
         binding.
       </p>
-      {!current || current.busy ? <p role="status">Reading binding observations…</p> : null}
+      <p
+        id={statusId}
+        className={showVisibleBusy ? undefined : 'sr-only'}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {statusAnnouncement}
+      </p>
       {current?.error && (
-        <div className="operator-failure" role="alert">
+        <div id={failureId} className="operator-failure" role="alert">
           <p>{current.error}</p>
           {waiting && <p>Wait for the server’s retry delay before refreshing.</p>}
         </div>
       )}
       {data && (
         <>
-          <p role="status">
+          <p>
             <strong>
               {data.observed_sandboxes} {data.observed_sandboxes === 1 ? 'Sandbox' : 'Sandboxes'}{' '}
               with deferred bindings
@@ -110,7 +158,7 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
             Read at <ObservationTime value={data.observed_at} />. Refresh for a new observation.
           </p>
           {(data.unavailable_reporters > 0 || data.truncated) && (
-            <p className="binding-holds__incomplete" role="status">
+            <p className="binding-holds__incomplete">
               Incomplete observation. {data.unavailable_reporters} sampled reporters were
               unavailable.
               {data.truncated
@@ -184,8 +232,12 @@ const reasons: Record<BindingHold['reason'], string> = {
   refused: 'Refused',
 };
 
+function formatObservationTime(value: string): string {
+  return new Date(value).toLocaleString();
+}
+
 function ObservationTime({ value }: { readonly value: string }) {
-  return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
+  return <time dateTime={value}>{formatObservationTime(value)}</time>;
 }
 
 function groupHolds(data: BindingHoldOverview) {

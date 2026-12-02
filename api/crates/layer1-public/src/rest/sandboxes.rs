@@ -235,6 +235,7 @@ pub(super) async fn read(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleSandboxDetailView>, HierarchyProblem> {
+    let state = state.capture_detail_policy();
     let id = SandboxId(id);
     let reading = match resource {
         Some(resource) => {
@@ -271,7 +272,8 @@ pub(super) async fn read(
                 super::sandbox_runtime_update::SandboxRuntimeUpdateView::new(
                     &personal.sandbox,
                     service,
-                ),
+                )
+                .await,
             )
         }
         _ => None,

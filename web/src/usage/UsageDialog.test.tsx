@@ -1,9 +1,9 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, type UsageMetricQuery } from '@cma/client';
+import { ApiError, type UsageMetricQuery, type UsageMetricRow } from '@cma/client';
 import { UsageDialog } from './UsageDialog';
-import { metricsClient, reportFixture } from './metrics/testFixtures';
+import { asOf, metricRow, metricsClient, reportFixture } from './metrics/testFixtures';
 
 vi.mock('./metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
@@ -274,4 +274,178 @@ it('keeps the popup usable when the selected client has no usage adapter', () =>
   expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('Usage reporting is unavailable');
   expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+});
+
+it.each(['refresh', 'next page'])('hides protected usage after a 401 on %s', async (request) => {
+  window.history.replaceState(null, '', '/usage?range=24h');
+  const actor = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} open onClose={vi.fn()} principal={principal} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+
+  const expired = new ApiError(401, 'Untrusted error text', 'not_authenticated');
+  if (request === 'refresh') {
+    client.usageMetrics.create.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Refresh usage' }));
+  } else {
+    client.usageMetrics.sandboxes.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
+  }
+
+  const signIn = await screen.findByRole('link', { name: 'Sign in again' });
+  expect(signIn).toHaveAttribute('href', '/auth/login?return_to=%2Fusage');
+  expect(screen.getByRole('alert')).toHaveTextContent('Your sign-in has expired');
+  expect(screen.queryByText('Untrusted error text')).not.toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Refresh usage' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry usage' })).not.toBeInTheDocument();
+});
+
+it('revalidates rows and detail on close/reopen within the cache window without restoring Updating runtime', async () => {
+  const actor = userEvent.setup();
+  const client = clientFixture();
+  let currentRow: UsageMetricRow = {
+    ...metricRow,
+    status: 'rotating',
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: false,
+    },
+  };
+  let holdRevalidation: (() => void) | undefined;
+  client.usageMetrics.sandboxes.mockImplementation(async (reportId: string) => {
+    if (holdRevalidation) {
+      await new Promise<void>((resolve) => {
+        holdRevalidation = resolve;
+      });
+    }
+    return {
+      report_id: reportId,
+      as_of: asOf,
+      items: [currentRow],
+      next: null,
+      total_count: 1,
+    };
+  });
+  client.usageMetrics.sandbox.mockImplementation(async () => currentRow);
+
+  const props = { client, principal, onClose: vi.fn() };
+  const { rerender } = render(<UsageDialog {...props} open />);
+  const row = (await screen.findByRole('button', { name: 'Research Sandbox' })).closest('tr')!;
+  expect(within(row).getByText('Updating runtime')).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
+  const detail = await screen.findByRole('region', { name: 'Sandbox usage details' });
+  expect(await within(detail).findByText('Updating runtime')).toBeVisible();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  currentRow = {
+    ...currentRow,
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: true,
+    },
+  };
+  holdRevalidation = () => {};
+  rerender(<UsageDialog {...props} open />);
+
+  expect(within(row).getByText('Status stale')).toBeVisible();
+  expect(within(row).queryByText('Updating runtime')).not.toBeInTheDocument();
+  await act(async () => {
+    const release = holdRevalidation;
+    holdRevalidation = undefined;
+    release?.();
+  });
+  expect(await within(row).findByText('Runtime update needs attention')).toBeVisible();
+  expect(within(row).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(await within(detail).findByText('Runtime update needs attention')).toBeVisible();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  currentRow = {
+    ...currentRow,
+    status: 'active',
+    lifecycle: { availability: 'authoritative', status: 'active' },
+  };
+  rerender(<UsageDialog {...props} open />);
+  expect(await within(row).findByText('Live')).toBeVisible();
+  expect(await within(detail).findByText('Live')).toBeVisible();
+  expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+});
+
+it('bypasses cached initial rows on dialog close/reopen to fetch live lifecycle status', async () => {
+  const report = reportFixture(false, 'initial-report');
+  const initialRow: UsageMetricRow = {
+    ...metricRow,
+    status: 'rotating',
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: false,
+    },
+  };
+  const parkedRow: UsageMetricRow = {
+    ...initialRow,
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: true,
+    },
+  };
+  const usageMetrics = Object.assign(metricsClient(false), {
+    createInitial: vi.fn(),
+    initialReport: vi.fn(),
+    latestInitial: vi.fn().mockResolvedValue({
+      view: {
+        schema_version: 1,
+        window: '24h',
+        requested_range: { from: report.query.from, to: report.query.to },
+        report,
+        generated_at: report.as_of,
+        stale: false,
+        refresh: { state: 'idle', report_id: null, retry_after_seconds: 0 },
+      },
+      initial: {
+        projection: {
+          first_page: { limit: 50, sort: 'last_activity_at', order: 'desc' },
+          total_metrics: [],
+        },
+        rows: {
+          report_id: report.report_id,
+          as_of: asOf,
+          items: [initialRow],
+          next: null,
+          total_count: 1,
+        },
+        charts: [],
+      },
+    }),
+  });
+  usageMetrics.sandboxes.mockResolvedValue({
+    report_id: report.report_id,
+    as_of: asOf,
+    items: [parkedRow],
+    next: null,
+    total_count: 1,
+  });
+  const client = {
+    readMeasuredUsage: vi.fn().mockResolvedValue(false),
+    usageMetrics,
+    usage: { events: vi.fn() },
+    agents: { read: vi.fn(), list: vi.fn() },
+  };
+  const props = { client, principal, onClose: vi.fn() };
+  const { rerender } = render(<UsageDialog {...props} open />);
+  expect(await screen.findByText('Updating runtime')).toBeVisible();
+  expect(usageMetrics.sandboxes).not.toHaveBeenCalled();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  rerender(<UsageDialog {...props} open />);
+  expect(await screen.findByText('Runtime update needs attention')).toBeVisible();
+  expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(usageMetrics.sandboxes).toHaveBeenCalledOnce();
 });

@@ -5,9 +5,11 @@ import type { OperationOptions } from '../http.js';
 import {
   CmaegChannels,
   type ChannelRecordManagementOptions,
-  type ChannelProfileRevisionOptions,
+  type ChannelConfigurationViewOptions,
   type CreateChannelOptions,
   type ListChannelOptions,
+  type UpdateChannelOptions,
+  type ChannelProfileRevisionOptions,
 } from './channels.js';
 import {
   CmaegConnections,
@@ -28,8 +30,6 @@ import {
   type StreamChannelActivityOptions,
 } from './activity.js';
 import type {
-  BaselineRequest,
-  RevisionRequest,
   ChannelCreateRequest,
   ChannelUpdateRequest,
   CloudEvent,
@@ -38,6 +38,8 @@ import type {
   OutboundMessage,
   RoutingUpdateRequest,
   MessageReactionRequest,
+  BaselineRequest,
+  RevisionRequest,
 } from './types.js';
 
 /** Independent gateway deployment configuration; baseUrl names the origin, without /v1. */
@@ -121,10 +123,27 @@ export class Cmaeg {
   getChannel(id: string, options?: OperationOptions) {
     return this.#channels.getChannel(id, options);
   }
+  getChannelConfigurationView(id: string, options?: ChannelConfigurationViewOptions) {
+    return this.#channels.getChannelConfigurationView(id, options);
+  }
+  baselineChannelProfileRevisions(
+    id: string,
+    body: BaselineRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.baselineChannelProfileRevisions(id, body, options);
+  }
+  publishChannelProfileRevision(
+    id: string,
+    body: RevisionRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.publishChannelProfileRevision(id, body, options);
+  }
   inspectChannelPartition(
     id: string,
     partitionKey: string,
-    options?: OperationOptions & { readonly consumerId?: string },
+    options?: ChannelProfileRevisionOptions & { readonly consumerId?: string },
   ) {
     return this.#channels.inspectChannelPartition(id, partitionKey, options);
   }
@@ -163,24 +182,8 @@ export class Cmaeg {
   ) {
     return this.#channels.retireLegacyChannelRecord(recordId, expectedVersion, options);
   }
-  updateChannel(id: string, body: ChannelUpdateRequest, options?: OperationOptions) {
+  updateChannel(id: string, body: ChannelUpdateRequest, options?: UpdateChannelOptions) {
     return this.#channels.updateChannel(id, body, options);
-  }
-  /** Pin the existing partitions before first publication. Use the returned version to publish. */
-  baselineChannelProfileRevisions(
-    id: string,
-    body: BaselineRequest,
-    options?: ChannelProfileRevisionOptions,
-  ) {
-    return this.#channels.baselineChannelProfileRevisions(id, body, options);
-  }
-  /** Publish for new partitions. After an uncertain response, retry with the same request. */
-  publishChannelProfileRevision(
-    id: string,
-    body: RevisionRequest,
-    options?: ChannelProfileRevisionOptions,
-  ) {
-    return this.#channels.publishChannelProfileRevision(id, body, options);
   }
   deleteChannel(id: string, expectedVersion: number, options?: OperationOptions) {
     return this.#channels.deleteChannel(id, expectedVersion, options);
@@ -301,10 +304,12 @@ export class Cmaeg {
 
 export { signWebhook, type WebhookHeaders } from './signing.js';
 export type {
+  ChannelConfigurationViewOptions,
   ChannelProfileRevisionOptions,
   ChannelRecordManagementOptions,
   CreateChannelOptions,
   ListChannelOptions,
+  UpdateChannelOptions,
 } from './channels.js';
 export type { EventOptions, StreamEventOptions } from './events.js';
 export type { GatewayStreamEvent, GatewayMediaStreamEvent } from './stream.js';

@@ -113,6 +113,12 @@ pub struct PersonalAgentInventoryFence {
     pub parents: Vec<ResourceAccessSnapshot>,
 }
 
+/// Current evidence for the personal list when an exact Sandbox is absent.
+pub struct PersonalAgentOrphanFence {
+    pub complete: Vec<ResourceAccessSnapshot>,
+    pub orphaned: Vec<crate::sandbox::Agent>,
+}
+
 impl ResourceAccessSnapshot {
     pub fn scope(
         &self,
@@ -190,6 +196,8 @@ pub enum ResourceAccessStoreError {
     Conflict,
     #[error("resource authorization data is inconsistent")]
     Corrupt,
+    #[error("Agent authorization snapshot is missing its Sandbox")]
+    AgentSandboxAbsent(Box<crate::sandbox::Agent>),
     #[error("resource authorization store is unavailable")]
     Unavailable,
     #[error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant")]
@@ -214,6 +222,15 @@ pub trait ResourceAccessStore: Send + Sync {
         &self,
         _agents: &[crate::sandbox::Agent],
     ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        Ok(None)
+    }
+
+    /// Only a confirmed absent Sandbox with intact personal ancestry can
+    /// yield an orphan. Other inventory and resource reads still need a root.
+    async fn personal_agent_orphan_fence(
+        &self,
+        _agents: &[crate::sandbox::Agent],
+    ) -> Result<Option<PersonalAgentOrphanFence>, ResourceAccessStoreError> {
         Ok(None)
     }
 
@@ -298,6 +315,30 @@ pub trait ResourceAccessStore: Send + Sync {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
+
+    /// Read a coherent authority snapshot using a cancellation-safe read.
+    async fn resource_access_observation_snapshot(
+        &self,
+        _target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        Err(ResourceAccessStoreError::Unavailable)
+    }
+
+    /// Initial detail reads may distinguish an absent joined Sandbox so the
+    /// service can seek a separate owner-only refusal. This grants no access.
+    async fn agent_projection_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        self.resource_access_snapshot(target).await
+    }
+
+    async fn confirm_agent_projection_orphan(
+        &self,
+        _agent: &crate::sandbox::Agent,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        Ok(false)
+    }
 
     /// Read several current snapshots under one store transaction. Implementors
     /// should keep the reads in one session so inventory release validation does

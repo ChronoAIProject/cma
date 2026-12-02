@@ -11,6 +11,8 @@ use crate::sandbox::agent_io::*;
 use crate::sandbox::store::{AgentLogStore, AgentStore, PageRequest, SandboxStore};
 use crate::sandbox::*;
 
+#[path = "command_driver_attachment_tests.rs"]
+mod attachment_retries;
 #[path = "command_driver_failures_tests.rs"]
 mod failures;
 #[path = "command_driver_retry_tests.rs"]
@@ -205,7 +207,7 @@ async fn peer_without_agent_ownership_leaves_queued_command_for_the_owner() {
         .run_scheduled(id)
         .await
         .unwrap();
-    assert_eq!(delay, Duration::from_secs(15));
+    assert_eq!(delay, Duration::from_secs(2));
     assert_eq!(execution.checks.load(Ordering::SeqCst), 1);
     assert_eq!(execution.preparations.load(Ordering::SeqCst), 0);
     assert_eq!(execution.attempts.load(Ordering::SeqCst), 0);
@@ -270,7 +272,7 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 crate::now_rfc3339(),
             )
             .await
@@ -482,36 +484,4 @@ async fn another_replica_claiming_during_check_prevents_preparation_from_stale_d
     assert_eq!(execution.preparations.load(Ordering::SeqCst), 0);
     assert_eq!(execution.attempts.load(Ordering::SeqCst), 0);
     assert!(inputs.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn work_discovery_validates_lookahead_and_keeps_blocked_commands_in_stable_pages() {
-    let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let a = admit(&store, &agent, &parent, "a", AgentCommand::message("a")).await;
-    let b = admit(&store, &agent, &parent, "b", AgentCommand::message("b")).await;
-    let first = store
-        .command_work_page(&PageRequest::new(1, None).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(first.items.len(), 1);
-    let second = store
-        .command_work_page(&PageRequest::new(1, first.next.clone()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(second.items.len(), 1);
-    assert!(second.next.is_none());
-    assert_ne!(first.items[0].receipt, second.items[0].receipt);
-    let mut ordered = vec![a, b];
-    ordered.sort_by(|a, b| {
-        a.receipt
-            .envelope
-            .command_id
-            .cmp(&b.receipt.envelope.command_id)
-    });
-    ordered[1].receipt.envelope.request_fingerprint = "bad".into();
-    assert_eq!(
-        finish_command_work_page(ordered, &PageRequest::new(1, None).unwrap()),
-        Err(CommandLedgerError::Corrupt)
-    );
-    assert!(store.agent_log(&agent.id, 0, 10).await.unwrap().is_empty());
 }

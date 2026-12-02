@@ -70,6 +70,16 @@ pub(super) async fn read(
                 "capabilities": auth.session_entitlements(&caller, authority.as_ref().map(|Extension(authority)| authority)),
                 "visitor": is_visitor(&caller.authorization),
             });
+            if !erasing
+                && caller.authorization.allows(Capability::UseOwnSandboxes)
+                && authority
+                    .as_ref()
+                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+            {
+                if let Some(url) = auth.model_credits_management_url() {
+                    body["model_credits_management_url"] = url.as_str().into();
+                }
+            }
             if !erasing && authority.is_some() && auth.service_authorization_enabled() {
                 body["service_authorization"] = true.into();
             }
@@ -106,7 +116,7 @@ pub(super) async fn read(
         None => {
             // Advertised so a client only attempts `/auth/login?prompt=none`
             // against a control plane that implements it.
-            let mut body = serde_json::json!({ "authenticated": false, "silent_sign_in": auth.silent_sign_in_enabled && !super::silent_preference::suppressed(&auth,&headers).await });
+            let mut body = serde_json::json!({ "authenticated": false, "silent_sign_in": auth.allows_silent_sign_in() && !super::silent_preference::suppressed(&auth,&headers).await });
             if let Some(terms) = auth.legal_terms_body() {
                 body["legal_terms"] = terms;
             }
@@ -150,7 +160,43 @@ fn is_visitor(authorization: &Authorization) -> bool {
         && !authorization.allows(Capability::CreateSandbox)
 }
 
+pub(super) async fn logout_confirmation() -> Response {
+    let nonce = super::token::random_token();
+    let policy = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    );
+    let page = format!(
+        r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign out of CMA</title>
+<main>
+<h1>Sign out of CMA</h1>
+<button type="button" id="sign-out">Sign out</button>
+<a href="/">Cancel</a>
+<p id="status" role="status"></p>
+<noscript>Enable JavaScript to sign out.</noscript>
+</main>
+<script nonce="{nonce}">{}</script>
+</html>"#,
+        include_str!("logout_confirmation.js")
+    );
+    (
+        [
+            (header::CONTENT_SECURITY_POLICY, policy),
+            (header::X_FRAME_OPTIONS, "DENY".into()),
+            (header::REFERRER_POLICY, "same-origin".into()),
+        ],
+        axum::response::Html(page),
+    )
+        .into_response()
+}
+
 pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMap) -> Response {
+    if !logout_intent(&auth, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if crate::request_audit::active() {
         if let Some(cookie) = request_cookie(&headers, AUTH_COOKIE) {
             let id = super::persistence::SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, cookie);
@@ -169,10 +215,8 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
             }
         }
     }
-    auth.identity_store.clear();
-    // Every pending callback carries its binding cookie even after consuming
-    // its one-use state. Revoking the same custody row fences session issuance.
-    let suppress = super::silent_preference::same_origin(&auth, &headers);
+    // Evidence is shared by token. Revoke only the browser login and its
+    // binding, which also fences callback issuance on every replica.
     let mut failed = std::collections::HashSet::new();
     for (name, value) in request_cookies(&headers) {
         if name == AUTH_COOKIE || name.starts_with(super::flow::BINDING_COOKIE_PREFIX) {
@@ -181,7 +225,7 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
                 .logout_browser_custody(
                     &super::persistence::SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, value),
                     name != AUTH_COOKIE,
-                    suppress,
+                    true,
                 )
                 .await;
             if let Err(error) = revoked {
@@ -190,12 +234,10 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
             }
         }
     }
-    if suppress {
-        if let Some((binding, _)) = super::silent_preference::reference(&headers) {
-            if let Err(error) = auth.store.revoke_browser_binding(&binding).await {
-                tracing::error!(error=%error,"could not revoke sign-in preference");
-                failed.insert("cma_signed_in");
-            }
+    if let Some((binding, _)) = super::silent_preference::reference(&headers) {
+        if let Err(error) = auth.store.revoke_browser_binding(&binding).await {
+            tracing::error!(error=%error,"could not revoke sign-in preference");
+            failed.insert("cma_signed_in");
         }
     }
     let mut response = if !failed.is_empty() {
@@ -209,7 +251,7 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
             expired_cookie(AUTH_COOKIE, auth.secure_cookies()),
         );
     }
-    super::silent_preference::record_sign_out(&mut response, &headers, &auth);
+    super::silent_preference::record_sign_out(&mut response, &auth);
     for (name, _) in request_cookies(&headers) {
         if name.starts_with(super::flow::BINDING_COOKIE_PREFIX) && !failed.contains(name) {
             response.headers_mut().append(
@@ -224,6 +266,16 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
             .insert(header::LOCATION, HeaderValue::from_static("/"));
     }
     response
+}
+
+fn logout_intent(auth: &AuthState, headers: &HeaderMap) -> bool {
+    let mut intent = headers.get_all("x-cma-logout").iter();
+    let mut site = headers.get_all("sec-fetch-site").iter();
+    auth.permits_browser_origin(headers)
+        && intent.next().is_some_and(|value| value == "1")
+        && intent.next().is_none()
+        && site.next().is_none_or(|value| value == "same-origin")
+        && site.next().is_none()
 }
 
 pub fn request_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

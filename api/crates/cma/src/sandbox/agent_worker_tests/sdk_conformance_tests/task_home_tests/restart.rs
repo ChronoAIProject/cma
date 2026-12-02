@@ -212,6 +212,8 @@ async fn exercise_restart(phase: &str) {
     let (status, receipt) = create(&service, &body, "restart-task").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{receipt}");
     let identity = admitted_identity(&service, &receipt).await;
+    let command =
+        first_task::BoundFirstTask::open(&harness, &identity, "command-before-restart").await;
     let expected = match phase {
         "queued" => "queued",
         "uncertain" => "recovery_required",
@@ -230,6 +232,9 @@ async fn exercise_restart(phase: &str) {
                 .run_one(&identity, SystemTime::now())
                 .await
                 .unwrap();
+            if phase != "queued" {
+                command.run().await;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -247,12 +252,17 @@ async fn exercise_restart(phase: &str) {
     assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
     assert_eq!(replay["id"], receipt["id"]);
     assert_eq!(admitted_identity(&restarted, &replay).await, identity);
+    let recovered =
+        first_task::BoundFirstTask::open(&harness, &identity, "command-after-restart").await;
+    assert_eq!(recovered.receipt(), command.receipt());
+    drop(command);
     for _attempt in 0..8 {
         harness
             .worker
             .run_one(&identity, SystemTime::now())
             .await
             .unwrap();
+        recovered.run().await;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let detail = first_message(&restarted, &identity).await;
@@ -296,3 +306,4 @@ async fn initial_task_public_uncertain_runtime_write_requires_recovery_without_r
 }
 
 mod owner_stop;
+mod workspace_removal;

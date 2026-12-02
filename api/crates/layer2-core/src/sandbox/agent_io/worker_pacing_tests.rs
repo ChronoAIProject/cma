@@ -100,15 +100,25 @@ fn fast_claim_rechecks_preserve_controls_and_other_sources() {
         subject: SubjectId::new("owner"),
         delegation_id: None,
     };
-    assert_eq!(
-        api_message_recheck_delay(&api, &at, &deadline, &at),
-        Duration::from_secs(1)
-    );
-    for source in [
-        AgentSourceKind::UserInterface,
-        AgentSourceKind::Trigger,
-        AgentSourceKind::Channel,
-    ] {
+    for source in [AgentSourceKind::Api, AgentSourceKind::UserInterface] {
+        let mut interactive = api.clone();
+        interactive.source.kind = source;
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &at),
+            Duration::from_secs(1)
+        );
+        let aged = rfc3339_at(base + Duration::from_secs(30));
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &aged),
+            Duration::from_secs(5)
+        );
+        let stale = rfc3339_at(base + Duration::from_secs(120));
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &stale),
+            Duration::from_secs(15)
+        );
+    }
+    for source in [AgentSourceKind::Trigger, AgentSourceKind::Channel] {
         let mut other = api.clone();
         other.source.kind = source;
         assert_eq!(
@@ -133,4 +143,50 @@ fn fast_claim_rechecks_preserve_controls_and_other_sources() {
         api_message_recheck_delay(&api, &at, &deadline, &at),
         Duration::from_secs(15)
     );
+}
+
+#[test]
+fn unclaimed_cooldown_clamps_control_retry_and_recheck_delays_to_queue_deadline() {
+    let mut env = envelope();
+    env.command = AgentCommand::Interrupt;
+    env.request_fingerprint = env.command.fingerprint().unwrap();
+    let now = SystemTime::now();
+    let command = |admitted: SystemTime, deadline: SystemTime| AdmittedAgentCommand {
+        queued_input: None,
+        receipt: AdmissionReceipt {
+            envelope: env.clone(),
+            response_id: None,
+            admitted_at: rfc3339_at(admitted),
+            agent_order: 1,
+            event_cursor: 1,
+        },
+        key_sha256: "a".repeat(64),
+        queue_deadline: rfc3339_at(deadline),
+        status: AgentResponseStatus::Queued,
+        revision: 1,
+        target_turn: Some(1),
+        work: Default::default(),
+    };
+    let expired = command(now - Duration::from_secs(60), now - Duration::from_secs(1));
+    assert_eq!(
+        unclaimed_cooldown(&expired, Duration::from_millis(500)),
+        Duration::ZERO
+    );
+    assert_eq!(
+        unclaimed_cooldown(&expired, UNCLAIMED_RECHECK_DELAY),
+        Duration::ZERO
+    );
+    let at_deadline = command(now - Duration::from_secs(60), now);
+    assert_eq!(
+        unclaimed_cooldown(&at_deadline, Duration::from_millis(500)),
+        Duration::ZERO
+    );
+    let tight = command(now - Duration::from_secs(58), now + Duration::from_secs(2));
+    let clamped = unclaimed_cooldown(&tight, UNCLAIMED_RECHECK_DELAY);
+    assert!(
+        clamped <= Duration::from_secs(2),
+        "cooldown must not sleep past queue_deadline: got {clamped:?}"
+    );
+    let control = unclaimed_cooldown(&tight, Duration::from_millis(500));
+    assert_eq!(control, Duration::from_millis(500));
 }

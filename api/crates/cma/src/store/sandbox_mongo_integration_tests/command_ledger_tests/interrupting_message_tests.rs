@@ -28,7 +28,7 @@ async fn finish(store: &MongoSandboxStore, agent: &Agent, source: &AdmittedAgent
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::Cancelled,
             )),
             layer2_core::now_rfc3339(),

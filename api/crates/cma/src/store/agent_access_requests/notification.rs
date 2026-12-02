@@ -1,9 +1,14 @@
-//! Persist notification intent before dispatch and fence safe turn-change retries.
+//! Persist notification intent before dispatch and fence definitely unwritten retries.
 use super::*;
+use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentInput, CommandFailureCode,
+    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentInput, AgentOwner,
+    AgentResponseStatus, CommandFailureCode,
 };
 use layer2_core::sandbox::{Agent, AgentOperationDelivery, AgentStatus, Sandbox, SandboxStatus};
+
+const MAX_NOTIFICATION_ATTEMPT: u32 = 64;
+const MAX_NOTIFICATION_PRE_WRITE_RETRIES: usize = 2;
 
 impl AgentAccessRecord {
     pub(crate) fn notification_text(&self) -> Result<String, AgentAccessError> {
@@ -53,7 +58,21 @@ impl MongoSandboxStore {
         lease: &AgentAccessLease,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
         let at = layer2_core::now_rfc3339();
-        transaction!(self, session, { prepare(self, lease, &at, session).await })
+        transaction!(self, session, {
+            prepare(self, lease, &at, None, session).await
+        })
+    }
+
+    pub(crate) async fn settle_access_notification(
+        &self,
+        lease: &AgentAccessLease,
+        observed: &AgentAccessRecord,
+        command: &AgentCommandId,
+    ) -> Result<AgentAccessRecord, AgentAccessError> {
+        let at = layer2_core::now_rfc3339();
+        transaction!(self, session, {
+            prepare(self, lease, &at, Some((observed, command)), session).await
+        })
     }
 }
 
@@ -61,11 +80,20 @@ async fn prepare(
     store: &MongoSandboxStore,
     lease: &AgentAccessLease,
     at: &str,
+    terminal: Option<(&AgentAccessRecord, &AgentCommandId)>,
     session: &mut ClientSession,
 ) -> TxResult<AgentAccessRecord> {
     let mut record = super::worker::leased(store, lease, session).await?;
     if record.phase != AgentAccessPhase::Notifying || record.progress.hot_update.is_none() {
         return Err(AgentAccessError::Conflict.into());
+    }
+    if terminal.is_some_and(|(observed, command_id)| {
+        record.revision != observed.revision
+            || record.progress.notification_intent != observed.progress.notification_intent
+            || record.progress.notification_command_id.as_ref() != Some(command_id)
+            || observed.progress.notification_command_id.as_ref() != Some(command_id)
+    }) {
+        return Ok(record);
     }
     let snapshot = validate_lineage_transaction(store, &record.requester, session, false).await?;
     let agent = snapshot
@@ -77,9 +105,12 @@ async fn prepare(
     let sandbox = &snapshot.resource.lineage.sandbox;
     let previous = record.progress.clone();
     if let Some(intent) = previous.notification_intent.as_ref() {
-        let command = admitted(store, &record, session).await?;
-        if let Some(command) = command {
-            if retryable_turn_change(&command) {
+        if let Some(command) = admitted(store, &record, session).await? {
+            if retryable_turn_change(&command)
+                || (proved_runtime_pre_write_failure(&command)
+                    && intent.attempt < MAX_NOTIFICATION_ATTEMPT
+                    && pre_write_budget_available(store, &record, intent, session).await?)
+            {
                 select_unadmitted(
                     &mut record,
                     agent,
@@ -90,6 +121,20 @@ async fn prepare(
             } else {
                 // A lost admission reply is pinned even when its turn ended.
                 // Unknown delivery never changes kind, target or key.
+                if terminal.is_some()
+                    && command.status.is_terminal()
+                    && !matches!(
+                        command_delivery(&command),
+                        Some(
+                            AgentOperationDelivery::WriteConfirmed
+                                | AgentOperationDelivery::ExecutionObserved
+                        )
+                    )
+                {
+                    record.phase = AgentAccessPhase::Failed;
+                    record.error = Some("agent_notification_not_delivered".into());
+                    record.lease = None;
+                }
                 record.progress.notification_command_id = Some(command.receipt.envelope.command_id);
             }
         } else {
@@ -145,7 +190,7 @@ fn select_unadmitted(
         )
     {
         // The command lookup precedes this check. Only an absent command or a
-        // proved pre-write turn failure can reach it; uncertain delivery stays
+        // proved pre-write failure can reach it; uncertain delivery stays
         // pinned to its existing receipt even after the runtime changes.
         record.phase = AgentAccessPhase::Failed;
         record.error = Some("agent_notification_runtime_changed".into());
@@ -193,7 +238,7 @@ fn choose(
     let attempt = previous.map_or(0, |old| {
         old.attempt + u32::from(retry_failed || old.target_turn != target_turn)
     });
-    if attempt > 64 {
+    if attempt > MAX_NOTIFICATION_ATTEMPT {
         return Err(AgentAccessError::Invalid);
     }
     Ok(AgentAccessNotificationIntent {
@@ -259,13 +304,16 @@ async fn admitted(
     Ok(Some(command))
 }
 
-fn retryable_turn_change(command: &AdmittedAgentCommand) -> bool {
-    let delivery = command
+fn command_delivery(command: &AdmittedAgentCommand) -> Option<AgentOperationDelivery> {
+    command
         .work
         .observation
         .as_ref()
         .map(|value| value.delivery)
-        .or_else(|| command.work.dispatch.as_ref().map(|value| value.delivery));
+        .or_else(|| command.work.dispatch.as_ref().map(|value| value.delivery))
+}
+
+fn retryable_turn_change(command: &AdmittedAgentCommand) -> bool {
     command.status.is_terminal()
         && command.work.lease.is_none()
         && command
@@ -274,9 +322,95 @@ fn retryable_turn_change(command: &AdmittedAgentCommand) -> bool {
             .as_ref()
             .is_some_and(|failure| failure.code == CommandFailureCode::TargetTurnChanged)
         && matches!(
-            delivery,
+            command_delivery(command),
             None | Some(AgentOperationDelivery::PreWriteFailed)
         )
+}
+
+fn proved_runtime_pre_write_failure(command: &AdmittedAgentCommand) -> bool {
+    command.status == AgentResponseStatus::Failed
+        && command.work.lease.is_none()
+        && command
+            .work
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeUnavailable)
+        && command.work.dispatch.as_ref().is_some_and(|dispatch| {
+            let fence = match &command.receipt.envelope.command {
+                AgentCommand::Message { .. }
+                    if dispatch.operation_sequence.checked_add(1)
+                        == Some(dispatch.turn_sequence) =>
+                {
+                    dispatch.turn_sequence
+                }
+                AgentCommand::Steer { .. }
+                    if command.target_turn == Some(dispatch.turn_sequence)
+                        && dispatch.turn_sequence < dispatch.operation_sequence =>
+                {
+                    dispatch.operation_sequence
+                }
+                _ => return false,
+            };
+            matches!(
+                dispatch.delivery,
+                AgentOperationDelivery::DispatchFenced
+                    | AgentOperationDelivery::RecoveryRequired
+                    | AgentOperationDelivery::PreWriteFailed
+            ) && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| {
+                    observation.delivery == AgentOperationDelivery::PreWriteFailed
+                        && observation.event_cursor > fence
+                })
+        })
+}
+
+async fn pre_write_budget_available(
+    store: &MongoSandboxStore,
+    record: &AgentAccessRecord,
+    intent: &AgentAccessNotificationIntent,
+    session: &mut ClientSession,
+) -> TxResult<bool> {
+    if intent.previous_commands.is_empty() {
+        return Ok(true);
+    }
+    // Reuse the persisted history so turn changes leave the pre-write budget
+    // intact across worker takeover and mixed-version readers.
+    let ids: Vec<_> = intent
+        .previous_commands
+        .iter()
+        .map(AgentCommandId::as_str)
+        .collect();
+    let mut cursor = store
+        .agent_commands
+        .find(doc! {"_id":{"$in":ids},"agent_id":record.requester.agent_id.as_str()})
+        .session(&mut *session)
+        .await?;
+    let owner = AgentOwner::Person {
+        subject: record.requester.owner.clone(),
+    };
+    let mut observed = 0;
+    let mut pre_write = 0;
+    while cursor.advance(&mut *session).await? {
+        let predecessor =
+            crate::store::agent_commands::read_command(&cursor.deserialize_current()?)
+                .map_err(|_| AgentAccessError::Unavailable)?;
+        if predecessor.receipt.envelope.owner != owner {
+            return Err(AgentAccessError::Unavailable.into());
+        }
+        observed += 1;
+        if proved_runtime_pre_write_failure(&predecessor) {
+            pre_write += 1;
+        } else if !retryable_turn_change(&predecessor) {
+            return Ok(false);
+        }
+    }
+    Ok(
+        observed == intent.previous_commands.len()
+            && pre_write < MAX_NOTIFICATION_PRE_WRITE_RETRIES,
+    )
 }
 
 #[cfg(test)]

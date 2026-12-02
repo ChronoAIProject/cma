@@ -14,6 +14,7 @@ impl SandboxWorker {
         &self,
         sandbox: &mut Sandbox,
         now: SystemTime,
+        recovery_image: Option<&str>,
     ) -> Result<Option<WorkerFailure>, SandboxStoreError> {
         let canary_image = self
             .dependencies
@@ -77,18 +78,29 @@ impl SandboxWorker {
             let mut timing = super::provision_timing::ProvisionTiming::new();
             let phase = home_phase(sandbox.lifecycle.home.as_deref());
             let mut release_fence = None;
-            let next = match crate::sandbox::home::next_home(
+            let deadline = self.initial_home_recheck_deadline(sandbox)?;
+            let home = crate::sandbox::home::next_home(
                 self.dependencies.adapter.as_ref(),
                 &sandbox.id,
                 sandbox.lifecycle.home.as_deref(),
                 self.config.home_policy.as_ref(),
-            )
-            .await
-            {
+            );
+            let next = match deadline {
+                Some(deadline) => {
+                    layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck(
+                        Some(deadline),
+                        Box::pin(home),
+                    )
+                    .await
+                }
+                None => home.await,
+            };
+            let next = match next {
                 Ok(Some(home)) if sandbox.lifecycle.home.is_none() => {
                     // A canary's pin comes from its verified receipt. An
                     // ordinary lifecycle may already own a released image.
-                    let (admitted, released) = if canary_image.is_some() {
+                    let (admitted, released) = if canary_image.is_some() || recovery_image.is_some()
+                    {
                         (None, None)
                     } else if let Some(admitted) =
                         super::initial_runtime::managed_desktop_creation_release(sandbox)
@@ -115,6 +127,9 @@ impl SandboxWorker {
                         )
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
                     );
+                    if let Some(image) = recovery_image {
+                        request.spec.runtime_image = Some(image.to_owned());
+                    }
                     request.native_canary_image = canary_image.clone();
                     request.released = admitted.or_else(|| released.clone());
                     let reserved = crate::sandbox::home_native::reserve(

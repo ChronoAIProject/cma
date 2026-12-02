@@ -223,7 +223,9 @@ impl AgentAccessRequests for AgentAccessService {
             .await
             .map_err(|error| match error {
                 CommandAuthorizationError::Unavailable => AgentAccessError::Unavailable,
-                CommandAuthorizationError::Revoked => AgentAccessError::OwnerAuthorityRequired,
+                CommandAuthorizationError::Revoked | CommandAuthorizationError::RenewalRequired => {
+                    AgentAccessError::OwnerAuthorityRequired
+                }
             })?;
         provider
             .broker
@@ -317,6 +319,7 @@ async fn retained_owner_authority(
                     AgentAccessError::Forbidden
                 }
             }
+            CommandAuthorizationError::RenewalRequired => AgentAccessError::OwnerAuthorityRequired,
             CommandAuthorizationError::Unavailable => AgentAccessError::Unavailable,
         })
 }

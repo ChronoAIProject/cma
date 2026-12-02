@@ -271,6 +271,14 @@ where
     } else {
         "miss_bound_creation"
     };
+    if let Some(lease) = admission
+        .lifecycle_lease()
+        .filter(|_| store.fresh_machine_image_origin_enabled)
+    {
+        crate::store::fresh_machine_origin::bind(&database, &sandbox, lease, session)
+            .await
+            .map_err(AdmissionError::Driver)?;
+    }
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq: 1,

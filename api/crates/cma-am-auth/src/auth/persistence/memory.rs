@@ -74,6 +74,11 @@ impl MemoryAuthStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) async fn remove_subject(&self, subject: &SubjectId) {
+        self.subjects.lock().await.remove(subject);
+    }
+
     async fn revoke_custody(
         &self,
         id: &SecretDigest,

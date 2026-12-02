@@ -3,8 +3,17 @@
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
+use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
 use super::startup_holds::{Admission, ProbePermit};
 use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::sandbox) enum ScheduleOutcome {
+    Idle,
+    Completed,
+    RediscoverDueWait,
+    WorkspaceWaitRetrySuperseded,
+}
 
 impl AgentWorker {
     /// Keep the startup/cleanup execution state machine behind a boxed boundary
@@ -20,6 +29,7 @@ impl AgentWorker {
             let attempt = LifecycleAttempt::new(Phase::Execution, Some(&id));
             self.run_one_observed(&id, now, &attempt)
                 .await
+                .map(|execution| execution.is_some())
                 .map_err(LifecycleTaskFailure::into_compatibility)
         })
     }
@@ -33,7 +43,9 @@ impl AgentWorker {
         let id = id.clone();
         Box::pin(async move {
             let attempt = LifecycleAttempt::new(Phase::Execution, Some(&id));
-            self.run_one_observed(&id, now, &attempt).await
+            self.run_one_observed(&id, now, &attempt)
+                .await
+                .map(|execution| execution.is_some())
         })
     }
 
@@ -42,34 +54,63 @@ impl AgentWorker {
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
-        let startup_probe = match self.startup_admission(id, None, true).await {
+    ) -> Result<Option<WorkExecution>, LifecycleTaskFailure> {
+        let mut timing = AttemptTiming::new();
+        let result = self.run_one_timed(id, now, attempt, &mut timing).await;
+        timing.emit(attempt, result.is_ok());
+        result
+    }
+
+    async fn run_one_timed(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        timing: &mut AttemptTiming,
+    ) -> Result<Option<WorkExecution>, LifecycleTaskFailure> {
+        let started = tokio::time::Instant::now();
+        let admission = self.startup_admission(id, None, true).await;
+        timing.startup_admission_ms = elapsed_ms(started);
+        let startup_probe = match admission {
             Admission::Proceed => None,
             Admission::Probe(permit) => Some(permit),
-            Admission::Hold => return Ok(false),
+            Admission::Hold => {
+                timing.outcome = "startup_hold";
+                return Ok(None);
+            }
         };
         if let Some(coordinator) = &self.config.ownership {
             use super::super::ownership_retry_hint::{AdvisoryDecision, CapturedOwnershipProbe};
             if let Some(hints) = &self.config.ownership_retry_hints {
-                if hints.preflight(id).await == AdvisoryDecision::Hold {
-                    return Ok(false);
+                let started = tokio::time::Instant::now();
+                let decision = hints.preflight(id).await;
+                timing.preflight_ms = Some(elapsed_ms(started));
+                timing.preflight = Some(decision);
+                if decision == AdvisoryDecision::Hold {
+                    timing.outcome = "advisory_hold";
+                    return Ok(None);
                 }
             }
-            if self
-                .dependencies
-                .store
-                .agent_inspection_parked(id)
-                .await
-                .map_err(|error| attempt.store(Origin::Claim, error))?
-            {
-                return Ok(false);
+            let started = tokio::time::Instant::now();
+            let inspection = self.dependencies.store.agent_inspection_parked(id).await;
+            timing.inspection_ms = Some(elapsed_ms(started));
+            timing.outcome = "inspection";
+            if inspection.map_err(|error| attempt.store(Origin::Claim, error))? {
+                timing.outcome = "inspection_hold";
+                return Ok(None);
             }
-            let Some(authority) = self
-                .acquire_pending_work(coordinator, id)
-                .await
-                .map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
+            let started = tokio::time::Instant::now();
+            let authority = self.acquire_pending_work(coordinator, id).await;
+            timing.ownership_acquire_ms = Some(elapsed_ms(started));
+            timing.outcome = match &authority {
+                Err(layer2_core::agent_ownership::OwnershipError::Stale) => "owner_stale",
+                _ => "ownership_acquire",
+            };
+            let Some(authority) =
+                authority.map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
             else {
-                return Ok(false);
+                timing.outcome = "owner_none";
+                return Ok(None);
             };
             let captured: OnceLock<Arc<dyn CapturedOwnershipProbe>> = OnceLock::new();
             let evidence = self
@@ -91,34 +132,41 @@ impl AgentWorker {
                         attempt,
                         Some((&authority.token, &captured)),
                         startup_probe.as_ref(),
+                        timing,
                     )),
                 ))
                 .await;
-            if let Some(inspection) =
-                inspection.filter(|_| outcome.is_err() && authority.receiver_cancelled())
-            {
-                if self
-                    .park_failed_inspection(attempt, &authority.token, &inspection)
-                    .await?
+            let finishing = tokio::time::Instant::now();
+            let result = async {
+                if let Some(inspection) =
+                    inspection.filter(|_| outcome.is_err() && authority.receiver_cancelled())
                 {
-                    return Ok(false);
+                    if self
+                        .park_failed_inspection(attempt, &authority.token, &inspection)
+                        .await?
+                    {
+                        return Ok(None);
+                    }
                 }
+                if let (Some(observed), Some(failure)) = (
+                    captured.get(),
+                    evidence.and_then(|evidence| evidence.first_failure()),
+                ) {
+                    let _ = observed.record(&failure).await;
+                }
+                let result =
+                    outcome.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?;
+                if result.is_ok() {
+                    self.finish_ownership_attempt(id, coordinator, &authority, attempt)
+                        .await?;
+                }
+                result
             }
-            if let (Some(observed), Some(failure)) = (
-                captured.get(),
-                evidence.and_then(|evidence| evidence.first_failure()),
-            ) {
-                let _ = observed.record(&failure).await;
-            }
-            let result =
-                outcome.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?;
-            if result.is_ok() {
-                self.finish_ownership_attempt(id, coordinator, &authority, attempt)
-                    .await?;
-            }
+            .await;
+            timing.ownership_finish_ms = Some(elapsed_ms(finishing));
             return result;
         }
-        Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref())).await
+        Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref(), timing)).await
     }
 
     async fn run_claimed(
@@ -131,51 +179,64 @@ impl AgentWorker {
             &OnceLock<Arc<dyn super::super::ownership_retry_hint::CapturedOwnershipProbe>>,
         )>,
         startup_probe: Option<&ProbePermit<'_>>,
-    ) -> Result<bool, LifecycleTaskFailure> {
-        if observation.is_some()
-            && matches!(
-                self.startup_admission(id, startup_probe, false).await,
-                Admission::Hold
-            )
-        {
-            return Ok(false);
+        timing: &mut AttemptTiming,
+    ) -> Result<Option<WorkExecution>, LifecycleTaskFailure> {
+        if observation.is_some() {
+            let started = tokio::time::Instant::now();
+            let admission = self.startup_admission(id, startup_probe, false).await;
+            timing.startup_admission_ms += elapsed_ms(started);
+            if matches!(admission, Admission::Hold) {
+                timing.outcome = "startup_hold";
+                return Ok(None);
+            }
         }
-        let started = tokio::time::Instant::now();
-        let Some(agent) = self
-            .dependencies
-            .store
-            .claim_agent_work_observed(
-                id,
-                &self.config.holder,
-                rfc3339_at(now),
-                rfc3339_at(now + self.config.lease_duration),
-            )
-            .await
-            .map_err(|error| attempt.claim(error))?
-        else {
-            return Ok(false);
+        let started = timing.start_claim();
+        let store = &self.dependencies.store;
+        let due_at = rfc3339_at(now);
+        let lease_expires_at = rfc3339_at(now + self.config.lease_duration);
+        let claimed = if let Some(revision) = attempt.workspace_wait_revision() {
+            store
+                .retry_workspace_wait_claim(
+                    id,
+                    &self.config.holder,
+                    due_at,
+                    lease_expires_at,
+                    revision,
+                )
+                .await
+        } else {
+            store
+                .claim_agent_work_observed(id, &self.config.holder, due_at, lease_expires_at)
+                .await
         };
-        let claim_ms = started.elapsed().as_millis() as u64;
+        timing.claim_ms = Some(elapsed_ms(started));
+        timing.outcome = "claim";
+        let Some(agent) = claimed.map_err(|error| attempt.claim(error))? else {
+            timing.outcome = "unclaimed";
+            return Ok(None);
+        };
         if let (Some(hints), Some((owner, captured))) =
             (&self.config.ownership_retry_hints, observation)
         {
-            if let Some(observed) = hints.capture(&agent, owner).await {
+            if let Some(observed) = timing.capture(hints.capture(&agent, owner)).await {
                 let _ = captured.set(observed);
             }
         }
-        let step = agent.work.step;
+        timing.step = Some(agent.work.step);
         let executing = tokio::time::Instant::now();
-        let result = Box::pin(self.execute(agent, now + started.elapsed())).await;
-        tracing::info!(
-            agent_id = %id,
-            ?step,
-            claim_ms,
-            execution_ms = executing.elapsed().as_millis() as u64,
-            published = result.is_ok(),
-            "Agent work attempt completed"
-        );
-        result.map_err(|error| attempt.store(Origin::Execute, error))?;
-        Ok(true)
+        let result = Box::pin(self.execute_observed(agent, now + started.elapsed())).await;
+        timing.execution_ms = Some(elapsed_ms(executing));
+        timing.outcome = match &result {
+            Err(SandboxStoreError::Conflict) => "execution_conflict",
+            Err(SandboxStoreError::Unavailable(_)) => "execution_unavailable",
+            _ => "execute",
+        };
+        let execution = result.map_err(|error| attempt.store(Origin::Execute, error))?;
+        timing.outcome = match execution {
+            WorkExecution::Completed => "completed",
+            WorkExecution::WorkspaceWait(outcome) => outcome.code(),
+        };
+        Ok(Some(execution))
     }
 
     /// Follow bounded, committed progress immediately, keeping each durable claim.
@@ -191,33 +252,93 @@ impl AgentWorker {
             .map_err(LifecycleTaskFailure::into_compatibility)
     }
 
+    #[cfg(test)]
     pub(in crate::sandbox) async fn run_scheduled_observed(
         &self,
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
     ) -> Result<bool, LifecycleTaskFailure> {
-        // A queue may predate the latest receiver failure. Deferral confers no
-        // claim and leaves the durable intent for the next periodic discovery.
-        if self.defer_ownership_retry(id).await {
-            return Ok(false);
+        self.run_scheduled_outcome(id, now, attempt)
+            .await
+            .map(|outcome| {
+                !matches!(
+                    outcome,
+                    ScheduleOutcome::Idle | ScheduleOutcome::WorkspaceWaitRetrySuperseded
+                )
+            })
+    }
+
+    pub(in crate::sandbox) async fn run_scheduled_outcome(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
+        let mut timing = ScheduledTiming::new();
+        // A queue may predate the latest receiver failure. A hold leaves durable
+        // intent for the next periodic discovery without claiming it.
+        let hold = self.defer_ownership_retry(id).await;
+        timing.record_pacing(hold);
+        let mut result = if hold {
+            Ok(ScheduleOutcome::Idle)
+        } else {
+            self.run_unpaced(id, now, attempt, &mut timing).await
+        };
+        if matches!(result, Ok(ScheduleOutcome::Idle)) {
+            if let Some(revision) = attempt.workspace_wait_revision() {
+                if self.workspace_wait_retry_superseded(id, revision).await {
+                    result = Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
+                }
+            }
         }
+        timing.emit(attempt, result.as_ref().ok().copied());
+        result
+    }
+
+    pub(in crate::sandbox) async fn workspace_wait_retry_superseded(
+        &self,
+        id: &AgentId,
+        revision: u64,
+    ) -> bool {
+        let observed = tokio::time::timeout(
+            Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+            self.dependencies.store.get_agent(id),
+        )
+        .await;
+        matches!(observed, Ok(Ok(agent)) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
+    }
+
+    async fn run_unpaced(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        timing: &mut ScheduledTiming,
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let started = tokio::time::Instant::now();
-        let progressed = Box::pin(self.run_one_observed(id, now, attempt)).await?;
-        if !progressed {
-            return Ok(false);
-        }
+        let Some(mut execution) = Box::pin(self.run_one_observed(id, now, attempt)).await? else {
+            return Ok(ScheduleOutcome::Idle);
+        };
         for index in 1..=6 {
             attempt.continuation(index);
-            let Some(agent) = self
-                .dependencies
-                .store
-                .get_agent(id)
-                .await
-                .map_err(|error| attempt.store(Origin::ContinuationRead, error))?
+            let read_started = tokio::time::Instant::now();
+            let current = self.dependencies.store.get_agent(id).await;
+            timing.record_continuation(attempt, read_started, &current);
+            let Some(agent) =
+                current.map_err(|error| attempt.store(Origin::ContinuationRead, error))?
             else {
                 break;
             };
+            let at = now + started.elapsed();
+            let stamp = rfc3339_at(at);
+            if let WorkExecution::WorkspaceWait(WorkspaceWaitOutcome::DeferredDue { next_fence }) =
+                execution
+            {
+                if still_due_workspace_wait(&agent, next_fence, &stamp) {
+                    return Ok(ScheduleOutcome::RediscoverDueWait);
+                }
+            }
             let startup = matches!(
                 agent.work.step,
                 AgentWorkStep::AddWorktree
@@ -241,13 +362,26 @@ impl AgentWorker {
                 );
             // A published retry is not progress, even when execution exceeded its
             // deadline. Reclaim only committed successful cleanup transitions.
-            if !(startup || cleanup) || !agent.work.is_due(&rfc3339_at(now + started.elapsed())) {
+            if !(startup || cleanup) || !agent.work.is_due(&stamp) {
                 break;
             }
-            if !Box::pin(self.run_one_observed(id, now + started.elapsed(), attempt)).await? {
+            let Some(next) = Box::pin(self.run_one_observed(id, at, attempt)).await? else {
                 break;
-            }
+            };
+            execution = next;
         }
-        Ok(true)
+        Ok(ScheduleOutcome::Completed)
     }
+}
+
+fn still_due_workspace_wait(agent: &Agent, next_fence: u64, now: &str) -> bool {
+    // A subsequent claim advances the fence even if it has already ended.
+    agent.status == layer2_core::sandbox::AgentStatus::Starting
+        && agent.work.step == AgentWorkStep::WaitForWorkspace
+        && agent.work.next_fence == next_fence
+        && agent.requested_stop_reason.is_none()
+        && agent.deleted_at.is_none()
+        && agent.has_no_runtime_effects()
+        && agent.work.lease.is_none()
+        && agent.work.is_due(now)
 }

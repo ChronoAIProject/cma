@@ -238,6 +238,9 @@
   gap: 8px;
   align-items: center;
   min-width: 0;
+  /* Keep the shared focus ring inside the sidebar's clipping edge. */
+  padding-block-start: 4px;
+  padding-inline: 4px;
 }
 .navigation-filters__views {
   display: flex;
@@ -247,6 +250,18 @@
 }
 .navigation-filters__views > button {
   white-space: nowrap;
+}
+.navigation-filters__views > .button[aria-pressed='true'] {
+  background: var(--dsw-alias-button-ghost-active-fill);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border);
+}
+.navigation-filters__views > .button[aria-pressed='true']:hover {
+  background: var(--dsw-alias-button-ghost-active-hover);
+}
+.navigation-filters__views > .button[aria-pressed='true']:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border),
+    var(--focus-ring);
 }
 .navigation-filters__toggle {
   position: relative;
@@ -361,10 +376,10 @@
   }
 }
 
-.sidebar__new[aria-current='page'] {
+.sidebar__new--active {
   background: var(--dsw-specific-sidebar-new-current);
 }
-.sidebar__new[aria-current='page'] > svg,
+.sidebar__new--active > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);
 }

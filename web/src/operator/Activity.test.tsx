@@ -1,20 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ActivitySummary } from '@cma/client';
 import { Activity } from './Activity';
-import { operatorClient, now } from './testFixtures';
+import { activityRow as row, operatorClient } from './testFixtures';
 import { chooseOptionValue } from '../test/select';
 
 type Page = { items: ActivitySummary[]; next: string | null };
-const row = (id: string): ActivitySummary => ({
-  id,
-  at: now,
-  actor: null,
-  action: 'read',
-  target: { kind: 'resource', id },
-  outcome: { status: 'succeeded' },
-});
 function pending() {
   let resolve!: (page: Page) => void;
   let reject!: (error: unknown) => void;
@@ -39,6 +31,10 @@ describe('Activity summary pages', () => {
           request_id: '00000000-0000-4000-8000-000000000022',
           http_status: 202,
         },
+        {
+          ...row('unconfirmed-target'),
+          outcome: { status: 'failed', code: 'outcome_unconfirmed' },
+        },
       ],
       next: null,
     });
@@ -47,8 +43,18 @@ describe('Activity summary pages', () => {
     expect(await screen.findByText('API · client unknown')).toBeVisible();
     expect(screen.getByText('00000000-0000-4000-8000-000000000022')).toBeVisible();
     expect(screen.getByText('POST /api/v1/agents/{id}/input')).toBeVisible();
-    await chooseOptionValue(user, screen.getByLabelText('Activity channel'), 'api');
-    await chooseOptionValue(user, screen.getByLabelText('Activity result'), 'succeeded');
+    expect(screen.getByText('Accepted')).toBeVisible();
+    expect(screen.getByText('Work completion unconfirmed')).toBeVisible();
+    expect(screen.getByText('Result unconfirmed')).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Request result' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Entry channel' })).toBeVisible();
+    expect(screen.getByText(/target may belong to a different owner/)).toBeVisible();
+    await chooseOptionValue(user, screen.getByRole('button', { name: 'Entry channel' }), 'api');
+    await chooseOptionValue(
+      user,
+      screen.getByRole('button', { name: 'Request result' }),
+      'succeeded',
+    );
     fireEvent.change(screen.getByLabelText('Recorded from (SGT)'), {
       target: { value: '2026-11-28T16:00' },
     });
@@ -243,8 +249,13 @@ describe('Activity summary pages', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     expect(screen.getByText('first')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Refreshing records');
-    expect(screen.getByRole('button', { name: 'Refresh records' })).toBeDisabled();
+    expect(
+      within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
+    ).toHaveTextContent('Refreshing records');
+    expect(screen.getByRole('button', { name: 'Refresh records' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     await act(async () => held.resolve({ items: [row('fresh')], next: null }));
     expect(screen.queryByText('first')).not.toBeInTheDocument();
     expect(screen.getByText('fresh')).toBeInTheDocument();
@@ -258,11 +269,15 @@ describe('Activity summary pages', () => {
       .mockResolvedValueOnce({ items: [row('routine read')], next: null });
     const user = userEvent.setup();
     render(<Activity client={client} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
+    const hint = 'Audit events hides successful reads. Choose All actions to include them.';
+    expect(screen.getByText(hint)).toBeVisible();
     expect(screen.getByLabelText('Activity action')).toHaveTextContent('Audit events');
     await chooseOptionValue(user, screen.getByLabelText('Activity action'), 'read');
+    expect(screen.getByText(hint)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Apply filters' }));
     await screen.findByText('routine read');
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
       expect.objectContaining({
         cursor: undefined,
@@ -310,7 +325,10 @@ describe('Activity summary pages', () => {
   it('clears retained rows on permission refusal and retries only explicitly', async () => {
     const client = operatorClient();
     client.admin.listActivitySummary
-      .mockResolvedValueOnce({ items: [row('protected')], next: null })
+      .mockResolvedValueOnce({
+        items: [{ ...row('protected'), actor: 'protected-actor', actor_name: 'Prior actor' }],
+        next: null,
+      })
       .mockRejectedValueOnce(new ApiError(403, 'Denied', 'forbidden'))
       .mockResolvedValueOnce({ items: [], next: null });
     const user = userEvent.setup();
@@ -319,10 +337,146 @@ describe('Activity summary pages', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     await screen.findByText('This account does not have permission for this operation.');
     expect(screen.queryByText('protected')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByRole('menuitemradio', { name: 'Prior actor' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Prior actor')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     expect(screen.getByRole('status')).toHaveTextContent('Page 1 · 0 records · Last page');
     await waitFor(() => expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(3));
+  });
+
+  it('preserves inverted date range values, blocks submission with an alert, and applies once corrected', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('existing-record')], next: null })
+      .mockResolvedValueOnce({ items: [row('window-record')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('existing-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    const apply = screen.getByRole('button', { name: 'Apply filters' });
+    const message = 'Recorded from must be earlier than Recorded before.';
+
+    fireEvent.change(from, { target: { value: '2026-11-30T00:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T00:00' } });
+
+    expect(from).toHaveValue('2026-11-30T00:00');
+    expect(before).toHaveValue('2026-11-29T00:00');
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription(message);
+    }
+
+    await user.click(apply);
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+    expect(from).toHaveValue('2026-11-30T00:00');
+    expect(before).toHaveValue('2026-11-29T00:00');
+    expect(from).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByText('existing-record')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '2026-12-01T00:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'false');
+      expect(input).not.toHaveAttribute('aria-describedby');
+    }
+
+    await user.click(apply);
+    await screen.findByText('window-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-30T00:00:00+08:00',
+        recordedBefore: '2026-12-01T00:00:00+08:00',
+      }),
+    );
+  });
+
+  it('rejects equal date boundaries locally and accepts a one-minute later end boundary', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('existing-record')], next: null })
+      .mockResolvedValueOnce({ items: [row('minute-record')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('existing-record');
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    const apply = screen.getByRole('button', { name: 'Apply filters' });
+    const message = 'Recorded from must be earlier than Recorded before.';
+
+    fireEvent.change(from, { target: { value: '2026-11-29T10:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T10:00' } });
+    await user.click(apply);
+
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+    expect(from).toHaveValue('2026-11-29T10:00');
+    expect(before).toHaveValue('2026-11-29T10:00');
+    expect(from).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription(message);
+    }
+    expect(screen.getByText('existing-record')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '2026-11-29T10:01' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'false');
+      expect(input).not.toHaveAttribute('aria-describedby');
+    }
+
+    await user.click(apply);
+    await screen.findByText('minute-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-29T10:00:00+08:00',
+        recordedBefore: '2026-11-29T10:01:00+08:00',
+      }),
+    );
+  });
+
+  it('clears date-range validation when one bound is cleared for an open-ended filter', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('initial')], next: null })
+      .mockResolvedValueOnce({ items: [row('open-ended')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('initial');
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    fireEvent.change(from, { target: { value: '2026-11-30T00:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T00:00' } });
+    expect(screen.getByRole('alert')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(from).toHaveAttribute('aria-invalid', 'false');
+    expect(before).toHaveAttribute('aria-invalid', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await screen.findByText('open-ended');
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-30T00:00:00+08:00',
+        recordedBefore: undefined,
+      }),
+    );
   });
 });

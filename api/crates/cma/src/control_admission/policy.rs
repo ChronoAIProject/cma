@@ -112,10 +112,12 @@ impl LifecycleAdmissionPolicy for Policy {
         let store = self.store.clone();
         let burst = self.config.burst;
         let context = layer2_core::diagnostic_context::DiagnosticContext::current();
-        let mut charging = tokio::spawn(context.scope(async move {
-            let result = store.charge(&key, rate, burst).await;
-            (result, permit)
-        }));
+        let mut charging = tokio::spawn(layer1_public::request_custody::hold(context.scope(
+            async move {
+                let result = store.charge(&key, rate, burst).await;
+                (result, permit)
+            },
+        )));
         let result = tokio::time::timeout(Duration::from_secs(2), &mut charging).await;
         let (delay, outcome) = match result {
             Ok(Ok((Ok(None), permit))) => (

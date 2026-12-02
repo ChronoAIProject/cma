@@ -1,81 +1,16 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalAgentV2, binding, cursor } from './agent-v2.fixture';
+import './agent-settings-permission.cases';
+import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
+import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';
+import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
+import { registerNewAgentAccessibilityCases } from './shell-new-agent-a11y.cases';
+import './shell-skip-navigation.cases';
+import './agent-status-copy.cases';
 
-/** The collapsed sidebar's width: none on a phone (§9), the 56px rail elsewhere. */
-const rail = (viewport: number) => (viewport < 640 ? 0 : 56);
-
-async function settleShell(page: Page, viewport: number, sidebar: number) {
-  // Both tracks must settle: the collapsed sidebar keeps its width when
-  // resizing between phones, while the center still has a 300ms transition
-  // to its new available width.
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const rail = document.querySelector('.frame__sidebar')!.getBoundingClientRect();
-        const center = document.querySelector('.frame__center')!.getBoundingClientRect();
-        return { rail: rail.width, right: center.right };
-      }),
-    )
-    .toEqual({ rail: sidebar, right: viewport });
-}
-
-async function routePolicy(page: Page) {
-  await page.route('**/api/v2/ui/task-experience', (route) =>
-    route.fulfill({
-      json: {
-        object: 'cma.ui.task_experience',
-        schema_version: 1,
-        account_id: 'local-owner',
-        capabilities: {
-          task_home_admission: true,
-          desktop_enable: false,
-          suggested_followup_admission: false,
-          browser_takeover: false,
-          replay_presentation: false,
-        },
-      },
-    }),
-  );
-}
-
-// The shell must observe the same event head as its loaded conversation snapshot.
-async function routeHead(page: Page, fixture: LocalAgentV2) {
-  await routePolicy(page);
-  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
-    route.fulfill({
-      json: {
-        object: 'cma.agent.event_head',
-        schema_version: 1,
-        agent_id: 'agt_contract',
-        incarnation: 'a'.repeat(64),
-        through_cursor: cursor(fixture.items.length),
-        active_turn: fixture.items.some((item) => item.kind.type === 'turn_completed')
-          ? null
-          : (fixture.items.find((item) => item.kind.type === 'turn_started') ?? null),
-      },
-    }),
-  );
-}
-
-async function insideViewport(element: Locator) {
-  await expect
-    .poll(() =>
-      element.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        return (
-          box.width > 0 &&
-          box.left >= 0 &&
-          box.right <= innerWidth &&
-          box.top >= 0 &&
-          box.bottom <= innerHeight
-        );
-      }),
-    )
-    .toBe(true);
-}
-
+registerNavigationFocusCases();
+registerNewAgentAccessibilityCases();
 for (const width of [390, 360, 320]) {
   for (const running of [false, true]) {
     test(`LOCAL cold ${width}px shell keeps ${running ? 'active' : 'idle'} conversation controls usable`, async ({
@@ -116,10 +51,11 @@ for (const width of [390, 360, 320]) {
         await settleShell(page, width, rail(width));
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         if (running) {
-          await expect(page.locator('.turn-activity .agent-mascot__artwork')).toBeVisible();
+          const progress = page.getByRole('region', { name: 'What the agent is working through' });
+          await expect(progress).toBeVisible();
+          await expect(progress.locator('.agent-mascot__artwork')).toHaveCount(0);
           const activity = page.getByRole('region', { name: 'Agent activity' });
-          await expect(activity).toBeVisible();
-          await expect(activity.locator('.character-avatar')).toHaveCount(0);
+          await expect(activity).toHaveCount(0);
           await expect(send).toHaveCount(0);
           await expect(stop).toBeEnabled();
           await insideViewport(stop);
@@ -149,10 +85,10 @@ for (const width of [390, 360, 320]) {
         const settings = form.getByRole('button', { name: /^Agent settings:/ });
         await insideViewport(settings);
         await expect(settings).toHaveAccessibleDescription(
-          'Context: 0. Latest provider observation for one context window. ' +
+          'Context: 0. Latest context usage reported by the model provider. ' +
             'Total tokens: 0 (0 input · 0 output). ' +
-            'Provider-reported input and output accumulated for this Agent. ' +
-            'Input includes any cache reads. Cache breakdown and billed usage are unavailable here.',
+            'Input and output reported across all model calls for this Agent. Each call may include earlier context again. ' +
+            'Provider-reported input may include cache reads. Cache breakdown and billed usage are unavailable here.',
         );
         await expect(form.getByRole('button', { name: 'Context usage', exact: true })).toHaveCount(
           0,
@@ -407,11 +343,11 @@ for (const authenticated of [false, true]) {
       await expect(
         page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
       ).toBeVisible();
-      await expect(
-        page
-          .getByRole('complementary', { name: 'Application navigation' })
-          .getByRole('button', { name: 'New agent', exact: true }),
-      ).toHaveAttribute('aria-current', 'page');
+      const newAgent = page
+        .getByRole('complementary', { name: 'Application navigation' })
+        .getByRole('button', { name: 'New agent', exact: true });
+      await expect(newAgent).not.toHaveAttribute('aria-current');
+      await expect(newAgent).toHaveClass(/\bsidebar__new--active\b/);
       await page.getByLabel('Your task').fill('Retain this Home draft across screen sizes.');
       await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
     } else await expect(page.getByRole('button', { name: 'Get Started' })).toBeVisible();
@@ -428,7 +364,7 @@ for (const authenticated of [false, true]) {
       } else
         await expect(page.getByRole('button', { name: /(?:Show|Hide) navigation/ })).toHaveCount(0);
       await expect(page.getByRole('separator', { name: 'Resize navigation' })).toHaveCount(
-        authenticated ? 1 : 0,
+        authenticated && width >= 640 ? 1 : 0,
       );
       await expect(page.locator('.frame[data-sidebar-overlay]')).toHaveCount(0);
     }

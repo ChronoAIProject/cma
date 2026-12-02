@@ -19,9 +19,9 @@ impl AuthState {
             if !authorization.authority_id.starts_with("personal:") {
                 return Err(CommandAuthorizationError::Revoked);
             }
-            let custody =
+            let mut custody =
                 CommandCustody::Personal(self.retained_actor_state(owner, authorization).await?);
-            let mut request = self.verify_command_custody(&custody).await?;
+            let mut request = self.verify_command_custody(&mut custody).await?;
             if request.subject != *owner
                 || request.binding.is_some()
                 || request.credential_source != CredentialSource::Retained

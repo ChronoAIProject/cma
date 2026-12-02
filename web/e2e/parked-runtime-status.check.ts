@@ -29,6 +29,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       runtime_update: {
         current_version: 'image-pinned',
         target_version: 'image-pinned',
+        retry_target_version: 'image-newer',
         latest_version: 'image-newer',
         state: 'failed',
         can_update: true,
@@ -136,11 +137,15 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       });
     }
     await runtime.getByRole('button', { name: 'Retry runtime update', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm runtime retry' });
+    await expect(confirmation).toContainText('image-newer');
+    expect(writes).toEqual([]);
+    await confirmation.getByRole('button', { name: 'Confirm retry', exact: true }).click();
     await runtime.getByRole('button', { name: 'Retry update request', exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
     expect(writes[0]).toEqual(writes[1]);
     expect(writes[0]!.key).toBeTruthy();
-    expect(writes[0]!.body).toEqual({ target_version: 'image-pinned' });
+    expect(writes[0]!.body).toEqual({ target_version: 'image-newer' });
     await expect(page.getByRole('button', { name: 'Review runtime update' })).toHaveCount(0);
     boundary.sandbox = {
       ...boundary.sandbox,

@@ -41,7 +41,15 @@ impl AgentControlStore for InMemorySandboxStore {
         }
         if let Some(existing) = current.requested_stop_reason.as_ref() {
             if existing != &request.reason {
-                return Err(AgentControlStoreError::StopReasonConflict);
+                return if state
+                    .sandboxes
+                    .get(&current.sandbox_id)
+                    .is_some_and(|sandbox| request.replays_retirement_stop(&current, sandbox))
+                {
+                    Ok(AgentControlResult::Existing(current))
+                } else {
+                    Err(AgentControlStoreError::StopReasonConflict)
+                };
             }
             if is_stop_work(current.work.step) {
                 return Ok(AgentControlResult::Existing(current));

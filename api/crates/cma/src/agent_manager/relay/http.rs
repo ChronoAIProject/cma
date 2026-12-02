@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
-use relay_diagnostics::RelayDiagnostic;
+use relay_diagnostics::{peer_live_forbidden, peer_live_refusal, RelayDiagnostic};
 
 pub(super) use public_access::authorize_public;
 
@@ -42,12 +42,13 @@ async fn route_request(
     let file_read = !private && file_read::eligible(request.uri().path(), request.method());
     let cancellation = queued_cancellation::agent_id(&request);
     let is_cancellation = cancellation.is_some();
+    let mut diagnostic = RelayDiagnostic::from_request(&request);
     if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
         return queued_cancellation::try_local(&relay, id, request, next).await;
     }
     let Some(id) = cancellation.or_else(|| agent_path(request.uri().path(), private)) else {
         return if private || proof.is_some() {
-            StatusCode::FORBIDDEN.into_response()
+            peer_live_forbidden(diagnostic.as_ref(), Refusal::InvalidAgent)
         } else {
             next.run(request).await
         };
@@ -76,14 +77,14 @@ async fn route_request(
     {
         return layer1_public::auth::NotAuthenticated.into_response();
     }
-    let mut diagnostic = RelayDiagnostic::from_request(&request);
-    let observer = request
-        .uri()
-        .path()
-        .starts_with("/internal/agent-manager/v1/live/");
     let class = capacity::class(request.uri().path(), request.method());
+    let observer = class == capacity::Class::Observer;
     let Ok(slot) = relay.acquire(class) else {
-        return capacity::refused(observer);
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::ObserverSlotsExhausted,
+            capacity::refused(observer),
+        );
     };
     // A draining receiver must authenticate the signed hop before reporting
     // handoff. Public ingress and unrelated coordinator failures still refuse.
@@ -110,13 +111,23 @@ async fn route_request(
         .try_acquire_many_owned(body_limit as u32)
     else {
         metrics::counter!("cma_relay_refusals_total", "class" => "ordinary", "reason" => "body_budget").increment(1);
-        return capacity::refused(observer);
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::BodyBudgetExhausted,
+            capacity::refused(observer),
+        );
     };
     let (parts, body) = request.into_parts();
     let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, body_limit)).await
     {
         Ok(Ok(bytes)) => bytes,
-        _ => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        _ => {
+            return peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::BodyTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            )
+        }
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     // One public ingress can consume its own proof. A peer or handoff must independently verify.
@@ -154,7 +165,10 @@ async fn route_request(
                 .await
                 .is_err()
         {
-            return file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged);
+            return file_read::refusal(
+                diagnostic.as_ref(),
+                Refusal::AuthorityChanged(AuthorityCheck::VerifiedFileOwner),
+            );
         }
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
@@ -169,6 +183,18 @@ async fn route_request(
         };
         let reports_handoff = file_read && verified.reports_file_handoff();
         let reports_file_write = file_write && verified.reports_file_write_handoff();
+        let reopen_trace = private
+            && request
+                .uri()
+                .path()
+                .starts_with("/internal/agent-manager/v1/control/")
+            && request.uri().path().ends_with("/reopen")
+            && request.method() == axum::http::Method::POST;
+        let reopen_trace = reopen_trace
+            .then(|| layer1_public::rest::request_id_from_headers(request.headers()))
+            .flatten()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .map(|id| layer3_adapter::reopen_diagnostics::Trace::new(id, "owner"));
         if reports_file_write && relay.coordinator.is_draining() {
             return file_write::refusal(
                 &relay,
@@ -180,7 +206,10 @@ async fn route_request(
         if reports_handoff && relay.coordinator.is_draining() {
             return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
         }
-        let destination = match if private
+        let owner_phase = reopen_trace
+            .as_ref()
+            .map(|trace| trace.phase("owner_destination"));
+        let destination = if private
             && request
                 .uri()
                 .path()
@@ -189,15 +218,24 @@ async fn route_request(
             relay
                 .control_destination(&id)
                 .await
-                .map_err(|_| Refusal::AuthorityChanged)
+                .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))
         } else {
-            relay.destination(&id).await
-        } {
+            let peer_live_id = diagnostic.as_ref().and_then(RelayDiagnostic::peer_live_id);
+            relay.destination_for_request(&id, peer_live_id).await
+        };
+        if let Some(phase) = owner_phase {
+            phase.finish(if destination.is_ok() {
+                "ok"
+            } else {
+                "unavailable"
+            });
+        }
+        let destination = match destination {
             Ok(value) => value,
             Err(
                 reason @ (Refusal::OwnerMissing
                 | Refusal::OwnerMemberUnavailable
-                | Refusal::AuthorityChanged),
+                | Refusal::AuthorityChanged(_)),
             ) if reports_file_write => {
                 return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
             }
@@ -223,22 +261,21 @@ async fn route_request(
                     .starts_with("/internal/agent-manager/v1/control/")
                 && destination.token.instance_id == verified.owner.instance_id)
         {
+            let reason = Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken);
             if reports_file_write {
-                return file_write::refusal(
-                    &relay,
-                    raw.as_bytes(),
-                    diagnostic.as_ref(),
-                    Refusal::AuthorityChanged,
-                );
+                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
             }
             return if reports_handoff {
-                file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                file_read::refusal(diagnostic.as_ref(), reason)
             } else {
-                unavailable_with(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                unavailable_with(diagnostic.as_ref(), reason)
             };
         }
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
+        if let Some(trace) = reopen_trace {
+            request.extensions_mut().insert(trace);
+        }
         if is_cancellation {
             request
                 .extensions_mut()
@@ -247,7 +284,7 @@ async fn route_request(
         (destination, reports_handoff)
     } else {
         if private {
-            return StatusCode::FORBIDDEN.into_response();
+            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
         }
         match relay.destination(&id).await {
             Ok(value) => (value, false),
@@ -274,10 +311,11 @@ async fn route_request(
             })
             .await
             .unwrap_or_else(|_| {
+                let reason = Refusal::AuthorityChanged(AuthorityCheck::ExecutionGuard);
                 if reports_handoff {
-                    file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                    file_read::refusal(diagnostic.as_ref(), reason)
                 } else {
-                    unavailable_with(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                    unavailable_with(diagnostic.as_ref(), reason)
                 }
             });
         // One admission covers the owner response body, including live streams.
@@ -285,7 +323,7 @@ async fn route_request(
     }
     if private || local_settings {
         // A retryable typed refusal: the caller may land on the owner next.
-        return unavailable();
+        return peer_live_refusal(diagnostic.as_ref(), Refusal::OwnerNotLocal, unavailable());
     }
     let claim = match file_identity::project(&relay, &request, &bytes, browser_proof.as_ref()).await
     {

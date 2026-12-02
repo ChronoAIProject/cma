@@ -49,6 +49,15 @@ impl Fixture {
 
 pub(crate) async fn fixture(bound: bool, flag: bool) -> Fixture {
     let original = crate::responses::v2::controls::fixtures::fixture(bound).await;
+    compose(original, flag)
+}
+
+pub(crate) async fn fixture_with_control_receipt() -> Fixture {
+    let original = crate::responses::v2::controls::fixtures::fixture_with_receipt().await;
+    compose(original, false)
+}
+
+fn compose(original: crate::responses::v2::controls::fixtures::Fixture, flag: bool) -> Fixture {
     let reads = AgentReadService::new(original.store.clone(), Arc::new(NoResources))
         .with_resource_access(original.access.clone());
     let commands = AgentCommandService::new(
@@ -142,7 +151,7 @@ pub(crate) fn with_live_frames(f: &Fixture, lagged: bool) -> Router {
                 });
                 updates.record_update(
                     &AgentId("agt_fixture".into()), 1, &mut assembly,
-                    AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                    &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                     "2026-09-16T00:00:00Z".into(),
                 ).await.unwrap();
             }

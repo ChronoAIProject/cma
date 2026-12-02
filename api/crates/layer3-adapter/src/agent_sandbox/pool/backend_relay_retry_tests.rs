@@ -11,8 +11,15 @@ struct RelayFixture {
 }
 
 impl RelayFixture {
-    async fn start() -> Self {
-        let bound = Box::pin(bound(false)).await;
+    async fn start(startup_breaker: bool) -> Self {
+        let bound = Box::pin(bound_config(
+            false,
+            HomeVolumeMode::NativeVctEmptyV1,
+            None,
+            startup_breaker,
+            false,
+        ))
+        .await;
         let home = Box::pin(adopted(&bound.fixture, &bound.claim)).await;
         let client = client(&bound.fixture, false);
         let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
@@ -61,13 +68,23 @@ impl RelayFixture {
         let state = self.bound.fixture.state.lock().unwrap();
         (state.relay_opens, state.relay_requests)
     }
+
+    fn restart(&self, restart_count: u32) {
+        super::startup_breaker_tests::restart(&self.bound, restart_count, 0, 2, "Error");
+        let mut state = self.bound.fixture.state.lock().unwrap();
+        let pod = state.rows.get_mut(POD).unwrap();
+        pod["status"]["conditions"][0]["status"] = json!("True");
+        let runtime = &mut pod["status"]["containerStatuses"][0];
+        runtime["ready"] = json!(true);
+        runtime["state"] = json!({"running": {}});
+    }
 }
 
 async fn status(
     outcomes: Vec<RelayOutcome>,
     enabled: bool,
 ) -> (Result<ResponseFrame>, usize, usize) {
-    let fixture = Box::pin(RelayFixture::start()).await;
+    let fixture = Box::pin(RelayFixture::start(false)).await;
     let handle = fixture.provision().await;
     fixture.outcomes(outcomes);
     let result = fixture.status(&handle, enabled).await;
@@ -84,6 +101,130 @@ async fn relay_readiness_retry_recovers_same_binding_with_one_status_request() {
         "{result:?}"
     );
     assert_eq!((opens, requests), (2, 1));
+}
+
+#[tokio::test]
+async fn relay_readiness_retry_opens_new_container_after_acknowledged_restart() {
+    let fixture = Box::pin(RelayFixture::start(false)).await;
+    let handle = fixture.provision().await;
+    let client = client(&fixture.bound.fixture, false);
+    let original = client.pod_binding(&handle).await.unwrap();
+
+    fixture.outcomes([RelayOutcome::RuntimeExited]);
+    let result = fixture.status(&handle, true).await;
+    assert!(
+        matches!(result, Err(AdapterError::Unavailable(_))),
+        "{result:?}"
+    );
+    assert_eq!(fixture.counts(), (1, 0));
+
+    fixture.restart(1);
+    let assignments = fixture
+        .bound
+        .fixture
+        .state
+        .lock()
+        .unwrap()
+        .assignments
+        .len();
+    let restarted = client.pod_binding(&handle).await.unwrap();
+    assert_eq!(
+        restarted,
+        crate::agent_sandbox::PodBinding {
+            runtime_container_id: Some(format!("containerd://{:064x}", 1)),
+            runtime_restart_count: Some(1),
+            ..original
+        }
+    );
+    assert_eq!(fixture.provision().await, handle);
+    {
+        let state = fixture.bound.fixture.state.lock().unwrap();
+        assert_eq!(state.assignments.len(), assignments + 1);
+        assert_eq!(
+            state.assignments[assignments],
+            state.assignments[assignments - 1]
+        );
+    }
+
+    fixture.outcomes([RelayOutcome::Status]);
+    let result = fixture.status(&handle, true).await;
+    assert!(
+        matches!(result, Ok(ResponseFrame::RuntimeStatus(_))),
+        "status after acknowledged restart returned {result:?}, relay opens and requests {:?}",
+        fixture.counts()
+    );
+    assert_eq!(fixture.counts(), (2, 1));
+}
+
+#[tokio::test]
+async fn relay_readiness_retry_rejects_status_if_restarted_again_during_exchange() {
+    let fixture = Box::pin(RelayFixture::start(false)).await;
+    let handle = fixture.provision().await;
+    fixture.outcomes([RelayOutcome::RuntimeExited]);
+    assert!(matches!(
+        fixture.status(&handle, true).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    fixture.restart(1);
+    assert_eq!(fixture.provision().await, handle);
+
+    fixture.outcomes([RelayOutcome::RestartAfterWrite]);
+    let result = fixture.status(&handle, true).await;
+    assert!(
+        matches!(&result, Err(AdapterError::Rejected(message))
+            if message == "native status assignment changed during exchange"),
+        "{result:?}"
+    );
+    assert_eq!(fixture.counts(), (2, 1));
+}
+
+#[tokio::test]
+async fn relay_readiness_retry_stays_unavailable_until_startup_breaker_opens() {
+    let fixture = Box::pin(RelayFixture::start(true)).await;
+    let deliveries_before = fixture
+        .bound
+        .fixture
+        .state
+        .lock()
+        .unwrap()
+        .assignments
+        .len();
+    for exit in 1..=3 {
+        let handle = fixture.provision().await;
+        assert_eq!(handle, fixture.bound.runtime);
+        fixture.outcomes([RelayOutcome::RuntimeExited]);
+        let result = fixture.status(&handle, true).await;
+        assert!(
+            matches!(result, Err(AdapterError::Unavailable(_))),
+            "exit {exit}: {result:?}"
+        );
+        fixture.restart(exit);
+    }
+
+    let result = fixture
+        .backend
+        .provision_with_home(fixture.bound.request.clone(), &fixture.home)
+        .await;
+    let Err(AdapterError::RuntimeStartupHold(failure)) = result else {
+        panic!("expected a startup hold before a fourth assignment: {result:?}");
+    };
+    assert_eq!(failure.consecutive, 3);
+    assert_eq!(
+        failure.class,
+        crate::RuntimeStartupFailureClass::ExitedBeforeServing
+    );
+    assert_eq!(
+        fixture
+            .bound
+            .fixture
+            .state
+            .lock()
+            .unwrap()
+            .assignments
+            .len(),
+        deliveries_before + 3
+    );
+    assert_eq!(fixture.counts(), (3, 0));
 }
 
 #[tokio::test]
@@ -141,7 +282,7 @@ async fn relay_readiness_retry_leaves_a_sustained_listener_gap_to_the_durable_re
     use std::time::Duration;
     use tokio::time::Instant;
 
-    let fixture = Box::pin(RelayFixture::start()).await;
+    let fixture = Box::pin(RelayFixture::start(false)).await;
     let handle = fixture.provision().await;
     let assigned_at = Instant::now();
     let listener_ready_at = assigned_at + Duration::from_millis(24_350);

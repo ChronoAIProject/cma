@@ -149,6 +149,8 @@ pub(crate) struct LifecycleRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canary_admission: Option<canary_admission::CanaryAdmission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_machine_origin: Option<super::fresh_machine_origin::Admission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     canary_manifest_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canary_redemption_key: Option<canary_admission::CanaryRedemptionKey>,
@@ -217,6 +219,7 @@ pub(crate) struct LifecycleLease {
 pub(crate) struct MongoAgentLifecycleStore {
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) creation_terminal_settlement_enabled: bool,
+    pub(crate) fresh_machine_image_origin_enabled: bool,
     operations: Collection<LifecycleRecord>,
     admission_settings: Collection<mongodb::bson::Document>,
     pub(crate) global_sandbox_limit: u16,
@@ -276,6 +279,7 @@ impl MongoAgentLifecycleStore {
         Ok(Self {
             creation_writer_epoch: None,
             creation_terminal_settlement_enabled: false,
+            fresh_machine_image_origin_enabled: false,
             operations,
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
@@ -440,6 +444,7 @@ impl LifecycleRecord {
 }
 
 fn driver(error: Error) -> StoreError {
+    crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 

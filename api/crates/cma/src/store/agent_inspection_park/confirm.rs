@@ -1,5 +1,6 @@
 //! Transfer a recovered step back to ordinary exact-claim effect recovery.
 use super::*;
+use crate::store::sandbox_mongo::transient_retry_delay;
 use layer2_core::agent_ownership::execution_owner;
 
 pub(in crate::store) async fn confirm(
@@ -71,42 +72,311 @@ pub(in crate::store) async fn confirm(
     exact.insert(FIELD, marker.clone());
     let parent = doc! {"_id": claimed.sandbox_id.as_str(), "owner": claimed.owner.as_str(),
     "record.runtime": data.clone()};
-    bounded(async {
-        let mut session = store.client.start_session().await.map_err(ownership_unavailable)?;
-        start_transaction(&mut session).await.map_err(ownership_unavailable)?;
-        let result: Result<bool, FenceError> = async {
-            store.fence_agent_effect_transaction(&claimed.id, &mut session).await?;
-            let locked = store.sandboxes.update_one(parent,
-                doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}})
-                .session(&mut session).await.map_err(FenceError::Driver)?;
-            if locked.matched_count != 1 {
-                return Ok(false);
-            }
-            let updated = store.agents.update_one(exact,
-                doc! {"$set": {format!("{FIELD}.inspection_confirmed"): true}})
-                .session(&mut session).await.map_err(FenceError::Driver)?;
-            Ok(updated.matched_count == 1)
-        }.await;
-        match result {
-            Ok(true) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(()),
+    let mut driver = MongoConfirmDriver {
+        store,
+        claimed,
+        parent,
+        exact,
+        revision,
+        epoch,
+        park_id,
+    };
+    bounded(run_confirm(&mut driver)).await.map_err(unavailable)
+}
+
+trait ConfirmTransactionDriver {
+    type Session;
+    async fn start(&mut self) -> Result<Self::Session, mongodb::error::Error>;
+    async fn apply(&mut self, session: &mut Self::Session) -> Result<bool, FenceError>;
+    async fn abort(&mut self, session: &mut Self::Session) -> Result<(), OwnershipError>;
+    async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome;
+    async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError>;
+}
+
+struct MongoConfirmDriver<'a> {
+    store: &'a MongoSandboxStore,
+    claimed: &'a Agent,
+    parent: Document,
+    exact: Document,
+    revision: i64,
+    epoch: i64,
+    park_id: &'a str,
+}
+
+impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
+    type Session = ClientSession;
+
+    async fn start(&mut self) -> Result<Self::Session, mongodb::error::Error> {
+        let mut session = self.store.client.start_session().await?;
+        start_transaction(&mut session).await?;
+        Ok(session)
+    }
+
+    async fn apply(&mut self, session: &mut Self::Session) -> Result<bool, FenceError> {
+        self.store
+            .fence_agent_effect_transaction(&self.claimed.id, session)
+            .await?;
+        let locked = self
+            .store
+            .sandboxes
+            .update_one(
+                self.parent.clone(),
+                doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?;
+        if locked.matched_count != 1 {
+            return Ok(false);
+        }
+        let updated = self
+            .store
+            .agents
+            .update_one(
+                self.exact.clone(),
+                doc! {"$set": {format!("{FIELD}.inspection_confirmed"): true}},
+            )
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?;
+        Ok(updated.matched_count == 1)
+    }
+
+    async fn abort(&mut self, session: &mut Self::Session) -> Result<(), OwnershipError> {
+        session.abort_guarded().await.map_err(ownership_unavailable)
+    }
+
+    async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome {
+        commit_transaction(session).await
+    }
+
+    async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
+        let durable = self
+            .store
+            .agents
+            .find_one(doc! {
+                "_id": self.claimed.id.as_str(),
+                "revision": self.revision,
+                "agent_manager_work_epoch": self.epoch,
+                format!("{FIELD}.id"): self.park_id,
+                format!("{FIELD}.inspection_confirmed"): true,
+            })
+            .projection(doc! {"_id": 1})
+            .await
+            .map_err(ownership_unavailable)?;
+        Ok(durable.is_some())
+    }
+}
+
+async fn run_confirm<D: ConfirmTransactionDriver>(driver: &mut D) -> Result<(), OwnershipError> {
+    for attempt in 0..TRANSACTION_ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(transient_retry_delay(attempt)).await;
+        }
+        let mut session = match driver.start().await {
+            Ok(session) => session,
+            Err(error) if is_transient(&error) => continue,
+            Err(error) => return Err(ownership_unavailable(error)),
+        };
+        match driver.apply(&mut session).await {
+            Ok(true) => match driver.commit(&mut session).await {
+                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(_) => {
-                    let durable = store.agents.find_one(doc! {
-                        "_id": claimed.id.as_str(), "revision": revision, "agent_manager_work_epoch": epoch,
-                        format!("{FIELD}.id"): park_id,
-                        format!("{FIELD}.inspection_confirmed"): true,
-                    }).projection(doc! {"_id": 1}).await.map_err(ownership_unavailable)?;
-                    if durable.is_some() { Ok(()) } else { Err(OwnershipError::Stale) }
+                    return if driver.reconcile_unknown().await? {
+                        Ok(())
+                    } else {
+                        Err(OwnershipError::Stale)
+                    };
                 }
-                CommitOutcome::Failed(error) | CommitOutcome::Retry(error) => Err(ownership_unavailable(error)),
+                CommitOutcome::Failed(error) => return Err(ownership_unavailable(error)),
             },
             other => {
-                session.abort_guarded().await.map_err(ownership_unavailable)?;
+                driver.abort(&mut session).await?;
                 match other {
-                    Err(error) => Err(ownership_unavailable(error.into_store())),
-                    _ => Err(OwnershipError::Stale),
+                    Err(FenceError::Driver(ref error)) if is_transient(error) => continue,
+                    Err(error) => return Err(ownership_unavailable(error.into_store())),
+                    Ok(false) => return Err(OwnershipError::Stale),
+                    Ok(true) => unreachable!(),
                 }
             }
         }
-    }).await.map_err(unavailable)
+    }
+    Err(OwnershipError::Unavailable(
+        "inspection park confirmation transaction did not settle".into(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::error::{
+        Error, ErrorKind, WriteConcernError, WriteFailure, TRANSIENT_TRANSACTION_ERROR,
+        UNKNOWN_TRANSACTION_COMMIT_RESULT,
+    };
+    use std::collections::VecDeque;
+
+    fn driver_error(code: i32, labels: &[&str]) -> Error {
+        let concern: WriteConcernError = mongodb::bson::deserialize_from_document(doc! {
+            "code": code, "codeName": "WriteConflict", "errmsg": "synthetic",
+            "errorLabels": labels,
+        })
+        .unwrap();
+        Error::from(ErrorKind::Write(WriteFailure::WriteConcernError(concern)))
+    }
+
+    enum Step {
+        StartErr(Error),
+        Apply(Result<bool, FenceError>),
+        Commit(CommitOutcome),
+    }
+
+    struct FakeDriver {
+        steps: VecDeque<Step>,
+        reconcile: bool,
+        starts: usize,
+        aborts: usize,
+        reconciles: usize,
+    }
+
+    impl FakeDriver {
+        fn new(steps: Vec<Step>, reconcile: bool) -> Self {
+            Self {
+                steps: steps.into(),
+                reconcile,
+                starts: 0,
+                aborts: 0,
+                reconciles: 0,
+            }
+        }
+    }
+
+    impl ConfirmTransactionDriver for FakeDriver {
+        type Session = ();
+
+        async fn start(&mut self) -> Result<(), Error> {
+            self.starts += 1;
+            if matches!(self.steps.front(), Some(Step::StartErr(_))) {
+                let Some(Step::StartErr(error)) = self.steps.pop_front() else {
+                    unreachable!()
+                };
+                return Err(error);
+            }
+            Ok(())
+        }
+
+        async fn apply(&mut self, _: &mut ()) -> Result<bool, FenceError> {
+            if matches!(self.steps.front(), Some(Step::Apply(_))) {
+                let Some(Step::Apply(outcome)) = self.steps.pop_front() else {
+                    unreachable!()
+                };
+                return outcome;
+            }
+            Ok(true)
+        }
+
+        async fn abort(&mut self, _: &mut ()) -> Result<(), OwnershipError> {
+            self.aborts += 1;
+            Ok(())
+        }
+
+        async fn commit(&mut self, _: &mut ()) -> CommitOutcome {
+            match self.steps.pop_front().expect("unexpected commit") {
+                Step::Commit(outcome) => outcome,
+                _ => panic!("expected commit outcome"),
+            }
+        }
+
+        async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
+            self.reconciles += 1;
+            Ok(self.reconcile)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retries_write_conflict_and_commit_retry_with_abort_guard() {
+        let mut driver = FakeDriver::new(
+            vec![
+                Step::StartErr(driver_error(112, &[TRANSIENT_TRANSACTION_ERROR])),
+                Step::Apply(Err(FenceError::Driver(driver_error(
+                    112,
+                    &[TRANSIENT_TRANSACTION_ERROR],
+                )))),
+                Step::Commit(CommitOutcome::Retry(driver_error(
+                    112,
+                    &[TRANSIENT_TRANSACTION_ERROR],
+                ))),
+                Step::Commit(CommitOutcome::Committed),
+            ],
+            false,
+        );
+        run_confirm(&mut driver).await.unwrap();
+        assert_eq!(driver.starts, 4);
+        assert_eq!(driver.aborts, 1);
+        assert_eq!(driver.reconciles, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unknown_commit_reconciles_by_readback_without_retrying() {
+        for durable in [true, false] {
+            let mut driver = FakeDriver::new(
+                vec![Step::Commit(CommitOutcome::Unknown(driver_error(
+                    112,
+                    &[UNKNOWN_TRANSACTION_COMMIT_RESULT],
+                )))],
+                durable,
+            );
+            let result = run_confirm(&mut driver).await;
+            if durable {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(OwnershipError::Stale)));
+            }
+            assert_eq!(driver.starts, 1);
+            assert_eq!(driver.aborts, 0);
+            assert_eq!(driver.reconciles, 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stale_domain_and_exhaustion_abort_and_do_not_spin() {
+        let mut stale = FakeDriver::new(vec![Step::Apply(Ok(false))], false);
+        assert!(matches!(
+            run_confirm(&mut stale).await,
+            Err(OwnershipError::Stale)
+        ));
+        assert_eq!((stale.starts, stale.aborts), (1, 1));
+
+        let mut conflict = FakeDriver::new(
+            vec![Step::Apply(Err(FenceError::Domain(
+                SandboxStoreError::Conflict,
+            )))],
+            false,
+        );
+        assert!(matches!(
+            run_confirm(&mut conflict).await,
+            Err(OwnershipError::Unavailable(_))
+        ));
+        assert_eq!((conflict.starts, conflict.aborts), (1, 1));
+
+        let mut exhausted = FakeDriver::new(
+            (0..TRANSACTION_ATTEMPTS)
+                .map(|_| {
+                    Step::Apply(Err(FenceError::Driver(driver_error(
+                        112,
+                        &[TRANSIENT_TRANSACTION_ERROR],
+                    ))))
+                })
+                .collect(),
+            false,
+        );
+        assert!(matches!(
+            run_confirm(&mut exhausted).await,
+            Err(OwnershipError::Unavailable(_))
+        ));
+        assert_eq!(
+            (exhausted.starts, exhausted.aborts),
+            (TRANSACTION_ATTEMPTS, TRANSACTION_ATTEMPTS)
+        );
+    }
 }

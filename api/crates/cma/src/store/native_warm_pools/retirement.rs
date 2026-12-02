@@ -3,9 +3,14 @@ use super::*;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
 use layer3_adapter::{agent_sandbox::NativePoolDrain, HomeVolumeAttachment};
 
+mod diagnostics;
 mod eligibility;
 pub(super) mod machine_selection;
+mod quarantine_scope;
+mod standard_fence;
 use eligibility::{owned_home, warm_blocks};
+use standard_fence::standard_policy_superseded;
+pub(super) use standard_fence::{agent_selection_ambiguous, begin};
 
 const MAX_RECORDS: i64 = 10_000;
 
@@ -26,7 +31,12 @@ pub(super) fn release_order(machine: bool) -> Document {
     let mut order = doc! {"activated_at": -1};
     if machine {
         order.insert("machine_plan_activated_at", -1);
+    } else {
+        order.insert("agent_plan_activated_at", -1);
     }
+    // Prefer a live target over a retiring/retired same-timestamp policy plan.
+    order.insert("retired", 1);
+    order.insert("retiring", 1);
     order
 }
 
@@ -61,6 +71,7 @@ pub(super) async fn activate(store: &MongoNativeWarmPools, id: &str) -> Result<(
         || latest.retiring
         || latest.retired
         || (row.machine && (latest.id != row.id || row.machine_plan_activated_at.is_none()))
+        || (!row.machine && (latest.id != row.id || row.agent_plan_activated_at.is_none()))
     {
         return Err(WarmPoolError::Conflict);
     }
@@ -77,6 +88,9 @@ pub(super) async fn activate(store: &MongoNativeWarmPools, id: &str) -> Result<(
         return Err(WarmPoolError::Conflict);
     }
     if row.machine && machine_selection_ambiguous(store, &row).await? {
+        return Err(WarmPoolError::Conflict);
+    }
+    if !row.machine && agent_selection_ambiguous(store, &row).await? {
         return Err(WarmPoolError::Conflict);
     }
     Ok(())
@@ -111,7 +125,9 @@ async fn authorized(
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
         .ok_or(WarmPoolError::Conflict)?;
-    if observed.machine_plan_activated_at != target.machine_plan_activated_at {
+    if observed.machine_plan_activated_at != target.machine_plan_activated_at
+        || observed.agent_plan_activated_at != target.agent_plan_activated_at
+    {
         return Err(WarmPoolError::Conflict);
     }
     // Tombstones retain release order even after old capacity is removed.
@@ -147,6 +163,16 @@ async fn authorized(
             return Ok(false);
         }
         selected_at
+    } else if !target.machine && same_image {
+        // Require a uniquely selected, strictly newer Standard policy
+        // generation on the same image before authorizing retirement.
+        if !standard_policy_superseded(target, &selected) {
+            return Ok(false);
+        }
+        let Some(selected_at) = selected.agent_plan_activated_at else {
+            return Ok(false);
+        };
+        selected_at
     } else {
         if target.activated_at.is_some_and(|at| at >= latest) {
             return Ok(false);
@@ -163,23 +189,21 @@ async fn authorized(
         return Ok(false);
     }
     // A same-millisecond tie between different releases is ambiguous. Retired
-    // Desktop plans on the selected image do not invalidate its selected plan.
+    // plans on the selected image do not invalidate its live replacement.
     let mut conflict = release_scope(store, target.machine);
     conflict.insert("activated_at", latest);
-    if target.machine && selected.machine_plan_activated_at.is_some() {
-        conflict.insert("plan.spec.image.uri", doc! {"$ne": image});
-        if machine_selection_ambiguous(store, &selected).await? {
-            return Ok(false);
-        }
-    } else {
-        conflict.insert(
-            "$or",
-            vec![
-                doc! {"retiring":true},
-                doc! {"retired":true},
-                doc! {"plan.spec.image.uri":{"$ne":image}},
-            ],
-        );
+    conflict.insert("plan.spec.image.uri", doc! {"$ne": image});
+    if target.machine
+        && selected.machine_plan_activated_at.is_some()
+        && machine_selection_ambiguous(store, &selected).await?
+    {
+        return Ok(false);
+    }
+    if !target.machine
+        && selected.agent_plan_activated_at.is_some()
+        && agent_selection_ambiguous(store, &selected).await?
+    {
+        return Ok(false);
     }
     Ok(store
         .targets
@@ -194,10 +218,21 @@ async fn documents(
     name: &str,
     filter: Document,
 ) -> Result<Vec<Document>, WarmPoolError> {
-    let rows: Vec<_> = majority_collection::<Document>(&store.database, name)
-        .find(filter)
-        .sort(doc! {"_id":1})
-        .limit(MAX_RECORDS + 1)
+    documents_ordered(store, name, filter, Some(doc! {"_id": 1})).await
+}
+
+async fn documents_ordered(
+    store: &MongoNativeWarmPools,
+    name: &str,
+    filter: Document,
+    sort: Option<Document>,
+) -> Result<Vec<Document>, WarmPoolError> {
+    let collection = majority_collection::<Document>(&store.database, name);
+    let mut find = collection.find(filter).limit(MAX_RECORDS + 1);
+    if let Some(sort) = sort {
+        find = find.sort(sort);
+    }
+    let rows: Vec<_> = find
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
         .try_collect()
@@ -209,6 +244,7 @@ async fn documents(
     Ok(rows)
 }
 
+#[cfg(test)]
 pub(super) async fn homes(
     store: &MongoNativeWarmPools,
     target: &PoolTarget,
@@ -234,6 +270,23 @@ async fn scan(
     image: &str,
     draining: bool,
 ) -> Result<RetirementScan, WarmPoolError> {
+    scan_with_backfill_limit(
+        store,
+        target,
+        image,
+        draining,
+        settlement_backfill::SETTLEMENT_BACKFILL_LIMIT,
+    )
+    .await
+}
+
+pub(super) async fn scan_with_backfill_limit(
+    store: &MongoNativeWarmPools,
+    target: &PoolTarget,
+    image: &str,
+    draining: bool,
+    backfill_limit: usize,
+) -> Result<RetirementScan, WarmPoolError> {
     if !authorized(store, target, image).await? {
         return Ok(deferred(target, "release_settling", "The current release is not confirmed or is still settling. Verify its active image and allow the release to settle."));
     }
@@ -244,12 +297,10 @@ async fn scan(
             &store.database,
             target.machine,
             &target.plan.spec.image.uri,
-            (target.machine && target.plan.spec.image.uri == image).then_some(
-                layer3_adapter::SandboxCapacity {
-                    cpu_millis: target.plan.spec.cpu_millis,
-                    memory_mib: target.plan.spec.memory_mib,
-                },
-            ),
+            (target.plan.spec.image.uri == image).then_some(layer3_adapter::SandboxCapacity {
+                cpu_millis: target.plan.spec.cpu_millis,
+                memory_mib: target.plan.spec.memory_mib,
+            }),
         )
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
@@ -257,12 +308,15 @@ async fn scan(
         return Ok(deferred(target, "lifecycle_admission", "A lifecycle operation still depends on this pool. Let the operation finish before retirement."));
     }
     let mut evidence = NativePoolDrain::default();
+    let mut definitions_removable = true;
     let mut quarantined = false;
-    for document in documents(store, "sandboxes", doc! {}).await? {
+    for document in documents(store, "sandboxes", retirement_sandbox_filter()).await? {
         if crate::store::sandbox_quarantine::contains(&document) {
-            // Ownership is unknown. Preserve the hold while checking for
-            // independent blockers that must still fail startup admission.
-            quarantined = true;
+            if quarantine_scope::quarantined_blocks_target(&document, target) {
+                // Target dependency cannot be ruled out. Preserve the hold while
+                // checking for independent blockers that must still fail startup.
+                quarantined = true;
+            }
             continue;
         }
         let sandbox = crate::store::sandboxes::read_sandbox(&document)
@@ -272,56 +326,26 @@ async fn scan(
                 if !draining {
                     return Ok(deferred(target, "sandbox_in_use", "A Sandbox still depends on this pool. Keep the original definitions until the dependency clears."));
                 }
-                if let Some(home) = eligibility::settled_native_home(&sandbox, target)? {
-                    evidence.homes.push(home);
-                    continue;
+                definitions_removable = false;
+                if let Some(diag) =
+                    diagnostics::record_blocked_for_drain(&sandbox, target, &mut evidence)?
+                {
+                    return Ok(deferred_unsettled(target, diag));
                 }
-                let Some(native) = sandbox
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .and_then(|home| home.native_pool.as_ref())
-                else {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                };
-                if target.binding.as_ref() != Some(&native.request.pool) {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                }
-                let Some(claim) = native.claim.as_ref().filter(|claim| {
-                    !native.cleaned
-                        && native.cleanup.is_none()
-                        && claim.request == native.request
-                        && claim.sandbox_name.is_some()
-                }) else {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                };
-                evidence.claims.push(claim.clone());
             }
             eligibility::Owned::Retained(home) => evidence.homes.push(*home),
             eligibility::Owned::Unrelated => (),
         }
     }
-    for document in documents(
-        store,
-        "native_prepared_sandboxes",
-        doc! {"kind":"reservation"},
-    )
-    .await?
+    if let Some(blocked) =
+        settlement_backfill::scan_prepared(store, target, image, backfill_limit).await?
     {
-        if let Some(warm) = crate::store::native_prepared::unowned_for_retirement(&document)
-            .map_err(|_| WarmPoolError::Unavailable)?
-        {
-            if warm_blocks(&warm, target, image)? {
-                return Ok(deferred(target, "prepared_reservation", "A prepared Sandbox reservation still depends on this pool. Allow the reservation to settle."));
-            }
-        }
+        return Ok(blocked);
     }
-    for document in documents(store, "warm_sandboxes", doc! {}).await? {
-        let warm = crate::store::warm_sandboxes::read(&document)
-            .map_err(|_| WarmPoolError::Unavailable)?;
-        if warm_blocks(&warm, target, image)? {
-            return Ok(deferred(target, "legacy_warm_sandbox", "A retained warm Sandbox still depends on this pool. Check the legacy allocation and let it settle."));
-        }
+    if let Some(blocked) =
+        settlement_backfill::scan_warm(store, target, image, backfill_limit).await?
+    {
+        return Ok(blocked);
     }
     // This runs again after the provider's admission marker. Every allocation
     // persists its reservation before selection/Claim I/O; the fresh scan thus
@@ -333,7 +357,10 @@ async fn scan(
         log_deferral(target, "quarantined_sandbox");
         return Ok(RetirementScan::QuarantinedSandbox);
     }
-    Ok(RetirementScan::Ready(evidence))
+    Ok(RetirementScan::Ready {
+        drain: evidence,
+        definitions_removable,
+    })
 }
 
 /// Retirement used to defer silently, leaving obsolete capacity running with
@@ -341,6 +368,18 @@ async fn scan(
 fn deferred(target: &PoolTarget, reason: &'static str, message: &'static str) -> RetirementScan {
     log_deferral(target, reason);
     RetirementScan::Blocked(PoolFailure::retirement(reason, message))
+}
+
+fn deferred_unsettled(
+    target: &PoolTarget,
+    diag: diagnostics::UnsettledSandboxDiagnostics,
+) -> RetirementScan {
+    diagnostics::log_unsettled_deferral(target, diag);
+    RetirementScan::Blocked(PoolFailure::retirement_with_subreason(
+        "sandbox_unsettled",
+        diag.deferral_subreason,
+        "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle.",
+    ))
 }
 
 fn log_deferral(target: &PoolTarget, reason: &'static str) {
@@ -351,39 +390,6 @@ fn log_deferral(target: &PoolTarget, reason: &'static str) {
         reason,
         "native warm pool retirement deferred"
     );
-}
-
-pub(super) async fn begin(
-    store: &MongoNativeWarmPools,
-    target: &PoolTarget,
-) -> Result<PoolTarget, WarmPoolError> {
-    if target.retiring {
-        return Ok(target.clone());
-    }
-    let mut filter = fence(target);
-    filter.insert("preparation", doc! {"$exists": false});
-    filter.insert(
-        "activated_at",
-        mongodb::bson::serialize_to_bson(&target.activated_at)
-            .map_err(|_| WarmPoolError::Unavailable)?,
-    );
-    filter.insert(
-        "machine_plan_activated_at",
-        mongodb::bson::serialize_to_bson(&target.machine_plan_activated_at)
-            .map_err(|_| WarmPoolError::Unavailable)?,
-    );
-    let updated = store
-        .targets
-        .find_one_and_update(
-            filter,
-            doc! {
-                "$set":{"retiring":true,"target_replicas":0_i64},"$inc":{"revision":1_i64}
-            },
-        )
-        .return_document(ReturnDocument::After)
-        .await
-        .map_err(|_| WarmPoolError::Unavailable)?;
-    updated.ok_or(WarmPoolError::Conflict).and_then(validate)
 }
 
 pub(super) async fn remove(
@@ -408,7 +414,64 @@ pub(super) fn tombstone(target: &PoolTarget) -> Document {
     }}
 }
 
+/// Exclude settled historical Retired records so scans stay bounded as
+/// retired Sandboxes accumulate. Quarantined, non-retired, or unreleased-home
+/// rows remain included for strict ownership and corruption checks.
+pub(super) fn retirement_sandbox_filter() -> Document {
+    let no_superseded = doc! {
+        "$or": [
+            { "record.lifecycle.superseded_homes": { "$exists": false } },
+            { "record.lifecycle.superseded_homes": { "$size": 0 } },
+        ]
+    };
+    let no_restore = doc! {
+        "$or": [
+            { "record.lifecycle.home_restore": { "$exists": false } },
+            { "record.lifecycle.home_restore": mongodb::bson::Bson::Null },
+        ]
+    };
+    doc! {
+        "$nor": [
+            {
+                "status": "retired",
+                "record.status": "retired",
+                crate::store::sandbox_quarantine::FIELD: {"$exists": false},
+                "record.lifecycle.home.released": true,
+                "$and": [no_superseded.clone(), no_restore.clone()],
+            },
+            {
+                "status": "retired",
+                "record.status": "retired",
+                crate::store::sandbox_quarantine::FIELD: {"$exists": false},
+                "record.lifecycle.home": mongodb::bson::Bson::Null,
+                "record.runtime": mongodb::bson::Bson::Null,
+                "record.lifecycle.suspended_runtime": mongodb::bson::Bson::Null,
+                "record.lifecycle.runtime_update": mongodb::bson::Bson::Null,
+                "$and": [no_superseded, no_restore],
+            },
+        ]
+    }
+}
+
+mod scan_filters;
+mod settlement_backfill;
+use scan_filters::{retirement_prepared_filter, retirement_warm_filter};
+
 #[cfg(test)]
 pub(super) mod eligibility_tests;
 #[cfg(test)]
+mod quarantine_scope_tests;
+#[cfg(test)]
+mod resilience_tests;
+#[cfg(test)]
+mod scan_filter_tests;
+#[cfg(test)]
+mod settlement_backfill_tests;
+#[cfg(test)]
+mod superseded_home_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unsettled_subreason_tests;
+#[cfg(test)]
+mod unsettled_tests;

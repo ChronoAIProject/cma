@@ -19,7 +19,7 @@ use layer2_core::sandbox::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
         SandboxStoreError,
     },
-    Agent,
+    Agent, AgentLogEntry,
 };
 use mongodb::bson::doc;
 
@@ -138,34 +138,30 @@ async fn apply_segmented(
             .map_err(ApplyError::Domain)?;
     }
     domain::publication::require_cleanup(&row, &current, mutation)?;
-    let mut logs = domain::conversation_logs(mutation).map_err(ApplyError::Domain)?;
-    let mut next = mutation.agent.clone();
-    let count = logs.len();
-    if checkpoint.is_none() {
-        domain::checkpoint::finish_published_text(&row, &current, &mut next, &mut logs)
-            .map_err(ApplyError::Domain)?;
-    }
-    if exact_checkpoint.is_some()
-        && writer_plan::needs_normal_rollover(captured.active_head(), &logs)
-            .map_err(ApplyError::Domain)?
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
+    let effective = prepared.effective();
     let command_dispatch = Box::pin(domain::publication::bind_domain(
         store,
         &current,
         captured.projection().latest_turn,
-        mutation,
+        effective,
         capacity.is_some(),
         scope.session(),
     ))
     .await?;
-    let operation = identity(mutation, capacity.is_some(), checkpoint)?;
-    let mut fields = agent_replacement_fields(&next).map_err(ApplyError::Domain)?;
+    let operation = identity(effective, capacity.is_some(), checkpoint)?;
+    let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
+    crate::store::cancel_output_revisions::record(
+        &row,
+        &current,
+        &effective.agent,
+        &effective.agent_logs,
+        &mut fields,
+    );
     if let Some(value) = exact_checkpoint {
         domain::checkpoint::set_field(&mut fields, value).map_err(ApplyError::Domain)?;
     } else {
-        domain::carry_checkpoint_fields(&row, &current, &next, &mut fields)
+        domain::carry_checkpoint_fields(&row, &current, &effective.agent, &mut fields)
             .map_err(ApplyError::Domain)?;
     }
     let recorded = Box::pin(writer_commit::publish_prepared(
@@ -175,14 +171,14 @@ async fn apply_segmented(
         PublicationInput {
             operation: &operation,
             current: &current,
-            next: &next,
-            logs: &logs,
-            capacity: if capacity.is_some() || logs.len() > count {
+            next: &effective.agent,
+            logs: &prepared.logs,
+            capacity: if capacity.is_some() || prepared.spliced() {
                 AppendCapacity::StopOrFailure
             } else {
                 AppendCapacity::Normal
             },
-            result_digest: result_digest(mutation, checkpoint)?,
+            result_digest: result_digest(effective, checkpoint)?,
         },
         AggregateUpdate {
             filter: doc! {"_id":current.id.as_str()},
@@ -191,11 +187,55 @@ async fn apply_segmented(
         adoption.map(|value| (&value.bootstrap, &value.admission)),
     ))
     .await?;
-    crate::store::suggestions::enqueue(store, &next, &logs, scope.session()).await?;
+    crate::store::suggestions::enqueue(store, &effective.agent, &prepared.logs, scope.session())
+        .await?;
     Ok(ConversationReceipt {
         segmented: Some(recorded),
         command_dispatch,
-        agent: next,
+        agent: effective.agent.clone(),
+        logs: prepared.logs,
+    })
+}
+
+pub(super) struct PreparedMutation<'a> {
+    original: &'a AgentConversationMutation,
+    derived: Option<AgentConversationMutation>,
+    pub(super) logs: Vec<AgentLogEntry>,
+}
+
+impl<'a> PreparedMutation<'a> {
+    pub(super) fn effective(&self) -> &AgentConversationMutation {
+        self.derived.as_ref().unwrap_or(self.original)
+    }
+
+    pub(super) fn spliced(&self) -> bool {
+        self.derived.is_some()
+    }
+}
+
+pub(super) fn prepare_mutation<'a>(
+    row: &mongodb::bson::Document,
+    current: &Agent,
+    mutation: &'a AgentConversationMutation,
+    checkpoint: Option<&AgentMessageCheckpoint>,
+) -> Result<PreparedMutation<'a>, ApplyError> {
+    let mut logs = domain::conversation_logs(mutation).map_err(ApplyError::Domain)?;
+    let mut derived = None;
+    if checkpoint.is_none() {
+        let mut next = mutation.agent.clone();
+        let count = logs.len();
+        domain::checkpoint::finish_published_text(row, current, &mut next, &mut logs)
+            .map_err(ApplyError::Domain)?;
+        if logs.len() > count {
+            let mut output = mutation.clone();
+            output.agent = next;
+            output.agent_logs = logs.iter().map(|entry| entry.kind.clone()).collect();
+            derived = Some(output);
+        }
+    }
+    Ok(PreparedMutation {
+        original: mutation,
+        derived,
         logs,
     })
 }
@@ -279,3 +319,7 @@ pub(super) async fn require_replay(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "conversation_tests.rs"]
+mod tests;

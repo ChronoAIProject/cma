@@ -3,7 +3,7 @@ use super::{
     identity::VerifiedSubject,
     permissions,
     profile::Profile,
-    verification_diagnostics::{configuration, Endpoint},
+    verification_diagnostics::{claims, configuration, record, Endpoint, Reason, Stage},
     verification_error::ProviderVerificationError,
     AuthMode, AuthState, ProviderMetadata,
 };
@@ -65,21 +65,24 @@ pub(super) async fn verify(
         ("client_secret", client_secret),
         ("service_id", service),
     ]);
-    let body = super::identity_http::json(
-        request,
-        deadline,
-        super::verification_diagnostics::Endpoint::AgentKey,
-    )
-    .await?;
-    super::verification_diagnostics::claims(
-        super::verification_diagnostics::Endpoint::AgentKey,
+    let body = super::identity_http::json(request, deadline, Endpoint::AgentKey).await?;
+    let active = body.get("active").and_then(serde_json::Value::as_bool);
+    if active == Some(false) {
+        let error = Rejected("agent key is inactive for this service".into());
+        record(
+            Endpoint::AgentKey,
+            Stage::Claims,
+            Reason::ProviderInactive,
+            None,
+            &error,
+        );
+        return Err(error);
+    }
+    claims(
+        Endpoint::AgentKey,
         (|| {
-            match body.get("active").and_then(serde_json::Value::as_bool) {
-                Some(false) => {
-                    return Err(Rejected("agent key is inactive for this service".into()))
-                }
-                Some(true) => {}
-                None => return Err(Unavailable("missing agent key activity evidence".into())),
+            if active.is_none() {
+                return Err(Unavailable("missing agent key activity evidence".into()));
             }
             let subject = body
                 .get("sub")

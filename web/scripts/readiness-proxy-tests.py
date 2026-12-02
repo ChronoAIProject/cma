@@ -69,6 +69,16 @@ class WebReadiness(unittest.TestCase):
             config,
         )
         config = config.replace("/usr/share/nginx/html", "/tmp/readiness-static")
+        # Exercise the same Web routes with a refused primary and a reachable backup.
+        _, _, web_server = config.partition("\nserver {")
+        config += """
+upstream unavailable_agent_manager {
+    server 127.0.0.1:18082 max_fails=0;
+    server 127.0.0.1:18080 backup;
+}
+server {""" + web_server.replace("listen 8080;", "listen 8081;").replace(
+            "http://127.0.0.1:18080", "http://unavailable_agent_manager"
+        )
         # Credentials would make the fake backend fail, proving anonymous use.
         config += """
 server {
@@ -104,6 +114,13 @@ server {
     location = /auth/session {
         return 401 '{"code":"authentication_required"}';
     }
+    location = /api/v1/sandboxes {
+        add_header X-Fixture-Origin agent-manager always;
+        if ($arg_status = 502) { return 502 '{"code":"origin_bad_gateway"}'; }
+        if ($arg_status = 503) { return 503 '{"code":"origin_unavailable"}'; }
+        if ($arg_status = 504) { return 504 '{"code":"origin_timeout"}'; }
+        return 200 '{"items":[]}';
+    }
 """
         config += """    location = /api/drain-stream {
         default_type text/event-stream;
@@ -128,9 +145,10 @@ server {
             script = directory / name
             shutil.copyfile(ROOT / "web/scripts" / name, script)
             script.chmod(0o755)
-        image = re.search(r"^FROM (nginxinc/\S+) AS runtime$", (ROOT / "web/Dockerfile").read_text(), re.M)[1]
+        image = re.search(r"^FROM (nginxinc/\S+) AS runtime-filesystem$", (ROOT / "web/Dockerfile").read_text(), re.M)[1]
         cls.container = docker(
             "run", "--detach", "--publish", "127.0.0.1::8080",
+            "--publish", "127.0.0.1::8081",
             "--volume", f"{directory}/default.conf:/etc/nginx/conf.d/default.conf:ro",
             "--volume", f"{directory}/index.html:/tmp/readiness-static/index.html:ro",
             "--volume", f"{directory}/drain-stream:/tmp/readiness-static/drain-stream:ro",
@@ -166,8 +184,8 @@ server {
                            headers={"Content-Type": "application/json"})
 
     @classmethod
-    def request(cls, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+    def request(cls, method, path, body=None, headers=None, port=None):
+        connection = http.client.HTTPConnection("127.0.0.1", port or cls.port, timeout=10)
         try:
             connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
@@ -223,6 +241,33 @@ server {
                 self.assertNotIn("location", response[1])
                 self.assertEqual(response[2], json.dumps(body).encode())
                 self.assertFalse(ready(response))
+
+    def test_agent_manager_refusal_returns_503_without_trying_backup(self):
+        port = int(docker("port", self.container, "8081/tcp").rsplit(":", 1)[1])
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for method, path in [("GET", "/sandboxes"), ("POST", "/agents"),
+                                 ("DELETE", "/sandboxes/sandbox-a")]:
+                with self.subTest(prefix=prefix, method=method):
+                    started = time.monotonic()
+                    status, headers, body = self.request(method, prefix + path, port=port)
+                    self.assertLess(time.monotonic() - started, 2)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(headers["content-type"], "application/problem+json")
+                    self.assertEqual(headers["cache-control"], "no-store")
+                    self.assertEqual(headers["x-content-type-options"], "nosniff")
+                    self.assertEqual(headers["referrer-policy"], ["strict-origin-when-cross-origin"])
+                    self.assertEqual(json.loads(body)["code"], "agent_manager_unavailable")
+
+    def test_agent_manager_origin_errors_pass_through(self):
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for status, code in [(502, "origin_bad_gateway"), (503, "origin_unavailable"),
+                                 (504, "origin_timeout")]:
+                with self.subTest(prefix=prefix, status=status):
+                    actual, headers, body = self.get(f"{prefix}/sandboxes?status={status}")
+                    self.assertEqual(actual, status)
+                    self.assertEqual(headers["x-fixture-origin"], "agent-manager")
+                    self.assertEqual(body, json.dumps({"code": code}, separators=(",", ":")).encode())
+            self.assertEqual(self.get(prefix + "/sandboxes")[0], 200)
 
     def test_spa_fallback_cannot_satisfy_readiness(self):
         for path in ["/", "/ready/", "/ready/nested", "/ready-other"]:

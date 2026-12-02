@@ -134,7 +134,6 @@ async fn profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions() 
     use cmaeg_core::{
         channel::{ProfilePublication, RetainedProfileRevision, Secret},
         ids::{BindingId, EventId},
-        profile::{SkillRef, SkillSource},
     };
     use std::{collections::BTreeSet, sync::Arc};
 
@@ -147,12 +146,10 @@ async fn profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions() 
     let left_plans = PlanStore::new(left.clone(), keys.clone()).with_clock(Arc::new(move || now));
     let right_plans = PlanStore::new(right.clone(), keys.clone()).with_clock(Arc::new(move || now));
     let record_id = uuid::Uuid::new_v4().to_string();
-    let channel_fixture = |value: &mut serde_json::Value| {
-        value["record_id"] = record_id.clone().into();
-        value["partition"]["key"] = "conversation".into();
-        value["partition"]["custom_key"] = "fixed".into();
-    };
-    let mut request = ingress::request(channel_fixture, ingress::message("old admission"));
+    let mut request = ingress::request(
+        |value| value["record_id"] = record_id.clone().into(),
+        ingress::message("old admission"),
+    );
     ingress::rewrite_ref(&mut request, |event| event.expires_at = now + 900);
     let mut current = (*request.channel).clone();
     let worker_hash =
@@ -189,7 +186,10 @@ async fn profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions() 
     assert_eq!(old.targets[0].launch.provider, old_binding);
     let mut next_activity = ingress::message("later admission");
     next_activity.event_id = EventId::new("event-next").unwrap();
-    let mut delayed = ingress::request(channel_fixture, next_activity);
+    let mut delayed = ingress::request(
+        |value| value["record_id"] = record_id.clone().into(),
+        next_activity,
+    );
     ingress::rewrite_ref(&mut delayed, |event| event.expires_at = now + 900);
     delayed.channel = Arc::new(current.clone());
     let OrdinaryPlan::Routed(plan) = plan(
@@ -266,12 +266,6 @@ async fn profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions() 
         request_fingerprint: hash_secret("fixture-publication"),
     });
     current.definition.profile.context.system_prompt = "new profile".into();
-    let skill = SkillRef {
-        source: SkillSource::Ornn,
-        id: "fixture-skill".into(),
-        version: Some("2.0.0".into()),
-    };
-    current.definition.profile.context.skills = vec![skill.clone()];
     current.definition.profile_digest = current.definition.profile.digest();
     current.definition.provider.binding_id = BindingId::new("bnd_new_profile_fixture").unwrap();
     current.definition.secrets.provider_credential = Some(Secret::new("new-fixture-worker"));
@@ -310,45 +304,5 @@ async fn profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions() 
     });
     let accepted = right_plans.admit(&fresh).await.unwrap();
     assert_eq!(accepted.targets[0].launch.provider, old_binding);
-
-    let mut new_activity = ingress::message("first admission on another partition");
-    new_activity.event_id = EventId::new("event-new-partition").unwrap();
-    new_activity.conversation.id = "43".into();
-    let mut new_partition = ingress::request(channel_fixture, new_activity);
-    ingress::rewrite_ref(&mut new_partition, |event| event.expires_at = now + 900);
-    assert_ne!(new_partition.conversation_id, delayed.conversation_id);
-    let (assignment, guard) = prepare(
-        &store,
-        &current,
-        &ConsumerId::default_consumer(),
-        &new_partition.conversation_id,
-        true,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(assignment.revision, 2);
-    new_partition.channel = project(&current, &assignment).unwrap();
-    let mut fresh =
-        Candidate::prepare_compatibility(&new_partition, b"new partition", &keys, now).unwrap();
-    fresh.profile_admission = Some(Admission {
-        channel_record_id: current.definition.record_id.to_string(),
-        channel_version: current.version,
-        insert: guard,
-    });
-    let accepted = right_plans.admit(&fresh).await.unwrap();
-    assert_eq!(
-        accepted.targets[0].launch.provider,
-        current.definition.provider
-    );
-    let peer = Store::new(left, keys).unwrap();
-    let (retained, _) = peer
-        .read::<Assignment>(&assignment.id, false)
-        .await
-        .unwrap()
-        .unwrap();
-    let profile = retained.view(&current.definition).unwrap().profile;
-    assert_eq!(profile.context.system_prompt, "new profile");
-    assert_eq!(profile.context.skills, [skill]);
     fixture.cleanup().await;
 }

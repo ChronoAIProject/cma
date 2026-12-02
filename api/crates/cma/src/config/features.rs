@@ -42,9 +42,14 @@ impl FeatureFlags {
             session_guidance_v5: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V5_ENABLED")?,
             session_guidance_v6: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V6_ENABLED")?,
             session_guidance_v7: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V7_ENABLED")?,
+            computer_recovery_enabled: flag(lookup, "CHRONO_COMPUTER_RECOVERY_ENABLED")?,
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
             am_empty_warm_pool_startup: flag(lookup, "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED")?,
+            fixed_pin_cold_pool_discovery: flag(
+                lookup,
+                "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
+            )?,
             pending_home_reconciliation: flag(
                 lookup,
                 "CHRONO_PENDING_HOME_RECONCILIATION_ENABLED",
@@ -72,6 +77,7 @@ impl FeatureFlags {
             )?,
             agent_environment_async: flag(lookup, "CHRONO_AGENT_ENVIRONMENT_ASYNC_ENABLED")?,
             agent_settings_owner_relay: flag(lookup, "CHRONO_AGENT_SETTINGS_OWNER_RELAY_ENABLED")?,
+            agent_file_rename: flag(lookup, "CHRONO_AGENT_FILE_RENAME_ENABLED")?,
             agent_file_write_handoff: flag(lookup, "CHRONO_AGENT_FILE_WRITE_HANDOFF_ENABLED")?,
             agent_shared_observation: flag(lookup, "CHRONO_AGENT_SHARED_OBSERVATION_ENABLED")?,
             agui_bounded_replay: flag(lookup, "CHRONO_AGUI_BOUNDED_REPLAY_ENABLED")?,
@@ -90,6 +96,10 @@ impl FeatureFlags {
             retirement_reauthorization: flag(lookup, gates::RETIREMENT_REAUTHORIZATION)?,
             workspace_prepare_observations: flag(lookup, gates::WORKSPACE_PREPARE_OBSERVATIONS)?,
             workspace_authority_retry: flag(lookup, "CHRONO_WORKSPACE_AUTHORITY_RETRY_ENABLED")?,
+            workspace_renewal_fence_reuse: flag(
+                lookup,
+                "CHRONO_WORKSPACE_RENEWAL_FENCE_REUSE_ENABLED",
+            )?,
             reviewed_sandbox_retirement_enabled: flag(
                 lookup,
                 "CHRONO_REVIEWED_SANDBOX_RETIREMENT_ENABLED",
@@ -98,6 +108,7 @@ impl FeatureFlags {
             command_cancel_wake: flag(lookup, "CHRONO_COMMAND_CANCEL_WAKE_ENABLED")?,
             ownership_cleanup_pacing: flag(lookup, "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED")?,
             batch_ownership_renewal: flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?,
+            am_member_write_admission: flag(lookup, "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED")?,
             am_failure_containment_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
@@ -126,6 +137,10 @@ impl FeatureFlags {
             )?,
             retained_reopen_enabled: flag(lookup, "CHRONO_RETAINED_REOPEN_ENABLED")?,
             runtime_image_origin_enabled: flag(lookup, "CHRONO_RUNTIME_IMAGE_ORIGIN_ENABLED")?,
+            fresh_machine_image_origin_enabled: flag(
+                lookup,
+                "CHRONO_FRESH_MACHINE_IMAGE_ORIGIN_ENABLED",
+            )?,
             managed_machine_updates: ManagedMachineUpdates::read(lookup)?,
             retained_suspended_reopen_enabled: flag(
                 lookup,
@@ -173,6 +188,22 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_SANDBOX_NATIVE_CREATE_RETRY_ENABLED",
             )?,
+            native_home_readiness_recheck_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED",
+            )?,
+            native_prepared_guidance_alignment_enabled: flag(
+                lookup,
+                "CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED",
+            )?,
+            native_install_fallback_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_INSTALL_FALLBACK_ENABLED",
+            )?,
+            native_publisher_reopen_fallback_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_PUBLISHER_REOPEN_FALLBACK_ENABLED",
+            )?,
             reopen_output_refusal_enabled: flag(
                 lookup,
                 "CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED",
@@ -182,6 +213,10 @@ impl FeatureFlags {
                 "CHRONO_AGENT_CLEANUP_CONTINUATION_ENABLED",
             )?,
             owner_agent_restart_enabled: flag(lookup, "CHRONO_OWNER_AGENT_RESTART_ENABLED")?,
+            confirmed_open_close_enabled: flag(
+                lookup,
+                "CHRONO_AGENT_CONFIRMED_OPEN_CLOSE_ENABLED",
+            )?,
             owner_stop_settlement_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_OWNER_STOP_SETTLEMENT_ENABLED",
@@ -191,11 +226,21 @@ impl FeatureFlags {
                 "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",
             )?,
             retained_context_lookup: flag(lookup, "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED")?,
+            control_receipt_lookup: flag(lookup, "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED")?,
+            read_only_input_receipts: flag(
+                lookup,
+                "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED",
+            )?,
             context_diagnostics: flag(lookup, "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED")?,
             event_driven_reconciliation: flag(
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED",
             )?,
+            pace_idle_agent_reconciliation: flag(
+                lookup,
+                "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED",
+            )?,
+            pace_idle_agent_discovery: flag(lookup, "CHRONO_AGENT_DISCOVERY_IDLE_PACING_ENABLED")?,
             resume_agent_reconciliation: flag(
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_RESUME_ENABLED",
@@ -244,6 +289,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_BOUNDED_INACTIVITY_LEGACY_LOG_ENABLED",
             )?,
+            startup_document_containment: flag(
+                lookup,
+                "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED",
+            )?,
             strict_inactivity_session_evidence: flag(
                 lookup,
                 "CHRONO_STRICT_INACTIVITY_SESSION_EVIDENCE_ENABLED",
@@ -251,6 +300,7 @@ impl FeatureFlags {
             bounded_title_reads: flag(lookup, "CHRONO_AGENT_TITLE_BOUNDED_READS_ENABLED")?,
             bounded_response_reads: flag(lookup, "CHRONO_AGENT_RESPONSE_BOUNDED_READS_ENABLED")?,
             active_log_proofs: flag(lookup, "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED")?,
+            legacy_answer_proofs: flag(lookup, "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED")?,
             bounded_transcript_reads: flag(
                 lookup,
                 "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED",
@@ -263,11 +313,11 @@ impl FeatureFlags {
             incremental_text: tail.incremental_text,
             v2_ui_transport: tail.v2_ui_transport,
             trigger_command_admission: tail.trigger_command_admission,
-            onboarding_command_admission: tail.onboarding_command_admission,
             github_repository_preflight: tail.github_repository_preflight,
             github_connection_approval: tail.github_connection_approval,
             github_connection_recovery: tail.github_connection_recovery,
             nyxid_resource_request: tail.nyxid_resource_request,
+            create_refusal_evidence: tail.create_refusal_evidence,
             nyxid_proxy: tail.nyxid_proxy,
             nyxid_proxy_require_request_proof: tail.nyxid_proxy_require_request_proof,
             nyxid_proxy_replay_principal: tail.nyxid_proxy_replay_principal,

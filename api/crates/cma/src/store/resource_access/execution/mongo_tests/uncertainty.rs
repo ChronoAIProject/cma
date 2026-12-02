@@ -1,6 +1,9 @@
 use super::*;
-use fixture::{context, generation, Fixture};
-use layer2_core::resource_access::{ResourceCapability, ResourceShareStore, ShareChange};
+use fixture::{context, generation, read_row, Fixture};
+use layer2_core::resource_access::{
+    OrganizationOwnershipEvidence, ResourceAccessStore, ResourceCapability, ResourceOwner,
+    ResourceShareStore, ShareChange,
+};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -381,10 +384,7 @@ async fn request_bound_read_authority_keeps_its_original_expiry_and_read_only_sc
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owning_organization_uses_current_membership_without_becoming_personal_owner() {
-    use layer2_core::resource_access::{
-        OrganizationOwnershipEvidence, ResourceAccessStore, ResourceOwner,
-    };
-    let fixture = Fixture::with_erasure_keys(true).await;
+    let fixture = Fixture::with_opener(true).await;
     let snapshot = fixture
         .sandbox
         .resource_access_snapshot(&fixture.target)
@@ -446,7 +446,8 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
         )
         .await
         .is_err());
-    let policy = ResourceExecutionPolicy::enforce(fixture.store.clone(), false)
+    let opened = fixture.sandbox.open_resource_execution(true).await.unwrap();
+    let policy = ResourceExecutionPolicy::enforce(opened, false)
         .await
         .unwrap();
     let draining = ResourceExecutionCoordinator::new(fixture.access.clone(), policy);
@@ -465,18 +466,12 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
         .register_execution(&authority, &fixture.execution("org-owned"))
         .await
         .unwrap();
-    let stored = fixture
-        .store
-        .collections
-        .members
-        .find_one(doc! {"_id":row.registration.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
+    let members = &fixture.store.collections.members;
+    let stored = read_row(members, row.registration.as_str()).await;
     let keys = stored.get_document(records::ERASURE_KEYS).unwrap();
     assert_eq!(keys.get_str("actor_subject").unwrap(), "org-admin");
     assert!(!keys.contains_key("owner_subject"));
-    let db = fixture.client.database(&fixture.name);
+    let db = fixture.erasure_database().await;
     let mut inventory = layer2_core::account_deletion::ErasureInventory::default();
     let result = crate::store::account_erasure::test_try_drain_execution(
         &db,
@@ -486,15 +481,6 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
     )
     .await;
     super::direct_erasure::assert_retained(result.unwrap_err());
-    assert_eq!(
-        fixture
-            .store
-            .collections
-            .members
-            .find_one(doc! {"_id":row.registration.as_str()})
-            .await
-            .unwrap(),
-        Some(stored)
-    );
+    assert_eq!(read_row(members, row.registration.as_str()).await, stored);
     fixture.cleanup().await;
 }

@@ -71,21 +71,22 @@ impl Custody {
             .expose()
     }
     pub(super) async fn current(&self, auth: &AuthState) -> Result<(), PortalError> {
-        let login = auth
+        require_available(auth, &self.state.subject).await?;
+        let (login, current) = auth
             .store
-            .browser_login(&self.login)
+            .browser_session(&self.login)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(Refusal::LoginRevoked)?;
-        if login.subject != self.state.subject {
+        if login.id != self.login || login.subject != self.state.subject {
             return Err(Refusal::CustodyChanged.into());
         }
         if login.expires_at <= SystemTime::now() {
             return Err(Refusal::LoginExpired.into());
         }
-        require_available(auth, &login.subject).await?;
-        cookie_authorization::require_current_custody(auth, &self.state)
-            .await
+        let tokens = self.state.tokens.as_ref().ok_or(Refusal::CustodyChanged)?;
+        let current = current.ok_or(Refusal::CustodyChanged)?;
+        cookie_authorization::require_matching_custody(&self.state, tokens, &current, false)
             .map_err(|_| Refusal::CustodyChanged)?;
         Ok(())
     }

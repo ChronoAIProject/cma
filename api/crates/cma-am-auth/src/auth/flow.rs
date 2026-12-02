@@ -20,7 +20,7 @@ use super::{
     identity,
     middleware::store_failure,
     persistence::{BrowserLogin, DurableSubjectTokens, LoginAttempt, SecretDigest, SecretValue},
-    session_routes::{issued_cookie, logout, read, request_cookie, urlencode},
+    session_routes::{issued_cookie, logout, logout_confirmation, read, request_cookie, urlencode},
     signup_options::signup_options,
     token::random_token,
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN, AUTH_COOKIE_LIFETIME,
@@ -105,7 +105,12 @@ fn session_routes() -> Router<Arc<AuthState>> {
         .route("/auth/login", get(login))
         .route("/auth/session", get(read))
         .route("/auth/signup-options", get(signup_options))
-        .route("/auth/logout", get(logout))
+        .route(
+            "/auth/logout",
+            get(logout_confirmation)
+                .head(logout_confirmation)
+                .post(logout),
+        )
 }
 
 fn no_store(router: Router) -> Router {

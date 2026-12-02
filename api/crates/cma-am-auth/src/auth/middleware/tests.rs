@@ -252,7 +252,7 @@ async fn stale_provider_access_cannot_block_sign_in_callback_or_logout() {
         ("/auth/session", StatusCode::UNAUTHORIZED),
         ("/auth/login", StatusCode::SEE_OTHER),
         ("/auth/callback", StatusCode::BAD_REQUEST),
-        ("/auth/logout", StatusCode::SEE_OTHER),
+        ("/auth/logout", StatusCode::OK),
     ] {
         let response = app
             .clone()
@@ -261,6 +261,20 @@ async fn stale_provider_access_cannot_block_sign_in_callback_or_logout() {
             .unwrap();
         assert_eq!(response.status(), expected, "{path}");
     }
+    assert!(store.browser_login(&cookie_id).await.unwrap().is_some());
+    let response = app
+        .oneshot(
+            Request::post("/auth/logout")
+                .header(header::COOKIE, "cma_session=stale")
+                .header(header::AUTHORIZATION, "Bearer stale")
+                .header(header::ORIGIN, "https://cma.example")
+                .header("x-cma-logout", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert!(store.browser_login(&cookie_id).await.unwrap().is_none());
     upstream.abort();
 }

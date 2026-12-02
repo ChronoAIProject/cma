@@ -12,9 +12,11 @@ use super::native_pool::{AbortOnDrop, NativeConnection, NativeLease};
 // Observations stay with the waiting caller even when a body read is cancelled.
 // Other native HTTP users retain the same request and error contract.
 #[derive(Default)]
-pub(super) struct NativeHttpObservation {
+pub(crate) struct NativeHttpObservation {
     status: std::sync::atomic::AtomicU16,
     oversized: std::sync::atomic::AtomicBool,
+    connection_failure: std::sync::atomic::AtomicBool,
+    request_started: std::sync::atomic::AtomicBool,
     settlement_origin: std::sync::Mutex<Option<SettlementFailure>>,
 }
 
@@ -38,6 +40,30 @@ impl NativeHttpObservation {
         *self.settlement_origin.lock().unwrap() = None;
         self.oversized
             .store(false, std::sync::atomic::Ordering::Release);
+        self.connection_failure
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.request_started
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn record_request_started(&self) {
+        self.request_started
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn request_started(&self) -> bool {
+        self.request_started
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(super) fn record_connection_failure(&self) {
+        self.connection_failure
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn connection_failed(&self) -> bool {
+        self.connection_failure
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub(super) fn oversized(&self) -> bool {
@@ -55,20 +81,18 @@ impl NativeHttpObservation {
         *self.settlement_origin.lock().unwrap()
     }
 
-    fn record_origin(origin: SettlementFailure) {
+    pub(crate) fn record_origin(origin: SettlementFailure) {
         let _ = HTTP_OBSERVATION.try_with(|observation| {
             *observation.settlement_origin.lock().unwrap() = Some(origin);
         });
     }
 
     fn record_http_failure(error: &hyper::Error) {
-        Self::record_origin(if error.is_parse() || error.is_user() {
-            SettlementFailure::Invalid
-        } else if error.is_closed() || error.is_incomplete_message() || error.is_timeout() {
-            SettlementFailure::Unavailable
-        } else {
-            SettlementFailure::Unclassified
-        });
+        if crate::receiver_failure::connection_error(error) || error.is_timeout() {
+            let _ =
+                HTTP_OBSERVATION.try_with(|observation| observation.record_connection_failure());
+        }
+        Self::record_origin(crate::owner_protocol::settlement::hyper_failure(error));
     }
 
     fn record_oversized() {
@@ -84,6 +108,7 @@ pub(super) struct NativeHttpResponse {
     pub status: http::StatusCode,
     pub bytes: Vec<u8>,
     pub content_type: Option<http::HeaderValue>,
+    pub desktop_state: Option<&'static str>,
     lease: NativeLease,
 }
 
@@ -168,6 +193,7 @@ impl ProviderHostedControlTransport {
             .and_then(|identity| identity.request_sha256.as_deref());
         let (lease, _request) =
             crate::agent_sandbox::relay_readiness_retry::prepare(runtime, pod, digest, |fresh| {
+                let _ = HTTP_OBSERVATION.try_with(|observation| observation.clear());
                 Box::pin(self.prepare_native_http(endpoint, policy, fresh))
             })
             .await?;
@@ -314,6 +340,8 @@ impl ProviderHostedControlTransport {
         limit: usize,
         mut lease: NativeLease,
     ) -> crate::Result<NativeHttpResponse> {
+        let is_challenge = method == http::Method::POST
+            && url.path().ends_with("/runtime/desktop/ownership/challenge");
         let (name, token) = self.auth_header(endpoint);
         let mut token = http::HeaderValue::from_str(token).map_err(|_| {
             NativeHttpObservation::record_origin(SettlementFailure::Invalid);
@@ -355,6 +383,10 @@ impl ProviderHostedControlTransport {
         })?;
         // One attempt to this fenced Pod. An ambiguous response must never cause
         // an implicit second mutation, or rediscovery/replay on a replacement Pod.
+        let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_request_started());
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_started();
+        }
         let response = lease
             .connection
             .as_mut()
@@ -368,14 +400,26 @@ impl ProviderHostedControlTransport {
                 unavailable("runtime HTTP exchange over Kubernetes failed")
             })?;
         let status = response.status();
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_response(
+                status,
+                response.headers(),
+            );
+        }
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
         if !status.is_success() {
-            // A server may echo request credentials in an error body. Only status
-            // participates in error classification; never return that body to logs.
+            let desktop_state = if status == http::StatusCode::SERVICE_UNAVAILABLE {
+                crate::desktop_ownership::wire::desktop_refusal_state(response.headers())
+            } else {
+                None
+            };
+            // An error body may echo request credentials. Keep only the bounded
+            // status and desktop state for refusal classification.
             return Ok(NativeHttpResponse {
                 status,
                 bytes: Vec::new(),
                 content_type: None,
+                desktop_state,
                 lease,
             });
         }
@@ -416,6 +460,7 @@ impl ProviderHostedControlTransport {
             status,
             bytes,
             content_type,
+            desktop_state: None,
             lease,
         })
     }
@@ -431,6 +476,6 @@ mod tests;
 
 fn cancelled_exchange() -> AdapterError {
     crate::agent_sandbox::relay_readiness_retry::clear_marker();
-    NativeHttpObservation::record_origin(SettlementFailure::Unclassified);
+    NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
     native_pool::retired()
 }

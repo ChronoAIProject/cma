@@ -10,7 +10,23 @@ use layer2_core::sandbox::{
     agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
     AgentReadError,
 };
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct ResponsesV2ErrorEnvelope<'a> {
+    error: ResponsesV2Error<'a>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ResponsesV2Error<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    code: &'a str,
+    message: &'a str,
+    #[schema(required = true)]
+    param: Option<&'a str>,
+}
 
 pub(super) fn error(
     status: StatusCode,
@@ -18,12 +34,21 @@ pub(super) fn error(
     message: &str,
     param: Option<&str>,
 ) -> Response {
+    let kind = if status.is_server_error() {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
     let mut response = (
         status,
-        Json(json!({"error": {
-            "type": if status.is_server_error() { "server_error" } else { "invalid_request_error" },
-            "code": code, "message": message, "param": param,
-        }})),
+        Json(ResponsesV2ErrorEnvelope {
+            error: ResponsesV2Error {
+                kind,
+                code,
+                message,
+                param,
+            },
+        }),
     )
         .into_response();
     if matches!(
@@ -149,9 +174,36 @@ pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {
         AgentReadError::NotFound => missing(),
+        AgentReadError::CommandOutputMismatch => super::review::conflict(),
         _ => unavailable(),
     }
 }
+
+pub fn response_read_status_error(error: CommandAdmissionError) -> Response {
+    private_read_error(admission(error))
+}
+
+pub fn response_read_authorization_error(error: AgentReadError) -> Response {
+    private_read_error(read(error))
+}
+
+fn private_read_error(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+pub(super) fn admission_aborted() -> Response {
+    tracing::info!("Responses v2 command admission conclusively aborted");
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "agent_command_admission_aborted",
+        "This admission attempt was rolled back. Check for a receipt, then retry the same request and idempotency key if needed.",
+        None,
+    )
+}
+
 pub(super) fn admission(value: CommandAdmissionError) -> Response {
     tracing::debug!(error = %value, "Responses v2 command request refused");
     if let CommandAdmissionError::Ledger(error) = &value {
@@ -186,6 +238,12 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "input",
             "invalid_response_input",
             "The Agent accepts bounded text input; this input is invalid or unsupported.",
+        ),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => error(
+            StatusCode::UNAUTHORIZED,
+            "session_renewal_required",
+            "Refresh your sign-in, then retry with the same idempotency key.",
+            None,
         ),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => error(
             StatusCode::FORBIDDEN,
@@ -249,7 +307,7 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         ) => error(
             StatusCode::CONFLICT,
             "agent_command_admission_conflict",
-            "The Agent cannot admit the request from this observation. Retry using the same key.",
+            "The Agent cannot admit the request from this observation. Check for a receipt using the same key.",
             None,
         ),
         _ => unavailable(),

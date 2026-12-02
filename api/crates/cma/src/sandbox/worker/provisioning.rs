@@ -40,7 +40,7 @@ impl SandboxWorker {
             now
         };
         let mut timing = super::provision_timing::ProvisionTiming::new();
-        if let Some(failure) = self.prepare_sandbox_home(&mut sandbox, now).await? {
+        if let Some(failure) = self.prepare_sandbox_home(&mut sandbox, now, None).await? {
             return self
                 .handle_provision_failure(sandbox, failure, now, started)
                 .await;
@@ -112,21 +112,19 @@ impl SandboxWorker {
                     }
                 };
                 timing.completed("process_status");
-                let mut next = sandbox;
-                next.runtime = Some(RuntimeBinding {
+                let binding = RuntimeBinding {
                     boot_id,
                     provision_generation: Some(generation),
                     runtime_id: handle.0,
                     runtime_version,
                     bound_at: rfc3339_at(now),
-                });
-                next.lifecycle.runtime_generation_high_water = generation;
+                };
                 let result = self
-                    .advance_status(
-                        next,
-                        SandboxStatus::Installing,
+                    .publish_installing(
+                        sandbox,
+                        binding,
                         SandboxWorkStep::RunInstall,
-                        now,
+                        now + started.elapsed(),
                     )
                     .await;
                 timing.completed("publish_installing");

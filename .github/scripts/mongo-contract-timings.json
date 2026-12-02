@@ -35,6 +35,7 @@
     "store::sandbox_mongo_integration_tests::agent_worker_tests::bounded_close_retries::repeated::contracts::repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot": 32,
     "store::sandbox_mongo_integration_tests::agent_worker_tests::bounded_close_retries::repeated::repeated_failure_scan_baseline": 33,
     "store::sandbox_mongo_integration_tests::command_ledger_tests::claim_observation_tests::later_local_readiness_cannot_claim_or_mutate_an_unchecked_fifo_command": 31,
+    "store::sandbox_mongo_integration_tests::command_ledger_tests::contextual_suggestions::parent_cutoff::late_ready::staging_late_ready_remains_observable_until_real_completion_is_committed": 71,
     "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::capacity_public::retained_output::retained_output_maximum_prefix_survives_reload_old_reader_and_home_loss_without_receipt_changes": 31,
     "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::reconcile_pacing_tests::unchanged_ten_thousand_row_log_has_one_scan_with_pacing": 34,
     "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::resource_execution::revival::operator_stop_keeps_admitted_command_revival_exactly_once": 32,

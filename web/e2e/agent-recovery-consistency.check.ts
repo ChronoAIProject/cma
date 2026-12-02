@@ -49,7 +49,7 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     await expect.poll(() => fixture.streams.size).toBe(1);
     await expect(task(page)).toHaveAccessibleName(/Working/);
     await expect(headerStatus(page, 'Working')).toBeVisible();
-    const progress = page.locator('.turn-activity');
+    const progress = page.locator('.active-thinking');
     await expect(progress.getByText('Running a tool', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'View activity', exact: true }).click();
     await expect(page.locator('.thinking__activity')).toContainText(

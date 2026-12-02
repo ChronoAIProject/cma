@@ -53,7 +53,7 @@ async fn predecessor_start_completes_with_fresh_session_and_logout_still_fences_
         .await
         .unwrap()
         .is_none());
-    call(&f.app, "/auth/logout", &binding).await;
+    logout_call(&f.app, &binding).await;
     assert!(f
         .store
         .browser_login(&SecretDigest::identify(
@@ -74,7 +74,7 @@ async fn predecessor_start_completes_with_fresh_session_and_logout_still_fences_
     tokio::time::timeout(Duration::from_secs(3), f.reached.notified())
         .await
         .unwrap();
-    call(&f.second, "/auth/logout", &binding).await;
+    logout_call(&f.second, &binding).await;
     f.release.notify_one();
     assert_eq!(task.await.unwrap().status(), StatusCode::UNAUTHORIZED);
 }
@@ -83,7 +83,7 @@ async fn predecessor_start_completes_with_fresh_session_and_logout_still_fences_
 async fn logout_before_legacy_adoption_cannot_be_resurrected() {
     let f = Fixture::new(StatusCode::OK, false).await;
     let (path, binding) = legacy_attempt(&f).await;
-    call(&f.second, "/auth/logout", &binding).await;
+    logout_call(&f.second, &binding).await;
     assert_eq!(
         call(&f.app, &path, &binding).await.status(),
         StatusCode::UNAUTHORIZED
@@ -108,7 +108,7 @@ async fn explicit_success_reenables_silent_entry_but_delayed_response_cannot_und
         .contains("prompt=none"));
     // The old success was produced first but its cookies arrive after logout.
     let session = cookie_value(&response, AUTH_COOKIE);
-    let logout = call(&f.second, "/auth/logout", &binding).await;
+    let logout = logout_call(&f.second, &binding).await;
     let signed_out = cookie_value(&logout, "cma_signed_out");
     let late = call(
         &f.app,
@@ -127,51 +127,6 @@ async fn explicit_success_reenables_silent_entry_but_delayed_response_cannot_und
         .await
         .unwrap()
         .is_none());
-}
-
-#[tokio::test]
-async fn only_same_origin_logout_sets_preference_but_every_logout_revokes() {
-    for (header_name, header_value, expected) in [
-        ("sec-fetch-site", "same-origin", true),
-        ("sec-fetch-site", "none", true),
-        ("origin", "https://cma.example", true),
-        ("sec-fetch-site", "cross-site", false),
-        ("sec-fetch-site", "same-site", false),
-        ("origin", "https://foreign.example", false),
-    ] {
-        let f = Fixture::new(StatusCode::OK, false).await;
-        let (path, binding) = f.start(false, "/agent-manager").await;
-        let response = call(&f.app, &path, &binding).await;
-        let session = cookie_value(&response, AUTH_COOKIE);
-        let logout = f
-            .second
-            .clone()
-            .oneshot(
-                Request::get("/auth/logout")
-                    .header(header_name, header_value)
-                    .header(header::COOKIE, &session)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(logout.status(), StatusCode::SEE_OTHER);
-        assert_eq!(
-            cookies(&logout)
-                .iter()
-                .any(|value| value.starts_with("cma_signed_out=")),
-            expected
-        );
-        assert!(f
-            .store
-            .browser_login(&SecretDigest::identify(
-                AUTH_COOKIE_DOMAIN,
-                session.split_once('=').unwrap().1
-            ))
-            .await
-            .unwrap()
-            .is_none());
-    }
 }
 
 #[tokio::test]
@@ -254,6 +209,55 @@ async fn hint_respects_preference_order_without_a_round_trip() {
 }
 
 #[tokio::test]
+async fn runtime_policy_flips_silent_sign_in_without_overriding_suppression() {
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let auth = AuthState::in_memory(
+        AuthMode::Provider {
+            base_url: "http://unused.invalid".into(),
+            client_id: "test".into(),
+            client_secret: "fixture".into(),
+            public_url: "https://cma.example".into(),
+        },
+        None,
+    )
+    .with_silent_sign_in(true)
+    .with_runtime_policy(policy.clone());
+    let app = router(auth);
+    let epoch = uuid::Uuid::new_v4();
+    for (revision, enabled) in [(1, false), (2, true), (3, false)] {
+        let mut values = RegistryV1::defaults(Scope::AgentManager);
+        values.insert(RuntimeSwitchKey::SilentSignIn, enabled);
+        policy
+            .install(
+                ValidatedSnapshot::from_effective(
+                    SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+                    Scope::AgentManager,
+                    values,
+                )
+                .unwrap(),
+                std::time::Instant::now(),
+                Duration::ZERO,
+            )
+            .unwrap();
+        for (cookie, expected) in [("", enabled), ("cma_signed_out=1", false)] {
+            let response = call(&app, "/auth/session", cookie).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(
+                body,
+                json!({"authenticated": false, "silent_sign_in": expected})
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn complete_encoded_login_url_obeys_the_shared_hop_budget() {
     let spec: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -321,7 +325,7 @@ async fn complete_encoded_login_url_obeys_the_shared_hop_budget() {
 #[tokio::test]
 async fn durable_preference_survives_reordered_logout_responses_and_clock_skew() {
     let f = Fixture::new(StatusCode::OK, false).await;
-    let first_logout = call(&f.app, "/auth/logout", "").await;
+    let first_logout = logout_call(&f.app, "").await;
     let stale_out = cookie_value(&first_logout, "cma_signed_out");
     let (path, binding) = f.start(false, "/agent-manager").await;
     // Simulate a fast clock on the start replica without changing expiry.
@@ -357,12 +361,7 @@ async fn durable_preference_survives_reordered_logout_responses_and_clock_skew()
         .to_str()
         .unwrap()
         .contains("prompt=none"));
-    call(
-        &f.second,
-        "/auth/logout",
-        &format!("{session}; {proof}; {stale_out}"),
-    )
-    .await;
+    logout_call(&f.second, &format!("{session}; {proof}; {stale_out}")).await;
     // L1's old cookie overwrites L2's newer time; the durable fence still wins.
     let declined = call(
         &f.app,
@@ -387,7 +386,9 @@ async fn cross_site_logout_does_not_reactivate_an_older_preference() {
         .second
         .clone()
         .oneshot(
-            Request::get("/auth/logout")
+            Request::post("/auth/logout")
+                .header("origin", "https://cma.example")
+                .header("x-cma-logout", "1")
                 .header("sec-fetch-site", "cross-site")
                 .header(
                     header::COOKIE,
@@ -398,9 +399,8 @@ async fn cross_site_logout_does_not_reactivate_an_older_preference() {
         )
         .await
         .unwrap();
-    assert!(cookies(&foreign)
-        .iter()
-        .all(|value| !value.starts_with("cma_signed_out=")));
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    assert!(cookies(&foreign).is_empty());
     let allowed = call(
         &f.app,
         "/auth/login?prompt=none",
@@ -434,7 +434,7 @@ async fn binding_only_logout_revokes_an_issued_session_before_callback_response_
         let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, session.split_once('=').unwrap().1);
         assert!(f.store.browser_login(&id).await.unwrap().is_some());
         assert!(!binding.contains("cma_session="));
-        let logout = call(&f.second, "/auth/logout", &binding).await;
+        let logout = logout_call(&f.second, &binding).await;
         assert_eq!(logout.status(), StatusCode::SEE_OTHER);
         assert!(f.store.browser_login(&id).await.unwrap().is_none());
         let signed_out = cookie_value(&logout, "cma_signed_out");

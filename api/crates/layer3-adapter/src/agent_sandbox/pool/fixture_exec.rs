@@ -13,10 +13,12 @@ use tokio_tungstenite::{
 #[derive(Clone, Copy)]
 pub(super) enum RelayOutcome {
     EarlyExit,
+    RuntimeExited,
     ReplacedPod,
     InvalidMarker,
     InvalidPrefix,
     Status,
+    RestartAfterWrite,
     DisconnectAfterWrite,
     ListenerReadyAt(tokio::time::Instant),
 }
@@ -61,16 +63,31 @@ pub(super) async fn serve_relay(
             .relay_outcomes
             .pop_front()
             .expect("unexpected relay open");
-        if matches!(outcome, RelayOutcome::ReplacedPod) {
-            state
-                .rows
-                .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
-                .unwrap()["metadata"]["uid"] = json!("replacement-pod");
+        match outcome {
+            RelayOutcome::RuntimeExited => {
+                let pod = state
+                    .rows
+                    .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
+                    .unwrap();
+                pod["status"]["conditions"][0]["status"] = json!("False");
+                let runtime = &mut pod["status"]["containerStatuses"][0];
+                runtime["ready"] = json!(false);
+                runtime["state"] = json!({"terminated": {"exitCode": 2}});
+            }
+            RelayOutcome::ReplacedPod => {
+                state
+                    .rows
+                    .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
+                    .unwrap()["metadata"]["uid"] = json!("replacement-pod");
+            }
+            _ => {}
         }
         outcome
     };
-    if matches!(outcome, RelayOutcome::EarlyExit | RelayOutcome::ReplacedPod)
-        || matches!(outcome, RelayOutcome::ListenerReadyAt(at) if tokio::time::Instant::now() < at)
+    if matches!(
+        outcome,
+        RelayOutcome::EarlyExit | RelayOutcome::RuntimeExited | RelayOutcome::ReplacedPod
+    ) || matches!(outcome, RelayOutcome::ListenerReadyAt(at) if tokio::time::Instant::now() < at)
     {
         ws.send(Message::Binary(b"\x03{\"status\":\"Failure\"}".to_vec()))
             .await
@@ -127,7 +144,19 @@ pub(super) async fn serve_relay(
     let RequestFrame::RuntimeStatus(request) = request else {
         panic!("expected runtime status");
     };
-    state.lock().unwrap().relay_requests += 1;
+    {
+        let mut state = state.lock().unwrap();
+        state.relay_requests += 1;
+        if matches!(outcome, RelayOutcome::RestartAfterWrite) {
+            let runtime = &mut state
+                .rows
+                .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
+                .unwrap()["status"]["containerStatuses"][0];
+            let count = runtime["restartCount"].as_u64().unwrap() + 1;
+            runtime["containerID"] = json!(format!("containerd://{count:064x}"));
+            runtime["restartCount"] = json!(count);
+        }
+    }
     if matches!(outcome, RelayOutcome::DisconnectAfterWrite) {
         ws.close(None).await.unwrap();
         return;

@@ -18,7 +18,7 @@ use tokio::{
 pub mod capture;
 #[path = "../support/database.rs"]
 pub mod database;
-#[path = "runner_startup.rs"]
+#[path = "../support/gateway_startup.rs"]
 mod startup;
 pub struct Process {
     _database: Option<Arc<database::DatabaseFixture>>,
@@ -57,6 +57,7 @@ impl Process {
         Self::with_env(fixture, provider, budget_ms, nyxid, &[]).await
     }
     /// Start the executable with `env` added to its fixed environment.
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub async fn with_env(
         fixture: &mut Fixture,
         provider: &FakeProvider,

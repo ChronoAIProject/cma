@@ -2,8 +2,9 @@ use super::{failure, RecordError, MIGRATIONS};
 use crate::records::RecordClient;
 use futures_util::TryStreamExt;
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, Document},
-    options::ReadConcern,
+    bson::{deserialize_from_document, doc, spec::BinarySubtype, Binary, Document},
+    options::{ReadConcern, ValidationAction, ValidationLevel},
+    results::CollectionType,
     Collection, Database, IndexModel,
 };
 use serde::Deserialize;
@@ -13,7 +14,7 @@ pub(crate) const MARKER: &str = "sender_stop_records";
 pub(super) const RUNTIME_ACTIONS: &[&str] = &["find", "insert", "update", "listIndexes"];
 const VERSION: i32 = 1;
 
-pub struct SenderStopRecords(Collection<SenderStopRecordV1>);
+pub struct SenderStopRecords(Collection<Document>);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,13 +48,17 @@ impl SenderStopRecords {
         cma_service_auth::mongodb_authority::verify_shared_schema(
             &status,
             db.name(),
-            &role(db.name()),
+            &role(db.name(), false),
         )
         .map_err(|_| invalid())?;
-        if !marker_installed(&db).await.map_err(failure)? {
+        if !marker_installed(&db).await.map_err(failure)?
+            || !has_validator(&db, COLLECTION, &validator())
+                .await
+                .map_err(failure)?
+        {
             return Err(invalid());
         }
-        let rows = db.collection::<SenderStopRecordV1>(COLLECTION);
+        let rows = db.collection::<Document>(COLLECTION);
         let indexes = rows
             .list_indexes()
             .await
@@ -68,28 +73,109 @@ impl SenderStopRecords {
     }
 
     pub async fn load(&self, key: &str) -> Result<Option<SenderStopRecordV1>, RecordError> {
+        if key.len() != 64
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(RecordError::Malformed("invalid sender stop key".into()));
+        }
         let row = self
             .0
             .find_one(doc! {"_id":key})
             .read_concern(ReadConcern::majority())
             .await
             .map_err(failure)?;
-        if row.as_ref().is_some_and(|row| {
-            row.id != key
+        let invalid = || RecordError::Malformed("invalid sender stop record".into());
+        row.map(|row| {
+            row.get_i64("revision").map_err(|_| invalid())?;
+            row.get_i32("schema_version").map_err(|_| invalid())?;
+            let row: SenderStopRecordV1 = deserialize_from_document(row).map_err(|_| invalid())?;
+            if row.id != key
                 || row.schema_version != VERSION
                 || row.revision < 1
                 || row.sealed_evidence.subtype != BinarySubtype::Generic
                 || row.sealed_evidence.bytes.is_empty()
-        }) {
-            return Err(RecordError::Malformed("invalid sender stop record".into()));
-        }
-        Ok(row)
+            {
+                return Err(invalid());
+            }
+            Ok(row)
+        })
+        .transpose()
     }
 }
 
-fn role(database: &str) -> Document {
-    doc! {"createRole":"cma_eg_sender_stop_runtime","roles":[],
-    "privileges":[{"resource":{"db":database,"collection":COLLECTION},"actions":RUNTIME_ACTIONS}]}
+pub fn role(database: &str, migration: bool) -> Document {
+    let (name, privileges) = if migration {
+        (
+            "cma_eg_sender_stop_migrator",
+            vec![
+                doc! {"resource":{"db":database,"collection":COLLECTION},
+                "actions":["createCollection","listIndexes"]},
+                doc! {"resource":{"db":database,"collection":MIGRATIONS},
+                "actions":["find","insert","update","collMod"]},
+            ],
+        )
+    } else {
+        (
+            "cma_eg_sender_stop_runtime",
+            vec![
+                doc! {"resource":{"db":database,"collection":COLLECTION},"actions":RUNTIME_ACTIONS},
+                doc! {"resource":{"db":database,"collection":""},"actions":["listCollections"]},
+            ],
+        )
+    };
+    doc! {"createRole":name,"roles":[],"privileges":privileges}
+}
+
+pub(super) async fn has_validator(
+    db: &Database,
+    collection: &str,
+    validator: &Document,
+) -> mongodb::error::Result<bool> {
+    let mut catalog = db
+        .list_collections()
+        .filter(doc! {"name":collection})
+        .await?;
+    Ok(catalog.try_next().await?.is_some_and(|info| {
+        matches!(info.collection_type, CollectionType::Collection)
+            && !info.info.read_only
+            && info.options.validator.as_ref() == Some(validator)
+            && info
+                .options
+                .validation_level
+                .unwrap_or(ValidationLevel::Strict)
+                == ValidationLevel::Strict
+            && info
+                .options
+                .validation_action
+                .unwrap_or(ValidationAction::Error)
+                == ValidationAction::Error
+    }))
+}
+
+pub(crate) async fn migrate(db: &Database) -> mongodb::error::Result<()> {
+    use cma_service_migrations as schema;
+    schema::marker_int32(db, MIGRATIONS, MARKER, "version", &[VERSION], VERSION).await?;
+    schema::collection(db, COLLECTION, validator(), true).await?;
+    schema::exact_indexes(db, COLLECTION, vec![], indexes_valid).await?;
+    schema::collection_with_predecessors(
+        db,
+        MIGRATIONS,
+        marker_validator(),
+        false,
+        vec![super::schema::migration_validator()],
+    )
+    .await?;
+    schema::update(
+        db,
+        MIGRATIONS,
+        doc! {"_id":MARKER},
+        doc! {"$set":{"version":VERSION}},
+        true,
+        false,
+    )
+    .await
 }
 
 pub(super) fn marker_validator() -> Document {
@@ -128,7 +214,6 @@ fn indexes_valid(indexes: &[IndexModel]) -> bool {
     }))
 }
 
-#[cfg(test)]
 fn validator() -> Document {
     doc! {"$jsonSchema":{
         "bsonType":"object", "additionalProperties":false,

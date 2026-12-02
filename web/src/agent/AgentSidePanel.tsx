@@ -1,4 +1,5 @@
 import type { SandboxResourceAvailability } from './sandboxInput';
+import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
@@ -23,6 +24,7 @@ import {
   EnvironmentAvailability,
   FileAvailability,
   FeatureAvailability,
+  showScreenReconnect,
   useAgentEnvironment,
 } from './environment/availability';
 import {
@@ -60,6 +62,7 @@ export function AgentSidePanel({
   resourceAvailability,
   canManageSandbox = false,
   fullscreenFallback,
+  onPrepareComputerReview,
 }: {
   readonly canManageSandbox?: boolean;
   readonly onStopForControl?: () => Promise<void>;
@@ -81,6 +84,7 @@ export function AgentSidePanel({
   readonly observation?: AgentComputerObservation;
   readonly viewerId?: string;
   readonly fullscreenFallback?: ComputerFullscreenFallback;
+  readonly onPrepareComputerReview?: PrepareComputerReview;
 }) {
   const client = useCmaClient();
   const filesOpen = panel === 'files';
@@ -109,6 +113,8 @@ export function AgentSidePanel({
     computerOpen && !lifecycleHeld,
     subject,
     runtimeVersion,
+    !shared && onPrepareComputerReview !== undefined,
+    observation?.scope.authEpoch,
   );
   const lifecycleNotice = lifecycleHeld ? (
     <ComputerLifecycleNotice
@@ -132,7 +138,6 @@ export function AgentSidePanel({
     setErrorPanel(panel);
     fullscreen.clearScreenError();
   }
-  const select = (tab: AgentPanel) => onSelect?.(tab);
   const currentObservation =
     observation?.scope.client === client &&
     observation.scope.subject === subject &&
@@ -310,7 +315,7 @@ export function AgentSidePanel({
                 aria-controls={`computer-page-${tab}`}
                 aria-selected={panel === tab}
                 tabIndex={panel === tab ? 0 : -1}
-                onClick={() => select(tab)}
+                onClick={() => onSelect?.(tab)}
                 onKeyDown={(event) => {
                   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                   event.preventDefault();
@@ -321,7 +326,7 @@ export function AgentSidePanel({
                         ? tabs.length - 1
                         : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) %
                           tabs.length;
-                  select(tabs[next]);
+                  onSelect?.(tabs[next]);
                   document.getElementById(`computer-tab-${tabs[next]}`)?.focus();
                 }}
               >
@@ -332,9 +337,7 @@ export function AgentSidePanel({
           <div className="agent-computer__actions">
             {panel === 'browser' &&
             !lifecycleHeld &&
-            ((!shared && detail?.desktop === true) ||
-              !features ||
-              ['available', 'temporarily_unavailable'].includes(features.browser.state)) ? (
+            ((!shared && detail?.desktop === true) || showScreenReconnect(features?.browser)) ? (
               <Button
                 size="sm"
                 icon={<IconRefreshOutline14 />}
@@ -399,7 +402,9 @@ export function AgentSidePanel({
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
+              viewerId={subject}
               readOnly={!mayWrite}
+              renameEnabled={features?.file_rename === true}
               onClose={onClose}
               onAccessChanged={accessChanged}
               beginDownload={shared && computerOpen ? beginFileDownload : undefined}
@@ -463,6 +468,8 @@ export function AgentSidePanel({
         >
           {lifecycleNotice}
           <ComputerScreen
+            onPrepareComputerReview={onPrepareComputerReview}
+            authEpoch={currentObservation?.scope.authEpoch}
             onReturnToConversation={onReturnToConversation}
             agentId={agentId}
             detail={detail}

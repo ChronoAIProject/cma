@@ -152,7 +152,7 @@ impl RetirementCaptureConsumer for MongoSandboxStore {
         action: &RetirementAction,
         captured: &CapturedRetirementObservation,
     ) -> Result<(), SandboxStoreError> {
-        transact(self, parent, None, Some(action), Some(captured)).await
+        transact(self, parent, None, Some(action), Some(captured), None).await
     }
 }
 

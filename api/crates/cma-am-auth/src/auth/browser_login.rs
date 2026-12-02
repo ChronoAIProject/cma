@@ -16,7 +16,6 @@ impl AuthState {
     }
 
     pub(super) async fn revoke_browser_binding(&self, value: &str) -> Result<(), StoreError> {
-        self.identity_store.clear();
         self.store
             .revoke_browser_binding(&SecretDigest::identify(AUTH_COOKIE_DOMAIN, value))
             .await
@@ -24,9 +23,6 @@ impl AuthState {
 
     #[cfg(any(test, feature = "test-support"))]
     pub async fn revoke_browser_login(&self, value: &str) -> Result<(), StoreError> {
-        // Clear every local record and fence pending writes, including other
-        // tokens for this browser. No credential is needed to perform eviction.
-        self.identity_store.clear();
         self.store
             .delete_browser_login(&SecretDigest::identify(AUTH_COOKIE_DOMAIN, value))
             .await

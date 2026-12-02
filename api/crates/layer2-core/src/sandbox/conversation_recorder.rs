@@ -35,6 +35,9 @@ pub(super) mod live;
 
 #[path = "conversation_live_budget.rs"]
 mod live_budget;
+
+#[path = "conversation_live_fragment.rs"]
+mod live_fragment;
 pub use live::AgentHeadSubscription;
 pub use live::{
     AgentLiveError, AgentLiveEvent, AgentLiveFragment, AgentLiveFragmentKind,
@@ -166,14 +169,14 @@ impl AgentUpdateRecorder for DurableAgentUpdateRecorder {
         id: &AgentId,
         guard: &super::store::AgentReopenGuard,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         self.record_with_reopen(
             id,
             guard.runtime_generation,
             assembly,
-            RecordInput::Update(&update, false),
+            RecordInput::Update(update, false),
             appended_at,
             Some(guard),
         )
@@ -186,14 +189,14 @@ impl AgentUpdateRecorder for DurableAgentUpdateRecorder {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         self.record_with_reopen(
             id,
             runtime_generation,
             assembly,
-            RecordInput::Update(&update, false),
+            RecordInput::Update(update, false),
             appended_at,
             None,
         )
@@ -205,12 +208,10 @@ impl AgentUpdateRecorder for DurableAgentUpdateRecorder {
         id: &AgentId,
         runtime_generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
-        if !matches!(update, ConversationUpdate::RuntimeOutput { .. })
-            && assembly.buffered_output().is_some()
-        {
+        if update.delivery_receipt().is_none() && assembly.buffered_output().is_some() {
             return Err(AgentConversationError::InvalidState(
                 "flush quiet receipts before a legacy update",
             ));
@@ -219,7 +220,7 @@ impl AgentUpdateRecorder for DurableAgentUpdateRecorder {
             id,
             runtime_generation,
             assembly,
-            RecordInput::Update(&update, true),
+            RecordInput::Update(update, true),
             appended_at,
             None,
         )

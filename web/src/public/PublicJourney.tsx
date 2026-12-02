@@ -60,9 +60,11 @@ export function PublicJourney({
   return (
     <div className="public-frame">
       <div className="public-axis">
-        <a className="public-brand" href="/" aria-label="CMA">
-          <img src={lockup} alt="CMA" />
-        </a>
+        <header>
+          <a className="public-brand" href="/" aria-label="CMA">
+            <img src={lockup} alt="CMA" />
+          </a>
+        </header>
         <main>
           {route.kind === 'public_trigger' ? (
             <Entry key={routePath(route)} client={client} route={route} onNavigate={onNavigate} />
@@ -98,6 +100,7 @@ function Entry({
 }) {
   const { state, signIn } = useAuth();
   const [preview, setPreview] = useState<TriggerPreview>();
+  const [previewMissing, setPreviewMissing] = useState(false);
   const [intent, setIntent] = useState<BrowserIntent | undefined>(() =>
     readIntent(routePath(route)),
   );
@@ -214,7 +217,7 @@ function Entry({
           forgetIntent(selected.id);
           setExisting(repeat);
         } else {
-          setError(refusalSentence(cause));
+          setError(refusalSentence(cause, isUnsettledCommand(cause)));
           const refused = needsSandboxCredentialSetup(cause);
           setNeedsSignIn(refused || cause instanceof CredentialAccountError);
           if (refused) {
@@ -251,7 +254,11 @@ function Entry({
         if (!controller.signal.aborted) setPreview(value);
       },
       (cause: unknown) => {
-        if (!controller.signal.aborted) setError(refusalSentence(cause));
+        if (controller.signal.aborted) return;
+        setPreviewMissing(
+          cause instanceof ApiError && cause.status === 404 && cause.code === 'trigger_not_found',
+        );
+        setError(refusalSentence(cause));
       },
     );
     return () => controller.abort();
@@ -431,7 +438,7 @@ function Entry({
                   setError(undefined);
                 }}
               />
-            ) : (
+            ) : preview === undefined && previewMissing ? null : (
               <Button
                 disabled={busy || recoveryBlocked}
                 onClick={() => {

@@ -4,16 +4,12 @@ import { requestVoid, type OperationOptions } from '../http.js';
 import { input, query, read, segment } from '../resources.js';
 import { ownerHeaders } from './owner.js';
 import {
-  BaselineRequestSchema,
-  RevisionRequestSchema,
-  RevisionReceiptSchema,
-  type BaselineRequest,
-  type RevisionRequest,
   ChannelPageSchema,
   PartitionInspectionSchema,
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
   ChannelResponseSchema,
+  ChannelConfigurationViewSchema,
   ChannelRecordManagementSchema,
   TestChannelResponseSchema,
   RekeyResponseSchema,
@@ -22,11 +18,27 @@ import {
   type RoutingUpdateRequest,
   type ChannelCreateRequest,
   type ChannelUpdateRequest,
+  BaselineRequestSchema,
+  RevisionRequestSchema,
+  RevisionReceiptSchema,
+  type BaselineRequest,
+  type RevisionRequest,
 } from './types.js';
 
 export interface CreateChannelOptions extends OperationOptions {
   /** Replica-local replay key; reserve a record_id in the body for durable recovery. */
   readonly idempotencyKey?: string;
+}
+
+export interface UpdateChannelOptions extends OperationOptions {
+  /** Use the original key and body to recover a committed update after response loss. */
+  readonly idempotencyKey?: string;
+}
+
+function idempotencyHeaders(key?: string): Record<string, string> {
+  if (key !== undefined && !/^[\x21-\x7e]{1,256}$/.test(key))
+    throw new ValidationError('idempotencyKey must contain 1–256 visible ASCII bytes');
+  return key === undefined ? {} : { 'Idempotency-Key': key };
 }
 
 export interface ListChannelOptions extends OperationOptions {
@@ -39,8 +51,13 @@ export interface ChannelRecordManagementOptions extends OperationOptions {
   readonly owner?: string;
 }
 
+export interface ChannelConfigurationViewOptions extends OperationOptions {
+  /** Organization subject. Omit it to read the authenticated creator's channel. */
+  readonly owner?: string;
+}
+
 export interface ChannelProfileRevisionOptions extends OperationOptions {
-  /** Select an organization channel. Omit for a channel owned by the authenticated creator. */
+  /** Select an organization channel. Omit for the authenticated creator. */
   readonly owner?: string;
 }
 
@@ -48,15 +65,12 @@ export class CmaegChannels {
   constructor(private readonly config: ResolvedConfig) {}
 
   createChannel(body: ChannelCreateRequest, options: CreateChannelOptions = {}) {
-    const key = options.idempotencyKey;
-    if (key !== undefined && !/^[\x21-\x7e]{1,256}$/.test(key))
-      throw new ValidationError('idempotencyKey must contain 1–256 visible ASCII bytes');
     return read(this.config, '/v1/channels', ChannelResponseSchema, {
       ...options,
       method: 'POST',
       expectedStatus: 201,
       body: input(ChannelCreateRequestSchema, body),
-      headers: key === undefined ? {} : { 'Idempotency-Key': key },
+      headers: idempotencyHeaders(options.idempotencyKey),
     });
   }
 
@@ -73,10 +87,57 @@ export class CmaegChannels {
     return read(this.config, `/v1/channels/${segment(channelId)}`, ChannelResponseSchema, options);
   }
 
+  getChannelConfigurationView(channelId: string, options: ChannelConfigurationViewOptions = {}) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/configuration-view`,
+      ChannelConfigurationViewSchema,
+      { ...options, cache: 'no-store', headers: ownerHeaders(options.owner) },
+    );
+  }
+
+  baselineChannelProfileRevisions(
+    channelId: string,
+    body: BaselineRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions/baseline`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'POST',
+        expectedStatus: 200,
+        body: input(BaselineRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
+    );
+  }
+
+  publishChannelProfileRevision(
+    channelId: string,
+    body: RevisionRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'PUT',
+        expectedStatus: 200,
+        body: input(RevisionRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
+    );
+  }
+
   inspectChannelPartition(
     channelId: string,
     partitionKey: string,
-    options: OperationOptions & { readonly consumerId?: string } = {},
+    options: ChannelProfileRevisionOptions & { readonly consumerId?: string } = {},
   ) {
     return read(
       this.config,
@@ -85,7 +146,7 @@ export class CmaegChannels {
         consumer_id: options.consumerId,
       }),
       PartitionInspectionSchema,
-      options,
+      { ...options, cache: 'no-store', headers: ownerHeaders(options.owner) },
     );
   }
 
@@ -123,48 +184,13 @@ export class CmaegChannels {
     );
   }
 
-  updateChannel(channelId: string, body: ChannelUpdateRequest, options: OperationOptions = {}) {
+  updateChannel(channelId: string, body: ChannelUpdateRequest, options: UpdateChannelOptions = {}) {
     return read(this.config, `/v1/channels/${segment(channelId)}`, ChannelResponseSchema, {
       ...options,
       method: 'PUT',
       body: input(ChannelUpdateRequestSchema, body),
+      headers: idempotencyHeaders(options.idempotencyKey),
     });
-  }
-
-  baselineChannelProfileRevisions(
-    channelId: string,
-    body: BaselineRequest,
-    options: ChannelProfileRevisionOptions = {},
-  ) {
-    return read(
-      this.config,
-      `/v1/channels/${segment(channelId)}/profile-revisions/baseline`,
-      RevisionReceiptSchema,
-      {
-        ...options,
-        method: 'POST',
-        body: input(BaselineRequestSchema, body),
-        headers: ownerHeaders(options.owner),
-      },
-    );
-  }
-
-  publishChannelProfileRevision(
-    channelId: string,
-    body: RevisionRequest,
-    options: ChannelProfileRevisionOptions = {},
-  ) {
-    return read(
-      this.config,
-      `/v1/channels/${segment(channelId)}/profile-revisions`,
-      RevisionReceiptSchema,
-      {
-        ...options,
-        method: 'PUT',
-        body: input(RevisionRequestSchema, body),
-        headers: ownerHeaders(options.owner),
-      },
-    );
   }
 
   deleteChannel(channelId: string, expectedVersion: number, options: OperationOptions = {}) {

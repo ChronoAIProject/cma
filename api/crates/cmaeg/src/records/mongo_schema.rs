@@ -204,8 +204,16 @@ pub(crate) fn migration_validator() -> Document {
 }
 // Retain the original validator in immutable migration descriptions.
 pub(crate) async fn migration_validator_for(db: &Database) -> mongodb::error::Result<Document> {
-    if !cma_service_migrations::describing() && sender_stop::marker_installed(db).await? {
-        return Ok(sender_stop::marker_validator());
+    if !cma_service_migrations::describing() {
+        let extension = sender_stop::marker_validator();
+        // Keep the stronger catalog after a DDL acknowledgement is lost, even
+        // before its marker. Only the runner's migration role can read the catalog.
+        if sender_stop::marker_installed(db).await?
+            || ((cma_service_migrations::inspecting() || cma_service_migrations::applying())
+                && sender_stop::has_validator(db, MIGRATIONS, &extension).await?)
+        {
+            return Ok(extension);
+        }
     }
     Ok(migration_validator())
 }

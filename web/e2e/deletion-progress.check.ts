@@ -348,8 +348,13 @@ for (const theme of ['light', 'dark']) {
         ).toBe(true);
         await expect(rows.nth(0)).toContainText('Deletion requested');
         await expect(rows.nth(1)).toContainText('Deleting');
+        await expect(summary).toBeFocused();
         await page.keyboard.press('Tab');
         const view = rows.first().getByRole('button', { name: `View status for ${names[0]}` });
+        await expect(view).toBeFocused();
+        await page.keyboard.press('Shift+Tab');
+        await expect(summary).toBeFocused();
+        await page.keyboard.press('Tab');
         await expect(view).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(

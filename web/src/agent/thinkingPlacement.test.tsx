@@ -75,7 +75,7 @@ it('removes the status immediately with reduced motion and never replays exit st
 });
 
 it('shows optimistic stopping feedback without claiming a terminal turn', () => {
-  const { rerender } = render(<ActiveThinking conversation={active()} stopping />);
+  const { rerender } = render(<ActiveThinking conversation={active()} status="stopping" />);
   expect(screen.getByText('Stopping…')).toBeVisible();
   expect(screen.queryByText(/Response interrupted/)).not.toBeInTheDocument();
 
@@ -84,7 +84,7 @@ it('shows optimistic stopping feedback without claiming a terminal turn', () => 
     latestTurnId: '1',
     turnOutcomes: { '1': 'interrupted' as const },
   };
-  rerender(<ActiveThinking conversation={interrupted} stopping />);
+  rerender(<ActiveThinking conversation={interrupted} status="stopping" />);
   expect(screen.getByRole('status')).toHaveTextContent(
     'Response interrupted. Running Sandbox commands may continue.',
   );

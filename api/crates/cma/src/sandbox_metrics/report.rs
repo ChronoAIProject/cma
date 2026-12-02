@@ -47,7 +47,9 @@ impl MetricsWorkers {
                         Ok(Err(MetricsError::Busy)) => "budget",
                         Ok(Err(MetricsError::Expired)) => "expired",
                         Ok(Err(MetricsError::Forbidden | MetricsError::NotFound)) => "authority",
-                        Ok(Err(MetricsError::ViewDisabled)) => "disabled",
+                        Ok(Err(MetricsError::ViewDisabled | MetricsError::ReceiptsDisabled)) => {
+                            "disabled"
+                        }
                         Ok(Err(MetricsError::Invalid(_))) => "invalid",
                     };
                     let result = generation.unwrap_or(Err(MetricsError::Unavailable));
@@ -360,13 +362,16 @@ impl MetricsWorkers {
                     )?);
                 }
                 add_summary(&mut summary, &row, &mut aggregate, &a);
-                pending_rows.push(row);
+                let status_sort =
+                    crate::store::usage_reports::lifecycle::ReportStatusClass::from_inventory(item)
+                        .sort_key();
+                pending_rows.push((row, status_sort));
                 pending_charts.extend(charts);
                 if pending_rows.len() == 100 {
                     trace
                         .stage(
                             Stage::Write,
-                            self.store.write_prepared_report_chunk(
+                            self.store.write_classified_report_chunk(
                                 lease,
                                 &pending_rows,
                                 std::mem::take(&mut pending_charts),
@@ -383,7 +388,7 @@ impl MetricsWorkers {
                 trace
                     .stage(
                         Stage::Write,
-                        self.store.write_prepared_report_chunk(
+                        self.store.write_classified_report_chunk(
                             lease,
                             &pending_rows,
                             pending_charts,

@@ -106,6 +106,16 @@ impl Case {
                 _ => {}
             }
         }
+        let approval_scope_closed_at = facts
+            .end_sequence
+            .is_none()
+            .then(|| point(self.projection.approval_epoch))
+            .filter(|row| {
+                matches!(
+                    row.kind,
+                    AgentLogKind::Stopped { .. } | AgentLogKind::Deleted
+                )
+            });
         CertifiedCommandSource {
             through: self.agent.conversation.last_seq,
             facts,
@@ -115,11 +125,10 @@ impl Case {
             terminal: facts.end_sequence.map(point),
             prewrite: facts.prewrite_failure_sequence.map(point),
             last_approval: facts.approval_change_sequence.map(point),
-            pending_approval: facts
-                .end_sequence
-                .is_none()
+            pending_approval: (facts.end_sequence.is_none() && approval_scope_closed_at.is_none())
                 .then(|| pending.values().next().copied())
                 .flatten(),
+            approval_scope_closed_at,
         }
     }
 
@@ -146,6 +155,65 @@ impl Case {
         );
         assert_eq!(lane, other);
         left
+    }
+}
+
+#[tokio::test]
+async fn certified_lifecycle_close_settles_only_lost_runtime_and_preserves_delivery() {
+    for with_approval in [false, true] {
+        let mut case = Case::new().await;
+        case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+        if with_approval {
+            case.push(requested("approval"));
+            assert_eq!(case.parity().status, AgentResponseStatus::WaitingAction);
+        }
+        let live = case.agent.clone();
+        case.push(AgentLogKind::Deleted);
+        for status in [AgentStatus::Deleted, AgentStatus::Ready] {
+            case.agent.status = status;
+            case.agent.conversation.runtime_generation =
+                Some(if status == AgentStatus::Ready { 4 } else { 3 });
+            let settled = case.parity();
+            assert_eq!(
+                settled.work.failure.unwrap().code,
+                CommandFailureCode::RuntimeLost
+            );
+            assert_eq!(settled.work.dispatch, case.command.work.dispatch);
+            assert_eq!(
+                settled.work.observation.unwrap().delivery,
+                AgentOperationDelivery::WriteConfirmed
+            );
+        }
+
+        // A valid lifecycle point by itself cannot settle a still-live runtime.
+        case.agent = live;
+        case.agent.conversation.last_seq = case.log.len() as u64;
+        let source = case.source();
+        let close = source.approval_scope_closed_at.unwrap();
+        let mut unrelated = close.clone();
+        unrelated.agent_id.0 = "agt_other".into();
+        assert!(CommandEvidence::from_certified_source(
+            &case.command,
+            CertifiedCommandSource {
+                approval_scope_closed_at: Some(&unrelated),
+                ..case.source()
+            }
+        )
+        .is_err());
+        assert!(CommandEvidence::from_certified_source(
+            &case.command,
+            CertifiedCommandSource {
+                approval_scope_closed_at: Some(&case.log[3]),
+                ..case.source()
+            }
+        )
+        .is_err());
+        let evidence = CommandEvidence::from_certified_source(&case.command, source).unwrap();
+        let mut command = case.command.clone();
+        assert!(evidence
+            .apply(&mut command, &mut CommandLane::default(), &case.agent)
+            .is_err());
+        assert_eq!(command, case.command);
     }
 }
 

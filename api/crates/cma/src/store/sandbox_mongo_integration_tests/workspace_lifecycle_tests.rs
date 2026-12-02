@@ -3,7 +3,10 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 
 mod authority_tests;
 mod credential_purge_tests;
+mod orphan_sweep_tests;
+mod paused_removal_tests;
 mod ready_publication_tests;
+mod turn_timeout_purge_tests;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -254,7 +257,11 @@ async fn purge_transaction_removes_the_aggregate_hierarchy_events_and_checkpoint
         .unwrap();
     store
         .agents
-        .insert_one(doc! { "_id": "agt_purge", "sandbox_id": sandbox_id })
+        .insert_one(doc! {
+            "_id": "agt_purge",
+            "sandbox_id": sandbox_id,
+            "record": { "sandbox_id": sandbox_id, "conversation": {} },
+        })
         .await
         .unwrap();
     store

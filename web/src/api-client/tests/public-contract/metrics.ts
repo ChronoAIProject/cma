@@ -1,10 +1,26 @@
-import type { Dispatch } from './context.js';
+import type { ContractCase, Dispatch } from './context.js';
+
+export function isReceiptRead(fixture: ContractCase): boolean {
+  return fixture.operation.endsWith('/usage/metrics/receipts/sandboxes/{sandbox}');
+}
+
 const operations: Record<string, Dispatch> = {};
 operations['POST /api/v1/admin/usage/metrics/options'] = ({ client, body }) =>
   client.adminUsageMetrics.options(body);
 for (const admin of [false, true]) {
   const base = `/api/v1/${admin ? 'admin/' : ''}usage/metrics/reports`;
   const initial = `/api/v1/${admin ? 'admin/' : ''}usage/metrics/initial`;
+  operations[`GET /api/v1/${admin ? 'admin/' : ''}usage/metrics/receipts/sandboxes/{sandbox}`] = ({
+    client,
+    param,
+    query,
+  }) => {
+    const revision = query.get('revision');
+    return (admin ? client.adminUsageMetrics : client.usageMetrics).receipt(param('sandbox'), {
+      atMs: Number(query.get('at_ms')),
+      revision: revision === null ? undefined : Number(revision),
+    });
+  };
   operations[`POST ${initial}/reports`] = ({ client, body }) =>
     (admin ? client.adminUsageMetrics : client.usageMetrics).createInitial(body);
   operations[`POST ${initial}/view`] = ({ client, body }) =>

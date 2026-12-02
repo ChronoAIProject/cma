@@ -120,6 +120,18 @@ impl WarmPoolAdministration for Pools {
             ..view()
         })
     }
+
+    async fn reconcile(
+        &self,
+        _: &Caller,
+        _: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        self.result(WarmPoolView {
+            revision: body.expected_revision,
+            ..view()
+        })
+    }
 }
 
 pub(super) fn scenario(name: &str) -> Option<Scenario> {

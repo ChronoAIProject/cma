@@ -8,17 +8,20 @@ use cmaeg_core::{
     seal::{seal_interaction, ReplyAddress},
 };
 use sha2::{Digest, Sha256};
+use tokio::sync::OwnedSemaphorePermit;
 
+/// Admission-time refusals borrow the callback's slot so a request that
+/// takes the last slot can still explain its refusal.
 pub(super) async fn send(
     state: &IngressState,
+    _permit: &OwnedSemaphorePermit,
     channel: &ResolvedChannel,
     event: &EventId,
     occurred_at: &str,
     address: &ReplyAddress,
     text: &'static str,
 ) {
-    let (Some(relay), Ok(_permit)) = (&state.routing_notice_relay, state.inflight.try_acquire())
-    else {
+    let Some(relay) = &state.routing_notice_relay else {
         return;
     };
     let ReplyAddress::NyxidRelay {

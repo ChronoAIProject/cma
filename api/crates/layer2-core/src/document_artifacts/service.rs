@@ -58,6 +58,9 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         operation_key(key)?;
+        if body.markdown.len() > MAX_DOCUMENT_BYTES {
+            return Err(DocumentError::SourceTooLarge);
+        }
         if !types::valid_title(&body.title)
             || !types::valid_markdown(&body.markdown)
             || body

@@ -129,22 +129,7 @@ impl PeerBrowserClaim {
     }
 
     async fn subject_custody(&self, auth: &AuthState) -> Result<SubjectAuthState, StatusCode> {
-        let state = auth
-            .store
-            .subject(&self.subject)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        if state.subject != self.subject
-            || !state
-                .usable_tokens(SystemTime::now())
-                .is_some_and(|tokens| {
-                    cookie_authorization::VerificationKey::new(&state, tokens) == self.key
-                })
-        {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        Ok(state)
+        subject_custody(auth, &self.subject, &self.key).await
     }
 }
 

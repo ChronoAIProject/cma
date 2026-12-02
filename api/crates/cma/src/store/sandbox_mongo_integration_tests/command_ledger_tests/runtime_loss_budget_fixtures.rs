@@ -52,7 +52,7 @@ pub(super) async fn running_with(
     (store, agent, parent, policy)
 }
 
-pub(in super::super) async fn adopt(
+pub(in super::super::super) async fn adopt(
     store: &MongoSandboxStore,
     agent: &Agent,
     kind: AgentLogKind,

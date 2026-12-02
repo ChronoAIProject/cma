@@ -10,8 +10,15 @@ pub(super) struct Server {
     pub reads: Arc<AgentReadService>,
     pub coordinator: Arc<OwnershipCoordinator>,
     pub stall: Arc<std::sync::atomic::AtomicBool>,
+    pub open_barrier: Arc<tokio::sync::Mutex<Option<OpenBarrier>>>,
+    pub drop_submit_head: Arc<std::sync::atomic::AtomicBool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
+pub(super) struct OpenBarrier {
+    pub entered: tokio::sync::oneshot::Sender<()>,
+    pub release: tokio::sync::oneshot::Receiver<()>,
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         for task in &self.tasks {
@@ -158,11 +165,11 @@ async fn start_servers(
 
         let commands = AgentCommandService::new(
             source.clone(),
-            Arc::new(ResourceAccessService::new(
-                source.clone(),
-                replica_auth.clone(),
-            )),
-            Arc::new(fixture::Authority),
+            Arc::new(
+                ResourceAccessService::new(source.clone(), replica_auth.clone())
+                    .with_account_standing(f.response_read_standing.clone()),
+            ),
+            Arc::new(fixture::ObservationAdmission),
         );
         if shared_observation {
             relay
@@ -211,14 +218,44 @@ async fn start_servers(
         };
         let stall = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let delay = stall.clone();
+        let drop_submit_head = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drop_head = drop_submit_head.clone();
+        let open_barrier = Arc::new(tokio::sync::Mutex::new(None::<OpenBarrier>));
+        let barrier = open_barrier.clone();
         let router = router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let delay = delay.clone();
+                let drop_head = drop_head.clone();
+                let barrier = barrier.clone();
                 async move {
+                    let pending = barrier.lock().await.take();
+                    if let Some(pending) = pending {
+                        let _ = pending.entered.send(());
+                        let _ = pending.release.await;
+                    }
                     if delay.load(std::sync::atomic::Ordering::SeqCst) {
                         std::future::pending::<()>().await;
                     }
-                    next.run(request).await
+                    let is_post = request.method() == axum::http::Method::POST;
+                    let response = next.run(request).await;
+                    if is_post
+                        && drop_head.load(std::sync::atomic::Ordering::SeqCst)
+                        && response.headers().contains_key("x-cma-read-admission")
+                    {
+                        let (parts, body) = response.into_parts();
+                        // The inner handler has returned before it can yield
+                        // the first envelope frame. Lose that frame at the peer.
+                        let body =
+                            axum::body::Body::from_stream(futures_util::stream::once(async {
+                                let mut stream = body.into_data_stream();
+                                let first =
+                                    stream.next().await.expect("peer emitted a response head");
+                                assert!(first.is_ok());
+                                Ok::<_, std::io::Error>(axum::body::Bytes::new())
+                            }));
+                        return axum::response::Response::from_parts(parts, body);
+                    }
+                    response
                 }
             },
         ));
@@ -240,6 +277,8 @@ async fn start_servers(
             coordinator,
             reads,
             stall,
+            open_barrier,
+            drop_submit_head,
             tasks: vec![server, heartbeat],
         });
     }

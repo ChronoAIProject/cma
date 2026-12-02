@@ -140,13 +140,15 @@
     },
     {
       "id": "auth-trusted-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_trusted",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -295,6 +297,7 @@
             "launch_triggers"
           ],
           "visitor": true,
+          "model_credits_management_url": "https://identity.example.test/billing",
           "display_name": "Contract Visitor",
           "email": "visitor@example.test"
         },
@@ -304,14 +307,16 @@
     },
     {
       "id": "auth-visitor-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_visitor",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_session=contract-browser",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -652,6 +657,148 @@
       "captures": {}
     },
     {
+      "id": "auth-create-agents-refusal-disabled",
+      "operation": "POST /api/v1/agents",
+      "scenario": "auth_create_refusal_disabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents",
+        "headers": {
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-agents-refusal-disabled"
+        },
+        "body": {
+          "name": "Contract agent"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-agents-refusal-enabled",
+      "operation": "POST /api/v1/agents",
+      "scenario": "auth_create_refusal_enabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents",
+        "headers": {
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-agents-refusal-enabled"
+        },
+        "body": {
+          "name": "Contract agent"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "cma-create-attempt": "not-admitted-v1",
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-sandboxes-refusal-disabled",
+      "operation": "POST /api/v1/sandboxes",
+      "scenario": "auth_create_refusal_disabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sandboxes",
+        "headers": {
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-sandboxes-refusal-disabled"
+        },
+        "body": {
+          "sandbox_profile": {
+            "id": "sbp_contract",
+            "revision": 1
+          }
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "auth-create-sandboxes-refusal-enabled",
+      "operation": "POST /api/v1/sandboxes",
+      "scenario": "auth_create_refusal_enabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sandboxes",
+        "headers": {
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-sandboxes-refusal-enabled"
+        },
+        "body": {
+          "sandbox_profile": {
+            "id": "sbp_contract",
+            "revision": 1
+          }
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "cma-create-attempt": "not-admitted-v1",
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
+          "title": "store failed",
+          "status": 503,
+          "detail": "Authentication authority is temporarily unavailable.",
+          "code": "store_failed",
+          "retryable": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "auth-session-store-unavailable",
       "operation": "GET /auth/session",
       "scenario": "auth_store_unavailable",
@@ -740,14 +887,16 @@
     },
     {
       "id": "auth-logout-store-unavailable",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_store_unavailable",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_session=contract-browser",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -1178,14 +1327,16 @@
     },
     {
       "id": "auth-silent-preference-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_anonymous",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
           "cookie": "cma_signed_in=1001.tPuWtswBg6ow3ijL_D8GUCvru5vfPBWFZJlojAkSTa4",
-          "sec-fetch-site": "same-origin"
+          "sec-fetch-site": "same-origin",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
@@ -1230,23 +1381,21 @@
     },
     {
       "id": "auth-cross-site-logout",
-      "operation": "GET /auth/logout",
+      "operation": "POST /auth/logout",
       "scenario": "auth_trusted",
       "request": {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "headers": {
-          "sec-fetch-site": "cross-site"
+          "sec-fetch-site": "cross-site",
+          "origin": "https://cma.example.test",
+          "x-cma-logout": "1"
         }
       },
       "response": {
-        "status": 303,
-        "setCookies": [
-          "cma_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
-        ],
+        "status": 403,
         "headers": {
-          "cache-control": "no-store",
-          "location": "/"
+          "cache-control": "no-store"
         },
         "body": null,
         "bodyKind": "empty"

@@ -97,10 +97,19 @@ it('drops previous rows during refresh and clears them after a rejected read wit
         reject = fail;
       }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
+  const refresh = screen.getByRole('button', { name: 'Refresh binding observations' });
+  refresh.focus();
+  fireEvent.click(refresh);
   expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(refresh).toHaveFocus();
+  expect(refresh).toBeEnabled();
+  expect(refresh).toHaveAttribute('aria-busy', 'true');
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(refresh);
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
   await act(async () => reject(new ApiError(503, 'private raw service failure')));
+  expect(refresh).toHaveFocus();
+  expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Runtime binding observations are unavailable.',
   );
@@ -118,13 +127,22 @@ it('preserves Retry-After without polling or allowing an early explicit refresh'
   await act(async () => {
     await Promise.resolve();
   });
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
   await act(async () => vi.advanceTimersByTimeAsync(1_999));
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   await act(async () => vi.advanceTimersByTimeAsync(1));
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
   client.admin.bindingHolds.mockResolvedValueOnce(heldBindings());
   fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
@@ -141,7 +159,10 @@ it.each([401, 403])('requires renewed identity after authority refusal %s', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Current permission could not be confirmed.',
   );
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.queryByText('private authority detail')).not.toBeInTheDocument();
 });
 
@@ -255,3 +276,87 @@ it.each(['capability', 'advertisement', 'route'])(
     ).not.toBeInTheDocument();
   },
 );
+
+it('retains focus on Refresh binding observations and announces loading and completion in a persistent polite live region (#4930)', async () => {
+  const client = operatorClient();
+  const initial = heldBindings();
+  const updated: BindingHoldOverview = {
+    ...initial,
+    observed_at: '2026-11-30T14:30:00Z',
+    observed_sandboxes: 0,
+    reports: [],
+    unavailable_reporters: 0,
+  };
+  let finishRefresh!: (value: BindingHoldOverview) => void;
+  client.admin.bindingHolds.mockResolvedValueOnce(initial).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+  );
+
+  render(<BindingHolds client={client} />);
+  await screen.findByText('1 Sandbox with deferred bindings');
+
+  const liveRegion = screen.getByRole('status');
+  expect(liveRegion).toHaveAttribute('aria-live', 'polite');
+  expect(liveRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(liveRegion).toHaveTextContent('');
+
+  const refreshButton = screen.getByRole('button', { name: 'Refresh binding observations' });
+  refreshButton.focus();
+  expect(refreshButton).toHaveFocus();
+
+  fireEvent.click(refreshButton);
+  expect(refreshButton).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent('Refreshing binding observations…');
+
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
+  await act(async () => finishRefresh(updated));
+
+  expect(screen.getByRole('status')).toBe(liveRegion);
+  expect(liveRegion).toHaveTextContent(
+    /Binding observations updated: 0 held \(0 of 3 reporters, read at .+\)\./,
+  );
+  expect(refreshButton).toBeEnabled();
+  expect(refreshButton).toHaveFocus();
+});
+
+it('announces refresh failure without hijacking focus if the user moved elsewhere during binding refresh (#4930)', async () => {
+  const client = operatorClient();
+  let rejectRefresh!: (reason: unknown) => void;
+  client.admin.bindingHolds.mockResolvedValueOnce(heldBindings()).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectRefresh = reject;
+      }),
+  );
+
+  render(
+    <>
+      <BindingHolds client={client} />
+      <button type="button">Other control</button>
+    </>,
+  );
+  await screen.findByText('1 Sandbox with deferred bindings');
+
+  const liveRegion = screen.getByRole('status');
+  const refreshButton = screen.getByRole('button', { name: 'Refresh binding observations' });
+  const otherButton = screen.getByRole('button', { name: 'Other control' });
+  refreshButton.focus();
+  fireEvent.click(refreshButton);
+  expect(liveRegion).toHaveTextContent('Refreshing binding observations…');
+
+  otherButton.focus();
+  expect(otherButton).toHaveFocus();
+
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
+  await act(async () => rejectRefresh(new ApiError(503, 'upstream unavailable')));
+
+  expect(liveRegion).toHaveTextContent('Binding observations refresh failed.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Runtime binding observations are unavailable.',
+  );
+  expect(otherButton).toHaveFocus();
+});

@@ -53,6 +53,29 @@ class ComponentReportTests(unittest.TestCase):
             env["CD_PROMOTE_" + lane.upper().replace("-", "_")] = json.dumps(promotion(c))
         return env
 
+    def test_hold_reports_both_routes_without_hiding_web_gateway_or_publication_failures(self):
+        for contract in (False, True):
+            with self.subTest(contract=contract):
+                lanes = {c: "contract" if contract and c in GROUP else c for c in TARGETS}
+                env = dict(self.lanes(lanes), CMA_STAGING_AM_PROMOTION_HOLD="true")
+                for lane in {lanes[c] for c in GROUP}:
+                    env["CD_PROMOTE_" + lane.upper().replace("-", "_")] = '{"result":"skipped","outputs":{}}'
+                rows, passed = summarize(env)
+                self.assertEqual(passed, "promotion_held")
+                for c in GROUP:
+                    self.assertRow(rows, f"| {c} | success | held | held | unreported |", "promotion-held", "operator")
+                for c in TARGETS - GROUP:
+                    self.assertRow(rows, f"| {c} | success | admitted | success | controller-verified |")
+                with tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp, "outputs")
+                    with patch.dict(os.environ, dict(env, GITHUB_OUTPUT=str(output)), clear=True):
+                        self.assertEqual(main(), 0)
+                    self.assertEqual(output.read_text(), "release_outcome=promotion_held\n")
+                for value in ("", "false"):
+                    self.assertFalse(summarize(dict(env, CMA_STAGING_AM_PROMOTION_HOLD=value))[1])
+                for changed in ({"CD_PUBLISH_AM": "failure"}, {"CD_FINALIZED_AM": ""}, {"CD_PUBLISH_EG": "failure"}):
+                    self.assertFalse(summarize(dict(env, **changed))[1])
+
     def test_proved_takeover_in_any_lane_is_handled_but_never_a_verified_release(self):
         for c in sorted(TARGETS):
             with self.subTest(component=c):
@@ -260,4 +283,4 @@ class ComponentReportTests(unittest.TestCase):
             self.assertIsNot(entry(*found), catalogue()["uncatalogued"], found)
             if found[0] == "component-report":
                 seen.add(found[1])
-        self.assertEqual(seen | {"allocation-incomplete", "evidence-invalid"}, set(CODES))
+        self.assertEqual(seen | {"allocation-incomplete", "evidence-invalid", "promotion-held"}, set(CODES))

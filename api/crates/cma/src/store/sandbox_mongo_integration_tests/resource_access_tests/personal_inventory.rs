@@ -16,11 +16,15 @@ mod public;
 #[path = "personal_inventory/fences.rs"]
 mod fences;
 
+#[path = "personal_inventory/agent_detail_orphan.rs"]
+mod agent_detail_orphan;
 #[path = "personal_inventory/failures.rs"]
 mod failures;
 
 #[path = "personal_inventory/provenance.rs"]
 mod provenance;
+#[path = "personal_inventory/provenance_omissions.rs"]
+mod provenance_omissions;
 
 #[path = "personal_inventory/concurrency.rs"]
 mod concurrency;

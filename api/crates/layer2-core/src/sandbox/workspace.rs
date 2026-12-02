@@ -73,6 +73,10 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub const REMOVAL_SANDBOX_PAUSED_CLASS: &'static str = "sandbox_paused";
+    pub const PAUSED_REMOVAL_RECOVERY: &'static str =
+        "Resume the Sandbox, then retry Delete workspace.";
+
     /// Bind profile-origin admission to the exact slot in the parent snapshot.
     pub fn origin_matches_sandbox_profile(&self, sandbox: &Sandbox) -> bool {
         let WorkspaceOrigin::SandboxProfile { index } = &self.origin else {

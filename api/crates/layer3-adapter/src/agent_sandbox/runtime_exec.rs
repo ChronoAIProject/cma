@@ -20,15 +20,19 @@ async fn read_ready(
     let mut bytes = [0; READY.len()];
     let mut received = 0;
     while received < bytes.len() {
-        let count = stream
-            .read(&mut bytes[received..])
-            .await
-            .map_err(|_| RelayReadinessFailure::Unreadable)?;
+        let count = stream.read(&mut bytes[received..]).await.map_err(|error| {
+            NativeHttpObservation::record_origin(
+                crate::owner_protocol::settlement::transport_failure(&error),
+            );
+            RelayReadinessFailure::Unreadable
+        })?;
         if count == 0 {
+            NativeHttpObservation::record_origin(ReceiverSettlementFailure::Unavailable);
             return Err(RelayReadinessFailure::Unreadable);
         }
         received += count;
         if bytes[..received] != READY[..received] {
+            NativeHttpObservation::record_origin(ReceiverSettlementFailure::Invalid);
             return Err(RelayReadinessFailure::Invalid);
         }
     }

@@ -9,6 +9,15 @@ const workflow = readFileSync(
 );
 const suites = [
   {
+    name: "Local Artifacts and Settings focus contracts",
+    id: "artifacts_settings_focus",
+    timeoutMinutes: 5,
+    config: "artifacts-settings-focus",
+    evidence: "CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR",
+    directory: "cma-artifacts-settings-focus",
+    files: ["artifacts-settings-focus"],
+  },
+  {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
     timeoutMinutes: 8,
@@ -18,11 +27,14 @@ const suites = [
     files: [
       "resource-lifecycle-creation",
       "resource-lifecycle-progress",
+      "files-batch-status",
       "resource-lifecycle-shell",
       "resource-lifecycle-overview",
+      "resource-cpu-label",
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
+      "paused-agent-delete-guidance",
       "parked-runtime-status",
       "parked-task-deletion",
       "home-navigation-simplification",
@@ -120,6 +132,16 @@ for (const suite of suites) {
   );
   test(`Web runs every ${suite.config} case using the existing build and an owned preview`, () =>
     verify(workflow, config, suite));
+  if (suite.config === "resource-lifecycle") {
+    test("resource-lifecycle cannot omit files-batch-status", () => {
+      const omitted = config.replace(/^ *'files-batch-status\.check\.ts',\n/m, "");
+      assert.notEqual(omitted, config);
+      assert.throws(() => verify(workflow, omitted, suite), {
+        code: "ERR_ASSERTION",
+        operator: "deepStrictEqual",
+      });
+    });
+  }
   test(`${suite.config} cannot be omitted, filtered, masked or retried`, () => {
     const command = invocation(suite);
     for (const replacement of [
@@ -162,6 +184,11 @@ const documentFiles = [
   "documents-unsaved.check.ts",
   "documents-legacy-history.check.ts",
   "documents-creation.check.ts",
+  "documents-image-insertion.check.ts",
+  "documents-markdown-round-trip.check.ts",
+  "documents-outline.check.ts",
+  "documents-quota.check.ts",
+  "documents-editor-validation.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 
@@ -175,21 +202,68 @@ function requireLiteral(config, property, value) {
   assert.deepEqual(
     [...entries].map((entry) => entry[1].trim()),
     [value],
-    `Document config must set ${property} exactly once to ${value}`,
+    `Browser config must set ${property} exactly once to ${value}`,
   );
 }
 
-function verifyDocuments(workflow, config) {
-  const job = jobRunning(workflow, "Document navigation and creation recovery");
+const desktopConfig = readFileSync(
+  new URL("../../web/e2e/desktop-conversation.config.ts", import.meta.url),
+  "utf8",
+);
+const desktopCommand = "npx playwright test --config e2e/desktop-conversation.config.ts";
+const keyboardFiles = [
+  "command-search-selection.check.ts",
+  "gateway-docs-fragment.check.ts",
+];
+
+function verifyDesktopKeyboard(workflow, config) {
+  const name = "Desktop and conversation browser layout";
+  const job = jobRunning(workflow, name);
+  const step = job.split(`name: "${name}"`)[1]?.split("\n      -")[0];
+  assert.equal(step?.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], desktopCommand);
+  assert.doesNotMatch(step, /continue-on-error|\bif:/);
+  const build = job.indexOf('name: "Production build"');
+  assert.ok(build >= 0 && build < job.indexOf(desktopCommand));
+  assert.doesNotMatch(config, /\b(?:testIgnore|grep|grepInvert|projects|shard|repeatEach)\b|\.\.\./);
+  assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
+  const selection = config.match(/testMatch:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  const files = [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  for (const file of keyboardFiles)
+    assert.ok(files.includes(file), `Desktop config must discover ${file}`);
+  requireLiteral(config, "testDir", "'.'");
+  requireLiteral(config, "retries", "0");
+  requireLiteral(config, "forbidOnly", "true");
+}
+
+test("Web runs the shell keyboard regressions after the production build", () =>
+  verifyDesktopKeyboard(workflow, desktopConfig));
+test("shell keyboard regressions cannot be omitted or filtered", () => {
+  for (const file of keyboardFiles)
+    assert.throws(() =>
+      verifyDesktopKeyboard(workflow, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
+    );
+  assert.throws(() =>
+    verifyDesktopKeyboard(workflow.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
+  );
+});
+
+function verifyDocuments(
+  workflow,
+  config,
+  name = "Document navigation and creation recovery",
+  files = documentFiles,
+) {
+  const command = `npx playwright test --config e2e/documents.config.ts ${files.join(" ")}`;
+  const job = jobRunning(workflow, name);
   const step = job
-    .split('name: "Document navigation and creation recovery"')[1]
+    .split(`name: "${name}"`)[1]
     ?.split("\n      -")[0];
-  assert.ok(step, "Web must execute the document recovery browser contracts");
-  assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], documentCommand);
+  assert.ok(step, `Web must execute ${name}`);
+  assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], command);
   assert.doesNotMatch(step, /continue-on-error|\bif:/);
   assert.match(step, /^\s*timeout-minutes:\s*5\s*$/m);
   const build = job.indexOf('name: "Production build"');
-  assert.ok(build >= 0 && build < job.indexOf(documentCommand));
+  assert.ok(build >= 0 && build < job.indexOf(command));
   assert.doesNotMatch(
     config,
     /\b(?:testIgnore|grep|grepInvert|projects|shard|testList|testListInvert|repeatEach)\b|\.\.\./,
@@ -200,7 +274,7 @@ function verifyDocuments(workflow, config) {
   const selected = [...selection.matchAll(/'([^']+)'/g)].map(
     (match) => match[1],
   );
-  for (const file of documentFiles)
+  for (const file of files)
     assert.ok(selected.includes(file), `Document config must discover ${file}`);
   for (const [property, value] of [
     ["testDir", "'.'"],
@@ -215,6 +289,16 @@ function verifyDocuments(workflow, config) {
 
 test("Web executes every selected document recovery file after the production build", () =>
   verifyDocuments(workflow, documentConfig));
+test("Web runs the document clipboard round-trip after the production build", () => {
+  const name = "Document clipboard round-trip checks";
+  const file = "documents-paste.check.ts";
+  const verifyPaste = (workflow, config) => verifyDocuments(workflow, config, name, [file]);
+  verifyPaste(workflow, documentConfig);
+  assert.throws(() => verifyPaste(workflow.replace(` ${file}`, ""), documentConfig));
+  assert.throws(() =>
+    verifyPaste(workflow, documentConfig.replace(`'${file}'`, "'omitted.check.ts'")),
+  );
+});
 test("document recovery cannot be omitted, filtered, masked or retried", () => {
   for (const file of documentFiles) {
     assert.throws(() =>

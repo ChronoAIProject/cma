@@ -62,7 +62,8 @@ impl AgentCommandWorker {
                 .into_iter()
                 .map(|command| ScheduledAgentCommand {
                     turn_wait_agent: (command.work.dispatch.is_none()
-                        && command.receipt.envelope.is_ordinary_append())
+                        && (command.receipt.envelope.is_ordinary_append()
+                            || command.receipt.envelope.is_first_message()))
                     .then(|| command.receipt.envelope.agent_id.clone()),
                     reconcile_current: heads
                         .iter()

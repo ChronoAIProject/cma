@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalAgentV2, cursor } from './agent-v2.fixture';
+import { appearance, liveHead } from './redesign-agent.fixture';
 
 for (const width of [390, 1600]) {
   test(`LOCAL unavailable Computer explains policy and returns to the retained draft at ${width}px`, async ({
@@ -50,7 +51,9 @@ for (const width of [390, 1600]) {
           },
         }),
       );
-      await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
+      const environmentUrl =
+        /\/api\/v1\/agents\/agt_contract\/environment(?:\?computer_recovery=true)?$/;
+      await page.route(environmentUrl, (route) =>
         route.fulfill({
           json: {
             agent_id: 'agt_contract',
@@ -150,4 +153,110 @@ for (const width of [390, 1600]) {
       await fixture.close(page);
     }
   });
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL temporarily unavailable Computer groups recovery at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      const unavailable = {
+        state: 'temporarily_unavailable',
+        reason: 'environment_unavailable',
+        scope: 'agent_runtime',
+        writable: false,
+      };
+      const unsupported = {
+        state: 'unsupported',
+        reason: 'not_supported_by_contract',
+        scope: 'none',
+        writable: false,
+      };
+      let reads = 0;
+      try {
+        await appearance(page, theme);
+        await page.setViewportSize({ width, height: 844 });
+        await fixture.route(page, baseURL!);
+        await liveHead(page, fixture);
+        await page.route(
+          /\/api\/v1\/agents\/agt_contract\/environment(?:\?computer_recovery=true)?$/,
+          (route) => {
+            expect(route.request().method()).toBe('GET');
+            reads += 1;
+            return route.fulfill({
+              json: {
+                agent_id: 'agt_contract',
+                policy_revision: 1,
+                runtime_incarnation: 'b'.repeat(64),
+                revalidate_at: null,
+                files: {
+                  state: 'available',
+                  reason: 'authorized_mounted_home',
+                  scope: 'mounted_home',
+                  writable: true,
+                },
+                operation_output: unsupported,
+                browser:
+                  reads === 1
+                    ? unavailable
+                    : { ...unavailable, state: 'not_enabled', reason: 'browser_disabled' },
+                replay: unsupported,
+                control: unsupported,
+              },
+            });
+          },
+        );
+        await page.route('**/api/v1/agents/agt_contract/files/tree**', (route) =>
+          route.fulfill({ json: { path: '', entries: [] } }),
+        );
+        await page.goto('/agents/agt_contract');
+        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+        const screenTab = computer.getByRole('tab', { name: 'Screen', exact: true });
+        const screen = computer.getByRole('tabpanel', { name: 'Screen', exact: true });
+        const status = screen.getByRole('status');
+        await expect(status).toHaveCount(1);
+        await expect(
+          status.getByText('Live screen is temporarily unavailable.', { exact: true }),
+        ).toBeVisible();
+        const retry = status.getByRole('button', { name: 'Try again', exact: true });
+        await expect(computer.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(
+          1,
+        );
+        await expect(computer.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(
+          0,
+        );
+        await screenTab.focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expect(computer.getByRole('button', { name: 'Close computer' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(retry).toBeFocused();
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({
+          path: info.outputPath(`screen-recovery-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
+        await page.keyboard.press('Enter');
+        await expect(status).toHaveText('Live screen is not enabled');
+        expect(reads).toBe(2);
+        await screenTab.focus();
+        await page.keyboard.press('ArrowRight');
+        const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
+        await expect(filesTab).toBeFocused();
+        await expect(filesTab).toHaveAttribute('aria-selected', 'true');
+        await expect(computer.getByRole('tabpanel', { name: 'Files', exact: true })).toBeVisible();
+        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeVisible();
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.boundary.writes).toEqual([]);
+        expect(fixture.boundary.unexpected).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+        expect(fixture.boundary.errors).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
 }

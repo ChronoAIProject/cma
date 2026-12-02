@@ -2,8 +2,8 @@
 mod desktop;
 mod runtime_migration_guard;
 pub use desktop::{
-    DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError, DesktopFrame,
-    DesktopService,
+    has_desktop, DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError,
+    DesktopFrame, DesktopService,
 };
 pub use runtime_migration_guard::{
     runtime_desktop_activity_snapshot, runtime_desktop_process_incarnation,
@@ -58,6 +58,7 @@ mod agent_read_types;
 mod agent_reply_preview;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
+pub mod agent_event_read_diagnostics;
 mod agent_reads;
 pub use admission_checkpoint::AgentLogCheckpoint;
 mod agent_log_projection;
@@ -162,8 +163,8 @@ mod launch_service;
 mod lifecycle;
 mod lifecycle_result;
 pub use lifecycle_result::{
-    SandboxLifecycleAction, SandboxLifecycleAdmission, SandboxLifecycleResult,
-    SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
+    runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
+    SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
 };
 mod lifecycle_execution;
 mod lifecycle_execution_support;
@@ -300,12 +301,12 @@ pub use agent_read_types::{
 pub use agent_reads::{
     privacy_export, AgentBufferedEventRequest, AgentConfigurationRead, AgentDetailReading,
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentEventStreamSnapshot,
-    AgentHistoryCursor, AgentHistoryReading, AgentOriginalRequest, AgentOutputObservation,
-    AgentReadService, AgentReplayEntry, AgentReplayWindow, AgentResponseBinding,
-    AgentResponseObservation, AgentResponseObservationError, AgentRetainedOutput,
-    AgentRetainedOutputAvailability, AgentRetainedOutputPage, AgentSourceReadError,
-    AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail, SharedAgentOrigin,
-    RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentHistoryCursor, AgentHistoryReading, AgentInventoryItem, AgentOriginalRequest,
+    AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
+    AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
+    AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail,
+    SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
@@ -432,7 +433,6 @@ pub use workspace_service::{
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
 pub use worktree::Worktree;
-
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]

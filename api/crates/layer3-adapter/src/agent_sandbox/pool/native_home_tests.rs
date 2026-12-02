@@ -12,10 +12,14 @@ mod adoption_read_tests;
 mod full_home_tests;
 #[path = "native_image_selection_tests.rs"]
 mod image_selection_tests;
+#[path = "missing_allocation_tests.rs"]
+mod missing_allocation_tests;
 #[path = "native_home_read_tests.rs"]
 mod read_tests;
 #[path = "native_home_ready_tests.rs"]
 mod ready_tests;
+#[path = "native_resume_placement_tests.rs"]
+mod resume_placement_tests;
 #[path = "native_resume_read_tests.rs"]
 mod resume_read_tests;
 #[path = "native_runtime_render_read_tests.rs"]

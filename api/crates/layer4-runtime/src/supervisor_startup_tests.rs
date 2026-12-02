@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use layer3_adapter::desktop_ownership::wire::{DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER};
+use layer3_adapter::desktop_ownership::wire::{
+    DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
+};
 use layer3_adapter::{wire::RequestFrame, wire::ResponseFrame, RuntimeStatusRequest};
 use tokio::time::Instant;
 
@@ -95,6 +97,21 @@ async fn machine_disabled_starts_without_a_desktop_or_probe() {
         .unwrap();
     assert!(supervisor.desktop_process.is_none());
     assert_eq!(supervisor.desktop_state(), None);
+
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt as _;
+
+    let response = crate::link::router(supervisor)
+        .oneshot(Request::get("/ready").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({ "status": "ready", "phase": "provisioned" })
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -267,6 +284,27 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
         panic!("expected RuntimeStatus while desktop is still starting");
     };
     assert_eq!(status.sandbox_id, supervisor.config.sandbox_id);
+    assert_eq!(readyz["boot_id"], status.boot_id);
+
+    let challenge = DesktopChallengeRequest {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        runtime_id: "startup-fixture".into(),
+        previous: None,
+    };
+    let challenge_url = format!("http://{address}/runtime/desktop/ownership/challenge");
+    let response = client
+        .post(&challenge_url)
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    // Agent Manager acquires the durable claim after receiving a challenge.
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+    assert_eq!(
+        response.headers()[DESKTOP_STATE_HEADER],
+        DESKTOP_STATE_STARTING
+    );
 
     // /runtime/desktop refuses with retryable 503 + Retry-After until ready.
     let refused = tokio_tungstenite::connect_async(format!("ws://{address}/runtime/desktop"))
@@ -315,6 +353,14 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
         .expect("machine desktop")
         .expect("ready desktop generation");
     assert_eq!(generation.token(), "desktop-startup-token");
+
+    let response = client
+        .post(&challenge_url)
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
 
     server.abort();
     let _ = server.await;
@@ -371,6 +417,38 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
         .unwrap();
     assert_eq!(control.status(), reqwest::StatusCode::OK);
 
+    let challenge = DesktopChallengeRequest {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        runtime_id: "startup-fixture".into(),
+        previous: None,
+    };
+    let challenge_response = client
+        .post(format!(
+            "http://{address}/runtime/desktop/ownership/challenge"
+        ))
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        challenge_response.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        challenge_response
+            .headers()
+            .get(DESKTOP_STATE_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        Some(DESKTOP_STATE_FAILED)
+    );
+    assert!(challenge_response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_none());
+    let challenge_body: serde_json::Value = challenge_response.json().await.unwrap();
+    assert_eq!(challenge_body["code"], "desktop_unavailable");
+    assert_eq!(challenge_body["retryable"], false);
+
     let refused = tokio_tungstenite::connect_async(format!("ws://{address}/runtime/desktop"))
         .await
         .expect_err("failed desktop must reject upgrades");
@@ -397,6 +475,42 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
     assert_eq!(body["code"], "desktop_unavailable");
     assert_eq!(body["retryable"], false);
 
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn non_machine_runtime_refuses_desktop_challenge_with_not_found() {
+    let (_root, supervisor) = startup(false, false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let challenge = DesktopChallengeRequest {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        runtime_id: "startup-fixture".into(),
+        previous: None,
+    };
+    let response = client
+        .post(format!(
+            "http://{address}/runtime/desktop/ownership/challenge"
+        ))
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    assert!(response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_none());
+    assert!(response.headers().get(DESKTOP_STATE_HEADER).is_none());
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "desktop_unavailable");
+    assert_eq!(body["retryable"], false);
     server.abort();
     let _ = server.await;
 }

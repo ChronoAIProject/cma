@@ -80,10 +80,32 @@ async fn apply(
     let current = crate::store::agents::read_agent(&row)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
-    let planned = operation
+    let plan = if operation
         .request
-        .plan(current.clone())
-        .map_err(ApplyError::Domain)?;
+        .can_release_unused_worktree_claim(&row, &current)
+    {
+        let snapshot = scope
+            .control_snapshot(store, operation.request.target())
+            .await?;
+        operation.request.plan_with_lineage(&snapshot)
+    } else {
+        operation.request.plan(current.clone())
+    };
+    let planned = match plan {
+        Ok(planned) => planned,
+        // Only the mismatched stop reason needs the verified parent state.
+        Err(AgentControlStoreError::StopReasonConflict) => {
+            let snapshot = scope
+                .control_snapshot(store, operation.request.target())
+                .await?;
+            let planned = operation
+                .request
+                .replay_retirement_stop(&snapshot)
+                .map_err(ApplyError::Domain)?;
+            return Ok((planned, None));
+        }
+        Err(error) => return Err(ApplyError::Domain(error)),
+    };
     let AgentControlResult::Scheduled(next) = planned else {
         // Even an Existing result must pass the original complete lineage read.
         let session = scope.release();

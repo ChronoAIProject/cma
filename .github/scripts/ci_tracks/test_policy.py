@@ -38,6 +38,26 @@ class PolicyTests(unittest.TestCase):
         result = select(['api/crates/cmaeg/src/lib.rs'], self.graph)
         self.assertTrue(result['am'] and result['eg'])
 
+    def test_web_sdk_changes_run_the_am_mongo_contract(self):
+        for path in ('web/src/api-client/responses-v2/recovery.ts',
+                     'web/src/api-client/responses-v2.ts', 'web/src/api-client/streaming.ts',
+                     'web/src/api-client/http.ts', 'web/src/api-client/http-problem.ts',
+                     'web/scripts/responses-mongo-replay.mjs'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['am'] and result['web'])
+                self.assertIn('cma', result['am_packages'])
+                self.assertFalse(result['eg'])
+
+    def test_conversation_store_modules_select_agent_manager(self):
+        for path in ('api/crates/cma/src/store/agent_conversation_store.rs',
+                     'api/crates/cma/src/store/agent_conversation_store/reconciliation.rs'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['am'])
+                self.assertIn('cma', result['am_packages'])
+                self.assertFalse(result['eg'] or result['web'])
+
     def test_shared_roots_and_full_suite(self):
         for name in SHARED:
             result = select([f'api/crates/{name}/src/lib.rs'], self.graph)

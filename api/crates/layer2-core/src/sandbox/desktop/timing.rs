@@ -1,7 +1,11 @@
 //! Scalar timings keep connection setup and independent renewal costs distinct.
+use layer3_adapter::{
+    desktop_ownership::{diagnostics, DesktopOpenError},
+    AdapterError,
+};
 use std::{
     future::Future,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::Instant;
 
@@ -9,21 +13,95 @@ pub(super) async fn observe<T, E>(
     phase: &'static str,
     operation: impl Future<Output = Result<T, E>>,
 ) -> Result<T, E> {
-    let mut timer = Timer {
-        phase,
-        started: tracing::enabled!(target: "cma::desktop::connect", tracing::Level::INFO)
-            .then(Instant::now),
-        outcome: "cancelled",
-    };
+    let mut timer = Timer::new(phase);
     let result = operation.await;
     timer.outcome = if result.is_ok() { "success" } else { "failure" };
     result
+}
+
+pub(super) async fn observe_receiver_challenge<T>(
+    operation: impl Future<Output = layer3_adapter::Result<T>>,
+) -> Result<T, super::DesktopError> {
+    let mut timer = Timer::new("receiver_challenge");
+    let attempt_id = uuid::Uuid::new_v4();
+    timer.attempt_id = Some(attempt_id);
+    timer.request_hash = Some(crate::diagnostic_context::DiagnosticContext::current().request_hash);
+    timer.failure_reason = Some("cancelled");
+    match tokio::time::timeout(
+        Duration::from_secs(3),
+        diagnostics::scope_receiver_challenge(attempt_id, operation),
+    )
+    .await
+    {
+        Ok(Ok(value)) => {
+            timer.outcome = "success";
+            timer.failure_reason = None;
+            Ok(value)
+        }
+        Ok(Err(error)) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some(diagnostics::adapter_reason(&error));
+            Err(super::DesktopError::adapter(error))
+        }
+        Err(_) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some("deadline");
+            Err(super::DesktopError::RuntimeUnavailable)
+        }
+    }
+}
+
+pub(super) async fn observe_runtime_open<T>(
+    deadline: Instant,
+    operation: impl Future<Output = Result<T, DesktopOpenError>>,
+) -> Result<T, DesktopOpenError> {
+    let mut timer = Timer::new("runtime_open");
+    let attempt_id = uuid::Uuid::new_v4();
+    timer.attempt_id = Some(attempt_id);
+    timer.request_hash = Some(crate::diagnostic_context::DiagnosticContext::current().request_hash);
+    timer.failure_reason = Some("cancelled");
+    match tokio::time::timeout_at(deadline, diagnostics::scope(attempt_id, operation)).await {
+        Ok(Ok(value)) => {
+            timer.outcome = "success";
+            timer.failure_reason = None;
+            Ok(value)
+        }
+        Ok(Err(failure)) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some(diagnostics::adapter_reason(&failure.error));
+            Err(failure)
+        }
+        Err(_) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some("deadline");
+            Err(DesktopOpenError::uncertain(AdapterError::Unavailable(
+                "desktop open deadline elapsed".into(),
+            )))
+        }
+    }
 }
 
 struct Timer {
     phase: &'static str,
     started: Option<Instant>,
     outcome: &'static str,
+    attempt_id: Option<uuid::Uuid>,
+    request_hash: Option<std::sync::Arc<str>>,
+    failure_reason: Option<&'static str>,
+}
+
+impl Timer {
+    fn new(phase: &'static str) -> Self {
+        Self {
+            phase,
+            started: tracing::enabled!(target: "cma::desktop::connect", tracing::Level::INFO)
+                .then(Instant::now),
+            outcome: "cancelled",
+            attempt_id: None,
+            request_hash: None,
+            failure_reason: None,
+        }
+    }
 }
 
 impl Drop for Timer {
@@ -37,6 +115,10 @@ impl Drop for Timer {
                 phase = self.phase,
                 elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
                 outcome = self.outcome,
+                attempt_id = self.attempt_id.as_ref().map(tracing::field::display),
+                request_hash = self.request_hash.as_deref(),
+                failure_stage = self.failure_reason.map(|_| self.phase),
+                failure_reason = self.failure_reason,
                 "desktop connection phase completed"
             );
         }

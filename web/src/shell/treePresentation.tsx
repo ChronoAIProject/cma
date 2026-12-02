@@ -41,6 +41,7 @@ const taskActions = {
   working: 'working',
   waiting_approval: 'question',
   starting: 'preparing',
+  pausing: 'rest',
   paused: 'rest',
   interrupted: 'rest',
   stopped: 'rest',
@@ -136,4 +137,11 @@ export function activityLabel(value: string, now = Date.now()): string {
   if (elapsed < 3_600_000) return `${String(Math.floor(elapsed / 60_000))}m`;
   if (elapsed < 86_400_000) return `${String(Math.floor(elapsed / 3_600_000))}h`;
   return `${String(Math.floor(elapsed / 86_400_000))}d`;
+}
+
+export function treeChildrenId(prefix: string, kind: 'sandbox' | 'workspace', id: string): string {
+  const token = id.replace(/[^A-Za-z0-9-]/g, (char) =>
+    char === '_' ? '__' : `_${char.codePointAt(0)!.toString(16)}_`,
+  );
+  return `${prefix}-${kind}-${token}`;
 }

@@ -17,7 +17,10 @@ impl AgentObservationStore for Facts {
     async fn commands(
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
-    ) -> Result<Vec<Result<AdmittedAgentCommand, AgentReadError>>, AgentReadError> {
+    ) -> Result<
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
+        AgentReadError,
+    > {
         let mut rows = Vec::new();
         for id in ids {
             rows.push(
@@ -25,7 +28,13 @@ impl AgentObservationStore for Facts {
                     .get_response_command(id)
                     .await
                     .map_err(|_| AgentReadError::NotFound)
-                    .and_then(|record| record.ok_or(AgentReadError::NotFound)),
+                    .and_then(|record| record.ok_or(AgentReadError::NotFound))
+                    .map(
+                        |record| layer2_core::sandbox::agent_observation::ObservedCommand {
+                            record,
+                            review_required: false,
+                        },
+                    ),
             );
         }
         Ok(rows)
@@ -176,6 +185,7 @@ async fn personal_response_resumes_at_the_same_cursor_after_shared_custody_is_lo
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;
@@ -225,6 +235,7 @@ async fn personal_replay_keeps_shared_subscription_refusals() {
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;
@@ -364,6 +375,7 @@ async fn queued_snapshot_custody_loss(fresh_call: usize) {
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;

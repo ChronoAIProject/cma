@@ -7,10 +7,13 @@ use tokio::sync::Notify;
 use super::*;
 
 #[derive(Clone)]
-enum Behavior {
+pub(super) enum Behavior {
     Complete,
+    DeferDue(Arc<Notify>),
     Wait(Arc<Notify>),
     Fail,
+    ClaimExhausted,
+    RecoverOnClaimRetry,
     Panic,
     Unclaimed,
 }
@@ -19,7 +22,7 @@ enum Behavior {
 pub(super) struct Probe {
     jobs: Mutex<BTreeMap<AgentId, Behavior>>,
     calls: Mutex<Vec<(AgentId, SystemTime)>>,
-    completed: Mutex<BTreeSet<AgentId>>,
+    pub(super) completed: Mutex<BTreeSet<AgentId>>,
     active: AtomicUsize,
     peak: AtomicUsize,
     dropped: AtomicUsize,
@@ -31,17 +34,19 @@ pub(super) struct Probe {
     block_poll: AtomicBool,
     block_reconcile: AtomicBool,
     fail_reconcile: AtomicBool,
+    pub(super) observed_retry_revisions: Mutex<BTreeMap<AgentId, Option<u64>>>,
+    pub(super) retry_revision_reads: AtomicUsize,
     poll_release: Mutex<Option<Arc<Notify>>>,
 }
 
 impl Probe {
-    fn put(&self, name: &str, behavior: Behavior) -> AgentId {
+    pub(super) fn put(&self, name: &str, behavior: Behavior) -> AgentId {
         let id = AgentId(name.into());
         self.jobs.lock().unwrap().insert(id.clone(), behavior);
         id
     }
 
-    fn calls(&self, id: &AgentId) -> usize {
+    pub(super) fn calls(&self, id: &AgentId) -> usize {
         self.calls
             .lock()
             .unwrap()
@@ -50,7 +55,7 @@ impl Probe {
             .count()
     }
 
-    fn scheduler(self: &Arc<Self>, concurrency: usize) -> AgentScheduler {
+    pub(super) fn scheduler(self: &Arc<Self>, concurrency: usize) -> AgentScheduler {
         AgentScheduler {
             budget: crate::background::BackgroundBudget::new(),
             worker: self.clone(),
@@ -59,7 +64,10 @@ impl Probe {
             drain_timeout: Duration::from_secs(5),
             admitted: Arc::new(Notify::new()),
             parent_ready: Arc::new(Notify::new()),
+            ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
+            pace_idle_reconciliation: false,
+            pace_idle_discovery: false,
             resume_reconciliation: false,
         }
     }
@@ -100,6 +108,15 @@ impl AgentScheduleWork for Probe {
         Ok(ids)
     }
 
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        self.retry_revision_reads.fetch_add(1, Ordering::SeqCst);
+        self.observed_retry_revisions
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|current| current.is_none_or(|current| current > revision))
+    }
+
     async fn reconcile(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {
         self.reconciles.fetch_add(1, Ordering::SeqCst);
         if self.block_reconcile.load(Ordering::SeqCst) {
@@ -127,33 +144,57 @@ impl AgentScheduleWork for Probe {
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         self.calls.lock().unwrap().push((id.clone(), now));
         let Some(behavior) = self.jobs.lock().unwrap().get(id).cloned() else {
-            return Ok(false);
+            return Ok(ScheduleOutcome::Idle);
         };
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
         let _active = ActiveCall(self);
         match behavior {
             Behavior::Wait(release) => release.notified().await,
+            Behavior::DeferDue(release) => {
+                release.notified().await;
+                self.put(id.as_str(), Behavior::Complete);
+                return Ok(ScheduleOutcome::RediscoverDueWait);
+            }
             Behavior::Fail => {
                 return Err(attempt.store(
                     Origin::Execute,
                     SandboxStoreError::Unavailable("probe work failed".into()),
                 ))
             }
+            Behavior::ClaimExhausted | Behavior::RecoverOnClaimRetry => {
+                if matches!(behavior, Behavior::RecoverOnClaimRetry) {
+                    if attempt.workspace_wait_revision() == Some(7) {
+                        self.block_poll.store(false, Ordering::SeqCst);
+                        self.jobs.lock().unwrap().remove(id);
+                        self.completed.lock().unwrap().insert(id.clone());
+                        return Ok(ScheduleOutcome::Completed);
+                    }
+                    self.block_poll.store(true, Ordering::SeqCst);
+                }
+                return Err(attempt.claim(
+                    layer2_core::sandbox::store::AgentWorkClaimError::with_detail(
+                        SandboxStoreError::Unavailable("synthetic contention".into()),
+                        layer2_core::sandbox::store::AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted {
+                            revision: 7,
+                        },
+                    ),
+                ));
+            }
             Behavior::Panic => panic!("probe work panicked"),
-            Behavior::Unclaimed => return Ok(false),
+            Behavior::Unclaimed => return Ok(ScheduleOutcome::Idle),
             Behavior::Complete => {}
         }
         self.jobs.lock().unwrap().remove(id);
         self.completed.lock().unwrap().insert(id.clone());
-        Ok(true)
+        Ok(ScheduleOutcome::Completed)
     }
 }
 
-async fn settle() {
+pub(super) async fn settle() {
     for _ in 0..30 {
         tokio::task::yield_now().await;
     }
@@ -450,3 +491,30 @@ async fn long_execution_at_full_capacity_keeps_loop_healthy_without_replacement(
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn due_workspace_wait_is_rediscovered_after_its_execution_slot_is_released() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_wait", Behavior::DeferDue(release.clone()));
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(1).spawn(signal);
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+
+    let released_at = Instant::now();
+    release.notify_one();
+    settle().await;
+
+    assert_eq!(Instant::now(), released_at);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+    assert_eq!(probe.calls(&id), 2);
+    assert!(probe.completed.lock().unwrap().contains(&id));
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[path = "agent_scheduler_workspace_wake_tests.rs"]
+mod workspace_wake_tests;

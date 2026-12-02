@@ -4,12 +4,16 @@ import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { SandboxRuntimeUpdate } from '../api/types';
 
 type Receipt = { readonly runtimeUpdate: SandboxRuntimeUpdate; readonly revision: number };
+export type RuntimeUpdateObservation = { readonly revision: number; readonly observedAt: string };
 interface Intent {
   readonly target: string;
   readonly key: string;
   readonly receipt?: Receipt;
   readonly message?: string;
   readonly refused?: boolean;
+  readonly targetChangedAt?: number;
+  readonly parkedConversation?: boolean;
+  readonly recoveryConflict?: { readonly requestId?: string };
 }
 
 // Keep exact unresolved requests through navigation within this authenticated client.
@@ -20,7 +24,7 @@ export function useRuntimeUpdate(
   client: CmaWebClient,
   sandboxId: string,
   ownerId: string,
-  revision: number,
+  observation: RuntimeUpdateObservation,
   permitted: boolean,
   onAccepted: (receipt: Receipt) => void,
 ) {
@@ -34,7 +38,13 @@ export function useRuntimeUpdate(
   }));
   if (stored.scope !== scope) setStored({ scope, intent: retained.get(client)?.get(scope.key) });
   const storedIntent = stored.scope === scope ? stored.intent : undefined;
-  const observed = storedIntent?.receipt !== undefined && revision >= storedIntent.receipt.revision;
+  const observedReceipt =
+    storedIntent?.receipt !== undefined && observation.revision >= storedIntent.receipt.revision;
+  // Release authority can change between reads at the same Sandbox revision.
+  const refreshedAfterRefusal =
+    storedIntent?.targetChangedAt !== undefined &&
+    Date.parse(observation.observedAt) > storedIntent.targetChangedAt;
+  const observed = observedReceipt || refreshedAfterRefusal;
   const intent = observed ? undefined : storedIntent;
   const work = useRef<AbortController | undefined>(undefined);
   const [running, setRunning] = useState<AbortController>();
@@ -82,14 +92,25 @@ export function useRuntimeUpdate(
       if (!request.signal.aborted) {
         const refused =
           error instanceof ApiError && error.status < 500 && ![408, 429].includes(error.status);
+        const targetChanged = refused && error.code === 'runtime_update_target_changed';
+        const recoveryConflict =
+          refused && !targetChanged && error.status === 409 && next.parkedConversation
+            ? { requestId: error.requestId }
+            : undefined;
         publish({
           ...next,
           refused,
-          message: refused
-            ? error.status === 409
-              ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
-              : error.message
-            : 'The update request is not yet confirmed. Retry to check this same request.',
+          targetChangedAt: targetChanged ? Date.now() : undefined,
+          recoveryConflict,
+          message: targetChanged
+            ? 'The available Runtime image changed. Review and confirm the new image.'
+            : refused
+              ? recoveryConflict
+                ? undefined
+                : error.status === 409
+                  ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
+                  : error.message
+              : 'The update request is not yet confirmed. Retry to check this same request.',
         });
       }
     } finally {
@@ -102,9 +123,9 @@ export function useRuntimeUpdate(
   return {
     intent,
     busy: running !== undefined && !running.signal.aborted,
-    start: (target: string) => {
+    start: (target: string, parkedConversation: boolean) => {
       if (intent && !intent.refused) return;
-      void submit({ target, key: new CommandKeys().for('runtime-update') });
+      void submit({ target, key: new CommandKeys().for('runtime-update'), parkedConversation });
     },
     retry: () => {
       if (intent && !intent.receipt && !intent.refused) void submit(intent);

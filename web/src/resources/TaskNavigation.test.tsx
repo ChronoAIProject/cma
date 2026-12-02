@@ -197,3 +197,64 @@ it('keeps a slow authorized inventory when optional title enrichment reaches the
     vi.useRealTimers();
   }
 });
+
+it('shows pending access during enrichment and refresh, and unavailable after transient failure', async () => {
+  const pendingAccess: ((response: Response) => void)[] = [];
+  let holdRefresh: ((outcome: Response | Error) => void) | undefined;
+  let provenanceReads = 0;
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === '/api/v1/agents/provenance') {
+        provenanceReads += 1;
+        if (provenanceReads === 1) return Response.json({ items: [task] });
+        return new Promise<Response>((resolve, reject) => {
+          holdRefresh = (outcome) =>
+            outcome instanceof Error ? reject(outcome) : resolve(outcome);
+        });
+      }
+      if (pathname === '/api/v1/resource-access/agent/agt_shared_task') {
+        return new Promise<Response>((resolve) => {
+          pendingAccess.push(resolve);
+        });
+      }
+      return Response.json({ code: 'temporarily_unavailable' }, { status: 503 });
+    },
+  });
+  render(<SharedAgentNavigation client={client} onNavigate={vi.fn()} />);
+  const row = await screen.findByRole('treeitem', { name: /^Shared research/ });
+  const tree = screen.getByRole('tree', { name: 'Shared Agents' });
+  await waitFor(() => expect(pendingAccess).toHaveLength(1));
+  expect(tree).toHaveAttribute('aria-busy', 'true');
+  expect(within(row).getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+
+  await act(async () =>
+    pendingAccess.splice(0).forEach((resolve) =>
+      resolve(
+        Response.json({
+          owner: { kind: 'person', is_current_person: false },
+          capabilities: ['view_details'],
+          revalidate_at: null,
+          policy_revision: 1,
+        }),
+      ),
+    ),
+  );
+  await waitFor(() =>
+    expect(within(row).getByText('Owner: Personal owner · Your access: View only')).toBeVisible(),
+  );
+  expect(tree).not.toHaveAttribute('aria-busy');
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh Agents' }));
+  await waitFor(() => expect(holdRefresh).toBeDefined());
+  expect(within(row).getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/Personal owner/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
+
+  await act(async () => holdRefresh?.(new TypeError('Connection lost')));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(within(row).getByText('Owner: Unavailable · Your access: Unavailable')).toBeVisible();
+  expect(tree).not.toHaveAttribute('aria-busy');
+});

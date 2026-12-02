@@ -356,6 +356,13 @@ async fn cors_browser_control_and_replay_preflights_keep_exact_origin_policy() {
             "authorization, x-cma-browser-client, x-unsupported",
             false,
         ),
+        (
+            "https://console.example",
+            "POST",
+            "/auth/logout",
+            "x-cma-logout",
+            false,
+        ),
     ] {
         let response = app
             .clone()

@@ -190,6 +190,10 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
     for collection in ["sandbox_admissions", "sandbox_colors", "users"] {
         rows.push((collection, doc! {"_id":subject}));
     }
+    rows.push((
+        "sandbox_admissions",
+        doc! {"_id": crate::store::retirement_wake::owner_intent_id(&layer2_core::SubjectId::new(subject))},
+    ));
     let hash = format!("{:x}", Sha256::digest(format!("subject:{subject}")));
     for bucket in ["default", "create", "input"] {
         rows.push((

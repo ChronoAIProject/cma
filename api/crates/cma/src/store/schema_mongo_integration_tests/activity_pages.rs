@@ -316,3 +316,5 @@ async fn activity_projection_refuses_schema_and_required_field_corruption() {
 
 mod benchmark;
 mod commands;
+
+mod ingress_parity;

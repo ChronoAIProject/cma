@@ -9,7 +9,8 @@ use crate::{agent_ownership::Authority, AgentId};
 use tokio::sync::watch;
 
 use super::super::{Agent, AgentMessageAssembly};
-use super::live_budget::{AgentLiveDelivery, LiveBudget};
+use super::live_budget::{copy_fragment, AgentLiveDelivery, LiveBudget};
+use super::live_fragment::{LiveDelta, LiveFragmentRef, PendingLiveFragment};
 #[path = "conversation_head.rs"]
 mod head;
 pub use head::AgentHeadSubscription;
@@ -237,7 +238,7 @@ pub(crate) struct AgentLiveMessageIdentity {
     generation: u64,
     turn: u64,
     source: Option<String>,
-    id: String,
+    pub(super) id: String,
 }
 
 #[derive(Default)]
@@ -290,17 +291,34 @@ impl AgentLiveHub {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn publish(&self, fragment: Option<AgentLiveFragment>) {
-        let Some(mut fragment) = fragment else { return };
+        self.publish_view(fragment.as_ref().map(LiveFragmentRef::from));
+    }
+
+    pub(super) fn publish_accepted(
+        &self,
+        fragment: Option<PendingLiveFragment<'_>>,
+        agent_id: &AgentId,
+        assembly: &AgentMessageAssembly,
+    ) {
+        self.publish_view(
+            fragment
+                .as_ref()
+                .and_then(|fragment| fragment.view(agent_id, assembly)),
+        );
+    }
+
+    fn publish_view(&self, fragment: Option<LiveFragmentRef<'_>>) {
+        let Some(fragment) = fragment else { return };
         let sender = self
             .lanes
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .get(&fragment.agent_id)
+            .get(fragment.agent_id)
             .and_then(Weak::upgrade);
         let Some(sender) = sender else { return };
-        let delta = std::mem::take(&mut fragment.delta);
-        let mut remaining = delta.as_str();
+        let mut remaining = fragment.delta;
         while !remaining.is_empty() {
             let mut end = remaining.len().min(LIVE_FRAGMENT_BYTES);
             while !remaining.is_char_boundary(end) {
@@ -308,11 +326,8 @@ impl AgentLiveHub {
             }
             let chunk = &remaining[..end];
             let delivery = match &self.budget {
-                Some(budget) => budget.copy_chunk(&fragment, chunk),
-                None => {
-                    fragment.delta = chunk.into();
-                    Some(fragment.clone().into())
-                }
+                Some(budget) => budget.copy_chunk(fragment, chunk),
+                None => Some(copy_fragment(fragment, chunk).into()),
             };
             // None is an ordered gap, not an acknowledged runtime output. Live
             // consumers already replay durable history after broadcast lag.
@@ -327,18 +342,18 @@ impl AgentLiveHub {
     }
 }
 
-pub(super) fn accepted_fragment(
+pub(super) fn accepted_fragment<'a>(
     current: &Agent,
     previous: &AgentMessageAssembly,
     next: &mut AgentMessageAssembly,
-    update: &ConversationUpdate,
+    update: &'a ConversationUpdate,
     after_seq: u64,
-) -> Option<AgentLiveFragment> {
+) -> Option<PendingLiveFragment<'a>> {
     let generation = current.conversation.runtime_generation?;
     let turn = current.conversation.active_turn?;
-    let mut update = update;
+    let mut update = update.effect();
     while let ConversationUpdate::WithoutPromptEvidence(inner) = update {
-        update = inner;
+        update = inner.effect();
     }
     let (kind, chunk) = match update {
         ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(chunk)) => {
@@ -350,44 +365,52 @@ pub(super) fn accepted_fragment(
         _ => return None,
     };
     let delta = match kind {
-        AgentLiveFragmentKind::Message if previous.message_id == next.message_id => {
-            next.content.strip_prefix(&previous.content)?.to_owned()
+        AgentLiveFragmentKind::Message => {
+            let prefix = if previous.message_id == next.message_id {
+                previous.content.as_str()
+            } else {
+                ""
+            };
+            if next.content.strip_prefix(prefix)?.is_empty() {
+                return None;
+            }
+            LiveDelta::Message {
+                start: prefix.len(),
+            }
         }
-        AgentLiveFragmentKind::Message => next.content.clone(),
         AgentLiveFragmentKind::Thought => {
-            super::super::conversation_fold_support::plain_text(&chunk.content)?
+            let text = super::super::conversation_fold_support::plain_text(&chunk.content)?;
+            if text.is_empty() {
+                return None;
+            }
+            LiveDelta::Thought(text)
         }
     };
-    if delta.is_empty() {
-        return None;
-    }
     let identity = match kind {
         AgentLiveFragmentKind::Message => &mut next.live_message,
         AgentLiveFragmentKind::Thought => &mut next.live_thought,
     };
-    let source = chunk.message_id.as_ref().map(|id| id.0.to_string());
+    let source = chunk.message_id.as_ref().map(|id| id.0.as_ref());
     if identity.as_ref().is_none_or(|identity| {
-        identity.generation != generation || identity.turn != turn || identity.source != source
+        identity.generation != generation
+            || identity.turn != turn
+            || identity.source.as_deref() != source
     }) {
         let source_key = source
-            .as_ref()
             .map(|source| format!("provided:{source}"))
             .unwrap_or_else(|| format!("sequence:{}", current.conversation.last_seq));
         let key = format!("{}:{generation}:{turn}:{kind:?}:{source_key}", current.id);
         *identity = Some(AgentLiveMessageIdentity {
             generation,
             turn,
-            source,
+            source: source.map(str::to_owned),
             id: format!("{:x}", Sha256::digest(key.as_bytes())),
         });
     }
-    Some(AgentLiveFragment {
-        agent_id: current.id.clone(),
-        runtime_generation: generation,
-        turn_sequence: turn,
+    Some(PendingLiveFragment {
+        generation,
+        turn,
         after_seq,
-        message_id: identity.as_ref()?.id.clone(),
-        kind,
         delta,
     })
 }

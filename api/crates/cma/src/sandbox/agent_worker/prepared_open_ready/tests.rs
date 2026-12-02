@@ -179,6 +179,11 @@ async fn prepared_open_ready_preserves_first_message_race_and_staged_channel() {
         .worker
         .dependencies
         .registry
+        .target_is_staged(&target));
+    assert!(!fixture
+        .worker
+        .dependencies
+        .registry
         .target_is_attached(&target));
     assert!(!fixture
         .worker
@@ -234,15 +239,21 @@ async fn prepared_open_ready_parent_race_refuses_publication_and_attachment_can_
         .registry
         .rollback(&fixture.attachment);
     let identity = fixture.attachment.identity();
+    let target = LiveAgentTarget {
+        agent_id: fixture.agent.id.clone(),
+        conversation_id: identity.conversation_id,
+        runtime_generation: 1,
+    };
     assert!(!fixture
         .worker
         .dependencies
         .registry
-        .target_is_attached(&LiveAgentTarget {
-            agent_id: fixture.agent.id.clone(),
-            conversation_id: identity.conversation_id,
-            runtime_generation: 1
-        }));
+        .target_is_staged(&target));
+    assert!(!fixture
+        .worker
+        .dependencies
+        .registry
+        .target_is_attached(&target));
     assert_eq!(
         fixture
             .store

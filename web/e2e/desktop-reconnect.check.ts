@@ -26,6 +26,7 @@ test('LOCAL desktop stream drop and transient 503 recover without restoring inpu
       return streamDropped && reconnectDiscoveries === 1
         ? route.fulfill({
             status: 503,
+            headers: { 'Retry-After': '1' },
             json: { code: 'desktop_runtime_unavailable', detail: 'Synthetic failure' },
           })
         : route.fulfill({ json: { websocket_url: '/api/v1/agents/agt_contract/desktop/ws' } });
@@ -183,6 +184,7 @@ for (const status of [404, 503]) {
           ? route.fulfill({ json: { websocket_url: '/api/v1/agents/agt_contract/desktop/ws' } })
           : route.fulfill({
               status,
+              headers: status === 503 ? { 'Retry-After': '1' } : undefined,
               json: {
                 code: status === 404 ? 'desktop_unavailable' : 'desktop_runtime_unavailable',
                 detail: 'Synthetic failure',

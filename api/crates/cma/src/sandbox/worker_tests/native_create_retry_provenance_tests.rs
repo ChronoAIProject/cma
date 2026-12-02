@@ -121,6 +121,11 @@ async fn native_create_retry_home_observation_outcomes_publish_due_time_without_
             30,
             false,
         ),
+        (
+            AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Inactive),
+            30,
+            false,
+        ),
         (AdapterError::Unavailable("transport".into()), 30, false),
     ] {
         let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;

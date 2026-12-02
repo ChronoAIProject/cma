@@ -7,7 +7,7 @@ mod delivery;
 mod queue;
 #[allow(dead_code)] // Reuse the existing full HTTP snapshot/SSE fixture in this integration binary.
 #[path = "../../src/turns/routed/adapter_test_server.rs"]
-mod replay_provider;
+pub(super) mod replay_provider;
 #[path = "replica_trace.rs"]
 mod trace;
 #[path = "replica_workload.rs"]
