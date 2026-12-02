@@ -12,13 +12,13 @@ use crate::sandbox::worker::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
         RollbackCause, TimeoutPersistence,
     },
-    with_fixture_receiver_scope, SandboxReceiverCustody, SandboxWorker,
+    with_fixture_receiver_scope, SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig,
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use crate::store::{ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
 };
@@ -98,11 +98,7 @@ impl SandboxReceiverCustody for UpdateFixtureReceiver {
     }
 }
 
-async fn in_fixture_placement<F: Future>(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    effect: F,
-) -> F::Output {
+fn fixture_placement(ctx: &OperationContext) -> DispatchRouting {
     let member = ctx.lease.owner_member.clone();
     let (router, dispatch) = DispatchRouting::standalone(member.clone());
     let now = Instant::now();
@@ -129,10 +125,18 @@ async fn in_fixture_placement<F: Future>(
             now,
         )
         .unwrap();
+    dispatch
+}
+
+async fn in_fixture_placement<F: Future>(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    effect: F,
+) -> F::Output {
     with_fixture_receiver_scope(
         Arc::new(store.clone()),
         ctx,
-        dispatch,
+        fixture_placement(ctx),
         Arc::new(UpdateFixtureReceiver(store.clone())),
         None,
         effect,
@@ -585,4 +589,167 @@ async fn verify_same_image_revive(
         original.conversation.conversation_id
     );
     assert_eq!(agent.worktree_id, original.worktree_id);
+}
+
+pub(super) async fn replay_launch_after_takeover() {
+    for leg in [
+        ImageUpdateEffect::StartTarget,
+        ImageUpdateEffect::StartAnchor,
+    ] {
+        for applied in [false, true] {
+            let (client, db, store) = database().await;
+            let store = Arc::new(store);
+            let (original, first) = store
+                .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
+                .await;
+            let (rotating, target) = store
+                .read_image_update_target(&first)
+                .await
+                .unwrap()
+                .unwrap();
+            let agent = store
+                .seed_parked_image_update_agent(&rotating, &first)
+                .await;
+            let custody =
+                Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &db).await);
+            store.seed_image_update_custody(&original, &custody).await;
+            let adapter = Arc::new(UpdateRuntime::new(&original, &agent, false));
+            let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+            let worker = retained_worker(store.clone(), adapter.clone()).await;
+            let effects = || {
+                UpdateEffects(NativeImageUpdate::new(
+                    store.clone(),
+                    adapter.clone(),
+                    Arc::new(NoopFundingAdapter),
+                    harness.credentials.clone(),
+                    custody.clone(),
+                    "test".into(),
+                ))
+            };
+            let anchor = matches!(leg, ImageUpdateEffect::StartAnchor);
+            let admitted = if anchor {
+                adapter.refuse_status.store(true, Ordering::SeqCst);
+                assert_eq!(
+                    execute_fixture_update(&worker, &store, &first, &effects())
+                        .await
+                        .unwrap(),
+                    Outcome::AwaitingQuiescence,
+                );
+                adapter.refuse_status.store(false, Ordering::SeqCst);
+                adapter.allow_fence.store(true, Ordering::SeqCst);
+                store
+                    .read_admitted_sandbox_operation(
+                        &original.id,
+                        layer2_core::sandbox_shard_id(original.id.as_str()),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap()
+            } else {
+                first.clone()
+            };
+            if applied {
+                adapter.lose_next_upgrade_reply();
+            } else {
+                adapter.hold_upgrade.store(true, Ordering::SeqCst);
+            }
+            let expected = if anchor {
+                Outcome::AwaitingQuiescence
+            } else {
+                Outcome::RetryScheduled
+            };
+            assert_eq!(
+                execute_fixture_update(&worker, &store, &admitted, &effects())
+                    .await
+                    .unwrap(),
+                expected
+            );
+            adapter.hold_upgrade.store(false, Ordering::SeqCst);
+            let claim = if anchor {
+                admitted
+            } else {
+                wait_for_retry(&store, &admitted).await
+            };
+            let Confirmed::Replayed(Some(original_permit)) =
+                store.image_update_permit(&claim, leg, None).await.unwrap()
+            else {
+                panic!("launch must have a durable permit before receiver publication");
+            };
+            assert_eq!(
+                original_permit.transition.operation_id,
+                claim.keys().supervisor_operation_key(leg.key()).as_str()
+            );
+            assert!(store
+                .read_image_update_receiver_dispatch(&claim)
+                .await
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                adapter.mutations().1,
+                usize::from(anchor) + usize::from(applied)
+            );
+            let successor = store.take_over_image_update_fixture(&claim).await;
+            assert_ne!(successor.lease.owner_member, claim.lease.owner_member);
+            assert!(successor.lease.op_fence > claim.lease.op_fence);
+            assert_eq!(successor.keys(), claim.keys());
+            let restarted = SandboxWorker::new(
+                harness.worker_dependencies(
+                    store.clone(),
+                    adapter.clone(),
+                    harness.credentials.clone(),
+                ),
+                SandboxWorkerConfig::new(
+                    &successor.lease.owner_member,
+                    "test",
+                    super::super::runtime_image(),
+                    harness.policy.clone(),
+                ),
+            );
+            restarted
+                .install_scoped_operations(
+                    store.clone(),
+                    UpdateFixtureReceiver(store.as_ref().clone()),
+                    effects(),
+                )
+                .unwrap();
+            adapter.accept_next_batch_reply();
+            let dispatch = fixture_placement(&successor);
+            assert_eq!(
+                restarted
+                    .run_due_in(std::time::SystemTime::now(), &dispatch)
+                    .await
+                    .unwrap(),
+                1
+            );
+            let active = store.get_sandbox(&original.id).await.unwrap().unwrap();
+            assert_eq!(active.status, SandboxStatus::Active);
+            assert_eq!(active.lifecycle.home, original.lifecycle.home);
+            let runtime = active.runtime.as_ref().unwrap();
+            assert_eq!(
+                runtime.provision_generation,
+                Some(target.generation + u64::from(anchor))
+            );
+            assert_eq!(
+                runtime.runtime_version,
+                if anchor {
+                    &target.original.runtime_version
+                } else {
+                    TARGET
+                }
+            );
+            assert_eq!(adapter.mutations().1, 1 + usize::from(anchor));
+            assert_eq!(adapter.mutations().3, 1);
+            assert_eq!(
+                store
+                    .get_agent(&agent.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .conversation
+                    .conversation_id,
+                agent.conversation.conversation_id
+            );
+            client.database(&db).drop().await.unwrap();
+        }
+    }
 }
