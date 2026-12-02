@@ -1,5 +1,6 @@
 import { useMutation, type QueryFilters } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { createRequestCancellation } from '../api-client/cancellation';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 
@@ -21,7 +22,7 @@ interface Attempt<Input, Output> {
 }
 
 function commandRequest(session: AbortSignal | undefined) {
-  const controller = new AbortController();
+  const controller = createRequestCancellation();
   const signal = session ? AbortSignal.any([controller.signal, session]) : controller.signal;
   return { controller, signal };
 }
