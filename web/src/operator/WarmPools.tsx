@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId } from 'react';
 import { ApiError, type WarmPoolList, type WarmPoolView } from '@cma/client';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { focusLostToDocument } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
@@ -28,22 +29,30 @@ function warmPoolRefreshSummary(list: WarmPoolList): string {
 
 export function WarmPools({ client }: { readonly client: OperatorClient }) {
   const read = useWarmPools(client);
-  const [refreshStatus, setRefreshStatus] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
+  const loadingId = useId();
   const error = read.error;
   const data =
     error instanceof ApiError && [401, 403, 404].includes(error.status) ? undefined : read.data;
   const failure = error === null ? undefined : operatorFailure(error);
-  const busy = refreshing || (read.isPending && read.isFetching);
-  useLayoutEffect(() => {
-    if (busy || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (focusLostToDocument()) {
-      refreshButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [busy]);
+  const initialLoading = read.isPending && read.isFetching;
+  const refresh = useAsyncAction({
+    availability: initialLoading ? { allowed: false, reasonId: loadingId } : { allowed: true },
+    pendingLabel: 'Refreshing warm pools…',
+    unknownMessage: 'Warm pools refresh failed.',
+    reportUnexpectedError: () => console.warn('Unexpected warm pools refresh failure.'),
+    execute: async () => {
+      const result = await read.refetch({ cancelRefetch: false });
+      return result.isSuccess
+        ? { kind: 'succeeded', message: warmPoolRefreshSummary(result.data) }
+        : { kind: 'rejected', message: 'Warm pools refresh failed.' };
+    },
+  });
+  const refreshStatus =
+    refresh.state.phase === 'settled'
+      ? refresh.state.outcome.message
+      : refresh.busy
+        ? refresh.pendingLabel
+        : '';
   const changed = (pool: WarmPoolView) => void read.accept(pool);
   return (
     <section className="warm-pools" aria-label="Warm pools">
@@ -54,35 +63,23 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             Prewarm runtime images with a fixed CPU and memory allocation to shorten Agent startup.
           </p>
         </div>
-        <Button
-          ref={refreshButtonRef}
-          disabled={busy}
-          icon={<IconRefreshOutline16 />}
-          onClick={() => {
-            if (document.activeElement === refreshButtonRef.current) {
-              restoreFocus.current = true;
-            }
-            setRefreshStatus('Refreshing warm pools…');
-            setRefreshing(true);
-            void read.refetch({ cancelRefetch: false }).then((result) => {
-              setRefreshing(false);
-              setRefreshStatus(
-                result.isSuccess
-                  ? warmPoolRefreshSummary(result.data)
-                  : 'Warm pools refresh failed.',
-              );
-            });
-          }}
-        >
+        <ActionButton action={refresh} icon={<IconRefreshOutline16 />}>
           Refresh pools
-        </Button>
+        </ActionButton>
+        {initialLoading && (
+          <span id={loadingId} hidden>
+            Loading warm pools
+          </span>
+        )}
       </header>
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" className="sr-only" live="polite" aria-atomic="true">
         {refreshStatus}
-      </p>
+      </AsyncStatus>
       <FailureNotice failure={failure} />
       {/* A refresh keeps the tables in place; only a first read reserves their rows. */}
-      {busy && data === undefined ? <SkeletonRows label="Loading warm pools" /> : null}
+      {(initialLoading || refresh.busy) && data === undefined ? (
+        <SkeletonRows label="Loading warm pools" />
+      ) : null}
       {data ? (
         <>
           {!data.available ? (
