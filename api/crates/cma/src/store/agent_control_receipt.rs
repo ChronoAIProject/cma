@@ -1,18 +1,20 @@
 //! Durable identity for one Mongo agent-control invocation.
 
 use layer2_core::operation_keys::DeterministicKeyTree;
+#[cfg(test)]
+use layer2_core::sandbox::store::AgentControlResult;
 use layer2_core::sandbox::store::{
-    AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
-    AgentStopRequest,
+    AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
 };
 use layer2_core::sandbox::{
     lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState},
-    Agent, AgentStatus, AgentStopReason, SandboxStatus,
+    Agent, AgentStatus, SandboxStatus,
 };
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 use super::agent_control_lineage::ControlSnapshot;
+#[cfg(test)]
 use super::agent_control_store::{plan_delete, plan_stop};
 use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
 
@@ -51,6 +53,7 @@ impl ControlRequest {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn plan(
         &self,
         current: Agent,
@@ -61,43 +64,9 @@ impl ControlRequest {
         }
     }
 
-    pub(super) fn plan_with_lineage(
-        &self,
-        snapshot: &ControlSnapshot,
-    ) -> Result<AgentControlResult, AgentControlStoreError> {
-        match self.plan(snapshot.agent.clone()) {
-            Err(AgentControlStoreError::StopReasonConflict) => {
-                self.replay_retirement_stop(snapshot)
-            }
-            Ok(AgentControlResult::Scheduled(mut next)) => {
-                if snapshot.sandbox.status == SandboxStatus::Retiring
-                    && self.can_release_unused_worktree_claim(&snapshot.row, &snapshot.agent)
-                {
-                    next.work.cleanup_not_before = None;
-                }
-                Ok(AgentControlResult::Scheduled(next))
-            }
-            plan => plan,
-        }
-    }
-
-    pub(super) fn can_release_unused_worktree_claim(&self, row: &Document, agent: &Agent) -> bool {
-        matches!(self, Self::Stop(request) if request.reason == AgentStopReason::SandboxRetired)
-            && super::initial_worktree_claim::proves_unused_claim(row, agent)
-    }
-
-    pub(super) fn replay_retirement_stop(
-        &self,
-        snapshot: &ControlSnapshot,
-    ) -> Result<AgentControlResult, AgentControlStoreError> {
-        match self {
-            Self::Stop(request)
-                if request.replays_retirement_stop(&snapshot.agent, &snapshot.sandbox) =>
-            {
-                Ok(AgentControlResult::Existing(snapshot.agent.clone()))
-            }
-            _ => Err(AgentControlStoreError::StopReasonConflict),
-        }
+    pub(super) fn replays_retirement_stop(&self, snapshot: &ControlSnapshot) -> bool {
+        matches!(self, Self::Stop(request)
+            if request.replays_retirement_stop(&snapshot.agent, &snapshot.sandbox))
     }
 
     pub(super) fn durable_replay(&self, current: &Agent, scheduled: &Agent) -> bool {
@@ -140,6 +109,7 @@ impl ControlOperation {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn new(request: ControlRequest) -> Self {
         let target = request.target();
         let route = match &request {
@@ -161,10 +131,6 @@ impl ControlOperation {
 
     pub(super) fn id(&self) -> &str {
         &self.operation_id
-    }
-
-    pub(super) fn receipt_field(&self) -> &'static str {
-        self.request.receipt_field()
     }
 
     pub(super) fn receipt_update(
@@ -191,10 +157,6 @@ impl ControlOperation {
         let mut update = Document::new();
         update.insert(self.request.receipt_field(), receipt);
         Ok(update)
-    }
-
-    pub(super) fn delete_after_restart_cancellation(&self) -> Self {
-        self.delete_after_restart_teardown(self.request.target().expected_revision)
     }
 
     pub(super) fn delete_after_restart_teardown(&self, revision: u64) -> Self {
@@ -233,47 +195,11 @@ pub(super) struct StoredControlReceipts {
     delete: Option<ControlReceipt>,
 }
 
-pub(super) fn owner_stop_operation(receipts: &StoredControlReceipts) -> Option<&str> {
-    let stop = receipts.stop.as_ref()?;
-    matches!(&stop.request, ControlRequest::Stop(request)
-        if request.reason == layer2_core::sandbox::AgentStopReason::Owner)
-    .then_some(stop.operation_id.as_str())
-}
-
 pub(super) fn matches_restart_predecessor(
     row: &Document,
     acceptance: &layer2_core::sandbox::store::AgentRestartAcceptance,
 ) -> bool {
     restart::matches_acceptance(row, acceptance)
-}
-
-pub(super) fn consume_restart_predecessor(
-    receipts: &StoredControlReceipts,
-    stopped_at: &str,
-    acceptance: &layer2_core::sandbox::store::AgentRestartAcceptance,
-) -> Result<Document, AgentControlStoreError> {
-    let stop = receipts
-        .stop
-        .as_ref()
-        .ok_or(AgentControlStoreError::Conflict)?;
-    let ControlRequest::Stop(request) = &stop.request else {
-        return Err(AgentControlStoreError::Conflict);
-    };
-    let source = acceptance
-        .source
-        .as_ref()
-        .ok_or(AgentControlStoreError::Conflict)?;
-    if request.reason != layer2_core::sandbox::AgentStopReason::Owner
-        || receipts.delete.is_some()
-        || source.stop.operation_id != stop.operation_id
-        || layer2_core::seconds_from_rfc3339(&request.requested_at).is_none_or(|requested_at| {
-            layer2_core::seconds_from_rfc3339(&source.stop.completed_at)
-                .is_none_or(|closed_at| closed_at < requested_at)
-        })
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    restart::encode_predecessor(stop, stopped_at, acceptance)
 }
 
 pub(super) fn read_control_receipts(
@@ -436,15 +362,20 @@ mod tests {
             target,
             requested_at: "2026-01-01T00:00:00Z".into(),
         };
-        let first = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        let first =
+            ControlOperation::for_owner_request(ControlRequest::Delete(delete.clone())).unwrap();
+        let historical = ControlOperation::new(ControlRequest::Delete(delete.clone()));
         delete.requested_at = "2026-01-01T00:00:01Z".into();
-        let retried = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        let retried =
+            ControlOperation::for_owner_request(ControlRequest::Delete(delete.clone())).unwrap();
         assert_eq!(first.id(), retried.id());
         delete.target.expected_revision += 1;
-        let successor = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        let successor =
+            ControlOperation::for_owner_request(ControlRequest::Delete(delete.clone())).unwrap();
         assert_ne!(first.id(), successor.id());
         let request = ControlRequest::Delete(delete);
         assert!(ControlOperation::restore(request.clone(), first.id().into()).is_ok());
+        assert!(ControlOperation::restore(request.clone(), historical.id().into()).is_ok());
         assert!(
             ControlOperation::restore(request.clone(), format!("ctl_{}", "a".repeat(32))).is_ok()
         );
