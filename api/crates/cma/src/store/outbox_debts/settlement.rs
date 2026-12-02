@@ -282,7 +282,8 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
 }
 
 impl OutboxDebtStore {
-    async fn reference_settled(
+    /// The canonical phase and receipt validator for one referenced debt row.
+    pub(in crate::store) async fn reference_settled(
         &self,
         tx: &mut ClientSession,
         row: &Document,
