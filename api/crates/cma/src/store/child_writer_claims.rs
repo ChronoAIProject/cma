@@ -7,46 +7,16 @@ use super::sandbox_mongo::{
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
-use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::{agents::read_agent, initial_worktree_claim};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, Workspace};
-use layer2_core::{SandboxId, SubjectId};
+use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document, Timestamp};
-use mongodb::{options::ReadConcern, ClientSession, Collection};
+use mongodb::{options::ReadConcern, ClientSession};
 
 mod diagnostics;
-
-pub(super) enum ChildWriterClaim {
-    Agent(Box<Agent>),
-    Workspace(Box<Workspace>),
-}
-
-impl ChildWriterClaim {
-    fn collection<'a>(&self, store: &'a MongoSandboxStore) -> &'a Collection<Document> {
-        match self {
-            Self::Agent(_) => &store.agents,
-            Self::Workspace(_) => &store.workspaces,
-        }
-    }
-
-    fn identity(&self) -> (&str, &SandboxId, &SubjectId, u64) {
-        match self {
-            Self::Agent(row) => (row.id.as_str(), &row.sandbox_id, &row.owner, row.revision),
-            Self::Workspace(row) => (row.id.as_str(), &row.sandbox_id, &row.owner, row.revision),
-        }
-    }
-
-    fn matches(&self, document: &Document) -> Result<bool, SandboxStoreError> {
-        match self {
-            Self::Agent(expected) => read_agent(document).map(|row| row == **expected),
-            Self::Workspace(expected) => read_workspace(document).map(|row| row == **expected),
-        }
-    }
-}
 
 enum ClaimError {
     Domain(AgentWorkClaimError),
@@ -71,12 +41,13 @@ fn unavailable(error: impl std::fmt::Display, detail: ClaimDetail) -> AgentWorkC
     AgentWorkClaimError::with_detail(SandboxStoreError::Unavailable(error.to_string()), detail)
 }
 
+#[cfg(test)]
 pub(super) async fn persist(
     store: &MongoSandboxStore,
     expected_revision: u64,
-    claim: ChildWriterClaim,
+    agent: Box<Agent>,
 ) -> Result<bool, SandboxStoreError> {
-    persist_observed(store, expected_revision, claim)
+    persist_observed(store, expected_revision, agent)
         .await
         .map_err(|error| error.store_error)
 }
@@ -84,13 +55,13 @@ pub(super) async fn persist(
 pub(super) async fn persist_observed(
     store: &MongoSandboxStore,
     expected_revision: u64,
-    claim: ChildWriterClaim,
+    agent: Box<Agent>,
 ) -> Result<bool, AgentWorkClaimError> {
-    if expected_revision.checked_add(1) != Some(claim.identity().3) {
+    if expected_revision.checked_add(1) != Some(agent.revision) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let mut last_transient = None;
-    let mut diagnostics = diagnostics::ClaimDiagnostics::new(&claim);
+    let mut diagnostics = diagnostics::ClaimDiagnostics::new();
     for attempt in 0..TRANSACTION_ATTEMPTS {
         // The previous session has been aborted/dropped before this delay.
         // Keep exhaustion Unavailable: outer claim loops retry domain conflicts
@@ -112,7 +83,7 @@ pub(super) async fn persist_observed(
         match apply(
             store,
             expected_revision,
-            &claim,
+            &agent,
             &mut session,
             &mut diagnostics,
         )
@@ -150,7 +121,7 @@ pub(super) async fn persist_observed(
                 })?;
                 let store = store.clone();
                 return wait_for_reconciliation("writer claim commit", async move {
-                    if reconcile(&store, &claim, snapshot_time).await? {
+                    if reconcile(&store, &agent, snapshot_time).await? {
                         Ok(true)
                     } else {
                         Err(unavailable(
@@ -169,13 +140,12 @@ pub(super) async fn persist_observed(
     }
     let detail = if store.workspace_authority_retry
         && diagnostics.exhausted_on_parent_write_conflicts()
-        && matches!(&claim, ChildWriterClaim::Agent(agent)
-        if agent.status == layer2_core::sandbox::AgentStatus::Starting
-            && agent.has_no_runtime_effects()
-            && agent.operation_lease().is_some_and(|lease| {
-                lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
-                    && lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
-            })) {
+        && agent.status == layer2_core::sandbox::AgentStatus::Starting
+        && agent.has_no_runtime_effects()
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
+                && lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+        }) {
         ClaimDetail::WorkspaceWaitParentFenceExhausted {
             revision: expected_revision,
         }
@@ -194,22 +164,20 @@ pub(super) async fn persist_observed(
 async fn apply(
     store: &MongoSandboxStore,
     expected_revision: u64,
-    claim: &ChildWriterClaim,
+    agent: &Agent,
     session: &mut ClientSession,
     diagnostics: &mut diagnostics::ClaimDiagnostics,
 ) -> Result<bool, ClaimError> {
-    if let ChildWriterClaim::Agent(agent) = claim {
-        use super::agent_ownership::{FenceError, ObservedFenceError};
-        store
-            .fence_agent_effect_observed(&agent.id, session)
-            .await
-            .map_err(|error| match error {
-                ObservedFenceError::Read(error) => ClaimError::read(error),
-                ObservedFenceError::Fence(FenceError::Domain(error)) => ClaimError::domain(error),
-                ObservedFenceError::Fence(FenceError::Driver(error)) => ClaimError::driver(error),
-            })?;
-    }
-    let (id, sandbox_id, owner, _) = claim.identity();
+    use super::agent_ownership::{FenceError, ObservedFenceError};
+    store
+        .fence_agent_effect_observed(&agent.id, session)
+        .await
+        .map_err(|error| match error {
+            ObservedFenceError::Read(error) => ClaimError::read(error),
+            ObservedFenceError::Fence(FenceError::Domain(error)) => ClaimError::domain(error),
+            ObservedFenceError::Fence(FenceError::Driver(error)) => ClaimError::driver(error),
+        })?;
+    let sandbox_id = &agent.sandbox_id;
     crate::store::work_publication::fence_transaction(store, session)
         .await
         .map_err(|error| match error {
@@ -228,22 +196,15 @@ async fn apply(
         .transpose()
         .map_err(ClaimError::domain)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
-    if parent.owner != *owner {
+    if parent.owner != agent.owner {
         return Err(ClaimError::domain(SandboxStoreError::NotFound));
     }
     if parent.retirement_archive_pending()
         || parent.lifecycle.checkpoint_capture.is_some()
         || (parent.status == layer2_core::sandbox::SandboxStatus::Rotating
-            && !matches!(claim, ChildWriterClaim::Agent(agent) if parent.restored_connection_is_ready(agent)))
+            && !parent.restored_connection_is_ready(agent))
     {
         return Ok(false);
-    }
-    if let ChildWriterClaim::Workspace(workspace) = claim {
-        if parent.defers_lifecycle_workspace(workspace)
-            || parent.status == layer2_core::sandbox::SandboxStatus::Rotating
-        {
-            return Ok(false);
-        }
     }
     let parent_revision = signed(parent.revision, "writer claim parent revision")
         .map_err(|_| ClaimError::domain(SandboxStoreError::Conflict))?;
@@ -270,168 +231,116 @@ async fn apply(
     if locked.matched_count != 1 {
         return Err(ClaimError::domain(SandboxStoreError::Conflict));
     }
-    let revision = signed(expected_revision, "writer claim revision")
+    signed(expected_revision, "writer claim revision")
         .map_err(|_| ClaimError::domain(SandboxStoreError::Conflict))?;
     diagnostics.phase = "child_read";
-    let current_agent_row = if matches!(claim, ChildWriterClaim::Agent(_)) {
-        Some(
-            store
-                .agents
-                .find_one(doc! { "_id": id })
-                .session(&mut *session)
-                .await
-                .map_err(ClaimError::read)?
-                .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?,
-        )
-    } else {
-        None
-    };
-    let mut filter = if let (ChildWriterClaim::Agent(agent), Some(current_row)) =
-        (claim, current_agent_row.as_ref())
-    {
-        let current = read_agent(current_row).map_err(ClaimError::domain)?;
-        if !super::agent_worker_transaction::pending_adoption::witness::fence_replacement(
-            store,
-            current_row,
-            &current,
-            &parent,
-            session,
-        )
+    let current_row = store
+        .agents
+        .find_one(doc! { "_id": agent.id.as_str() })
+        .session(&mut *session)
         .await
-        .map_err(|error| match error {
-            super::agent_log_integrity::TransactionLogError::Domain(error) => ClaimError::Domain(
-                AgentWorkClaimError::with_detail(error, ClaimDetail::PublicationCustody),
-            ),
-            super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                ClaimError::Driver(error, ClaimDetail::PublicationCustody)
-            }
-        })? {
-            return Ok(false);
+        .map_err(ClaimError::read)?
+        .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
+    let current = read_agent(&current_row).map_err(ClaimError::domain)?;
+    if !super::agent_worker_transaction::pending_adoption::witness::fence_replacement(
+        store,
+        &current_row,
+        &current,
+        &parent,
+        session,
+    )
+    .await
+    .map_err(|error| match error {
+        super::agent_log_integrity::TransactionLogError::Domain(error) => ClaimError::Domain(
+            AgentWorkClaimError::with_detail(error, ClaimDetail::PublicationCustody),
+        ),
+        super::agent_log_integrity::TransactionLogError::Driver(error) => {
+            ClaimError::Driver(error, ClaimDetail::PublicationCustody)
         }
-        if store.ownership_retry_hints_active() {
-            use super::agent_failure_pacing::ownership;
-            if let Some((row, now)) = ownership::server_row(store, &current.id, session)
-                .await
-                .map_err(|error| {
-                    ClaimError::Domain(AgentWorkClaimError::with_detail(error, ClaimDetail::Read))
-                })?
-            {
-                if ownership::holds(&row, &current, &parent, now) {
-                    return Ok(false);
-                }
-            }
-        }
-        if current.revision != expected_revision
-            || current.conversation.last_seq != agent.conversation.last_seq
+    })? {
+        return Ok(false);
+    }
+    if store.ownership_retry_hints_active() {
+        use super::agent_failure_pacing::ownership;
+        if let Some((row, now)) = ownership::server_row(store, &current.id, session)
+            .await
+            .map_err(|error| {
+                ClaimError::Domain(AgentWorkClaimError::with_detail(error, ClaimDetail::Read))
+            })?
         {
-            return Err(ClaimError::domain(SandboxStoreError::Conflict));
+            if ownership::holds(&row, &current, &parent, now) {
+                return Ok(false);
+            }
         }
-        // The numbered claim advances the lease and consumes the inspection
-        // marker together. This writer cannot establish that successor.
-        if store.agent_inspection_parking && has_numbered_inspection_hold(current_row) {
-            return Ok(false);
-        }
-        diagnostics.phase = "child_validation";
-        let source =
-            super::agent_log_segments::ordinary::source(store, &current, current_row, session)
-                .await
-                .map_err(|error| match error {
-                    super::agent_log_integrity::TransactionLogError::Domain(error) => {
-                        ClaimError::domain(error)
-                    }
-                    super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                        ClaimError::read(error)
-                    }
-                })?;
-        if let Some((head, _)) = source {
-            diagnostics.phase = "active_proof_carry";
-            super::agent_log_segments::active_proof::carry_claim(
-                store, &head, &current, agent, session,
-            )
+    }
+    if current.revision != expected_revision
+        || current.conversation.last_seq != agent.conversation.last_seq
+    {
+        return Err(ClaimError::domain(SandboxStoreError::Conflict));
+    }
+    // The numbered claim advances the lease and consumes the inspection
+    // marker together. This writer cannot establish that successor.
+    if store.agent_inspection_parking && has_numbered_inspection_hold(&current_row) {
+        return Ok(false);
+    }
+    diagnostics.phase = "child_validation";
+    let source =
+        super::agent_log_segments::ordinary::source(store, &current, &current_row, session)
             .await
             .map_err(|error| match error {
                 super::agent_log_integrity::TransactionLogError::Domain(error) => {
                     ClaimError::domain(error)
                 }
                 super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                    ClaimError::driver(error)
+                    ClaimError::read(error)
                 }
             })?;
-        }
-        envelope_filter(&current, current_row).map_err(ClaimError::domain)?
-    } else {
-        doc! {
-            "_id": id,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": revision,
-            "channel_reuse_cleanup_execution": { "$exists": false },
-            "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        }
-    };
+    if let Some((head, _)) = source {
+        diagnostics.phase = "active_proof_carry";
+        super::agent_log_segments::active_proof::carry_claim(
+            store, &head, &current, agent, session,
+        )
+        .await
+        .map_err(|error| match error {
+            super::agent_log_integrity::TransactionLogError::Domain(error) => {
+                ClaimError::domain(error)
+            }
+            super::agent_log_integrity::TransactionLogError::Driver(error) => {
+                ClaimError::driver(error)
+            }
+        })?;
+    }
+    let mut filter = envelope_filter(&current, &current_row).map_err(ClaimError::domain)?;
     filter.insert("channel_reuse_cleanup_execution", doc! { "$exists": false });
     filter.insert(
         "owned_workspace_cleanup_admission_v1",
         doc! { "$exists": false },
     );
-    if let ChildWriterClaim::Agent(agent) = claim {
-        let pending = &super::agent_worker_transaction::pending_adoption::witness::FIELD;
-        if super::agent_worker_transaction::pending_adoption::witness::pending_step(agent) {
-            if let Some(marker) = current_agent_row.as_ref().and_then(|row| row.get(*pending)) {
-                filter.insert(*pending, marker.clone());
-            } else {
-                filter.insert(*pending, doc! {"$exists": false});
-            }
+    let pending = &super::agent_worker_transaction::pending_adoption::witness::FIELD;
+    if super::agent_worker_transaction::pending_adoption::witness::pending_step(agent) {
+        if let Some(marker) = current_row.get(*pending) {
+            filter.insert(*pending, marker.clone());
+        } else {
+            filter.insert(*pending, doc! {"$exists": false});
         }
-        filter.insert(
-            "last_seq",
-            signed(agent.conversation.last_seq, "writer claim Agent log head")
-                .map_err(|error| ClaimError::domain(SandboxStoreError::Corrupt(error)))?,
-        );
-        filter.insert("record.title", record_title_value(agent));
     }
-    if let ChildWriterClaim::Workspace(workspace) = claim {
-        let lease = workspace
-            .work
-            .lease
-            .as_ref()
-            .ok_or(ClaimError::domain(SandboxStoreError::Conflict))?;
-        let acquisition =
-            super::work_claim_authority::eligible(&lease.expires_at).map_err(ClaimError::domain)?;
-        filter = super::work_schema::query(doc! {"$and":[filter, acquisition]});
-    }
-    let mut fields = match claim {
-        ChildWriterClaim::Agent(agent) => {
-            initial_worktree_claim::fields(agent, current_agent_row.as_ref())
-        }
-        ChildWriterClaim::Workspace(workspace) => workspace_replacement_fields(workspace),
-    }
-    .map_err(ClaimError::domain)?;
-    if let (ChildWriterClaim::Agent(agent), Some(current_row)) = (claim, current_agent_row.as_ref())
-    {
-        store
-            .agent_work_owner_fields(&agent.id, &mut fields)
-            .map_err(ClaimError::domain)?;
-        carry_integrity_for_revision(
-            current_row,
-            &read_agent(current_row).map_err(ClaimError::domain)?,
-            agent,
-            &mut fields,
-        )
+    filter.insert(
+        "last_seq",
+        signed(agent.conversation.last_seq, "writer claim Agent log head")
+            .map_err(|error| ClaimError::domain(SandboxStoreError::Corrupt(error)))?,
+    );
+    filter.insert("record.title", record_title_value(agent));
+    let mut fields =
+        initial_worktree_claim::fields(agent, Some(&current_row)).map_err(ClaimError::domain)?;
+    store
+        .agent_work_owner_fields(&agent.id, &mut fields)
         .map_err(ClaimError::domain)?;
-    }
-    if matches!(claim, ChildWriterClaim::Workspace(row) if row.work.authority_protocol.is_some()) {
-        super::work_schema::floor::retain(store, session)
-            .await
-            .map_err(ClaimError::driver)?;
-    }
+    carry_integrity_for_revision(&current_row, &current, agent, &mut fields)
+        .map_err(ClaimError::domain)?;
     diagnostics.phase = "child_write";
-    let update: mongodb::options::UpdateModifications = match claim {
-        ChildWriterClaim::Workspace(_) => super::work_lease_update::acquisition(fields).into(),
-        ChildWriterClaim::Agent(_) => doc! {"$set":fields}.into(),
-    };
-    let advanced = claim
-        .collection(store)
-        .update_one(filter, update)
+    let advanced = store
+        .agents
+        .update_one(filter, doc! {"$set": fields})
         .session(session)
         .await
         .map_err(ClaimError::driver)?;
@@ -459,7 +368,7 @@ fn has_numbered_inspection_hold(row: &Document) -> bool {
 
 async fn reconcile(
     store: &MongoSandboxStore,
-    claim: &ChildWriterClaim,
+    agent: &Agent,
     snapshot_time: Timestamp,
 ) -> Result<bool, AgentWorkClaimError> {
     let mut session = store
@@ -469,15 +378,17 @@ async fn reconcile(
         .snapshot_time(snapshot_time)
         .await
         .map_err(|error| unavailable(error, ClaimDetail::Driver))?;
-    let document = claim
-        .collection(store)
-        .find_one(doc! { "_id": claim.identity().0 })
+    let document = store
+        .agents
+        .find_one(doc! { "_id": agent.id.as_str() })
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await
         .map_err(|error| unavailable(error, ClaimDetail::Read))?;
     document
         .as_ref()
-        .map_or(Ok(false), |document| claim.matches(document))
+        .map_or(Ok(false), |document| {
+            read_agent(document).map(|row| row == *agent)
+        })
         .map_err(Into::into)
 }

@@ -320,7 +320,7 @@ fn explain_indexes(value: &Bson, indexes: &mut std::collections::BTreeSet<String
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_final_claim_rechecks_committed_hint_after_stale_preflight() {
-    use crate::store::child_writer_claims::{persist, ChildWriterClaim};
+    use crate::store::child_writer_claims::persist;
     for hint_first in [true, false] {
         let (client, name, store, agent, authority, observed) = fixture("retry_claim").await;
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
@@ -352,11 +352,7 @@ async fn ownership_retry_hint_final_claim_rechecks_committed_hint_after_stale_pr
             assert_eq!(observed.write().await, HintWriteResult::Recorded);
         }
         let claimed = authority
-            .run(persist(
-                &store,
-                agent.revision,
-                ChildWriterClaim::Agent(Box::new(next.clone())),
-            ))
+            .run(persist(&store, agent.revision, Box::new(next.clone())))
             .await
             .unwrap()
             .unwrap();

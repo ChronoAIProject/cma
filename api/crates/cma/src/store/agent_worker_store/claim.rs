@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use crate::store::{
     agent_failure_pacing, agent_inspection_park, agent_worker_transaction, agents,
-    child_writer_claims::{persist_observed, ChildWriterClaim},
+    child_writer_claims::persist_observed,
     sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS},
 };
 use cma_am_mongo_primitives::guarded::{
@@ -473,13 +473,7 @@ impl MongoSandboxStore {
                 .claim_skill(holder.to_string(), &now, lease_expires_at.clone())
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            match persist_observed(
-                self,
-                expected,
-                ChildWriterClaim::Agent(Box::new(agent.clone())),
-            )
-            .await
-            {
+            match persist_observed(self, expected, Box::new(agent.clone())).await {
                 Ok(true) => return Ok(Some(agent)),
                 Ok(false) => return Ok(None),
                 Err(error) if matches!(error.store_error, SandboxStoreError::Conflict) => {
