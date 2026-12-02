@@ -194,6 +194,104 @@ async fn drain_during_publish_cannot_reopen_generation() {
     }
 }
 
+#[tokio::test]
+async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
+    let gate = Gate::new();
+    let dependency = Dependency::default();
+    dependency.checked(Clock::now(), true);
+    let mut openapi = OpenApi::default();
+    let app = layer1_public::rest::router()
+        .route("/livez", get(crate::health::liveness))
+        .route("/ready", get(crate::health::liveness))
+        .route("/readyz", get(crate::health::liveness))
+        .route("/api/v1/sandboxes", get(|| async { "admitted" }));
+    let service = gate::Generation::new(openapi.protect(app), None, None, Some(dependency.clone()));
+    assert!(gate.publish(service.clone()));
+
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    openapi.start(dependency.clone(), move || {
+        started.send(()).unwrap();
+        held.blocking_recv().unwrap();
+        panic!("warmup failed");
+    });
+    running.await.unwrap();
+    for path in ["/livez", "/ready", "/readyz", "/api/v1/sandboxes"] {
+        assert_eq!(response(&gate, path).await, StatusCode::OK);
+    }
+    for path in ["/openapi.json", "/agent-manager/openapi.json"] {
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    // Membership loss has chosen recovery while the cache work is still held.
+    assert!(!dependency.has_failed());
+    gate.withdraw();
+    let deadline = Clock::now() + PRESTOP_LIMIT;
+    let release = async {
+        tokio::task::yield_now().await;
+        release.send(()).unwrap();
+    };
+    let (joined, ()) = tokio::join!(openapi.join(deadline), release);
+    assert_eq!(
+        joined.unwrap_err(),
+        "OpenAPI cache initialization failed: warmup failed"
+    );
+    assert!(dependency.has_failed());
+    dependency.checked(Clock::now(), true);
+    assert!(!gate.publish(service));
+    for path in ["/ready", "/readyz", "/api/v1/sandboxes"] {
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_openapi_prevents_confirming_generation_drain() {
+    assert_held_openapi_drain("true", DrainCause::PreStop).await;
+    assert_held_openapi_drain("false", DrainCause::Shutdown).await;
+}
+
+async fn assert_held_openapi_drain(containment: &str, cause: DrainCause) {
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+        containment,
+    )])
+    .unwrap();
+    let gate = Gate::new();
+    let mut openapi = OpenApi::default();
+    let service = gate::Generation::new(openapi.protect(Router::new()), None, None, None);
+    assert!(gate.publish(service.clone()));
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    openapi.start(Dependency::default(), move || {
+        started.send(()).unwrap();
+        held.blocking_recv().unwrap();
+    });
+    running.await.unwrap();
+    gate.close_for(cause);
+    let draining = drain::teardown_with_openapi(
+        &config,
+        &gate,
+        service.clone(),
+        None,
+        ShutdownCoordinator::new(),
+        &mut openapi,
+    );
+    let expire = async {
+        tokio::time::advance(PRESTOP_LIMIT).await;
+    };
+    let (drained, ()) = tokio::join!(draining, expire);
+    // Release the real blocking task so the test runtime can shut down.
+    release.send(()).unwrap();
+    assert!(
+        drained.is_err(),
+        "held initialization must leave drain unconfirmed"
+    );
+    assert!(!gate.publish(service));
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
 async fn response(gate: &Gate, path: &str) -> axum::http::StatusCode {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt as _;
@@ -219,14 +317,18 @@ async fn unusable_mongo_configuration_returns_a_terminal_error() {
 
 #[tokio::test]
 async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
-    for (startup_health, containment) in [
-        ("false", "false"),
-        ("false", "true"),
-        ("true", "false"),
-        ("true", "true"),
-    ] {
-        assert_cold_start(startup_health, containment).await;
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (startup_health, containment) in [
+                ("false", "false"),
+                ("false", "true"),
+                ("true", "false"),
+                ("true", "true"),
+            ] {
+                assert_cold_start(startup_health, containment).await;
+            }
+        })
+        .await;
 }
 
 async fn assert_cold_start(startup_health: &str, containment: &str) {
@@ -253,7 +355,7 @@ async fn assert_cold_start(startup_health: &str, containment: &str) {
     let key = config
         .auth_encryption_key
         .agent_manager_signing_key(&config.deployment_id);
-    let app = tokio::spawn(super::super::serve_on(
+    let app = tokio::task::spawn_local(super::super::serve_on(
         listener,
         config,
         telemetry::task_cohort::Cache::default(),
@@ -454,12 +556,6 @@ pub(in crate::startup::recovery) fn bind_test_address() -> String {
         .local_addr()
         .unwrap()
         .to_string()
-}
-
-pub(in crate::startup::recovery) async fn prepare_historical_store(db: &mongodb::Database) {
-    crate::store::MongoSandboxStore::open(db.client(), db.name())
-        .await
-        .unwrap();
 }
 
 pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {

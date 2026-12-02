@@ -33,20 +33,20 @@ pub(in crate::store) async fn ensure_indexes(
         ("agent_id", "trigger_first_unique_agent"),
         ("command_id", "trigger_first_unique_command"),
     ] {
-        collection(store)
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {field:1_i32})
-                    .options(
-                        mongodb::options::IndexOptions::builder()
-                            .name(name.to_owned())
-                            .unique(true)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))?;
+        super::schema::startup_indexes(
+            &collection(store),
+            [mongodb::IndexModel::builder()
+                .keys(doc! {field:1_i32})
+                .options(
+                    mongodb::options::IndexOptions::builder()
+                        .name(name.to_owned())
+                        .unique(true)
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))?;
     }
     Ok(())
 }

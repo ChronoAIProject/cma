@@ -3,11 +3,13 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError};
+#[cfg(test)]
+use mongodb::Client;
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
-    Client, Collection, IndexModel,
+    Collection, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,15 +59,22 @@ impl MongoOperationStore {
         Self::open(client, database).await
     }
 
+    #[cfg(test)]
     pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &[OPERATIONS]).await?;
-        let store = Self {
-            operations: majority_collection(&database, OPERATIONS),
-        };
-        store.ensure_expiry_index().await?;
-        tracing::info!("operation claim store ready");
-        Ok(store)
+        Self::prepare_schema(&database).await?;
+        Ok(Self::handles(&database))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[OPERATIONS]).await?;
+        Self::handles(database).ensure_expiry_index().await
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        Self {
+            operations: majority_collection(database, OPERATIONS),
+        }
     }
 
     async fn held(&self, claim: &OperationClaim) -> Result<Option<OperationDoc>, StoreError> {
@@ -81,8 +90,7 @@ impl MongoOperationStore {
     }
 
     async fn ensure_expiry_index(&self) -> Result<(), StoreError> {
-        self.operations
-            .create_index(expiry_index())
+        crate::store::schema::startup_indexes(&self.operations, [expiry_index()])
             .await
             .map_err(|error| {
                 StoreError::Unavailable(format!("operation outcome index: {error}"))

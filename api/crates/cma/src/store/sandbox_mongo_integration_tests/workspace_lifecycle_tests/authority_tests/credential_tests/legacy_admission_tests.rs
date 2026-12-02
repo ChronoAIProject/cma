@@ -249,8 +249,14 @@ async fn protected_late_result_refuses_after_retirement_and_takeover_without_los
         if takeover {
             f.takeover().await;
         } else {
+            let owner_store = f
+                .store
+                .clone()
+                .enable_agent_ownership("fixture-manager".into())
+                .await
+                .unwrap();
             let service = SandboxService::new(
-                Arc::new(f.store.clone()),
+                Arc::new(owner_store),
                 Arc::new(InMemoryProfileStore::default()),
                 SandboxPolicy::default(),
                 Arc::new(FixedSandboxCredentialPrerequisite::Ready),

@@ -70,6 +70,33 @@ fn effect_keys_are_stable_and_include_the_full_operation_identity() {
 }
 
 #[test]
+fn bootstrap_workspace_ids_fit_the_receiver_and_preserve_effect_keys() {
+    let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    for (index, action, full_key) in [
+        (
+            0,
+            "default-workspace",
+            "4a2b15dd2840c4f6d7d771b55799dec2e31c81be44b5ead79a3a6a2fea0fe101",
+        ),
+        (
+            1,
+            "profile-workspace-1",
+            "3e7bbcfa8e90d0c43bfb9ac459cf2734c5b27b2223c407332cb01961a0f53f38",
+        ),
+        (
+            u16::MAX,
+            "profile-workspace-65535",
+            "eb3919826ecc407b4ff9af13c59a9ea87979655d2fb77086456dfd666e5fcaed",
+        ),
+    ] {
+        assert_eq!(tree.supervisor_operation_key(action).as_str(), full_key);
+        let workspace_id = tree.bootstrap_workspace_id(index);
+        assert_eq!(workspace_id.as_str(), format!("wks_{}", &full_key[..60]));
+        assert_eq!(workspace_id.as_str().len(), 64);
+    }
+}
+
+#[test]
 fn funding_and_provider_keys_preserve_admitted_effect_identity() {
     let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
     let operation = tree.funding_operation_key(2);

@@ -28,13 +28,11 @@ const steps: Readonly<Record<string, string>> = {
 };
 const statuses: Readonly<Record<string, string>> = {
   provisioning: 'Starting',
-  installing: 'Starting',
   active: 'Live',
   pausing: 'Pausing',
   paused: 'Paused',
   reviving: 'Resuming',
   rotating: 'Resuming',
-  credential_rotating: 'Updating access',
   failed: 'Needs attention',
   retiring: 'Deleting',
   retired: 'Deleted',

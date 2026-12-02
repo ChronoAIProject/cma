@@ -1,0 +1,141 @@
+use std::ops::ControlFlow;
+
+use super::TransactionScope;
+use crate::sandbox::native_retire::RetirementReceipt;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::store::native_retirement_action::{
+    capture::retirement_inventory, close_workspaces_and_worktrees, RetirementInventory,
+};
+use crate::store::outbox_debts::{Origin, UnbindTarget};
+use crate::store::sandbox_maintenance::{
+    reviewed_retirement::scoped::{
+        prepare_reviewed_retirement, write_reviewed_retirement_receipt, ReviewEvidence,
+        ReviewedRetirementResult,
+    },
+    transaction::ApplyError as MaintenanceError,
+};
+use crate::store::sandbox_transactions::repository_failure::{
+    finish_repository_retirement, prepare_repository_retirement, PreparedRepositoryRetirement,
+};
+use crate::store::sandbox_transactions::{
+    atomic_retire::{finish_seal, prepare_seal, PendingSeal},
+    ApplyError,
+};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
+use layer2_core::sandbox::store::RepositoryPreparationRuntime;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, Workspace};
+use mongodb::bson::Document;
+
+impl TransactionScope<'_> {
+    pub(in crate::store) async fn prepare_retirement_seal(
+        &mut self,
+        store: &MongoSandboxStore,
+        request: &RetireRequest<'_>,
+    ) -> Result<ControlFlow<RetirementOutcome, PendingSeal>, ApplyError> {
+        prepare_seal(store, self.session, request).await
+    }
+
+    pub(in crate::store) async fn finish_retirement_seal(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PendingSeal,
+        inventory: RetirementInventory,
+    ) -> Result<RetirementOutcome, ApplyError> {
+        finish_seal(store, self.session, prepared, inventory).await
+    }
+
+    pub(in crate::store) async fn capture_retirement_inventory(
+        &mut self,
+        store: &MongoSandboxStore,
+        previous: &Document,
+        origin: &Origin,
+    ) -> Result<RetirementInventory, ApplyError> {
+        retirement_inventory(store, self.session, previous, origin).await
+    }
+
+    pub(in crate::store) async fn close_retirement_workspaces(
+        &mut self,
+        store: &MongoSandboxStore,
+        origin: &Origin,
+        at: &str,
+        lease: &Document,
+    ) -> Result<(), ApplyError> {
+        close_workspaces_and_worktrees(store, self.session, origin, at, lease).await
+    }
+
+    pub(in crate::store) async fn disable_retirement_triggers(
+        &mut self,
+        store: &MongoSandboxStore,
+        origin: &Origin,
+    ) -> Result<Vec<UnbindTarget>, ApplyError> {
+        crate::store::trigger_definitions::disable_owned_triggers(
+            store,
+            self.session,
+            &origin.sandbox_id,
+            &origin.owner_id,
+        )
+        .await
+        .map_err(|error| match error.get_custom::<SandboxStoreError>() {
+            Some(domain) => ApplyError::Domain(domain.clone()),
+            None => ApplyError::Driver(error),
+        })
+    }
+
+    pub(in crate::store) async fn stage_workspace_aggregate(
+        &mut self,
+        store: &MongoSandboxStore,
+        expected_revision: u64,
+        workspace: &Workspace,
+        event_at: &str,
+        event: &SandboxEventKind,
+    ) -> Result<(Workspace, SandboxEvent), ApplyError> {
+        crate::store::sandbox_transactions::stage_workspace_aggregate(
+            store,
+            self.session,
+            expected_revision,
+            workspace,
+            event_at,
+            event,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn prepare_reviewed_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        evidence: ReviewEvidence<'_>,
+    ) -> Result<ControlFlow<ReviewedRetirementResult, Sandbox>, MaintenanceError> {
+        prepare_reviewed_retirement(store, evidence, self.session).await
+    }
+
+    pub(in crate::store) async fn write_reviewed_retirement_receipt(
+        &mut self,
+        store: &MongoSandboxStore,
+        member: &ReviewedRetirementMember,
+        sandbox: Sandbox,
+        seal: RetirementReceipt,
+    ) -> Result<ReviewedRetirementResult, MaintenanceError> {
+        write_reviewed_retirement_receipt(store, member, sandbox, seal, self.session).await
+    }
+
+    pub(in crate::store) async fn prepare_repository_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        before: &Workspace,
+        failed: &Workspace,
+        runtime: &RepositoryPreparationRuntime,
+        at: &str,
+    ) -> Result<Option<PreparedRepositoryRetirement>, ApplyError> {
+        prepare_repository_retirement(store, self.session, before, failed, runtime, at).await
+    }
+
+    pub(in crate::store) async fn finish_repository_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PreparedRepositoryRetirement,
+    ) -> Result<(), ApplyError> {
+        finish_repository_retirement(store, self.session, prepared).await
+    }
+}

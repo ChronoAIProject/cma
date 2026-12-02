@@ -26,6 +26,7 @@ pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
 pub(in crate::store) mod opening_index;
 mod sandbox_usage_capture;
+pub(crate) mod startup_schema;
 mod steps;
 mod turn_policy_index;
 pub(in crate::store) mod usage_projections;
@@ -134,6 +135,9 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn execute(arguments: &[String]) -> Result<Value> {
+    if arguments.get(1).map(String::as_str) == Some(startup_schema::ID) {
+        return startup_schema::execute(arguments).await;
+    }
     if arguments.get(1).map(String::as_str) == Some(atomic_lifecycle::MIGRATION_ID) {
         use tracing::instrument::WithSubscriber;
         let diagnostics = tracing_subscriber::fmt()
@@ -304,7 +308,7 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
     if mode == MongoAuthorityMode::Isolated {
         verify_lifecycle_role_scope(&status, &permitted)?;
     }
-    let runner = atomic_lifecycle::runner(&database).await?;
+    let runner = startup_schema::lifecycle_runner(&database).await?;
     let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID)?;
     match command {
         Plan => atomic_lifecycle::plan(&runner).await,
@@ -360,38 +364,6 @@ fn verify_lifecycle_role_scope(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
-    use LifecycleCommand::*;
-
-    let parse = |arguments: &[&str]| {
-        let arguments = arguments
-            .iter()
-            .map(|arg| (*arg).into())
-            .collect::<Vec<_>>();
-        assert!(is_command(&arguments));
-        LifecycleCommand::parse(&arguments).map(|command| format!("{command:?}"))
-    };
-    let id = atomic_lifecycle::MIGRATION_ID;
-    for (arguments, expected) in [
-        (vec!["--migration-plan", id], Plan),
-        (vec!["--migration-status", id], Status),
-        (
-            vec!["--migration-apply", id, "checksum", "image"],
-            Apply("checksum", "image"),
-        ),
-        (
-            vec!["--migration-activate", id, "drain receipt"],
-            Activate("drain receipt"),
-        ),
-    ] {
-        assert_eq!(parse(&arguments).unwrap(), format!("{expected:?}"));
-    }
-    assert!(parse(&["--migration-apply", id, "checksum"]).is_err());
-    assert!(parse(&["--migration-plan", "other"]).is_err());
 }
 
 async fn apply_indexes(

@@ -9,10 +9,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
 // Run this against a stamped CMA executable and two releases of the same
-// disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
+// disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>
+// [create-pause|paused-update]. The default exercises explicit Revive and active Update.
 // The fixture's OAuth provider must authorize a disposable owner and return
 // renewable credentials when CMA exchanges the authorization code.
 const trace = 'cma_sandbox_dispatch';
+const admissionTrace = 'cma::store::sandbox_admission::retry';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hexSha = /^[a-f0-9]{64}$/;
 
@@ -28,7 +30,8 @@ export function parseWitness(line) {
   }
   assert(hexSha.test(fields.sandbox_sha256) && hexSha.test(fields.operation_sha256),
     'dispatch identity is missing');
-  assert(['custody_confirmed', 'terminal_applied'].includes(fields.event), 'unknown dispatch event');
+  assert(['custody_confirmed', 'undispatched_create_confirmed', 'terminal_applied'].includes(fields.event),
+    'unknown dispatch event');
   return fields;
 }
 
@@ -44,10 +47,26 @@ export function matchOperation(rows, kind, sandbox) {
     && row.receiver_epoch === terminal.receiver_epoch
     && row.runtime_generation === terminal.runtime_generation);
   if (!custody) return undefined;
-  assert(rows.indexOf(custody) < rows.indexOf(terminal), kind + ' applied before receiver custody');
+  assert(rows.indexOf(custody) < rows.indexOf(terminal), kind + ' applied before custody confirmation');
   return {kind, sandbox_sha256: sandbox, operation_sha256: terminal.operation_sha256,
     op_fence: terminal.op_fence, receiver_epoch: terminal.receiver_epoch,
-    runtime_generation: terminal.runtime_generation};
+    runtime_generation: terminal.runtime_generation, authority: custody.event};
+}
+
+function parseAdmission(line) {
+  if (!line.includes(admissionTrace + ': native prepared admission completed')) return undefined;
+  const outcome = line.match(/\boutcome="?(hit|miss_[a-z0-9_]+|replay)"?(?=\s|$)/)?.[1];
+  const sandbox = line.match(/\bsandbox_id=([A-Za-z0-9_.:-]+)(?=\s|$)/)?.[1];
+  assert(outcome && sandbox, 'prepared admission outcome is missing');
+  return {outcome, sandbox_sha256: digest(sandbox)};
+}
+
+function matchAdmission(rows, sandbox) {
+  const originals = rows.filter(row => row.sandbox_sha256 === sandbox && row.outcome !== 'replay');
+  const admission = originals[0];
+  if (!admission) return undefined;
+  assert(originals.every(row => row.outcome === admission.outcome), 'conflicting Sandbox Create admission outcomes');
+  return admission;
 }
 
 async function until(read, accepted, label, interval = 250, timeout = 180000) {
@@ -62,7 +81,7 @@ async function until(read, accepted, label, interval = 250, timeout = 180000) {
 
 function start(binary, env, output, args = []) {
   const child = spawn(binary, args, {
-    env: {...env, RUST_LOG: 'warn,' + trace + '=debug'},
+    env: {...env, RUST_LOG: `warn,${trace}=debug,${admissionTrace}=info`},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {child, exited: false, closed: false, code: null};
@@ -88,6 +107,8 @@ function start(binary, env, output, args = []) {
           }
           const evidence = parseWitness(line);
           if (evidence) output.rows.push(evidence);
+          const admission = parseAdmission(line);
+          if (admission) output.admissions.push(admission);
         } catch (error) {
           output.issues.push(error);
         }
@@ -172,9 +193,11 @@ async function sendLoopback(base, publicOrigin, path, {method, headers, body} = 
   return {status: response.statusCode, headers: response.headers, body: await text(response)};
 }
 
-async function run(fixture) {
+async function run(fixture, scenario = 'active-update') {
   const {binary, sha, initial_environment: initial, updated_environment: updated,
     create_body: createBody, target_version: target} = fixture;
+  assert(['active-update', 'create-pause', 'paused-update'].includes(scenario),
+    'unknown production dispatch scenario');
   assert(/^[a-f0-9]{40}$/.test(sha));
   fixtureEnvironment(initial, updated);
   const stamp = JSON.parse(execFileSync(binary, ['--print-build-info'], {
@@ -184,12 +207,13 @@ async function run(fixture) {
   assert(typeof target === 'string' && target.length > 0, 'image target required');
   const base = 'http://' + initial.CHRONO_SERVER_BIND;
   const publicOrigin = new URL(initial.CHRONO_SERVER_PUBLIC_URL);
-  const output = {rows: [], issues: []};
+  const output = {rows: [], issues: [], admissions: []};
   const operations = [];
   let serving;
   let ownerCookie;
   let sandboxPath;
   let sandboxHash;
+  let admission;
 
   function send(path, options = {}) {
     assert(!serving.exited, 'composed CMA exited');
@@ -231,7 +255,7 @@ async function run(fixture) {
       assert.equal(operation.id, admitted.id);
       assert(!['failed', 'waiting_for_connection'].includes(operation.status));
       return operation;
-    }, row => row.status === 'succeeded' && row.agent_id, 'prepared creation');
+    }, row => row.status === 'succeeded' && row.agent_id, 'Sandbox creation');
     const agentPath = '/api/v1/agents/' + encodeURIComponent(created.agent_id);
     const agent = await request(agentPath, 200);
     assert(typeof agent.sandbox?.id === 'string' && agent.sandbox.id.length > 0);
@@ -244,56 +268,96 @@ async function run(fixture) {
     }, Boolean, kind + ' with matching receiver custody');
     const status = expected => until(() => request(sandboxPath, 200),
       detail => detail.sandbox?.status === expected, expected);
-    operations.push(await witness('ClaimPreparedSandbox'));
+    admission = await until(() => {
+      assert(!serving.exited, 'composed CMA exited while waiting for Create admission');
+      assertDispatchHealthy(output);
+      return matchAdmission(output.admissions, sandboxHash);
+    }, Boolean, 'Sandbox Create admission outcome');
+    const createKind = admission.outcome === 'hit' ? 'ClaimPreparedSandbox' : 'ProvisionSandbox';
+    operations.push(await witness(createKind));
     const original = await status('active');
     const originalImage = original.sandbox.runtime_update?.current_version;
     assert(typeof originalImage === 'string' && originalImage.length > 0);
     await request(sandboxPath + '/pause', 202, 'POST');
     await status('paused');
     operations.push(await witness('PauseSandbox'));
-    await request(sandboxPath + '/revive', 202, 'POST');
-    await status('active');
-    operations.push(await witness('ReviveSandbox'));
+    if (scenario !== 'create-pause') {
+      const updateWhilePaused = scenario === 'paused-update';
+      if (!updateWhilePaused) {
+        await request(sandboxPath + '/revive', 202, 'POST');
+        await status('active');
+        operations.push(await witness('ReviveSandbox'));
+      }
 
-    await stop(serving);
-    assertDispatchHealthy(output);
-    assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
-    serving = start(binary, updated, output);
-    await ready();
-    const selected = (await status('active')).sandbox.runtime_update;
-    assert.equal(selected?.latest_version, target, 'qualified image target changed');
-    assert.equal(selected?.current_version, originalImage,
-      'Revive changed the original image');
-    assert(selected?.can_update === true && selected?.current_version !== target,
-      'fixture must select a different qualified image');
-    await request(sandboxPath + '/runtime-update', 202, 'POST', {target_version: target});
-    await until(() => request(sandboxPath, 200), detail => {
-      assert.notEqual(detail.sandbox.runtime_update?.state, 'failed');
-      return detail.sandbox.status === 'active'
-        && detail.sandbox.runtime_update?.state === 'up_to_date'
-        && detail.sandbox.runtime_update?.current_version === target;
-    }, 'Image Update');
-    operations.push(await witness('UpdateSandboxImage'));
+      await stop(serving);
+      assertDispatchHealthy(output);
+      assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
+      serving = start(binary, updated, output);
+      await ready();
+      const selected = (await status(updateWhilePaused ? 'paused' : 'active')).sandbox.runtime_update;
+      assert.equal(selected?.latest_version, target, 'qualified image target changed');
+      assert.equal(selected?.current_version, originalImage, 'retained image changed before Update');
+      assert(selected?.can_update === true && selected?.current_version !== target,
+        'fixture must select a different qualified image');
+      await request(sandboxPath + '/runtime-update', 202, 'POST', {target_version: target});
+      if (updateWhilePaused) operations.push(await witness('ReviveSandbox'));
+      await until(() => request(sandboxPath, 200), detail => {
+        assert.notEqual(detail.sandbox.runtime_update?.state, 'failed');
+        return detail.sandbox.status === 'active'
+          && detail.sandbox.runtime_update?.state === 'up_to_date'
+          && detail.sandbox.runtime_update?.current_version === target;
+      }, 'Image Update');
+      operations.push(await witness('UpdateSandboxImage'));
+    }
   } finally {
     try {
       if (sandboxPath && !serving?.exited) await request(sandboxPath, 202, 'DELETE');
     } finally {
       await stop(serving);
+      console.log(JSON.stringify({sandbox_admissions: output.admissions}));
       assertDispatchHealthy(output);
     }
   }
-  assert.equal(serving.code, 0, 'updated CMA generation failed to shut down cleanly');
+  assert.equal(serving.code, 0, 'final CMA generation failed to shut down cleanly');
+  assert.deepEqual(matchAdmission(output.admissions, sandboxHash), admission);
   for (const operation of operations) {
     assert.deepEqual(matchOperation(output.rows, operation.kind, sandboxHash), operation);
   }
   assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
   assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
     'successive requests did not advance the Sandbox fence');
-  console.log(JSON.stringify({candidate: sha, replicated: true, operations}));
+  console.log(JSON.stringify({candidate: sha, replicated: true, scenario, admission, operations}));
 }
 
 async function testWitness() {
   const {test} = await import('node:test');
+  test('distinguishes a replay from a definitive admission for the same Sandbox', () => {
+    const row = (outcome, sandbox) => parseAdmission(admissionTrace
+      + `: native prepared admission completed outcome="${outcome}" sandbox_id=${sandbox}`);
+    const sandbox = 'fixture-sandbox';
+    const hash = digest(sandbox);
+    const replay = row('replay', sandbox);
+    const cold = row('miss_no_ready_capacity', sandbox);
+    assert.equal(replay.outcome, 'replay');
+    assert.equal(matchAdmission([replay, row('hit', 'another-sandbox')], hash), undefined);
+    assert.deepEqual(matchAdmission([replay, cold, replay], hash), cold);
+    assert.throws(() => matchAdmission([cold, row('hit', sandbox)], hash), /conflicting Sandbox Create/);
+  });
+  test('requires the accepted receiver for a cold Create terminal', () => {
+    const admission = parseAdmission(admissionTrace + ': native prepared admission completed '
+      + 'outcome="miss_no_candidate" sandbox_id=fixture-sandbox');
+    assert.equal(admission.outcome, 'miss_no_candidate');
+    const identity = {kind: 'ProvisionSandbox', sandbox_sha256: admission.sandbox_sha256,
+      operation_sha256: digest('fixture-operation'), op_fence: 1, receiver_epoch: 1, runtime_generation: 1};
+    const allocation = {...identity, event: 'undispatched_create_confirmed'};
+    const receiver = {...identity, event: 'custody_confirmed'};
+    const terminal = {...identity, event: 'terminal_applied'};
+    const match = rows => matchOperation(rows, identity.kind, identity.sandbox_sha256);
+    assert.equal(match([allocation, terminal]), undefined);
+    assert.equal(match([allocation, {...receiver, op_fence: 2}, terminal]), undefined);
+    assert.equal(match([allocation, receiver, terminal]).authority, receiver.event);
+    assert.throws(() => match([allocation, terminal, receiver]), /applied before custody confirmation/);
+  });
   const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
     + ' operation_sha256=' + digest('fixture-operation')
     + ' op_fence=1 receiver_epoch=1 runtime_generation=1';
@@ -321,7 +385,7 @@ async function testWitness() {
   for (const stream of ['stdout', 'stderr']) {
     for (const generation of [1, 2]) {
       test(`retains the last ${stream} dispatch error from generation ${generation}`, async () => {
-        const output = {rows: [], issues: []};
+        const output = {rows: [], issues: [], admissions: []};
         await collect(output, stream, generation === 1 ? dispatchError : '', 1);
         await collect(output, stream, generation === 2 ? dispatchError : '', 2);
         assert.throws(() => assertDispatchHealthy(output), /handlers are unregistered/);
@@ -329,7 +393,7 @@ async function testWitness() {
     }
   }
   test('rejects a duplicate terminal delivered during shutdown', async () => {
-    const output = {rows: [], issues: []};
+    const output = {rows: [], issues: [], admissions: []};
     const terminal = witnessLine('terminal_applied');
     await collect(output, 'stdout', terminal, 1);
     assert(matchOperation(output.rows, 'PauseSandbox', digest('fixture-sandbox')));
@@ -385,6 +449,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (config === '--self-test') {
     await testWitness();
   } else {
-    await run(JSON.parse(readFileSync(config, 'utf8')));
+    await run(JSON.parse(readFileSync(config, 'utf8')), process.argv[3]);
   }
 }

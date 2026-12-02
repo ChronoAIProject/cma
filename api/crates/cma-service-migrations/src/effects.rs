@@ -107,8 +107,11 @@ pub async fn effect<T>(
     // generic migration can re-inspect and resume after such a reply.
     if result.is_ok()
         || result.as_ref().err().is_some_and(|error| {
-            matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(_))
-                && !error.contains_label("UnknownTransactionCommitResult")
+            matches!(
+                error.kind.as_ref(),
+                mongodb::error::ErrorKind::Command(_)
+                    | mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(_))
+            ) && !error.contains_label("UnknownTransactionCommitResult")
                 && !error.contains_label("RetryableWriteError")
         })
     {

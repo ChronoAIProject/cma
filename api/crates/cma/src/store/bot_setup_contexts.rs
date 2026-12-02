@@ -6,10 +6,12 @@ use super::{
     schema::{self, DOCUMENT_SCHEMA_VERSION},
 };
 use layer2_core::{bots::BotError, StoreError};
+#[cfg(test)]
+use mongodb::Client;
 use mongodb::{
     bson::{doc, DateTime},
     options::IndexOptions,
-    Client, Collection, IndexModel,
+    Collection, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +29,7 @@ pub(crate) struct MongoBotSetupContextStore {
     cipher: AuthCipher,
 }
 impl MongoBotSetupContextStore {
+    #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
         database: &str,
@@ -34,21 +37,37 @@ impl MongoBotSetupContextStore {
         key: &AuthEncryptionKey,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &["bot_setup_contexts"]).await?;
-        let records = majority_collection(&database, "bot_setup_contexts");
-        records
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"expires_at": 1})
-                    .options(
-                        IndexOptions::builder()
-                            .expire_after(std::time::Duration::ZERO)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|_| StoreError::Unavailable("setup context index unavailable".into()))?;
+        let database = &database;
+        Self::prepare_schema(database).await?;
+        Self::handles(database, deployment, key)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &["bot_setup_contexts"]).await?;
+        let records: mongodb::Collection<Document> =
+            majority_collection(database, "bot_setup_contexts");
+        crate::store::schema::startup_indexes(
+            &records,
+            [IndexModel::builder()
+                .keys(doc! {"expires_at": 1})
+                .options(
+                    IndexOptions::builder()
+                        .expire_after(std::time::Duration::ZERO)
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("setup context index unavailable".into()))?;
+        Ok(())
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment: &str,
+        key: &AuthEncryptionKey,
+    ) -> Result<Self, StoreError> {
+        let records = majority_collection(database, "bot_setup_contexts");
         Ok(Self {
             records,
             cipher: AuthCipher::new(deployment, key)?,

@@ -79,10 +79,20 @@ pub struct MongoBotStore {
     records: Collection<BotDocument>,
 }
 impl MongoBotStore {
+    #[cfg(test)]
     pub async fn open(client: &Client, database: &str) -> Result<Self, BotError> {
-        let records = super::durability::majority_collection(&client.database(database), "bots");
-        records
-            .create_indexes([
+        let database = client.database(database);
+        let database = &database;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), BotError> {
+        let records: mongodb::Collection<mongodb::bson::Document> =
+            super::durability::majority_collection(database, "bots");
+        crate::store::schema::startup_indexes(
+            &records,
+            [
                 IndexModel::builder()
                     .keys(doc! {"owner":1,"creation_key_hash":1})
                     .options(
@@ -98,13 +108,19 @@ impl MongoBotStore {
                 IndexModel::builder()
                     .keys(doc! {"runnable":1,"_id":1})
                     .build(),
-            ])
-            .await
-            .map_err(|_| BotError::Unavailable)?;
-        Ok(Self {
-            client: client.clone(),
+            ],
+        )
+        .await
+        .map_err(|_| BotError::Unavailable)?;
+        Ok(())
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        let records = crate::store::durability::majority_collection(database, "bots");
+        Self {
+            client: database.client().clone(),
             records,
-        })
+        }
     }
     async fn rows(
         &self,

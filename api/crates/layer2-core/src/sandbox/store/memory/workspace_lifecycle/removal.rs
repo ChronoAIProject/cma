@@ -1,7 +1,15 @@
 //! In-memory Workspace settlement and retained directory tombstones.
 
+use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
+
+mod offline_child;
+#[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
+mod victim_tests;
+use offline_child::settle_offline_child;
 
 impl InMemorySandboxStore {
     /// Read incarnation-bound removals for the Sandbox's current retained home.
@@ -60,28 +68,266 @@ pub(super) fn workspace_victims(
     (agents, worktrees)
 }
 
+pub(super) fn advance_active_removal(
+    state: &mut State,
+    claimed: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+    let now = workspace_clock_ms()?;
+    let effect = check_memory_operation(state, claimed, lease, now)?;
+    if lease.op_kind != MajorOpKind::RemoveWorkspace
+        || (lease.phase == OpExecPhase::Executing && lease.deadline_at_ms <= now)
+        || (lease.phase == OpExecPhase::FencingRollback && effect.target.is_none())
+        || parent.status != SandboxStatus::Active
+        || parent.id != claimed.sandbox_id
+        || parent.owner != claimed.owner
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || state.sandboxes.get(&parent.id) != Some(parent)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    validate_removal_victims(state, claimed, effect)?;
+    let children: Vec<_> = effect
+        .agents
+        .iter()
+        .map(|id| state.agents[id].clone())
+        .collect();
+    if victims_are_terminal(state, claimed, effect) {
+        return Ok(Some(children));
+    }
+    if lease.phase == OpExecPhase::FencingRollback {
+        return Ok(None);
+    }
+    let mut candidate = state.clone();
+    stage_active_child_controls(&mut candidate, claimed, &children, at)?;
+    *state = candidate;
+    Ok(None)
+}
+
+fn stage_active_child_controls(
+    state: &mut State,
+    workspace: &Workspace,
+    children: &[Agent],
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    use super::super::agent_control::{
+        stage_workspace_removal_delete, stage_workspace_removal_stop,
+    };
+    use crate::sandbox::store::{AgentControlTarget, AgentDeleteRequest, AgentStopRequest};
+    use crate::sandbox::AgentStopReason;
+
+    for child in children {
+        if child.workspace_id != workspace.id
+            || child.sandbox_id != workspace.sandbox_id
+            || child.owner != workspace.owner
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let target = AgentControlTarget::from(child);
+        let result = match Workspace::removal_agent_action(SandboxStatus::Active, child.status) {
+            Some(MajorOpKind::StopAgent) => stage_workspace_removal_stop(
+                state,
+                AgentStopRequest {
+                    target,
+                    reason: AgentStopReason::Owner,
+                    requested_at: at.to_owned(),
+                },
+            ),
+            Some(MajorOpKind::DeleteAgent) => stage_workspace_removal_delete(
+                state,
+                AgentDeleteRequest {
+                    target,
+                    requested_at: at.to_owned(),
+                },
+            ),
+            _ => continue,
+        };
+        result.map_err(child_control_error)?;
+    }
+    Ok(())
+}
+
 pub(super) fn victims_are_terminal(
     state: &State,
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> bool {
+    victims_match(state, workspace, effect)
+        && effect
+            .agents
+            .iter()
+            .all(|id| qualified_child_delete(state, &state.agents[id]))
+        && effect
+            .worktrees
+            .iter()
+            .all(|id| state.worktrees[id].status == WorktreeStatus::Removed)
+}
+
+pub(super) fn validate_removal_victims(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<(), SandboxStoreError> {
+    if state.worktrees.values().any(|tree| {
+        tree.workspace_id == workspace.id
+            && (tree.sandbox_id != workspace.sandbox_id || tree.owner != workspace.owner)
+    }) || state.agents.values().any(|agent| {
+        agent.workspace_id == workspace.id
+            && (agent.sandbox_id != workspace.sandbox_id
+                || agent.owner != workspace.owner
+                || (agent.status != AgentStatus::Deleted
+                    && state.worktrees.get(&agent.worktree_id).is_none_or(|tree| {
+                        tree.workspace_id != workspace.id
+                            || tree.agent_id.as_ref() != Some(&agent.id)
+                    })))
+    }) {
+        return Err(SandboxStoreError::Corrupt(
+            "workspace child lineage is inconsistent".into(),
+        ));
+    }
+    if !victims_match(state, workspace, effect)
+        || effect.agents.iter().any(|id| {
+            let agent = &state.agents[id];
+            agent.status == AgentStatus::Deleted && !qualified_child_delete(state, agent)
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
+    effect.worktrees.iter().all(|id| {
+        let tree = &state.worktrees[id];
+        tree.status == WorktreeStatus::Removed
+            || tree
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| state.agents[agent].status != AgentStatus::Deleted)
+    })
+}
+
+fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectState) -> bool {
     let (agents, worktrees) = workspace_victims(state, workspace);
     agents == effect.agents
         && worktrees == effect.worktrees
-        && agents.iter().all(|id| {
-            state.agents.get(id).is_some_and(|agent| {
-                agent.sandbox_id == workspace.sandbox_id
-                    && agent.owner == workspace.owner
-                    && agent.status == AgentStatus::Deleted
-            })
+        && effect.agents.iter().all(|id| {
+            let agent = &state.agents[id];
+            agent.sandbox_id == workspace.sandbox_id
+                && agent.owner == workspace.owner
+                && state.worktrees.get(&agent.worktree_id).is_some_and(|tree| {
+                    tree.workspace_id == workspace.id && tree.agent_id.as_ref() == Some(id)
+                })
         })
-        && worktrees.iter().all(|id| {
-            state.worktrees.get(id).is_some_and(|worktree| {
-                worktree.sandbox_id == workspace.sandbox_id
-                    && worktree.owner == workspace.owner
-                    && worktree.status == WorktreeStatus::Removed
-            })
+        && effect.worktrees.iter().all(|id| {
+            let tree = &state.worktrees[id];
+            tree.sandbox_id == workspace.sandbox_id
+                && tree.owner == workspace.owner
+                && tree.agent_id.as_ref().is_none_or(|agent_id| {
+                    state.agents.get(agent_id).is_some_and(|agent| {
+                        agent.workspace_id == workspace.id && agent.worktree_id == *id
+                    })
+                })
         })
+}
+
+fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
+    let Some(tree) = linked_removed_worktree(state, agent) else {
+        return false;
+    };
+    if agent.status != AgentStatus::Deleted
+        || agent.operation_lease().is_some()
+        || agent.requested_stop_reason.is_some()
+        || agent.conversation.active_turn.is_some()
+        || !agent.work.is_settled()
+        || !terminal_delete_log(state, agent)
+    {
+        return false;
+    }
+    let Some(witness) = state.agent_delete_witnesses.get(&agent.id) else {
+        return agent.operation_fence() == 0
+            && agent
+                .deleted_at
+                .as_deref()
+                .and_then(crate::seconds_from_rfc3339)
+                .is_some();
+    };
+    witness.lease.op_fence > 0
+        && agent.operation_fence() == witness.lease.op_fence
+        && witness.lease.op_kind == MajorOpKind::DeleteAgent
+        && witness.lease.phase == OpExecPhase::Executing
+        && !witness.lease.op_id.is_empty()
+        && (1..=witness.lease.op_fence).contains(&witness.lease.originating_fence())
+        && witness.agent_revision == agent.revision
+        && witness.worktree_id == tree.id
+        && witness.worktree_revision == tree.revision
+        && witness.terminal_seq == agent.conversation.last_seq
+}
+
+fn linked_removed_worktree<'a>(state: &'a State, agent: &Agent) -> Option<&'a Worktree> {
+    state.worktrees.get(&agent.worktree_id).filter(|tree| {
+        tree.status == WorktreeStatus::Removed
+            && tree.agent_id.as_ref() == Some(&agent.id)
+            && tree.workspace_id == agent.workspace_id
+            && tree.sandbox_id == agent.sandbox_id
+            && tree.owner == agent.owner
+    })
+}
+
+fn terminal_delete_log(state: &State, agent: &Agent) -> bool {
+    state
+        .agent_logs
+        .get(&agent.id)
+        .and_then(|log| log.last())
+        .is_some_and(|entry| {
+            entry.agent_id == agent.id
+                && entry.seq == agent.conversation.last_seq
+                && agent.deleted_at.as_deref() == Some(entry.appended_at.as_str())
+                && entry.kind == AgentLogKind::Deleted
+        })
+}
+
+pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
+    state: &mut State,
+    lease: &ActiveOpLease,
+    agent: &Agent,
+) -> Result<(), SandboxStoreError> {
+    let executing = state
+        .agents
+        .get(&agent.id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    if executing.status != AgentStatus::Deleting
+        || executing.operation_lease() != Some(lease)
+        || executing.revision.checked_add(1) != Some(agent.revision)
+        || executing.worktree_id != agent.worktree_id
+        || executing.workspace_id != agent.workspace_id
+        || executing.sandbox_id != agent.sandbox_id
+        || executing.owner != agent.owner
+        || lease.op_kind != MajorOpKind::DeleteAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_fence == 0
+        || lease.op_id.is_empty()
+        || lease.op_fence != agent.operation_fence()
+        || agent.status != AgentStatus::Deleted
+        || agent.operation_lease().is_some()
+        || !terminal_delete_log(state, agent)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let tree = linked_removed_worktree(state, agent).ok_or(SandboxStoreError::Conflict)?;
+    let witness = MemoryAgentDeleteWitness {
+        lease: lease.clone(),
+        agent_revision: agent.revision,
+        worktree_id: tree.id.clone(),
+        worktree_revision: tree.revision,
+        terminal_seq: agent.conversation.last_seq,
+    };
+    state
+        .agent_delete_witnesses
+        .insert(agent.id.clone(), witness);
+    Ok(())
 }
 
 pub(super) fn offline_parent(parent: &Sandbox) -> bool {
@@ -94,11 +340,7 @@ pub(super) fn offline_parent(parent: &Sandbox) -> bool {
         return false;
     }
     match parent.status {
-        SandboxStatus::Paused => parent
-            .lifecycle
-            .home
-            .as_ref()
-            .is_some_and(|home| home.attachment().is_some()),
+        SandboxStatus::Paused => parent.workspace_offline_pause_fence().is_some(),
         SandboxStatus::Retired => parent.retired_at.is_some() && parent.validate().is_ok(),
         _ => false,
     }
@@ -113,34 +355,87 @@ pub(super) fn settle_offline_memory(
         .sandboxes
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    if parent.owner != workspace.owner || !offline_parent(parent) {
+    if parent.owner != workspace.owner
+        || !matches!(
+            parent.status,
+            SandboxStatus::Paused | SandboxStatus::Retired
+        )
+    {
         return Err(SandboxStoreError::SandboxNotReady);
     }
     let effect = state
         .workspace_effects
         .get(&workspace.id)
         .ok_or(SandboxStoreError::Conflict)?;
-    if workspace.status != WorkspaceStatus::Removing
-        || effect.lease.op_kind != MajorOpKind::RemoveWorkspace
-        || !victims_are_terminal(state, workspace, effect)
+    if workspace.status != WorkspaceStatus::Removing {
+        return Err(SandboxStoreError::Conflict);
+    }
+    validate_removal_victims(state, workspace, effect)?;
+    let terminal = victims_are_terminal(state, workspace, effect);
+    if parent.status == SandboxStatus::Retired {
+        if !offline_parent(parent) || !terminal {
+            return Err(SandboxStoreError::SandboxNotReady);
+        }
+        validate_removal_lease(workspace, effect)?;
+        return finish_memory_removal(state, workspace, at);
+    }
+    if !offline_parent(parent)
+        || !can_settle_offline(state, effect)
+        || (!terminal && effect.lease.phase != OpExecPhase::Executing)
+    {
+        return Ok(workspace.clone());
+    }
+    validate_removal_lease(workspace, effect)?;
+
+    let mut candidate = state.clone();
+    let mut effect = effect.clone();
+    let mut paths = workspace.removal_directory_paths(
+        effect.agents.iter().map(|id| &state.agents[id]),
+        effect.worktrees.iter().map(|id| &state.worktrees[id]),
+    )?;
+    let home_identity = retained_home_identity(parent)?;
+    if !terminal {
+        for id in &effect.agents {
+            let agent = candidate.agents[id].clone();
+            if agent.status != AgentStatus::Deleted {
+                paths.extend(settle_offline_child(&mut candidate, workspace, agent, at)?);
+            }
+        }
+    }
+    if !victims_are_terminal(&candidate, workspace, &effect) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    effect.directory_removal = Some(WorkspaceDirectoryRemoval {
+        home_identity,
+        paths,
+    });
+    let removed = finish_memory_removal(&mut candidate, workspace, at)?;
+    candidate
+        .workspace_effects
+        .insert(removed.id.clone(), effect);
+    *state = candidate;
+    Ok(removed)
+}
+
+fn validate_removal_lease(
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<(), SandboxStoreError> {
+    if !workspace.has_valid_removal_lease(&effect.lease)
+        || effect.lease.originating_fence() != effect.originating_fence
     {
         return Err(SandboxStoreError::Conflict);
     }
-    if parent.status == SandboxStatus::Retired {
-        return finish_memory_removal(state, workspace, at);
+    Ok(())
+}
+
+fn child_control_error(error: super::super::super::AgentControlStoreError) -> SandboxStoreError {
+    use super::super::super::AgentControlStoreError;
+    match error {
+        AgentControlStoreError::Corrupt(detail) => SandboxStoreError::Corrupt(detail),
+        AgentControlStoreError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
+        _ => SandboxStoreError::Conflict,
     }
-    let directory_removal = WorkspaceDirectoryRemoval {
-        home_identity: retained_home_identity(parent)?,
-        paths: workspace.removal_directory_paths(
-            effect.agents.iter().map(|id| &state.agents[id]),
-            effect.worktrees.iter().map(|id| &state.worktrees[id]),
-        )?,
-    };
-    let mut effect = effect.clone();
-    effect.directory_removal = Some(directory_removal);
-    let removed = finish_memory_removal(state, workspace, at)?;
-    state.workspace_effects.insert(removed.id.clone(), effect);
-    Ok(removed)
 }
 
 fn retained_home_identity(parent: &Sandbox) -> Result<String, SandboxStoreError> {

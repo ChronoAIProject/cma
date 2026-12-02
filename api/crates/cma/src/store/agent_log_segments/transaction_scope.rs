@@ -9,6 +9,8 @@ use uuid::Uuid;
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
 mod page;
+mod retired_agent;
+mod retirement;
 
 pub(in crate::store) struct TransactionScope<'session> {
     session: &'session mut ClientSession,
@@ -34,6 +36,39 @@ impl<'session> TransactionScope<'session> {
             identity: TransactionIdentity::new(session.id().clone()),
             session,
         })
+    }
+
+    /// Start settlement against a freshly observed offline parent.
+    pub(in crate::store) async fn start_workspace_offline_removal(
+        session: &'session mut ClientSession,
+    ) -> Result<Self, mongodb::error::Error> {
+        crate::store::workspace_admission::commit::start_paused_settlement(session).await?;
+        Ok(Self {
+            identity: TransactionIdentity::new(session.id().clone()),
+            session,
+        })
+    }
+
+    pub(in crate::store) async fn prepare_workspace_removal(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        id: &layer2_core::WorkspaceId,
+        owner: &layer2_core::SubjectId,
+        at: &str,
+        claimed: Option<&layer2_core::sandbox::Workspace>,
+    ) -> Result<
+        crate::store::workspace_removal::PreparedWorkspaceRemoval,
+        crate::store::workspace_admission::ApplyError,
+    > {
+        crate::store::workspace_removal::prepare_removal(
+            store,
+            id,
+            owner,
+            at,
+            claimed,
+            self.session,
+        )
+        .await
     }
 
     pub(in crate::store) async fn check_lifecycle_fence(

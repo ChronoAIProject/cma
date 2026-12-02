@@ -52,7 +52,6 @@ it('resets page backoff for lifecycle or runtime progress and explicit refresh',
         state: 'updating',
         canUpdate: false,
         preservesHome: true,
-        schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
       },
     }),
   ).not.toBe(key);

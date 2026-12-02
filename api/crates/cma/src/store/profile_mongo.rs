@@ -9,7 +9,6 @@ use super::{
         AGENT_PROFILES, AGENT_PROFILE_REVISIONS, SANDBOX_PROFILES, SANDBOX_PROFILE_REVISIONS,
         WORKSPACE_PROFILES, WORKSPACE_PROFILE_REVISIONS,
     },
-    schema::initialize_collections,
 };
 
 const PROFILE_COLLECTIONS: &[&str] = &[
@@ -39,20 +38,26 @@ pub struct MongoProfileStore {
 impl MongoProfileStore {
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, StoreError> {
         let database = client.database(name);
-        initialize_collections(&database, PROFILE_COLLECTIONS).await?;
-        let store = Self {
-            client: client.clone(),
+        Self::prepare_schema(&database).await?;
+        Ok(Self::handles(&database))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        super::schema::ensure_collections(database, PROFILE_COLLECTIONS).await?;
+        super::profiles::ensure_indexes(&Self::handles(database)).await
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        Self {
+            client: database.client().clone(),
             startup_document_containment: false,
             held_default_profiles: Default::default(),
-            agent_profiles: majority_collection(&database, AGENT_PROFILES),
-            agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
-            workspace_profiles: majority_collection(&database, WORKSPACE_PROFILES),
-            workspace_revisions: majority_collection(&database, WORKSPACE_PROFILE_REVISIONS),
-            sandbox_profiles: majority_collection(&database, SANDBOX_PROFILES),
-            sandbox_revisions: majority_collection(&database, SANDBOX_PROFILE_REVISIONS),
-        };
-        super::profiles::ensure_indexes(&store).await?;
-        tracing::info!(database = name, "sandbox-profile Mongo store ready");
-        Ok(store)
+            agent_profiles: majority_collection(database, AGENT_PROFILES),
+            agent_revisions: majority_collection(database, AGENT_PROFILE_REVISIONS),
+            workspace_profiles: majority_collection(database, WORKSPACE_PROFILES),
+            workspace_revisions: majority_collection(database, WORKSPACE_PROFILE_REVISIONS),
+            sandbox_profiles: majority_collection(database, SANDBOX_PROFILES),
+            sandbox_revisions: majority_collection(database, SANDBOX_PROFILE_REVISIONS),
+        }
     }
 }

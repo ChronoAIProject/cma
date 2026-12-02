@@ -57,16 +57,39 @@ impl MongoDocumentStore {
             ),
         }
     }
+    pub(crate) async fn reclamation_prepared(
+        &self,
+        namespace: String,
+    ) -> Result<bool, DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
+            .ready()
+            .await
+    }
+
+    pub(crate) async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
+            .enable_generations()
+            .await
+    }
+
+    pub(crate) async fn prepare_reclamation_indexes(&self) -> Result<(), DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), String::new())
+            .ensure_indexes()
+            .await
+    }
+
     pub async fn ensure_indexes(&self) -> Result<(), DocumentError> {
         for keys in [
             doc! {"owner_subject": 1, "_id": 1},
             doc! {"audit_owner_subject": 1, "_id": 1},
             doc! {"recipient_subjects": 1, "_id": 1},
         ] {
-            self.rows
-                .create_index(IndexModel::builder().keys(keys).build())
-                .await
-                .map_err(|_| DocumentError::Unavailable)?;
+            crate::store::schema::startup_indexes(
+                &self.rows,
+                [IndexModel::builder().keys(keys).build()],
+            )
+            .await
+            .map_err(|_| DocumentError::Unavailable)?;
         }
         Ok(())
     }

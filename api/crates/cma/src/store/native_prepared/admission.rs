@@ -118,9 +118,8 @@ impl MongoSandboxStore {
                     "cold create Workspace profile revision changed".into(),
                 )));
             }
-            let key = ctx.keys().supervisor_operation_key("default-workspace");
             AdmittedColdWorkspace {
-                id: WorkspaceId(format!("wks_{key}")),
+                id: ctx.keys().bootstrap_workspace_id(0),
                 profile: WorkspaceProfileSnapshot::from(&revision),
             }
         };
@@ -215,7 +214,7 @@ impl MongoSandboxStore {
         Ok(Some((parent, seed.id, seed.profile)))
     }
 
-    async fn executing_create_row(
+    pub(in crate::store) async fn executing_create_row(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<Document>, SandboxStoreError> {

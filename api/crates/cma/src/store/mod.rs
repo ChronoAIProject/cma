@@ -245,7 +245,7 @@ mod sandbox_worker_store;
 mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
-mod schema;
+pub(crate) mod schema;
 #[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;

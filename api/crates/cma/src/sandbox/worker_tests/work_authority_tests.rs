@@ -5,9 +5,13 @@ use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WOR
 mod workspace;
 
 mod b1_mongo_contracts {
+    mod known_abort;
+
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
+    use super::super::runtime_attachment_tests::cold_dispatch;
     use super::super::runtime_attachment_tests::fenced_rollback;
+    use crate::agent_manager::takeover::SandboxOperationAuthority;
     use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
@@ -30,11 +34,11 @@ mod b1_mongo_contracts {
 
     #[async_trait::async_trait]
     impl SandboxReceiverCustody for ActiveCredentialReceiver {
-        async fn confirm_epoch(
+        async fn confirm_operation(
             &self,
             _: &WorkScope<'_>,
             _: &OperationContext,
-        ) -> Result<Option<u64>, SandboxStoreError> {
+        ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
             panic!("credential maintenance must not claim a Sandbox lifecycle operation");
         }
 
@@ -1096,6 +1100,9 @@ mod b1_mongo_contracts {
             .unwrap();
         assert_eq!(issued.authority, replay.authority);
         assert_eq!(issued.authority.generation, 1);
+        let admitted_scope =
+            layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches()).unwrap();
+        assert_eq!(issued.authority.grant_fingerprint, admitted_scope);
         assert_eq!(issued.value.expose(), replay.value.expose());
         tx.start_transaction().await.unwrap();
         for expected in [replay.authority.clone(), {
@@ -1112,6 +1119,30 @@ mod b1_mongo_contracts {
         let requests = provider.mint_requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["name"], format!("cma:test:{}", key.as_str()));
+
+        let credentials = fixture
+            .client
+            .database(&fixture.rows.namespace().db)
+            .collection::<mongodb::bson::Document>("sandbox_credentials");
+        let filter = doc! {"sandbox_id": sandbox.id.as_str(), "generation": 1_i64};
+        let retained = credentials
+            .find_one_and_update(
+                filter.clone(),
+                doc! {"$set": {"grant_fingerprint": "f".repeat(64)}},
+            )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            provider
+                .controller
+                .issue_for_create(&custody, &sandbox, &ctx, SystemTime::now())
+                .await,
+            Err(crate::sandbox::credential::CredentialError::Uncertain),
+        ));
+        assert_eq!(provider.mint_requests(), requests);
+        assert_eq!(credentials.find_one(filter).await.unwrap(), Some(retained));
         fixture.drop_database().await;
     }
 
@@ -1606,7 +1637,7 @@ mod b1_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
-        fenced_rollback::assert_withdrawn_placement_cannot_take_over(&fixture).await;
+        fenced_rollback::assert_takeover_precedes_receiver_confirmation(&fixture).await;
         fixture.drop_database().await;
 
         for (member, epoch) in [("fixture-owner-a", 1), ("fixture-owner-b", 2)] {
@@ -1660,6 +1691,24 @@ mod b1_mongo_contracts {
             .await;
         super::super::lifecycle_failure_clock_tests::assert_live_revival_renews_during_the_effect()
             .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_cold_create_uses_exact_local_rollback_authority() {
+        cold_dispatch::assert_expired_cold_create_uses_exact_local_rollback_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn successor_reconciles_cold_allocation_on_either_side_of_provider_application() {
+        cold_dispatch::assert_cold_allocation_reconciled().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn zero_epoch_predecessor_cannot_advance_sandbox_custody() {
+        cold_dispatch::assert_zero_epoch_predecessor_cannot_advance_sandbox_custody().await;
     }
 
     #[tokio::test]

@@ -50,6 +50,47 @@ pub(in crate::store) async fn insert_child(
     Err(SandboxStoreError::Conflict)
 }
 
+/// Keep the raw retirement lease available to the command cutoff and retain
+/// its fence for future readers after the Agent's operation has settled.
+pub(in crate::store) async fn settle_retired_agent(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    agent: &Agent,
+    lease: &Document,
+    fence: u64,
+) -> Result<(), ApplyError> {
+    let fence = signed(fence, "Agent retirement fence").map_err(transaction::child_error)?;
+    let revision =
+        signed(agent.revision, "Agent retirement revision").map_err(transaction::child_error)?;
+    let mut lease = lease.clone();
+    lease.insert("op_fence", fence);
+    let op_id = lease.get_str("op_id").map_err(transaction::child_error)?;
+    let result = store
+        .agents
+        .update_one(
+            doc! {
+                "_id": agent.id.as_str(),
+                "$expr": {"$and": [
+                    {"$eq": ["$status", "deleted"]},
+                    {"$eq": ["$revision", revision]},
+                    {"$eq": ["$op_lease", {"$literal": &lease}]},
+                ]},
+            },
+            doc! {"$set": {"agent_settled_operation": {
+                "operation_id": op_id,
+                "op_fence": fence,
+                "observation_generation": revision,
+            }}},
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if result.matched_count != 1 {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
+}
+
 pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
     next.work
         .cleanup_debt

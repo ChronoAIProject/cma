@@ -105,14 +105,14 @@ async fn save<T: Serialize>(
 
 /// Initialize outside admission transactions: concurrent first admissions must
 /// not contend on implicit collection creation or the singleton's first insert.
+#[cfg(test)]
 pub(super) async fn initialize_settings(
-    store: &MongoSandboxStore,
+    database: &mongodb::Database,
     initial_settings: super::settings_defaults::InitialSettings,
 ) -> Result<(), layer2_core::StoreError> {
     let settings = mongodb::bson::serialize_to_bson(&initial_settings.platform())
         .map_err(|_| layer2_core::StoreError::Malformed("default budget settings".into()))?;
-    store
-        .budget_settings
+    super::durability::majority_collection::<Document>(database, super::settings::SETTINGS)
         .update_one(
             doc! {"_id": "platform"},
             doc! {"$setOnInsert": {

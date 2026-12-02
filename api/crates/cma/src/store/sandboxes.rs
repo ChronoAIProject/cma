@@ -142,10 +142,8 @@ pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(sandbox_indexes())
+    crate::store::schema::startup_indexes(collection, sandbox_indexes())
         .await
-        .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("sandbox indexes: {error}")))
 }
 

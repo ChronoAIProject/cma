@@ -139,12 +139,8 @@ async fn remove_refuses_paused_and_pausing_parent_without_mutating_sandbox_or_wo
             .remove(&owner_caller(), &target.id)
             .await
             .unwrap_err();
-        if status == SandboxStatus::Pausing {
-            assert_eq!(error, WorkspaceServiceError::RemovalSandboxPaused);
-            assert_eq!(error.to_string(), Workspace::PAUSED_REMOVAL_RECOVERY);
-        } else {
-            assert_eq!(error, WorkspaceServiceError::SandboxNotReady);
-        }
+        assert_eq!(error, WorkspaceServiceError::RemovalSandboxPaused);
+        assert_eq!(error.to_string(), Workspace::PAUSED_REMOVAL_RECOVERY);
         assert_eq!(error.code(), "sandbox_not_ready");
 
         assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
@@ -331,7 +327,7 @@ async fn failed_removal_keeps_name_reserved_rejects_prepare_recovery_and_retries
     // Offline removal needs a retained Home receipt. Refusal leaves the removal failure intact.
     assert_eq!(
         service.remove(&owner_caller(), &failed.id).await,
-        Err(WorkspaceServiceError::SandboxNotReady)
+        Err(WorkspaceServiceError::RemovalSandboxPaused)
     );
     assert_eq!(
         store.get_workspace(&failed.id).await.unwrap(),
