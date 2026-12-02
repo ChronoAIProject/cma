@@ -12,6 +12,7 @@ import { useAuthorizedRead } from './useAuthorizedRead';
 import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel } from '../vocabulary/status';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
@@ -70,7 +71,6 @@ export function AgentInventory({ client, organization, shared, onNavigate }: Pro
 
 function Inventory({ client, organization, shared, onNavigate }: Props) {
   useDocumentTitle('Agents');
-  const refreshButton = useRef<HTMLButtonElement>(null);
   const [category, setCategory] = useState<Category>('all');
   const [status, setStatus] = useState<Status>('all');
   const [channel, setChannel] = useState<ChannelFilter>('all');
@@ -109,6 +109,13 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
   const inventory = useAuthorizedRead(read);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, inventory.reload);
+  const focusRoot = useRef<HTMLElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: focusRoot,
+    keys: ['retry', 'paging'],
+    fallbackRef: refreshButton,
+  });
   const readChoices = useMemo(
     () => async (signal: AbortSignal) => ({
       value: (await client.resourceAccess.organizations({ signal })).items,
@@ -155,7 +162,12 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     scope,
   );
   return (
-    <section className="agent-inventory" aria-labelledby="inventory-title">
+    <section
+      ref={focusRoot}
+      tabIndex={-1}
+      className="agent-inventory"
+      aria-labelledby="inventory-title"
+    >
       <div className="agent-inventory__header">
         <PageHeader
           breadcrumb={[
@@ -240,14 +252,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button
-              onClick={({ currentTarget }) => {
-                if (currentTarget.ownerDocument.activeElement === currentTarget) {
-                  refreshButton.current?.focus();
-                }
-                refresh();
-              }}
-            >
+            <Button ref={itemRef('retry')} onClick={refresh}>
               Try again
             </Button>
           </div>
@@ -303,7 +308,11 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
                 </ul>
               </>
             )}
-            <nav className="agent-inventory__pages" aria-label="Agent inventory pages">
+            <nav
+              ref={itemRef('paging')}
+              className="agent-inventory__pages"
+              aria-label="Agent inventory pages"
+            >
               <Button
                 disabled={cursors.length === 1}
                 onClick={() => setCursors((values) => values.slice(0, -1))}

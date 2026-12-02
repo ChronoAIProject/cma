@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use tokio::sync::{Notify, RwLock};
 
 use super::*;
+use crate::auth::persistence::test_observer::ObservedAuthStore;
 use crate::auth::persistence::{
     DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState,
 };
@@ -106,6 +107,7 @@ async fn organization(State(provider): State<Arc<Provider>>, headers: HeaderMap)
 pub(super) struct DeferredFixture {
     pub(super) auth: Arc<AuthState>,
     pub(super) store: Arc<MemoryAuthStore>,
+    pub(super) observed_store: Arc<ObservedAuthStore>,
     pub(super) provider: Arc<Provider>,
     server: tokio::task::JoinHandle<()>,
 }
@@ -155,6 +157,7 @@ impl DeferredFixture {
             axum::serve(listener, router).await.unwrap();
         });
         let store = Arc::new(MemoryAuthStore::default());
+        let observed_store = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));
         let auth = AuthState::with_store(
             AuthMode::Provider {
                 base_url: origin.clone(),
@@ -163,8 +166,9 @@ impl DeferredFixture {
                 public_url: "https://cma.example.test".into(),
             },
             None,
-            store.clone(),
-        );
+            observed_store.clone(),
+        )
+        .with_agent_key_service(Some("fixture-agent-key-service".into()));
         *auth.metadata.write().await = Some(ProviderMetadata {
             authorization_endpoint: format!("{origin}/authorize"),
             token_endpoint: format!("{origin}/token"),
@@ -174,6 +178,7 @@ impl DeferredFixture {
         Self {
             auth,
             store,
+            observed_store,
             provider,
             server,
         }

@@ -9,10 +9,12 @@ export function DocumentDeleteDialog({
   document,
   onClose,
   onDeleted,
+  getReturnFocus,
 }: {
   readonly client: DocumentsClient;
   readonly document: DocumentView;
   readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
   readonly onDeleted: (id: string) => void;
 }) {
   const [key] = useState(() => crypto.randomUUID());
@@ -46,6 +48,7 @@ export function DocumentDeleteDialog({
       title="Delete document?"
       dismissible={!busy}
       onClose={onClose}
+      getReturnFocus={getReturnFocus}
       footer={
         <>
           <Button disabled={busy} onClick={onClose}>

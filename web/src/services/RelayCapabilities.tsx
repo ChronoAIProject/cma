@@ -52,6 +52,7 @@ export interface RelayDiscovery {
   readonly authoring?: RelayAuthoringCapabilities;
   readonly managedTelegramSetup?: boolean;
   readonly agentTools?: readonly AgentToolCapability[];
+  readonly sourceFeatures?: readonly string[];
   readonly retry?: () => void;
 }
 export interface AgentToolCapability {
@@ -63,6 +64,7 @@ export interface AgentToolCapability {
   readonly open_world: boolean;
 }
 interface CapabilityView {
+  readonly source_features?: unknown;
   readonly platforms?: readonly {
     readonly id: string;
     readonly connection_methods: readonly string[];
@@ -93,18 +95,32 @@ export function RelayCapabilitiesProvider({
     pending.current ??= serviceRequest('event-gateway', '/v1/channel-capabilities');
     void pending.current.then(
       (value) => {
-        if (active)
-          setDiscovery({
-            status: value.relay_authoring ? 'ready' : 'legacy',
-            authoring: value.relay_authoring ?? undefined,
-            managedTelegramSetup:
-              value.platforms?.some(
-                (platform) =>
-                  platform.id === 'telegram' &&
-                  platform.connection_methods.includes('managed_create'),
-              ) === true,
-            agentTools: value.agent_tools ?? undefined,
-          });
+        if (!active) return;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          setDiscovery({ status: 'failed' });
+          return;
+        }
+        setDiscovery({
+          status: value.relay_authoring ? 'ready' : 'legacy',
+          authoring: value.relay_authoring ?? undefined,
+          managedTelegramSetup:
+            Array.isArray(value.platforms) &&
+            value.platforms.some(
+              (platform) =>
+                platform?.id === 'telegram' &&
+                Array.isArray(platform.connection_methods) &&
+                platform.connection_methods.includes('managed_create'),
+            ),
+          agentTools: value.agent_tools ?? undefined,
+          sourceFeatures:
+            Array.isArray(value.source_features) &&
+            value.source_features.every(
+              (feature: unknown) =>
+                typeof feature === 'string' && feature.length > 0 && feature.trim() === feature,
+            )
+              ? value.source_features
+              : undefined,
+        });
       },
       (error: unknown) => {
         if (!active) return;
