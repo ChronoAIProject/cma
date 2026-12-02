@@ -3,6 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
+import { channelInput, enterChannelField } from './channelForm/fields.test-support';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { newChannelDraft } from './channelForm/model';
@@ -51,8 +52,8 @@ function fillValidNewChannel(form: HTMLFormElement, name: string) {
     ['NyxID issuer', 'https://nyx.example'],
     ['Signing key ID', 'fixture-kid'],
     ['Route IDs 1', 'fixture-route'],
-  ]) {
-    fireEvent.change(within(form).getByLabelText(label!), { target: { value } });
+  ] as const) {
+    enterChannelField(label, value, form);
   }
 }
 
@@ -114,14 +115,16 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   );
   const rendered = await act(async () => render(view(true)));
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Retained draft' } });
+  const name = channelInput('Channel name');
+  fireEvent.change(name, { target: { value: 'Retained draft' } });
   expect(unload()).toBe(true);
 
   // Simulate Service Switcher navigating to Agent Manager / Artifacts / Consumers.
   rendered.rerender(view(false));
   expect(unload()).toBe(false);
   rendered.rerender(view(true));
-  expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  expect(name).toBeVisible();
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 
   // Navigate via Event Gateway breadcrumb to Welcome.
@@ -133,7 +136,8 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   expect(screen.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
   expect(unload()).toBe(false);
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
-  expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  expect(name).toBeVisible();
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 
   // Select an existing channel from the sidebar.
@@ -145,10 +149,9 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
   expect(unload()).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'New channel' }));
-  const createForm = within(
-    screen.getByRole('button', { name: 'Create channel' }).closest('form')!,
-  );
-  expect(createForm.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  const createForm = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
+  expect(channelInput('Channel name', createForm)).toBe(name);
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 });
 
@@ -191,7 +194,7 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
 
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(editor.getByRole('button', { name: 'Retry same request' })).toBeVisible();
-  expect(within(form).getByLabelText('Channel name')).toBeDisabled();
+  expect(channelInput('Channel name', form)).toBeDisabled();
   expect(unload()).toBe(true);
 
   await act(async () => {

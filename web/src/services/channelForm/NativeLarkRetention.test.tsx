@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type EditorSection } from '../ChannelEditor';
 import { ChannelMap } from '../ChannelMap';
@@ -99,8 +99,9 @@ it('creates an exact separate app without submitting hidden relay credentials', 
   enter('Allowed sender IDs 1', 'ou_allowed_human');
   enter('Model', 'gpt-fixture');
   enterBundle();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  const create = screen.getByRole('button', { name: 'Create channel' });
+  await act(async () => fireEvent.click(create));
+  expect(fetcher).toHaveBeenCalledOnce();
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.sources).toEqual([{ ...source, identity: { ...identity, region: 'lark' } }]);
   expect(body.credentials).toEqual({ agent_key: 'provider-private', native_lark: bundle });

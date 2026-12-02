@@ -1,14 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor } from '../ChannelEditor';
+import { channelInput, enterChannelField as change } from './fields.test-support';
 import { channel } from './NativeLarkSourceFields.fixtures';
 
 const choose = (name: string, value: string) => {
   fireEvent.click(screen.getByRole('button', { name }));
   fireEvent.click(screen.getByRole('option', { name: value }));
 };
-const change = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const unload = () => {
   const event = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(event);
@@ -27,17 +26,18 @@ it('retains separate producer drafts and secrets across type switches without se
   change('Bot ID', '123456');
   change('Telegram bot token', 'synthetic-bot-value');
   choose('Producer 1 connection type', 'NyxID messaging connection');
-  expect(screen.getByLabelText('NyxID issuer')).toHaveValue('https://relay.example.test');
-  expect(screen.getByLabelText('Signing key ID')).toHaveValue('draft-signing-id');
-  expect(screen.getByLabelText('NyxID channel key')).toHaveValue('unsent-relay-value');
+  expect(channelInput('NyxID issuer')).toHaveValue('https://relay.example.test');
+  expect(channelInput('Signing key ID')).toHaveValue('draft-signing-id');
+  expect(channelInput('NyxID channel key')).toHaveValue('unsent-relay-value');
   choose('Producer 1 connection type', 'Direct Telegram bot');
-  expect(screen.getByLabelText('Bot ID')).toHaveValue('123456');
-  expect(screen.getByLabelText('Telegram bot token')).toHaveValue('synthetic-bot-value');
+  expect(channelInput('Bot ID')).toHaveValue('123456');
+  expect(channelInput('Telegram bot token')).toHaveValue('synthetic-bot-value');
   change('Channel name', 'Recovery channel');
   change('Model', 'gpt-fixture');
   change('Provider agent key', 'synthetic-provider-value');
-  fireEvent.submit(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
+  await act(async () => fireEvent.submit(form));
+  expect(fetcher).toHaveBeenCalledOnce();
   const sent = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(sent.sources[0]).toMatchObject({ type: 'telegram', bot_id: '123456' });
   expect(sent.sources[0]).not.toHaveProperty('issuer');

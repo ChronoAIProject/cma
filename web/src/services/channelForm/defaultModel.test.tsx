@@ -4,6 +4,7 @@ import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import type { CreationClient, CreationProfile, ProfileChoice } from '../../create/client';
 import { ChannelEditor } from '../ChannelEditor';
+import { channelInput, enterChannelField as edit } from './fields.test-support';
 import { readDefaultModel } from './defaultModel';
 import { readNewChannelDraft, writeNewChannelDraft } from './newChannelDraft';
 import { newChannelDraft } from './model';
@@ -71,9 +72,7 @@ function view(creation: CreationClient, owner = 'owner', restored = readNewChann
     </CmaClientProvider>
   );
 }
-const field = () => screen.getByLabelText('Model', { exact: true });
-const edit = (name: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(name, { exact: true }), { target: { value } });
+const field = () => channelInput('Model');
 function submit() {
   const form = screen.getByRole('button', { name: 'Create channel' }).closest('form');
   if (!form) throw new Error('Missing create form');
@@ -141,16 +140,17 @@ it('submits the observed non-historical default and reuses the exact pending bod
   const creation = client();
   const fetcher = vi.fn().mockRejectedValue(new Error('Unconfirmed'));
   vi.stubGlobal('fetch', fetcher);
-  const rendered = render(view(creation));
-  await waitFor(() => expect(field()).toHaveValue(model));
+  const rendered = await act(async () => render(view(creation)));
+  expect(field()).toHaveValue(model);
   complete();
-  submit();
-  await screen.findByText('Unconfirmed');
+  await act(async () => submit());
+  expect(screen.getByText('Unconfirmed')).toBeVisible();
   expect(JSON.parse(fetcher.mock.calls[0]?.[1].body).profile.model.model).toBe(model);
   const replacement = client(profile('gpt-8-fixture'));
   rendered.rerender(view(replacement, 'owner', undefined));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  const retry = screen.getByRole('button', { name: 'Retry same request' });
+  await act(async () => fireEvent.click(retry));
+  expect(fetcher).toHaveBeenCalledTimes(2);
   expect(fetcher.mock.calls[1]?.[0]).toBe(fetcher.mock.calls[0]?.[0]);
   for (const field of ['method', 'body', 'headers'])
     expect(fetcher.mock.calls[1]?.[1][field]).toEqual(fetcher.mock.calls[0]?.[1][field]);

@@ -3,6 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
+import { channelInput, enterChannelField } from './channelForm/fields.test-support';
 import type { ChannelListItem } from './channelTypes';
 import { teamChannel } from '../../build/fixtures/eventGateway';
 
@@ -50,8 +51,8 @@ it('keeps independent pending-create recovery when the list exposes its incomple
     ['NyxID issuer', 'https://nyx.example'],
     ['Signing key ID', 'fixture-signing'],
     ['Route IDs 1', 'fixture-route'],
-  ])
-    fireEvent.change(within(form).getByLabelText(label!), { target: { value } });
+  ] as const)
+    enterChannelField(label, value, form);
   await act(async () => {
     fireEvent.submit(form);
   });
@@ -65,7 +66,7 @@ it('keeps independent pending-create recovery when the list exposes its incomple
   expect(form).not.toBeVisible();
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(form).toBeVisible();
-  expect(within(form).getByLabelText('Channel name')).toHaveValue('Pending creation');
+  expect(channelInput('Channel name', form)).toHaveValue('Pending creation');
   await act(async () => {
     fireEvent.click(editor.getByRole('button', { name: 'Retry same request' }));
   });
