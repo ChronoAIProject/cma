@@ -33,7 +33,7 @@ pub(super) async fn serve(
             "composition",
             StartupComposition::build(
                 config,
-                settings.reader(),
+                settings.projection(),
                 #[cfg(feature = "qualification-hooks")]
                 qualification.as_ref().map(|(_, registry)| registry.clone()),
             ),

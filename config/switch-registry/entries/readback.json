@@ -1,6 +1,56 @@
 {
   "entries": [
     {
+      "id": "agent_manager:CHRONO_EFFECTIVE_CONFIG_READBACK_ENABLED",
+      "key": "CHRONO_EFFECTIVE_CONFIG_READBACK_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {
+        "literal": false
+      },
+      "definition": {
+        "path": "api/crates/cma/src/config/readback.rs",
+        "symbol": "enabled"
+      },
+      "read_sites": [
+        {
+          "path": "api/crates/cma/src/config/effective/flags.rs",
+          "symbol": "CHRONO_EFFECTIVE_CONFIG_READBACK_ENABLED"
+        },
+        {
+          "path": "api/crates/cma/src/config/readback.rs",
+          "symbol": "enabled"
+        }
+      ],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": [
+        false,
+        true
+      ],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [
+        4836
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [
+          "rust"
+        ],
+        "boundary": "read"
+      },
+      "status": "active"
+    },
+    {
       "id": "event_gateway:CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED",
       "key": "CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED",
       "service": "event_gateway",

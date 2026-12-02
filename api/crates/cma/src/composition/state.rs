@@ -11,7 +11,7 @@ pub(crate) enum StartupComposition {
 impl StartupComposition {
     pub(crate) async fn build(
         config: &Config,
-        snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
+        snapshot: crate::effective_config_readback::Projection,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;

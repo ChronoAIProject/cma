@@ -4,13 +4,14 @@ impl ControlPlaneComposition {
     pub(super) async fn assemble(
         config: &Config,
         stores: Arc<MongoStores>,
-        snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
+        snapshot: crate::effective_config_readback::Projection,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let policy = config.runtime_policy();
         let (runtime_switch_routes, runtime_switch_refresh) =
             crate::runtime_policy::Refresh::compose(
                 stores.runtime_switch_database(),
-                config.runtime_policy(),
+                policy.clone(),
                 config.runtime_switch_writes,
             )
             .await?;
@@ -392,7 +393,7 @@ impl ControlPlaneComposition {
             .merge(trigger_routes)
             .merge(layer1_public::rest::admin::router(admin))
             .merge(runtime_switch_routes)
-            .merge(rest::admin::effective_config::router(snapshot));
+            .merge(snapshot.router(Some(policy)));
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
         let resource_routes = suggestion_control::routes(

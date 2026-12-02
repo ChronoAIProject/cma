@@ -25,7 +25,8 @@ pub(crate) async fn serve(
     let _metrics_server =
         telemetry::server::Server::start(config.server.metrics_bind, recorder, Default::default())
             .await?;
-    let (router, standing, refresh) = compose_with_snapshot(&config, publication.reader()).await?;
+    let (router, standing, refresh) =
+        compose_with_snapshot(&config, publication.projection()).await?;
     let app = crate::with_request_context(crate::with_cors(router, config.server.cors_origins));
     let listener = tokio::net::TcpListener::bind(config.server.bind)
         .await
@@ -62,14 +63,18 @@ pub(crate) async fn compose(
 > {
     compose_with_snapshot(
         config,
-        Arc::new(cma_effective_config::StartupSnapshotCell::new()),
+        crate::effective_config_readback::Projection::new(
+            Arc::new(cma_effective_config::StartupSnapshotCell::new()),
+            false,
+            std::time::Instant::now(),
+        ),
     )
     .await
 }
 
 async fn compose_with_snapshot(
     config: &BackendFreeConfig,
-    snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
+    snapshot: crate::effective_config_readback::Projection,
 ) -> Result<
     (
         Router,
@@ -109,7 +114,7 @@ async fn compose_with_snapshot(
         &activity,
         settings.clone(),
     )?
-    .with_runtime_policy(policy)
+    .with_runtime_policy(policy.clone())
     .with_account_standing(standing.clone());
     let auth = super::credentials::runtime_switch_reader(
         auth,
@@ -123,9 +128,7 @@ async fn compose_with_snapshot(
     );
     let resources = layer1_public::rest::admin::platform_settings_router(settings)
         .merge(runtime_switch_routes)
-        .merge(layer1_public::rest::admin::effective_config::router(
-            snapshot,
-        ))
+        .merge(snapshot.router(Some(policy)))
         .merge(layer1_public::rest::personal_agent_inventory_router(
             stores.clone(),
         ))

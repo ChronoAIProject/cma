@@ -378,6 +378,7 @@
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access.",
       "required_problems": [
+        "effective_config_readback_unavailable",
         "effective_config_unavailable",
         "not_authenticated",
         "settings_permission_required"

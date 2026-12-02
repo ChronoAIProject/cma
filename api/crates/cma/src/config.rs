@@ -79,6 +79,7 @@ mod bundle;
 mod diagnostic_settings;
 pub(crate) mod effective;
 mod input;
+mod readback;
 mod startup_parse;
 pub(crate) use diagnostic_settings::log_filter;
 mod documents;
@@ -174,6 +175,7 @@ pub struct Config {
         std::sync::Arc<std::sync::OnceLock<std::sync::Arc<cma_runtime_policy::SnapshotCell>>>,
     pub(crate) runtime_switch_source: cma_runtime_policy::SourceMode,
     pub(crate) runtime_switch_writes: bool,
+    pub(crate) effective_config_readback: bool,
     pub(crate) creation_outcomes: Option<CreationOutcomesConfig>,
     pub(crate) creation_writer_epoch: Option<String>,
     pub(crate) account_deletion_enabled: bool,
@@ -367,6 +369,7 @@ impl Config {
             runtime_policy: Default::default(),
             runtime_switch_source,
             runtime_switch_writes,
+            effective_config_readback: readback::enabled(&mut lookup)?,
             global_sandbox_limit,
             public_owner_sandbox_limit,
             account_deletion_enabled,

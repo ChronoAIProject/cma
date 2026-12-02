@@ -3,34 +3,51 @@
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
-use cma_effective_config::{
-    Recorder, SanitizedSnapshot, SnapshotReader, StartupMetadata, StartupSnapshotCell,
-};
+use cma_effective_config::{Recorder, SanitizedSnapshot, StartupMetadata, StartupSnapshotCell};
 
 pub(crate) struct Publication {
     pending: Mutex<Option<Recorder>>,
     snapshot: Arc<StartupSnapshotCell>,
+    projection: crate::effective_config_readback::Projection,
 }
 
 impl Publication {
-    pub(crate) fn new(recorder: Recorder) -> Self {
+    pub(crate) fn new(recorder: Recorder, enabled: bool, started: Instant) -> Self {
+        let snapshot = Arc::new(StartupSnapshotCell::new());
         Self {
             pending: Mutex::new(Some(recorder)),
-            snapshot: Arc::new(StartupSnapshotCell::new()),
+            projection: crate::effective_config_readback::Projection::new(
+                snapshot.clone(),
+                enabled,
+                started,
+            ),
+            snapshot,
         }
     }
 
     #[cfg(test)]
     pub(super) fn empty() -> Self {
+        let snapshot = Arc::new(StartupSnapshotCell::new());
         Self {
             pending: Mutex::new(None),
-            snapshot: Arc::new(StartupSnapshotCell::new()),
+            projection: crate::effective_config_readback::Projection::new(
+                snapshot.clone(),
+                false,
+                Instant::now(),
+            ),
+            snapshot,
         }
     }
 
-    pub(crate) fn reader(&self) -> Arc<dyn SnapshotReader> {
+    pub(crate) fn projection(&self) -> crate::effective_config_readback::Projection {
+        self.projection.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reader(&self) -> Arc<dyn cma_effective_config::SnapshotReader> {
         self.snapshot.clone()
     }
 
@@ -99,10 +116,11 @@ mod tests {
 
     #[test]
     fn successive_startup_generations_share_exactly_one_log_and_response_payload() {
-        let publication = Publication::new(Recorder::new(
-            Registry::new(Service::AgentManager, &[]),
-            Mode::Execution,
-        ));
+        let publication = Publication::new(
+            Recorder::new(Registry::new(Service::AgentManager, &[]), Mode::Execution),
+            false,
+            Instant::now(),
+        );
         let reader = publication.reader();
         assert!(reader.startup_snapshot().is_none());
         let sink = publication.install().unwrap();

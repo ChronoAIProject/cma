@@ -32,6 +32,7 @@ mod diagnostic_format;
 mod diagnostic_request;
 mod document_artifacts;
 mod document_storage;
+mod effective_config_readback;
 mod expensive_reads;
 mod gateway;
 mod health;

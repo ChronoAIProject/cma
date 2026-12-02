@@ -11,14 +11,14 @@ const PUBLISHER_REOPEN: &str = "CHRONO_SANDBOX_NATIVE_PUBLISHER_REOPEN_FALLBACK_
 const FEATURE_BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const MONGO: &str = "CHRONO_MONGODB_URI";
 
-fn decode(recorder: Recorder) -> Value {
+pub(super) fn decode(recorder: Recorder) -> Value {
     let snapshot = recorder
         .freeze(StartupMetadata::current("unknown").unwrap())
         .unwrap();
     serde_json::from_slice(snapshot.bytes()).unwrap()
 }
 
-fn setting<'a>(snapshot: &'a Value, name: &str) -> &'a Value {
+pub(super) fn setting<'a>(snapshot: &'a Value, name: &str) -> &'a Value {
     snapshot["settings"]
         .as_array()
         .unwrap()

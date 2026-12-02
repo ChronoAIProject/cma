@@ -16,6 +16,7 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
         "anonymous" => (false, false, true),
         "ungranted" => (true, false, true),
         "unavailable" => (true, true, false),
+        "readback_unavailable" => (true, true, true),
         _ => return None,
     };
 
@@ -29,7 +30,20 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
             .unwrap();
         reader.install(snapshot).unwrap();
     }
-    let mut router = effective_config::router(reader);
+    let mut router = if name == "readback_unavailable" {
+        effective_config::router_with_readback(
+            reader,
+            effective_config::RuntimeReadback::new(
+                cma_effective_config::readback::ReadbackProcess::new(
+                    cma_runtime_policy::Scope::AgentManager,
+                    std::time::Instant::now(),
+                ),
+                None,
+            ),
+        )
+    } else {
+        effective_config::router(reader)
+    };
     const SUBJECT: &str = "operator-fixture";
     if grant {
         router = router.layer(Extension(EffectiveConfigRead::for_verified_subject(

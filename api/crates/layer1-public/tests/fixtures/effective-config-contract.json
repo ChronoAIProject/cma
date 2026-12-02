@@ -194,6 +194,52 @@
         "bodyKind": "empty"
       },
       "captures": {}
+    },
+    {
+      "id": "effective-config-get-readback-unavailable",
+      "operation": "GET /api/v1/admin/effective-config",
+      "scenario": "effective_config_readback_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/effective-config-readback-unavailable",
+          "title": "effective config readback unavailable",
+          "status": 503,
+          "detail": "The enabled runtime configuration readback is unavailable.",
+          "code": "effective_config_readback_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-head-readback-unavailable",
+      "operation": "HEAD /api/v1/admin/effective-config",
+      "scenario": "effective_config_readback_unavailable",
+      "request": {
+        "method": "HEAD",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
     }
   ]
 }

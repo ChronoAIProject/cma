@@ -62,7 +62,11 @@ async fn serve_inner(
     let startup_started = Instant::now();
     let (config, settings) = crate::config::effective::parse(log_source)
         .map_err(|error| format!("configuration is not usable: {error}"))?;
-    let settings = effective_config::Publication::new(settings);
+    let readback_enabled = match &config {
+        StartupConfig::Execution(config) => config.effective_config_readback,
+        StartupConfig::BackendFree(config) => config.effective_config_readback,
+    };
+    let settings = effective_config::Publication::new(settings, readback_enabled, startup_started);
     let config = match config {
         StartupConfig::Execution(config) => *config,
         StartupConfig::BackendFree(config) => {

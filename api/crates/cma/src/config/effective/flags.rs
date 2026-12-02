@@ -43,6 +43,7 @@ fn resolve_flag<C>(
 }
 
 declare_flags! {
+    CHRONO_EFFECTIVE_CONFIG_READBACK_ENABLED => Serve, |c: &Config| Some(c.effective_config_readback), |c: &BackendFreeConfig| Some(c.effective_config_readback);
     CHRONO_ACCESS_SNAPSHOT_SESSION_ENABLED => Execution, |c: &Config| Some(c.features.access_snapshot_session), |_| None;
     CHRONO_ACCOUNT_DELETION_ENABLED => Execution, |c: &Config| Some(c.account_deletion_enabled), |_| None;
     CHRONO_ACCOUNT_PRIVACY_EXPORT_ENABLED => Execution, |c: &Config| Some(c.features.privacy_export_enabled), |_| None;

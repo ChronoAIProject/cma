@@ -421,3 +421,6 @@ fn observe_mode(config: &StartupConfig, reads: &Sources, recorder: &mut Recorder
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod readback_tests;
