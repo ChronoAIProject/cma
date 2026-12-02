@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useId, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
@@ -171,7 +172,7 @@ export function OwnerWorkspacePage({
   const reasonId = useId();
   useDocumentTitle(state.status === 'ready' ? state.workspace.name : 'Workspace');
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [workspaceId, state.status]);
   if (state.status === 'loading')
     return (
