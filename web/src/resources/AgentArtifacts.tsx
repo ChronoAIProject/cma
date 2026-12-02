@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, type AgentArtifactMetadata } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { authorizedArtifacts, useAgentArtifacts } from '../data/resourceDetails';
+import { useTransientRead } from '../data/transientRead';
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import './AgentArtifacts.css';
@@ -36,24 +37,20 @@ export function AgentArtifacts({
   const cursor = cursors.at(-1);
   const read = useMemo(() => ({ client, id, cursor, enabled }), [client, id, cursor, enabled]);
   const current = useAgentArtifacts(client, id, cursor, enabled, onAccessChanged);
-  const pending = useRef<AbortController | undefined>(undefined);
+  const startRead = useTransientRead();
+  const pending = useRef<{ cancel: () => void } | undefined>(undefined);
   const [download, setDownload] = useState<{ read: typeof read; id: string; message?: string }>();
-  useEffect(() => () => pending.current?.abort(), [read]);
+  useEffect(() => () => pending.current?.cancel(), [read, startRead]);
   useEffect(() => {
-    if (current.state.status !== 'ready') pending.current?.abort();
+    if (current.state.status !== 'ready') pending.current?.cancel();
   }, [current.state.status]);
   const run = async (artifact: AgentArtifactMetadata) => {
     if (!enabled) return;
-    pending.current?.abort();
-    const request = new AbortController();
-    pending.current = request;
-    setDownload({ read, id: artifact.id });
-    const timer = setTimeout(() => request.abort(), 15_000);
-    try {
-      const result = await authorizedArtifacts(client, id, request.signal, async () => {
-        const bytes = await client.agents.downloadArtifact(id, artifact.id, {
-          signal: request.signal,
-        });
+    pending.current?.cancel();
+    let interrupted = false;
+    const operation = startRead(undefined, (signal) =>
+      authorizedArtifacts(client, id, signal, async () => {
+        const bytes = await client.agents.downloadArtifact(id, artifact.id, { signal });
         const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
         const digest = [...new Uint8Array(hash)]
           .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -61,12 +58,24 @@ export function AgentArtifacts({
         if (bytes.length !== artifact.size_bytes || digest !== artifact.sha256)
           throw new Error('Artifact content did not match its published metadata.');
         return bytes;
-      });
-      request.signal.throwIfAborted();
+      }),
+    );
+    const request = {
+      cancel() {
+        interrupted = true;
+        operation.cancel();
+      },
+    };
+    pending.current = request;
+    setDownload({ read, id: artifact.id });
+    const timer = setTimeout(request.cancel, 15_000);
+    try {
+      const result = await operation.result;
+      if (interrupted || pending.current !== request) return;
       saveArtifact(result.value, artifact);
       setDownload(undefined);
     } catch (error) {
-      if (!request.signal.aborted) {
+      if (!interrupted) {
         setDownload({
           read,
           id: artifact.id,
