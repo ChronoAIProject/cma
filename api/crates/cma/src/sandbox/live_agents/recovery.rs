@@ -15,6 +15,11 @@ mod missing;
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 
+enum ConnectionEnd {
+    Recorder,
+    ReconnectRequest,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiveAgentAttachmentIdentity {
     pub(crate) agent_id: AgentId,
@@ -186,11 +191,12 @@ impl LiveAgentRegistry {
         };
         if let Some(owner) = owner {
             owner
-                .run(self.connection_ended(identity))
+                .run(self.end_connection(identity, ConnectionEnd::ReconnectRequest))
                 .await
                 .map_err(|_| AgentRuntimeError::StaleGeneration)?;
         } else {
-            self.connection_ended(identity).await;
+            self.end_connection(identity, ConnectionEnd::ReconnectRequest)
+                .await;
         }
         Ok(())
     }
@@ -203,6 +209,11 @@ impl LiveAgentRegistry {
     }
 
     pub(crate) async fn connection_ended(&self, attachment: LiveAgentAttachmentIdentity) {
+        self.end_connection(attachment, ConnectionEnd::Recorder)
+            .await;
+    }
+
+    async fn end_connection(&self, attachment: LiveAgentAttachmentIdentity, source: ConnectionEnd) {
         let handler = {
             let mut state = self.lock();
             let exact = state
@@ -234,11 +245,19 @@ impl LiveAgentRegistry {
                             && watermark.authority_fence == attachment.authority_fence
                     });
             if owns_current_authority {
-                state
-                    .watermarks
-                    .get_mut(&attachment.agent_id)
-                    .expect("current attachment has an authority watermark")
-                    .fenced = true;
+                match source {
+                    ConnectionEnd::Recorder => {
+                        super::authority::fence_lost_recording(&mut state, &attachment);
+                    }
+                    ConnectionEnd::ReconnectRequest => {
+                        super::fence_authority(
+                            &mut state,
+                            &attachment.agent_id,
+                            attachment.runtime_generation,
+                            attachment.authority_fence,
+                        );
+                    }
+                }
             }
             state.entries.remove(&attachment.agent_id);
             owns_current_authority
