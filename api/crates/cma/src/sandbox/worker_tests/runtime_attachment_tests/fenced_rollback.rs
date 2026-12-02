@@ -5,7 +5,7 @@ use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof, RollbackCause,
 };
-use crate::sandbox::worker::SandboxReceiverCustody;
+use crate::sandbox::worker::{with_confirmed_sandbox_receiver, SandboxReceiverCustody};
 use crate::sandbox::worker_tests::harness::fenced_mongo::{allocation_proof, Fixture};
 use crate::store::MongoSandboxStore;
 use futures_util::FutureExt as _;
@@ -33,6 +33,7 @@ struct TimedOutRevive {
     store: MongoSandboxStore,
     action: DerivedOpKey,
     provider: ProviderState,
+    check_receiver_scope: bool,
 }
 
 impl TimedOutRevive {
@@ -41,6 +42,7 @@ impl TimedOutRevive {
             store: fixture.store.clone(),
             action: fixture.ctx.quiescence_key(),
             provider,
+            check_receiver_scope: false,
         }
     }
 }
@@ -82,6 +84,24 @@ impl SandboxOperationEffects for TimedOutRevive {
         assert_eq!(observed.lease.phase, OpExecPhase::FencingRollback);
         assert_eq!(observed.lease.op_fence, ctx.lease.op_fence);
         assert_eq!(ctx.quiescence_key(), self.action);
+        if self.check_receiver_scope {
+            let SandboxOperationAuthority::Receiver(receiver) = fixture_receiver(ctx) else {
+                unreachable!("fixture builds a receiver acknowledgement");
+            };
+            let identity = &receiver.acknowledgement.owner.runtime;
+            let mut wrong_boot = identity.clone();
+            wrong_boot.boot_id.push_str("-other");
+            let refused: Option<()> =
+                with_confirmed_sandbox_receiver(ctx, &receiver.handle, &wrong_boot, async {
+                    panic!("an acknowledgement for a different boot must never poll I/O");
+                })
+                .await?;
+            assert_eq!(refused, None);
+            assert_eq!(
+                with_confirmed_sandbox_receiver(ctx, &receiver.handle, identity, async {}).await?,
+                Some(())
+            );
+        }
         Ok(allocation_proof(
             ctx,
             usize::from(matches!(self.provider, ProviderState::PodPresent)),
@@ -260,7 +280,10 @@ async fn installed_worker(
         .install_scoped_operations(
             Arc::new(fixture.store.clone()),
             ConfirmedFixtureReceiver(fixture.store.clone()),
-            TimedOutRevive::new(fixture, provider),
+            TimedOutRevive {
+                check_receiver_scope: true,
+                ..TimedOutRevive::new(fixture, provider)
+            },
         )
         .unwrap();
     worker
