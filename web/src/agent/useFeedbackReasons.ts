@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { FeedbackDetails } from '../api/feedbackTypes';
 import { FeedbackReasonsError } from '../api/rest/feedbackReasons';
 import {
@@ -36,6 +37,7 @@ export function useFeedbackReasons(
   enabled: boolean,
 ): FeedbackReasonControls | undefined {
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(agent, viewer);
   const supported =
     enabled &&
     viewer !== undefined &&
@@ -132,7 +134,9 @@ export function useFeedbackReasons(
         error: undefined,
         saved: false,
       }));
-      void client.readFeedbackDetails!(agent, message, { signal: request.signal })
+      void readDetail('feedback-reasons', request.signal, (active) =>
+        client.readFeedbackDetails!(agent, message, { signal: active }),
+      )
         .then((details) => {
           if (!valid(message, request)) return;
           if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
@@ -234,5 +238,5 @@ export function useFeedbackReasons(
           });
       },
     };
-  }, [agent, viewer, client, supported, state, scope]);
+  }, [agent, viewer, client, supported, state, scope, readDetail]);
 }
