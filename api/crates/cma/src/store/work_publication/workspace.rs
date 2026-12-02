@@ -59,7 +59,12 @@ pub(in crate::store) async fn commit_effect(
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut tx = store.client.start_session().await.map_err(unavailable)?;
-    start_transaction(&mut tx).await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(|error| {
+        error
+            .get_custom::<SandboxStoreError>()
+            .cloned()
+            .unwrap_or_else(|| unavailable(error))
+    })?;
     let initialized = match publish_effect(store, &mut tx, claimed, parent, lease, effect, at).await
     {
         Ok(initialized) => initialized,
@@ -115,6 +120,19 @@ pub(in crate::store) async fn fence_expired_effect(
     claimed: &Workspace,
     lease: &ActiveOpLease,
 ) -> Result<(), SandboxStoreError> {
+    match fence_expired_effect_outcome(store, claimed, lease).await? {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::Superseded | TransitionOutcome::StaleFence => {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+}
+
+pub(in crate::store) async fn fence_expired_effect_outcome(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<TransitionOutcome, SandboxStoreError> {
     let (status, kind) = match (claimed.status, lease.op_kind) {
         (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
             ("preparing", "create_workspace")
@@ -150,6 +168,9 @@ pub(in crate::store) async fn fence_expired_effect(
         }]},
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut session = store.client.start_session().await.map_err(unavailable)?;
     let changed = store
         .workspaces
         .update_one(
@@ -160,12 +181,39 @@ pub(in crate::store) async fn fence_expired_effect(
             }},
         )
         .write_concern(mongodb::options::WriteConcern::majority())
+        .session(&mut session)
         .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    if changed.matched_count != 1 {
-        return Err(SandboxStoreError::Conflict);
+        .map_err(unavailable)?;
+    if changed.matched_count == 1 {
+        return Ok(TransitionOutcome::Applied);
     }
-    Ok(())
+    classify_guard_miss(store, &mut session, claimed, lease)
+        .await
+        .map_err(|error| match error {
+            GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
+            GuardedWriteError::Mongo(error) => unavailable(error),
+        })
+}
+
+pub(in crate::store) async fn classify_guard_miss(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    workspace: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    Ok(
+        match check_fence(
+            &store.workspaces,
+            session,
+            workspace.id.as_str(),
+            lease.op_fence,
+        )
+        .await?
+        {
+            FenceCheck::StaleFence => TransitionOutcome::StaleFence,
+            FenceCheck::Current | FenceCheck::Superseded => TransitionOutcome::Superseded,
+        },
+    )
 }
 
 /// Publish the verified Workspace effect while the runtime and operation
@@ -277,22 +325,27 @@ async fn publish_effect(
         time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
     }
     let work = crate::store::work_claim_authority::workspace_claim(claimed).map_err(domain)?;
-    let publication_filter = doc! {"$and": [work, {
-        "_id": id,
-        "status": from,
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_kind": operation,
-        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        "workspace_effect_target": target,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "channel_reuse_cleanup_execution": {"$exists": false},
-        "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        "$expr": {"$and": time_guards},
-    }]};
+    let revision = signed(claimed.revision, "Workspace publication revision")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+    let publication_filter = lifecycle_admission_filter(
+        id,
+        Some(lease.op_fence),
+        from,
+        doc! {"$and": [work, {
+            "revision": revision,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": operation,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
+            "workspace_effect_target": target,
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and": time_guards},
+        }]},
+    )
+    .map_err(guard_error)?;
     let row = store
         .workspaces
         .find_one(publication_filter.clone())
@@ -316,6 +369,7 @@ async fn publish_effect(
         children.lock(store, claimed, tx).await?;
     }
     initialized.work.reset_schedule(at.to_owned());
+    initialized.hydrate_operation_lease(None);
     if lease.op_kind == MajorOpKind::CreateWorkspace {
         initialized.settle_prepare_recovery(&lease.op_id, failure.as_ref());
     }

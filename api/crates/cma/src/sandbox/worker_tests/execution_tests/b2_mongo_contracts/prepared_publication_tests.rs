@@ -2,7 +2,7 @@ use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::PreparedTra
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{AgentStore as _, SandboxStoreError};
-use mongodb::bson::{doc, Document, RawDocumentBuf};
+use mongodb::bson::{doc, serialize_to_bson, Document, RawDocumentBuf};
 use mongodb::Database;
 
 #[tokio::test]
@@ -51,8 +51,41 @@ async fn prepared_publication_refuses_conversation_generation_without_id() {
     .await;
 }
 
-async fn refuses_publication(fields: Document) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_publication_refuses_different_agent_profile() {
     let fixture = PreparedTransferFixture::new().await;
+    let mut profile = fixture.lineage.agent_profile.clone();
+    profile.content.system_prompt = "Changed startup instructions".into();
+    profile.digest = layer2_core::profiles::content_digest(&profile.content).unwrap();
+    let fields = doc! {"record.profile": serialize_to_bson(&profile).unwrap()};
+    assert_refusal(fixture, fields, Refusal::DifferentProfile).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_publication_refuses_corrupt_command_binding() {
+    let fixture = PreparedTransferFixture::new().await;
+    let fields = doc! {"trigger_first_message_binding": {"schema_version": 1_i64}};
+    assert_refusal(fixture, fields, Refusal::CorruptBinding).await;
+}
+
+enum Refusal {
+    ChildState,
+    DifferentProfile,
+    CorruptBinding,
+}
+
+async fn refuses_publication(fields: Document) {
+    assert_refusal(
+        PreparedTransferFixture::new().await,
+        fields,
+        Refusal::ChildState,
+    )
+    .await;
+}
+
+async fn assert_refusal(fixture: PreparedTransferFixture, fields: Document, refusal: Refusal) {
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": fixture.agent_id.as_str()};
     let admitted = agents.find_one(filter.clone()).await.unwrap().unwrap();
@@ -61,17 +94,25 @@ async fn refuses_publication(fields: Document) {
         .await
         .unwrap();
     assert_eq!(change.modified_count, 1);
-    assert!(fixture
-        .store
-        .get_agent(&fixture.agent_id)
-        .await
-        .unwrap()
-        .is_some());
+    let read = fixture.store.get_agent(&fixture.agent_id).await;
+    match refusal {
+        Refusal::ChildState => assert!(read.unwrap().is_some()),
+        Refusal::DifferentProfile => assert!(matches!(
+            read,
+            Err(SandboxStoreError::Corrupt(ref reason)) if reason == "command ledger is corrupt"
+        )),
+        Refusal::CorruptBinding => assert!(matches!(read, Err(SandboxStoreError::Corrupt(_)))),
+    }
 
     let before = snapshot(&fixture.database).await;
     let result = fixture.publish(fixture.result()).await;
     let after = snapshot(&fixture.database).await;
-    assert_eq!(result, Err(SandboxStoreError::Conflict));
+    match refusal {
+        Refusal::ChildState | Refusal::DifferentProfile => {
+            assert_eq!(result, Err(SandboxStoreError::Conflict));
+        }
+        Refusal::CorruptBinding => assert!(matches!(result, Err(SandboxStoreError::Corrupt(_)))),
+    }
     for ((name, rows), (after_name, after_rows)) in before.iter().zip(&after) {
         assert_eq!(name, after_name);
         assert_eq!(rows, after_rows, "publication changed {name}");

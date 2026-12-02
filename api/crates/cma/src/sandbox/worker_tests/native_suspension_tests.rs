@@ -21,6 +21,7 @@ mod retirement_case6;
 #[path = "native_suspension_tests/binding_authority_transport.rs"]
 mod transport;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
+pub(crate) use retirement_case6::faults::RecordingRetirementProvider;
 pub(crate) use retirement_case6::sealed_retirement_worker;
 mod retirement_credentials_tests;
 mod retirement_retry_tests;

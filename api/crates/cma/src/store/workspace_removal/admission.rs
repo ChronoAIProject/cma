@@ -245,14 +245,14 @@ pub(in crate::store) async fn apply_removal(
         return Ok(workspace);
     };
 
-    stage_child_controls(
+    Box::pin(stage_child_controls(
         store,
         &mut scope,
         &prepared.lease,
         prepared.parent.status,
         &prepared.children.agents,
         at,
-    )
+    ))
     .await?;
     let session = scope.release();
     let children = read_removal_children(store, &workspace, session).await?;

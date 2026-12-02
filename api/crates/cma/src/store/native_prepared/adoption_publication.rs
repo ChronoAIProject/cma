@@ -7,7 +7,8 @@ use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateRec
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_admission::atomic_create::{
     create_publication_at, matches_prepared_workspace, matches_unpublished_prepared_agent,
-    settle_create_guard, settle_create_work, CREATE_PUBLICATION_AT,
+    read_prepared_publication_agent, settle_create_guard, settle_create_work,
+    CREATE_PUBLICATION_AT,
 };
 use crate::store::sandbox_mongo::{
     commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
@@ -284,7 +285,9 @@ impl MongoSandboxStore {
             crate::store::workspaces::read_workspace(&workspace_row).map_err(ApplyError::Domain)?;
         let mut tree =
             crate::store::worktrees::read_worktree(&tree_row).map_err(ApplyError::Domain)?;
-        let mut agent = crate::store::agents::read_agent(&agent_row).map_err(ApplyError::Domain)?;
+        let mut agent =
+            read_prepared_publication_agent(&agent_row, &completed.lineage.agent_profile)
+                .map_err(ApplyError::Domain)?;
         let provider = &completed.resources.receipt;
         let conversation: &str = provider.conversation_id.0.as_ref();
         if workspace.owner != parent.owner
@@ -298,7 +301,6 @@ impl MongoSandboxStore {
             || agent.worktree_id != tree.id
             || tree.agent_id.as_ref() != Some(&agent.id)
             || workspace.profile != completed.lineage.workspace_profile
-            || agent.profile != completed.lineage.agent_profile
             || !matches!(&agent.origin, AgentOrigin::Lifecycle { operation_id }
                 if operation_id == &completed.lineage.ownership_operation)
             || agent.work.warm_conversation_id.as_deref() != Some(conversation)

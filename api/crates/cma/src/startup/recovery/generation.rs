@@ -71,8 +71,10 @@ pub(super) async fn serve(
                 dependency::verify_lifecycle_schema(&probe.database).await?;
                 crate::store::migrations::startup_schema::verify(
                     &probe.database,
-                    config.agent_manager_replicas.is_some(),
-                    config.creation_outcomes.is_some(),
+                    config,
+                    composition.runtime_pointer.is_some(),
+                    composition.agent_manager.is_some()
+                        && composition.native_warm_pools.has_cold_pool_discovery(),
                 ).await.map_err(str::to_owned)
             },
         )) => result,

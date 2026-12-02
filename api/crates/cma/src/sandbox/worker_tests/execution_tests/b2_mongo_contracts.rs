@@ -4,6 +4,8 @@ use super::*;
 mod bootstrap;
 #[path = "b2_mongo_contracts/cold_faults.rs"]
 mod cold_faults;
+#[path = "b2_mongo_contracts/phase_c_identity.rs"]
+mod phase_c_identity;
 #[path = "b2_mongo_contracts/prepared_publication_tests.rs"]
 mod prepared_publication_tests;
 #[path = "b2_mongo_contracts/rollback.rs"]
@@ -147,7 +149,7 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
-    use crate::sandbox::credential::tests::RoutedCredentialProvider;
+    use crate::sandbox::credential::tests::{sandbox, RoutedCredentialProvider};
     use crate::sandbox::worker::native_create::PreparedCreateReceipt;
     use layer2_core::sandbox::store::{AgentStore as _, WorkspaceStore as _, WorktreeStore as _};
     use layer2_core::sandbox::{AgentStatus, WorkspaceStatus, WorktreeStatus};
@@ -158,10 +160,7 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
     let (store, database) = create_store().await;
     let custody = Arc::new(store.create_credential_custody_fixture().await);
     let provider = RoutedCredentialProvider::new(custody.clone()).await;
-    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
-    let parent = store
-        .claimed_prepared_create_fixture(harness.create().await)
-        .await;
+    let parent = store.claimed_prepared_create_fixture(sandbox()).await;
     let lineage = store
         .read_owned_prepared_create(&parent)
         .await

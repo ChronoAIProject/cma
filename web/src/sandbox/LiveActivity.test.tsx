@@ -69,34 +69,28 @@ it('keeps the existing retained window and equal-identity order when sorting dis
 
 it('translates only lifecycle vocabulary, never payloads or unknown values', () => {
   const privateText = 'private diagnostic payload';
+  // Retired step and checkpoint events are refused at the public boundary.
+  for (const type of ['work_step_completed', 'work_step_failed', 'checkpoint_sealed'])
+    for (const source of ['sandbox', 'agent'] as const)
+      expect(
+        activityEntry(
+          event(1, { type, step: { kind: 'teardown_runtime' }, failure: { detail: privateText } }),
+          source,
+        ),
+      ).toBeUndefined();
   expect(
-    activityEntry(
-      event(1, {
-        type: 'work_step_failed',
-        step: { kind: 'teardown_runtime' },
-        failure: { detail: privateText },
-      }),
-      'sandbox',
-    )?.message,
-  ).toBe('Remove sandbox environment: needs attention');
-  expect(
-    activityEntry(event(2, { type: 'home_restored', restored_to: privateText }), 'sandbox')?.message,
+    activityEntry(event(2, { type: 'home_restored', restored_to: privateText }), 'sandbox')
+      ?.message,
   ).toBe('Sandbox home restored');
   for (const value of [privateText, '__proto__', 'constructor']) {
     expect(
       activityEntry(event(3, { type: 'status_changed', to: value }), 'sandbox'),
-    ).toBeUndefined();
-    expect(
-      activityEntry(event(3, { type: 'work_step_completed', step: { kind: value } }), 'sandbox'),
     ).toBeUndefined();
     expect(activityEntry(event(3, { type: value }), 'sandbox')).toBeUndefined();
   }
   for (const type of ['owner_message', 'agent_message', 'sign_in_required', 'tool_call_started'])
     expect(activityEntry(event(1, { type, content: privateText }), 'agent')).toBeUndefined();
   expect(activityEntry({ ...event(1), appendedAt: privateText }, 'sandbox')).toBeUndefined();
-  expect(
-    activityEntry(event(1, { type: 'work_step_completed', step: 'remove_home' }), 'agent')?.message,
-  ).toBe('Remove agent files: completed');
 });
 
 it('renders the canonical provisioning status and omits retired status labels', () => {
@@ -110,7 +104,7 @@ it('renders the canonical provisioning status and omits retired status labels', 
   }
 });
 
-it('distinguishes a scheduled provisioning retry from a terminal Sandbox failure', () => {
+it('shows a terminal Sandbox failure without a retired step or its diagnostics', () => {
   const events = [
     event(1, {
       type: 'work_step_failed',
@@ -124,8 +118,7 @@ it('distinguishes a scheduled provisioning retry from a terminal Sandbox failure
   ];
 
   render(<LiveActivity entries={activityEntries(events, 'sandbox')} />);
-  expect(screen.getByText('Start sandbox environment: retry scheduled')).toBeVisible();
-  expect(screen.queryByText('Start sandbox environment: needs attention')).toBeNull();
+  expect(screen.queryByText(/Start sandbox environment/)).toBeNull();
   expect(screen.getByText('Sandbox needs attention')).toBeVisible();
   expect(screen.queryByText(/private .* diagnostic/)).toBeNull();
 });

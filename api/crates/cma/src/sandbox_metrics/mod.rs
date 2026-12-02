@@ -34,7 +34,7 @@ impl MetricsWorkers {
         let key = config
             .auth_encryption_key
             .metrics_cursor_key(&config.deployment_id);
-        let store = ReportingStore::connect_with_budgets(
+        let store = ReportingStore::open_with_budgets(
             &config.mongodb_uri,
             &config.mongodb_database,
             &key,
@@ -46,10 +46,6 @@ impl MetricsWorkers {
         let store = store.with_view_policy(config.usage_metrics.views.clone());
         store
             .require_projection_schema()
-            .await
-            .map_err(|e| e.to_string())?;
-        store
-            .initialize_allocation_buckets(store.view_policy.allocation_rollups_enabled)
             .await
             .map_err(|e| e.to_string())?;
         let enabled = config.usage_metrics.enabled;

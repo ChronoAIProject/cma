@@ -91,7 +91,6 @@ impl MongoSandboxStore {
     }
 
     /// Read only entries bound to the retained home of this operation.
-    #[allow(dead_code, reason = "transaction contract for retained-home revive")]
     pub(super) async fn read_dir_tombstones(
         &self,
         tx: &mut ClientSession,
@@ -103,7 +102,6 @@ impl MongoSandboxStore {
 
     /// The caller supplies exact tombstones confirmed by the fenced runtime
     /// receipt for the same retained home.
-    #[allow(dead_code, reason = "transaction contract for retained-home revive")]
     pub(super) async fn clear_dir_tombstones(
         &self,
         tx: &mut ClientSession,

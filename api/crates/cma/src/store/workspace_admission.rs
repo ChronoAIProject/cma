@@ -124,6 +124,15 @@ async fn apply_admission(
             SandboxStoreError::WorkspaceOriginConflict,
         ));
     }
+    let cold_workspace_id =
+        MongoSandboxStore::cold_workspace_reservation_id(&sandbox_row, &sandbox, candidate)
+            .map_err(ApplyError::Domain)?;
+    let pinned_candidate = cold_workspace_id.as_ref().map(|id| {
+        let mut pinned = candidate.clone();
+        pinned.id.clone_from(id);
+        pinned
+    });
+    let candidate = pinned_candidate.as_ref().unwrap_or(candidate);
 
     if store.workspaces.find_one(doc! {
         "owned_workspace_cleanup_admission_v1":{"$exists":true},
@@ -163,7 +172,13 @@ async fn apply_admission(
             .map_err(ApplyError::Driver)?
         {
             let existing = read_workspace(&document).map_err(ApplyError::Domain)?;
-            return if same_profile_origin(&existing, candidate) {
+            return if same_profile_origin(&existing, candidate)
+                && cold_workspace_id.as_ref().is_none_or(|id| {
+                    &existing.id == id
+                        && existing.profile == candidate.profile
+                        && existing.name == candidate.name
+                        && existing.path == candidate.path
+                }) {
                 Ok(AdmissionReceipt::Existing(existing))
             } else {
                 Err(ApplyError::Domain(
