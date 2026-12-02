@@ -18,7 +18,6 @@ mod reserved_recovery_tests;
 mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
-pub(super) use retirement_case6::faults::RecordingRetirementProvider;
 #[path = "native_suspension_tests/binding_authority_transport.rs"]
 mod transport;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
