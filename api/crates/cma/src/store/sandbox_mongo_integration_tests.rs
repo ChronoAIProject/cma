@@ -49,7 +49,6 @@ use super::agent_control_receipt::{
     read_control_receipts, ControlOperation, ControlRequest, DELETE_RECEIPT_FIELD,
     STOP_RECEIPT_FIELD,
 };
-use super::agent_control_store::{plan_delete, plan_stop};
 use super::agent_control_transaction::{
     control_snapshot_matches, reconciliation_error, same_agent_incarnation,
 };

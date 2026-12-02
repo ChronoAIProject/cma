@@ -98,7 +98,6 @@ pub(crate) mod legacy_credentials;
 #[cfg(test)]
 pub(crate) mod binding_lifecycle_test_support {
     pub(crate) use super::agent_skills::EmptyAgentSkillResolver;
-    pub(crate) use super::agent_worker::connection_output::drain_for_test as drain_connection_output;
     pub(crate) use super::agent_worker::{
         AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, ConnectionSweep,
     };

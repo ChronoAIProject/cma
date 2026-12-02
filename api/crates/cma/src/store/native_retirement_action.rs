@@ -28,7 +28,6 @@ pub(crate) mod capture;
 mod child_write;
 mod parent_write;
 pub(super) use parent_write::preserve_custody;
-mod reconciliation;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
@@ -117,7 +116,6 @@ pub(in crate::store) async fn seal_children_and_inventory(
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
 const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
-const WORKSPACE_ADMISSION_FENCE: &str = "workspace_admission_fence";
 
 pub(crate) type RetirementFences = [Option<i64>; 2];
 

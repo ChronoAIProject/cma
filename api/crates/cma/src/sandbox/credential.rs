@@ -15,7 +15,6 @@ pub(crate) use issuance::{
 pub(crate) mod owner_tokens;
 mod provided;
 mod retirement_reauthorization;
-mod retirement_settlement;
 pub(crate) use contracts::*;
 pub(super) use retirement_reauthorization::retain_strongest_refusal;
 
@@ -24,7 +23,6 @@ pub(crate) struct ManagedSandboxCredentials {
     tokens: Arc<dyn OwnerTokenSource>,
     custody: Arc<dyn SandboxCredentialCustody>,
     exact_connections: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
-    retirement_receipts_enabled: bool,
     retirement_reauthorization_enabled: bool,
 }
 
@@ -39,7 +37,6 @@ impl ManagedSandboxCredentials {
             tokens,
             custody,
             exact_connections: None,
-            retirement_receipts_enabled: false,
             retirement_reauthorization_enabled: false,
         })
     }
@@ -234,7 +231,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
                 ));
             }
             if intent.state == IssuanceState::Unknown {
-                self.settle_unknown_retirement(sandbox, &intent).await?;
+                return Err(CredentialError::Uncertain);
             }
         }
         self.settle_queued(sandbox).await

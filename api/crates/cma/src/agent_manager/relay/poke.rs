@@ -139,10 +139,6 @@ impl WakeAfterCommit {
         }
     }
 
-    pub(crate) fn in_flight_bucket(&self, bucket: u16, kind: WorkKind) {
-        self.committed_bucket(bucket, kind);
-    }
-
     pub(super) async fn drain(&self, until: Instant) -> Result<(), String> {
         if let Some(peer) = &self.peer {
             peer.inbound.close();
