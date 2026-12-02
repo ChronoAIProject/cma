@@ -7,6 +7,7 @@ import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import './test/connectedAccounts';
 import { currentService } from './test/services';
 
@@ -54,10 +55,8 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   vi.stubGlobal('fetch', fetcher);
   // Settle the fixture reads before querying the shell. Polling the retained
   // portals during mocked responses repeats accessibility work on busy workers.
-  await act(async () => {
-    show();
-  });
-  const composer = await screen.findByRole('textbox', { name: 'Message' }, { timeout: 5000 });
+  await renderAgentRoute(show);
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Retain this Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => {
@@ -418,8 +417,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
       url.endsWith('/auth/session') ? Response.json(session) : Response.json({ items: [] }),
     ),
   );
-  // Flush the mocked reads with each route change before querying the retained DOM.
-  await act(async () => {
+  await renderAgentRoute(() =>
     render(
       <AuthContextProvider
         provider={createMockAuthProvider({
@@ -431,9 +429,9 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
           <App />
         </CmaClientProvider>
       </AuthContextProvider>,
-    );
-  });
-  const composer = await screen.findByRole('textbox', { name: 'Message' }, { timeout: 5000 });
+    ),
+  );
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Keep my Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => fireEvent.click(gateway));

@@ -5,6 +5,7 @@ import { createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { Console } from '../Console';
 import { agentClient } from '../test/agent';
+import { renderAgentRoute } from '../test/renderAgentRoute';
 import { WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { chooseOption, expandNavigationFilters } from '../test/select';
 import { loadSandbox, loadWorkspace } from './loadHierarchy';
@@ -154,20 +155,22 @@ it.each([false, true])(
   async (shared) => {
     const test = fixture(shared);
     const web = agentClient({ resourceViews: test.sdk });
-    render(
-      <CmaClientProvider client={web}>
-        <Console
-          user={{
-            id: 'owner',
-            handle: 'Owner',
-            visitor: false,
-            capabilities: ['use_own_sandboxes'],
-          }}
-          route={{ kind: 'agent', agentId: 'agt_1' }}
-          onNavigate={vi.fn()}
-          onSignOut={vi.fn()}
-        />
-      </CmaClientProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <CmaClientProvider client={web}>
+          <Console
+            user={{
+              id: 'owner',
+              handle: 'Owner',
+              visitor: false,
+              capabilities: ['use_own_sandboxes'],
+            }}
+            route={{ kind: 'agent', agentId: 'agt_1' }}
+            onNavigate={vi.fn()}
+            onSignOut={vi.fn()}
+          />
+        </CmaClientProvider>,
+      ),
     );
     const user = userEvent.setup();
     const composer = await screen.findByRole('textbox', { name: 'Message' });

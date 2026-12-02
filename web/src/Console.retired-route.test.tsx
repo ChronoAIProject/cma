@@ -7,6 +7,7 @@ import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_TRANSCRIPT } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { WIRE_AGENT } from './test/rest';
 import { harness } from './agent/transport/controller.fixture';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
@@ -77,7 +78,7 @@ it('opens and reloads a retired URL using only authorized retained history and e
   };
   persistDeletion('alice', parent);
   persistDeletion('alice', unknown);
-  let view = render(h.draw());
+  let view = await renderAgentRoute(() => render(h.draw()));
   await screen.findByText('The repository is ready.');
   await waitFor(() =>
     expect(h.transcript).toHaveBeenCalledWith(
@@ -91,7 +92,7 @@ it('opens and reloads a retired URL using only authorized retained history and e
   expect(restoreDeletions('alice')).toEqual([unknown]);
   h.assertNoRuntime();
   view.unmount();
-  view = render(h.draw());
+  view = await renderAgentRoute(() => render(h.draw()));
   await screen.findByText('The repository is ready.');
   h.assertNoRuntime();
   expect(restoreDeletions('alice')).toEqual([unknown]);
@@ -139,7 +140,7 @@ it.each(['route', 'viewer', 'client', 'unmount'] as const)(
 
 it('does not reopen a retired runtime from the previous authentication epoch', async () => {
   const h = fixture();
-  const view = render(h.draw());
+  const view = await renderAgentRoute(() => render(h.draw()));
   await screen.findByText('The repository is ready.');
   h.assertNoRuntime();
   h.readAccessible.mockImplementation(() => new Promise(() => {}));
