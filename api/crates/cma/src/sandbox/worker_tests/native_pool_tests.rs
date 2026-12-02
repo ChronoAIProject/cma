@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::{store::SandboxStore, SandboxHome};
 use layer3_adapter::agent_sandbox::*;
-use layer3_adapter::hosted::HostedMutation;
+use layer3_adapter::hosted::{HostedBackend, HostedMutation};
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
 };
