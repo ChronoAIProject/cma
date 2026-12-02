@@ -238,47 +238,224 @@ impl HostedBackend for NativeMemory {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retiring_historical_native_handle_cannot_delete_in_new_remote_cluster() {
+    use crate::outbox::home::{tests::settle_claimed_home, HomeRelease, HomeReleaseFailure};
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
+    use crate::sandbox::worker_tests::native_suspension_tests::RecordingRetirementProvider;
+    use crate::store::outbox_debts::{
+        AttemptError, AttemptResult, ClaimOutcome, HomeReleaseTarget, HomeTarget, WriteDisposition,
+    };
+    use crate::store::MongoSandboxStore;
+    use cma_service_migrations::atomic_lifecycle::{debt_key, OUTBOX_DEBTS};
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
+    use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
+    use mongodb::bson::{self, doc, DateTime, Document};
+
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let routed = Routed::new(&harness);
-    let legacy_worker = worker(&harness, routed.local.clone(), "legacy-worker");
-    for step in 0..6 {
-        legacy_worker
-            .run_one(&created.id, now + Duration::from_secs(step))
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let mut original = harness.create().await;
+    let at = layer2_core::now_rfc3339();
+    original.status = SandboxStatus::Active;
+    original.work.settle(at.clone());
+    original.hydrate_operation_lease(None);
+    let mut home = SandboxHome::reserve(&original.id, home_policy()).unwrap();
+    assert!(home.request.scope.is_none());
+    home.bind(HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-original-local-pvc".into(),
+        storage_generation: "fixture-local-pvc-uid".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    let original_disk = home.attachment().unwrap();
+    let local = Homes::new(&harness);
+    local
+        .disks
+        .lock()
+        .unwrap()
+        .insert(home.request.volume_id.clone(), original_disk.clone());
+    original.runtime = Some(RuntimeBinding {
+        runtime_id: "agent-sandbox:fixture-local-member:fixture-local-uid".into(),
+        runtime_version: runtime_image(),
+        boot_id: Some("a".repeat(32)),
+        provision_generation: Some(1),
+        bound_at: at,
+    });
+    original.lifecycle.runtime_generation_high_water = 1;
+    original.lifecycle.home = Some(Box::new(home.clone()));
+    let mut remote = original.clone();
+    let provider = RecordingRetirementProvider::new(&mut remote).await;
+    // Reproduce the same handle text in the replacement provider. The
+    // unscoped historical Home still names a different storage allocation.
+    original.runtime.as_mut().unwrap().runtime_id =
+        remote.runtime.as_ref().unwrap().runtime_id.clone();
+    original.validate().unwrap();
+    store.create_sandbox(original.clone()).await.unwrap();
+
+    // The convergence migration preserves the unscoped request, receipt and
+    // binding together. Load that debt before sealing the new Retire operation.
+    let now_ms = DateTime::now().timestamp_millis();
+    let shard = sandbox_shard_id(original.id.as_str());
+    let kind = CompensationDebtKind::HomeStorageRelease;
+    let key = debt_key(original.id.as_str(), kind.as_str(), 1);
+    database.collection::<Document>(OUTBOX_DEBTS)
+        .insert_one(doc! {
+            "_id": &key, "debt_key": &key, "sandbox_id": original.id.as_str(),
+            "owner_id": original.owner.as_str(), "op_fence": 1_i64, "kind": kind.as_str(),
+            "shard_id": i32::from(shard), "status": "pending",
+            "attempts": 0_i64, "next_attempt_at_ms": now_ms, "created_at_ms": now_ms,
+            "payload": {
+                "legacy_home": bson::serialize_to_document(&home).unwrap(),
+                "legacy_runtime": bson::serialize_to_document(original.runtime.as_ref().unwrap()).unwrap(),
+                "home_pvc": &original_disk.receipt.storage_reference,
+            },
+        })
+        .await.unwrap();
+    let RetirementOutcome::Sealed(receipt) = store
+        .seal_retirement(&RetireRequest {
+            sandbox_id: &original.id,
+            owner: &original.owner,
+            op_id: "fixture-historical-home-retire",
+            member: "fixture-home-worker",
+            now_ms,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("the original Home debt must be retained by the numbered seal");
+    };
+    assert!(receipt.op_fence > 1);
+
+    let same_name = remote
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(same_name.request.volume_id, original_disk.request.volume_id);
+    assert!(same_name.request.scope.is_some());
+    assert_ne!(same_name.receipt, original_disk.receipt);
+    let native = same_name.receipt.native_authority.as_ref().unwrap();
+    let authority = Arc::new(ForeignHome {
+        original_debt_key: key.clone(),
+        candidate: HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
+            allocation_id: native.claim.sandbox_name.clone().unwrap(),
+            allocation_uid: native.sandbox_uid.clone(),
+            home: same_name.request.clone(),
+            receipt: Some(same_name.receipt),
+        })),
+        lookups: AtomicUsize::new(0),
+    });
+    let release = HomeRelease::new(provider.adapter(), authority.clone());
+    let outbox = store.outbox_debts();
+    let debts = outbox.due_in(&[shard], now_ms, 2).await.unwrap();
+    let [debt] = debts.as_slice() else {
+        panic!("expected only the inherited Home debt")
+    };
+    assert_eq!(debt.debt_key, key);
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(debt, "fixture-home-worker", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the exact migrated debt must be claimed")
+    };
+    assert!(matches!(
+        settle_claimed_home(&release, debt, &claim, &|| true).await,
+        Err(HomeReleaseFailure::Permanent(
+            AttemptError::AuthorityMismatch
+        )),
+    ));
+    assert_eq!(authority.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        outbox
+            .finish_claim(
+                &claim,
+                AttemptResult::DeadLetter {
+                    error: AttemptError::AuthorityMismatch
+                },
+                now_ms
+            )
             .await
-            .unwrap();
-    }
-    let mut record = harness.stored(&created.id).await;
-    assert_eq!(record.status, SandboxStatus::Active);
-    let expected = record.revision;
-    let legacy_native = format!(
-        "agent-sandbox:{}",
-        record.runtime.as_ref().unwrap().runtime_id
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::DeadLetter),
     );
-    record.runtime.as_mut().unwrap().runtime_id = legacy_native.clone();
-    record.revision += 1;
-    harness.store.save_sandbox(expected, record).await.unwrap();
-    harness
-        .service
-        .delete(
-            &caller("owner", [Capability::DeleteOwnSandbox]),
-            &created.id,
-        )
+    let reopened = MongoSandboxStore::open(database.client(), database.name())
         .await
         .unwrap();
-    let restarted = routed.worker(&harness, true, "remote-seed");
-    for step in 1..4 {
-        restarted
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
+    assert_eq!(
+        reopened
+            .publish_retirement(
+                &RetireTarget {
+                    sandbox_id: &original.id,
+                    owner: &original.owner,
+                    op_id: &receipt.op_id,
+                    write_fence: receipt.op_fence,
+                },
+                now_ms,
+                Duration::from_secs(60)
+            )
             .await
-            .unwrap();
-    }
-    let refused = harness.stored(&created.id).await;
+            .unwrap(),
+        RetirementPublication::Pending,
+    );
+    let refused = reopened.get_sandbox(&original.id).await.unwrap().unwrap();
     assert_eq!(refused.status, SandboxStatus::Retiring);
-    assert_eq!(refused.runtime.as_ref().unwrap().runtime_id, legacy_native);
+    assert_eq!(refused.runtime, original.runtime);
+    assert_eq!(refused.lifecycle.home, original.lifecycle.home);
     assert!(!refused.lifecycle.home.as_ref().unwrap().released);
-    assert_eq!(routed.native_deletes.load(Ordering::SeqCst), 0);
-    assert_eq!(routed.local.inventory().await.unwrap().len(), 1);
+    assert_eq!(provider.delete_count(), 0);
+    assert!(!provider.original_resources_absent());
+    assert_eq!(local.inventory().await.unwrap(), [original_disk]);
+    database.drop().await.unwrap();
+}
+
+struct ForeignHome {
+    original_debt_key: String,
+    candidate: crate::store::outbox_debts::HomeReleaseTarget,
+    lookups: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl crate::outbox::home::HomeRetirementAuthority for ForeignHome {
+    async fn recover_migrated(
+        &self,
+        debt: &crate::store::outbox_debts::DebtCandidate,
+        _: &mongodb::bson::Document,
+    ) -> Result<crate::outbox::home::RecoveredHome, crate::outbox::home::HomeReleaseFailure> {
+        assert_eq!(debt.debt_key, self.original_debt_key);
+        self.lookups.fetch_add(1, Ordering::SeqCst);
+        Ok(crate::outbox::home::RecoveredHome {
+            target: self.candidate.clone(),
+            reservation_operation: None,
+        })
+    }
+
+    async fn fence_allocator(
+        &self,
+        _: &crate::store::outbox_debts::DebtCandidate,
+        _: &crate::store::outbox_debts::HomeReleaseTarget,
+        _: &str,
+        _: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), crate::outbox::home::HomeReleaseFailure> {
+        panic!("foreign recovery evidence cannot authorize allocation cleanup");
+    }
+
+    async fn checkpoint_cleanup(
+        &self,
+        _: &crate::store::outbox_debts::ClaimToken,
+        _: &str,
+        _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+        _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+    ) -> Result<
+        layer3_adapter::agent_sandbox::NativePoolCleanup,
+        crate::outbox::home::HomeReleaseFailure,
+    > {
+        panic!("foreign recovery evidence cannot authorize a cleanup checkpoint");
+    }
 }
