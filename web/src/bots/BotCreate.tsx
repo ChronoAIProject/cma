@@ -35,7 +35,13 @@ import { SkillPicker } from '../profiles/pickers/SkillPicker';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { connectionTargetFrom } from './connectionTarget';
 import type { ConnectionTarget } from '../connections/client';
+
 const SYSTEM_IMAGE_NAME = 'System default image';
+const unconfirmedCreationPrompt = {
+  title: 'Leave with creation unconfirmed?',
+  description: 'The request is saved in this browser tab. Return to New consumer to recover it.',
+  leaveLabel: 'Leave',
+};
 
 export interface CreationIntent {
   readonly body: CreateBot;
@@ -93,7 +99,10 @@ export function BotCreate({
   } = form;
   const setValue: UseFormSetValue<BotCreationDraft> = (path, value) =>
     form.setValue(path, value, { shouldDirty: true });
-  const navigation = useUnsavedFormNavigation(isDirty && intent === undefined);
+  const navigation = useUnsavedFormNavigation(
+    isDirty || intent !== undefined,
+    intent === undefined ? undefined : unconfirmedCreationPrompt,
+  );
   const draft = useWatch({ control, compute: (values) => values });
   const { name, botId, repository, model, effort, permission, systemPrompt, scopes, skills } =
     draft;
