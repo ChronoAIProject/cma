@@ -229,7 +229,7 @@ test('LOCAL announces settled search counts in the polite live region while keep
   await settled(page);
 
   const artifacts = page.getByRole('region', { name: 'Artifacts' });
-  const liveStatus = artifacts.locator('[role="status"][aria-live="polite"]');
+  const liveStatus = artifacts.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
   const search = page.getByRole('searchbox', { name: 'Search artifacts' });
 
   await expect(liveStatus).toHaveCount(1);
