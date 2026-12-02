@@ -130,7 +130,6 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
     let fixture = Fixture::new().await;
     for enabled in [false, true] {
         let mut service = fixture.service();
-        service.management.dynamic_sources_writes_enabled = !enabled;
         service.management.relay_raw_verification_writes_enabled = enabled;
         service.management.native_lark_admission_enabled = enabled;
         service.management.native_discord_thread_history_enabled = enabled;
@@ -141,8 +140,6 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         service.management.native_discord_reactions_enabled = enabled;
         service.management.native_discord_rich_content_enabled = enabled;
         service.management.native_discord_forwards_enabled = !enabled;
-        service.management.multi_consumer_writes_enabled = !enabled;
-        service.management.native_bot_mentions_writes_enabled = enabled;
         service.management.thread_contract_writes_enabled = !enabled;
         service.management.outbound_messages_writes_enabled = !enabled;
         service.management.outbound_relay = Some(
@@ -164,7 +161,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(value["platforms"].as_array().unwrap().len(), 1);
         assert_eq!(value["platforms"][0]["id"], "telegram");
         let relay = &value["relay_authoring"];
-        assert_eq!(relay["dynamic_sources_writes_enabled"], !enabled);
+        assert_eq!(relay["dynamic_sources_writes_enabled"], true);
         assert_eq!(relay["relay_raw_verification_writes_enabled"], enabled);
         assert_eq!(relay["lark_resource_writes_enabled"], true);
         assert_eq!(relay["lark_message_effects_writes_enabled"], true);
@@ -181,8 +178,8 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(relay["native_discord_reactions_enabled"], enabled);
         assert_eq!(relay["native_discord_rich_content_enabled"], enabled);
         assert_eq!(relay["native_discord_forwards_enabled"], !enabled);
-        assert_eq!(relay["multi_consumer_writes_enabled"], !enabled);
-        assert_eq!(relay["native_bot_mentions_writes_enabled"], enabled);
+        assert_eq!(relay["multi_consumer_writes_enabled"], true);
+        assert_eq!(relay["native_bot_mentions_writes_enabled"], true);
         assert_eq!(relay["thread_contract_writes_enabled"], !enabled);
         assert_eq!(relay["outbound_messages_writes_enabled"], !enabled);
         assert_eq!(relay["native_media_writes_enabled"], enabled);
@@ -205,11 +202,10 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
 #[tokio::test]
 async fn native_whatsapp_capabilities_separate_authoring_and_durable_activation_prerequisites() {
     let fixture = Fixture::new().await;
-    for bits in 0..8 {
+    for bits in 0..4 {
         let mut service = fixture.service();
         service.management.native_whatsapp_writes_enabled = bits & 1 != 0;
         service.management.native_whatsapp_admission_enabled = bits & 2 != 0;
-        service.management.multi_consumer_writes_enabled = bits & 4 != 0;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -222,7 +218,7 @@ async fn native_whatsapp_capabilities_separate_authoring_and_durable_activation_
         assert_eq!(authoring["native_whatsapp_writes_enabled"], bits & 1 != 0);
         assert_eq!(
             authoring["native_whatsapp_auto_activation_enabled"],
-            bits & 6 == 6
+            bits & 2 != 0
         );
         assert_eq!(value["platforms"][0]["id"], "telegram");
     }
@@ -274,14 +270,13 @@ async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisit
             .management
             .native_telegram_general_topic_lifecycle_enabled
     );
-    for bits in 0..16 {
+    for bits in 0..8 {
         let mut service = fixture.service();
         service
             .management
             .native_telegram_general_topic_lifecycle_enabled = bits & 1 != 0;
         service.management.native_telegram_topic_lifecycle_enabled = bits & 2 != 0;
         service.management.native_telegram_durable_admission_enabled = bits & 4 != 0;
-        service.management.multi_consumer_writes_enabled = bits & 8 != 0;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -291,11 +286,11 @@ async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisit
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             value["relay_authoring"]["native_telegram_general_topic_lifecycle_enabled"],
-            bits == 15
+            bits == 7
         );
         assert_eq!(
             value["relay_authoring"]["native_telegram_topic_lifecycle_enabled"],
-            bits & 14 == 14
+            bits & 6 == 6
         );
     }
 }

@@ -19,6 +19,12 @@ pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
 const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 const ADMISSION_ATTEMPTS: usize = 3;
 
+#[derive(Clone, Copy)]
+enum CustodyUse {
+    Admission,
+    Receipt,
+}
+
 #[path = "admission_authority.rs"]
 mod authority;
 #[path = "admission_ownership.rs"]
@@ -315,41 +321,30 @@ impl AgentCommandService {
         result
     }
 
-    /// Recover only an already admitted exact request under fresh mutation
-    /// authority. This never reserves a key or creates work for an ambiguous
-    /// pre-migration operation whose execution may have happened elsewhere.
-    pub async fn lookup_admitted(
-        &self,
-        context: &CallerContext,
-        credential: &str,
-        source: CommandSubmissionSource,
-        submission: CommandSubmission,
-    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
-        let (authorized, request) = self
-            .prepare(context, credential, source, submission)
-            .await?;
-        let target = ResourceTarget::Agent {
-            agent_id: request.envelope.agent_id.clone(),
-        };
-        let capability = command_capability(&request.envelope.command);
-        let Some(record) = self
-            .read_admitted(&authorized, &target, capability, &request)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let CommandReservationResult::Existing(record) = request.replay(record)? else {
-            return Err(CommandLedgerError::Corrupt.into());
-        };
-        Ok(Some(CommandStatusView::from_record(&record)))
-    }
-
     pub(super) async fn prepare(
         &self,
         context: &CallerContext,
         credential: &str,
         source: CommandSubmissionSource,
         submission: CommandSubmission,
+    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
+        self.prepare_with_custody(
+            context,
+            credential,
+            source,
+            submission,
+            CustodyUse::Admission,
+        )
+        .await
+    }
+
+    async fn prepare_with_custody(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        custody: CustodyUse,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
         let started_at = SystemTime::now();
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
@@ -392,12 +387,20 @@ impl AgentCommandService {
             .map_err(ResourceAccessError::from)?
             .owner;
         let authority = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.authority
-                    .command_admission_authority(context, credential, &owner),
-            )
+            .with_authority_bound(&authorized, capability, async {
+                match custody {
+                    CustodyUse::Admission => {
+                        self.authority
+                            .command_admission_authority(context, credential, &owner)
+                            .await
+                    }
+                    CustodyUse::Receipt => {
+                        self.authority
+                            .input_receipt_authority(context, credential, &owner)
+                            .await
+                    }
+                }
+            })
             .await;
         // Fence authority failures too, so a concurrent policy change cannot be
         // hidden by the result of unrelated provider IO.

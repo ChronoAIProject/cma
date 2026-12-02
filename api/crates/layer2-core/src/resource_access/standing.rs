@@ -1,6 +1,17 @@
 use super::*;
 use std::sync::Arc;
 impl ResourceAccessService {
+    pub(crate) async fn authorize_read_caller(
+        &self,
+        context: &CallerContext,
+    ) -> Result<(), ResourceAccessError> {
+        if !context.validate_principal() {
+            return Err(AccessError::NotFound.into());
+        }
+        self.require_account_available(&context.caller.subject, false)
+            .await
+    }
+
     pub fn with_account_standing(
         mut self,
         standing: Arc<dyn crate::account_deletion::AccountStanding>,
