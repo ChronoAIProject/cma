@@ -24,6 +24,7 @@ mod progress;
 mod records;
 mod references;
 mod resource_execution;
+pub(in crate::store) mod retirement_deferral;
 pub(super) mod sandbox_claims;
 mod scan;
 mod selectors;
@@ -34,6 +35,7 @@ use layer2_core::{
 };
 use mongodb::Database;
 pub(crate) use records::erase_records as erase_records_with_options;
+pub(crate) use retirement_deferral::PurgeOutcome;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
