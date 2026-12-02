@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -344,7 +345,7 @@ export function AppFrame({
           event.preventDefault();
           // Commit the drawer close and its focus restoration before entering main.
           if (sidebarOverlay) flushSync(toggleSidebar);
-          main.focus();
+          focusTarget(main);
         }}
       >
         Skip to main content

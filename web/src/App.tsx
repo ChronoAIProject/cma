@@ -1,3 +1,4 @@
+import { focusTarget } from './ui/focus';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { Console } from './Console';
 import { useAuth } from './auth/context';
@@ -220,7 +221,7 @@ function AppContent({
     returnFocusToAgent.current = false;
     const body = agentBody.current;
     // The signed-out and loading views do not have the Agent Manager landmark.
-    (body?.querySelector<HTMLElement>('#agent-manager-main') ?? body)?.focus();
+    focusTarget(body?.querySelector<HTMLElement>('#agent-manager-main') ?? body);
   }, [agentVisible]);
   const [lastAgentRoute, setLastAgentRoute] = useState<AppRoute>(
     agentVisible ? router.route : { kind: 'agent_manager' },
@@ -409,7 +410,7 @@ function AgentApp({
                   setRequest(undefined);
                   router.navigate({ kind: 'home' });
                   requestAnimationFrame(() =>
-                    document.querySelector<HTMLTextAreaElement>('.task-home textarea')?.focus(),
+                    focusTarget(document.querySelector<HTMLTextAreaElement>('.task-home textarea')),
                   );
                 } else setRequest({ owner: state.user.id, value });
               }

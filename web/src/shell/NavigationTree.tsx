@@ -1,3 +1,4 @@
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import {
   useCallback,
   useLayoutEffect,
@@ -33,7 +34,7 @@ export function NavigationTree(props: ComponentPropsWithoutRef<'div'>) {
       document.activeElement === document.body &&
       !tree.closest('[hidden], [inert], details:not([open])')
     ) {
-      next?.focus();
+      focusWhenUnclaimed(next);
     }
   }, []);
 

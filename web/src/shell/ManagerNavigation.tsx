@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { SidebarContext } from './sidebarContext';
 import {
@@ -240,7 +241,7 @@ function ViewerNavigation({
     const task = taskPanel.current?.contains(taskFocus.current)
       ? taskFocus.current
       : taskPanel.current?.querySelector<HTMLElement>('[data-node-id][aria-selected="true"]');
-    (view === 'agent' ? (task ?? mode) : mode)?.focus({ preventScroll: true });
+    focusTarget(view === 'agent' ? (task ?? mode) : mode, { preventScroll: true });
     if (scrollport.current)
       scrollport.current.scrollTop = view === 'agent' ? taskReturn.scrollTop : 0;
   }, [view, sidebar?.collapsed, taskReturn.scrollTop]);
