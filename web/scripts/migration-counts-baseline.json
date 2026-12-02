@@ -54,12 +54,12 @@
     "widgetRole": 0
   },
   "bots": {
-    "focus": 0,
-    "statusRole": 0,
-    "busyState": 0,
-    "abortController": 0,
+    "focus": 1,
+    "statusRole": 6,
+    "busyState": 3,
+    "abortController": 4,
     "visibilityListener": 0,
-    "storage": 0,
+    "storage": 9,
     "widgetRole": 0
   },
   "brand": {
