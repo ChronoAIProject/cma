@@ -8,7 +8,7 @@ use crate::store::agent_log_segments::{
 use crate::store::agent_worker_transaction::{segmented, StartupHierarchy};
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
-use layer2_core::sandbox::{AgentLogEntry, SandboxEventKind, WorktreeStatus};
+use layer2_core::sandbox::{AgentLogEntry, AgentStatus, SandboxEventKind, WorktreeStatus};
 
 pub(super) struct Rejection<'a> {
     pub row: &'a Document,

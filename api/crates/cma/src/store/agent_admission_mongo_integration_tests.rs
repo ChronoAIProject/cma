@@ -34,8 +34,8 @@ use super::super::sandbox_mongo::{start_transaction, MongoSandboxStore};
 const NOW: &str = "2026-09-05T00:00:00Z";
 
 pub(in crate::store) use creation_revival::{
-    c3b_idle_startup_fixture, c3b_native_startup_fixture, c3b_onboarding_startup_fixture,
-    c3b_startup_fixture,
+    c3b_idle_startup_fixture, c3b_independent_idle_startup, c3b_native_startup_fixture,
+    c3b_onboarding_startup_fixture, c3b_startup_fixture,
 };
 
 #[tokio::test]

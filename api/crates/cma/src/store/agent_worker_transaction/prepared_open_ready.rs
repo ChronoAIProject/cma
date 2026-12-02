@@ -20,6 +20,14 @@ pub(in crate::store) struct StartupHierarchy {
     pub worktree: Worktree,
 }
 
+pub(in crate::store) fn startup_parent_blockers_absent() -> Document {
+    doc! {
+        "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        "channel_reuse_cleanup_execution": {"$exists": false},
+        "ledger_maintenance": {"$exists": false},
+    }
+}
+
 pub(in crate::store) async fn startup_hierarchy(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -141,18 +149,15 @@ pub(in crate::store) async fn pin_startup_hierarchy(
             None,
         ),
     ] {
+        let mut filter = startup_parent_blockers_absent();
+        filter.extend(doc! {
+            "_id": id, "owner": owner, "status": status,
+            "revision": i64::try_from(revision).map_err(invalid)?,
+            "op_lease.op_fence": record_bson(&fence).map_err(invalid)?,
+        });
         let written = collection
             .update_one(
-                doc! {
-                    "_id": id,
-                    "owner": owner,
-                    "status": status,
-                    "revision": i64::try_from(revision).map_err(invalid)?,
-                    "op_lease.op_fence": record_bson(&fence).map_err(invalid)?,
-                    "owned_workspace_cleanup_admission_v1": {"$exists": false},
-                    "channel_reuse_cleanup_execution": {"$exists": false},
-                    "ledger_maintenance": {"$exists": false},
-                },
+                filter,
                 doc! {"$inc": {"agent_startup_publication_fence": 1_i64}},
             )
             .session(&mut *session)

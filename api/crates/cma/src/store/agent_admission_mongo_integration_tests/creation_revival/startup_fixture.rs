@@ -1,11 +1,17 @@
 use super::*;
+use layer2_core::sandbox::Agent;
 
 async fn startup_parent(
     suffix: &str,
     native: bool,
 ) -> (Client, String, MongoSandboxStore, AgentAdmission) {
-    let (client, database, store, mut sandbox, _, mut admission) =
-        super::super::fixture(suffix).await;
+    let (client, database, store, sandbox, _, mut admission) = super::super::fixture(suffix).await;
+    bind_startup_parent(&store, sandbox, native).await;
+    admission.event_at = layer2_core::now_rfc3339();
+    (client, database, store, admission)
+}
+
+async fn bind_startup_parent(store: &MongoSandboxStore, mut sandbox: Sandbox, native: bool) {
     let previous = sandbox.revision;
     sandbox.revision += 1;
     sandbox.lifecycle.runtime_generation_high_water = 1;
@@ -24,8 +30,22 @@ async fn startup_parent(
         crate::store::agent_admission::commit::attach_startup_fixture_home(&mut sandbox);
     }
     store.save_sandbox(previous, sandbox).await.unwrap();
+}
+
+pub(in crate::store) async fn c3b_independent_idle_startup(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> Agent {
+    let sandbox = super::super::sandbox(suffix);
+    let workspace = super::super::workspace(&sandbox, suffix);
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    bind_startup_parent(store, sandbox, true).await;
+    let mut admission = super::super::admission(&workspace, suffix);
     admission.event_at = layer2_core::now_rfc3339();
-    (client, database, store, admission)
+    let result = store.admit_agent(admission).await.unwrap();
+    assert!(matches!(result, AgentAdmissionResult::Created(_)));
+    result.creation().agent.clone()
 }
 
 pub(in crate::store) async fn c3b_idle_startup_fixture(

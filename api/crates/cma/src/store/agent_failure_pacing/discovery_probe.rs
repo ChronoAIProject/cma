@@ -247,7 +247,7 @@ pub(super) fn startup_pipeline(
         (store.workspaces.name(), "workspace_id", "ready"),
     ] {
         let mut variables = doc! {"agent_owner": "$owner", "agent_sandbox": "$sandbox_id"};
-        let (readiness, owner) = if field == "sandbox_id" {
+        let (mut readiness, owner) = if field == "sandbox_id" {
             (
                 doc! {"record.runtime": {"$type": "object"}},
                 doc! {"$eq": ["$owner", "$$agent_owner"]},
@@ -264,6 +264,7 @@ pub(super) fn startup_pipeline(
                 ]},
             )
         };
+        readiness.extend(crate::store::agent_worker_transaction::startup_parent_blockers_absent());
         stages.extend([
             doc! {"$lookup": {
                 "from": collection, "localField": field, "foreignField": "_id",
@@ -352,13 +353,9 @@ fn foreign_workspace_worktree(store: &MongoSandboxStore) -> [Document; 2] {
         {"$eq": ["$workspace_id", "$$workspace_id"]},
         {"$in": ["$record.base_commit", ["", "$$resolved_commit"]]},
     ]};
-    let ready = doc! {"$match": {
-        "status": "creating",
-        "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        "channel_reuse_cleanup_execution": {"$exists": false},
-        "ledger_maintenance": {"$exists": false},
-        "$expr": parent,
-    }};
+    let mut ready = crate::store::agent_worker_transaction::startup_parent_blockers_absent();
+    ready.extend(doc! {"status": "creating", "$expr": parent});
+    let ready = doc! {"$match": ready};
     [
         doc! {"$lookup": {
             "from": store.worktrees.name(),
