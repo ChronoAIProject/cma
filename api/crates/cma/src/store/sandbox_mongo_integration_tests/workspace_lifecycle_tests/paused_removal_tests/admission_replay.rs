@@ -131,6 +131,16 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
             WorktreeStatus::Creating
         };
         child.status = AgentStatus::Stopped;
+        if matches!(
+            case,
+            ReplayCase::Eligible | ReplayCase::MixedOrphan | ReplayCase::FencingRollback
+        ) {
+            child.origin = layer2_core::sandbox::AgentOrigin::Lifecycle {
+                operation_id: "fixture-lifecycle-admission".into(),
+            };
+            child.ready_at = None;
+            assert!(child.has_no_runtime_effects());
+        }
         child.stopped_at = Some(NOW.into());
         child.stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
         store.create_agent(child.clone()).await.unwrap();

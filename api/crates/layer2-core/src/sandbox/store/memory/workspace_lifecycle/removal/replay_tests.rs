@@ -147,11 +147,23 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         child.workspace_id = workspace.id.clone();
         child.worktree_id = tree.id.clone();
         child.status = AgentStatus::Stopped;
+        if matches!(
+            case,
+            ReplayCase::Eligible | ReplayCase::MixedOrphan | ReplayCase::FencingRollback
+        ) {
+            child.origin = crate::sandbox::AgentOrigin::Lifecycle {
+                operation_id: "fixture-lifecycle-admission".into(),
+            };
+            child.ready_at = None;
+        }
         child.stopped_at = Some(NOW.into());
         child.stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
         child.conversation.conversation_id = None;
         child.conversation.runtime_generation = None;
         child.work.settle(NOW.into());
+        if matches!(child.origin, crate::sandbox::AgentOrigin::Lifecycle { .. }) {
+            assert!(child.has_no_runtime_effects());
+        }
         tree.agent_id = Some(child.id.clone());
         tree.status = if matches!(
             case,
