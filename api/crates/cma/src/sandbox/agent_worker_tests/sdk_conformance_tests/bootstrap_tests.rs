@@ -346,6 +346,7 @@ async fn queue(
 async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatches_once() {
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
+    h.backend.record_receiver_observations();
     let agent = fixture.admit(Some("configured first prompt")).await;
     let probe = runtime_tests::RuntimeProbe::gated();
     let (original, worker) = queue(h, &agent, probe.clone()).await;
@@ -362,11 +363,18 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
     assert!(probe.inputs().is_empty());
     assert_eq!(h.backend.requests().await.len(), before);
     fixture.ready().await;
-    // Stop just before first-message dispatch to exercise its queued barrier.
-    // The scheduled worker intentionally drains this next step immediately.
-    for _ in 0..6 {
-        h.run(&agent.id, SystemTime::now()).await;
-    }
+    let claim = crate::sandbox::agent_worker_tests::startup_scheduling_tests::claim_memory_startup(
+        h, &agent,
+    )
+    .await;
+    let first = claim.first_command.as_ref().unwrap().clone();
+    let first_id = &first.envelope.command_id;
+    assert_ne!(first_id, id);
+    publish_sdk_startup(h, claim).await;
+    let released = h.store.get_command(first_id).await.unwrap().unwrap();
+    assert_eq!(released.receipt, first);
+    assert_eq!(released.status, AgentResponseStatus::Queued);
+    assert!(released.work.dispatch.is_none());
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert!(ready.operation_lease().is_none());
@@ -380,8 +388,14 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
         AgentResponseStatus::Queued
     );
     assert!(probe.inputs().is_empty());
-    h.run(&agent.id, SystemTime::now()).await;
+    let startup_worker = command_worker_for_startup(h, "bootstrap-first-command").await;
+    startup_worker.run_scheduled(first_id).await.unwrap();
     let working = h.stored(&agent.id).await;
+    let turn = working.conversation.active_turn.unwrap();
+    let dispatched = h.store.get_command(first_id).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, first);
+    assert_eq!(dispatched.work.dispatch.unwrap().turn_sequence, turn);
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     assert_eq!(
         working.conversation.first_message.as_ref().unwrap().state,
         FirstMessageDelivery::WriteConfirmed
@@ -393,7 +407,14 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEndedForPrompt {
+                prompt_id: layer3_adapter::PromptIdentity::new(
+                    working.conversation.conversation_id.as_ref().unwrap(),
+                    working.conversation.runtime_generation.unwrap(),
+                    turn,
+                ),
+                response: PromptResponse::new(TurnStopReason::EndTurn),
+            },
             layer2_core::now_rfc3339(),
         )
         .await
