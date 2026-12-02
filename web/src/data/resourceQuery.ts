@@ -33,30 +33,23 @@ type QueryOptions<Value> = Parameters<typeof useAuthorizedQuery<Value>>[0];
 
 export function useResourceQuery<Value>(
   source: object | undefined,
-  options: Omit<QueryOptions<Value>, 'identity' | 'retryKey'> & {
+  options: Omit<QueryOptions<Value>, 'identity'> & {
     readonly observerOwned?: boolean;
-    readonly retryScope?: object;
   },
 ) {
   const { subject, session, epoch } = useResourceAuthority();
   const client = useResourceQueryClient();
   const observer = useId();
-  const { observerOwned, retryScope, key, ...query } = options;
-  const resourceKey = ['resources', resourceScopeId(source), observerOwned ? observer : null];
+  const { observerOwned, retryKey, key, ...query } = options;
+  const resourceKey = ['resources', resourceScopeId(source)];
   return useAuthorizedQuery(
     {
       ...query,
       identity: { userId: subject ?? observer, authEpoch: epoch },
-      key: [
-        'resources',
-        resourceScopeId(source),
-        resourceScopeId(session),
-        observerOwned ? observer : null,
-        ...key,
-      ],
-      retryKey: retryScope
-        ? [...resourceKey, 'retry', resourceScopeId(retryScope)]
-        : [...resourceKey, ...key],
+      key: [...resourceKey, resourceScopeId(session), observerOwned ? observer : null, ...key],
+      retryKey: retryKey
+        ? [...resourceKey, 'retry', ...retryKey]
+        : [...resourceKey, observerOwned ? observer : null, ...key],
     },
     client,
   );

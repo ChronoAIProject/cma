@@ -471,11 +471,23 @@ for (const completion of ['before End', 'after End'] as const) {
         await expect(files).toBeFocused();
         await expect(files).toHaveAttribute('aria-selected', 'true');
       }
-      await expect(page.getByText('Loading conversation activity.', { exact: true })).toBeVisible();
-      resume();
-      await expect(page.getByText('Loading conversation activity.', { exact: true })).toHaveCount(
-        0,
+      const activityLoading = 'Loading conversation activity.';
+      const visibleLoading = page
+        .locator('.agent-surface')
+        .getByText(activityLoading, { exact: true });
+      await expect(visibleLoading).toBeVisible();
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText(activityLoading, { exact: true })
+          .last(),
+      ).toBeAttached();
+      const snapshot = page.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith('/events/snapshot'),
       );
+      resume();
+      expect((await snapshot).ok()).toBe(true);
+      await expect(visibleLoading).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
       await expect(completion === 'before End' ? screen : files).toBeFocused();
       if (completion === 'before End') await page.keyboard.press('End');

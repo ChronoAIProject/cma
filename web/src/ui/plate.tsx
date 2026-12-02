@@ -214,33 +214,15 @@ export function useModalFocus(
     overlay?.removeAttribute('aria-hidden');
     focusInitial(panel);
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || topPlate() !== plate) return;
-      const focused = panel.ownerDocument.activeElement;
-      // A focused heading or recovery message enters the tab order at the dialog boundary.
-      if (
-        event.key === 'Tab' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.isComposing &&
-        focused?.getAttribute('tabindex') === '-1' &&
-        panel.contains(focused)
-      ) {
-        const controls = focusable(panel);
-        event.preventDefault();
-        event.stopPropagation();
-        (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
-        return;
-      }
-      if (event.key !== 'Escape') return;
+    const closeDisclosure = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || topPlate() !== plate) return;
       const nested = topEscapeDismiss(panel);
       if (!nested) return;
       event.preventDefault();
       event.stopPropagation();
       nested.close();
     };
-    panel.addEventListener('keydown', onKeyDown);
+    panel.addEventListener('keydown', closeDisclosure);
 
     const observer = recoverOnChange
       ? new MutationObserver(() => {
@@ -258,7 +240,7 @@ export function useModalFocus(
 
     return () => {
       observer?.disconnect();
-      panel.removeEventListener('keydown', onKeyDown);
+      panel.removeEventListener('keydown', closeDisclosure);
       const wasTop = topPlate() === plate;
       activePlates.splice(activePlates.indexOf(plate), 1);
       if (!wasTop) return;

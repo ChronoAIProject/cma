@@ -115,6 +115,7 @@ export function SandboxPage({
     return () => resumeCheck?.controller.abort();
   }, [canResume, request, resumeCheck]);
   const [advanced, setAdvanced] = useState(false);
+  const moreActions = useRef<HTMLButtonElement>(null);
   const runtimePanel = useRef<HTMLDivElement>(null);
   const sharingClient = stale ? undefined : client.resourceViews;
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
@@ -384,6 +385,7 @@ export function SandboxPage({
               </Button>
             ) : null}
             <MoreActions
+              anchorRef={moreActions}
               items={sandboxHeaderMenu(sandbox, permissions, actionContext, sharingAllowed)}
               onSelect={(id) => {
                 if (id === 'new_agent') onAction({ kind: 'new_agent', sandboxId });
@@ -481,7 +483,12 @@ export function SandboxPage({
       )}
       <Presence>
         {advanced ? (
-          <SandboxAdvanced client={client} sandbox={sandbox} onClose={() => setAdvanced(false)} />
+          <SandboxAdvanced
+            client={client}
+            sandbox={sandbox}
+            onClose={() => setAdvanced(false)}
+            getReturnFocus={() => moreActions.current}
+          />
         ) : null}
       </Presence>
     </section>
