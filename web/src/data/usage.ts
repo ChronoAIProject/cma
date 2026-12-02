@@ -65,9 +65,11 @@ export function useOwnerAllocations(
   const ready = useContext(QueryIdentityReady);
   const cache = useQueryClient();
   const queryKey = [...scope, 'owner-allocations', reportId, metric];
+  // The scope includes a stable identity for the API client.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- The client itself is not serializable.
   const query = useInfiniteQuery({
     queryKey,
-    queryFn: async ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, queryKey: activeKey, signal }) => {
       const page = await usageRequest(api, signal, (signal) =>
         api.ownerAllocations(reportId, { metric, limit: 200, cursor: pageParam, signal }),
       );
@@ -76,7 +78,7 @@ export function useOwnerAllocations(
           ? undefined
           : cache.getQueryData<{
               pages: (typeof page)[];
-            }>(queryKey);
+            }>(activeKey);
       const seen = new Set(
         previous?.pages.flatMap((part) => part.items.map((item) => item.subject)),
       );
