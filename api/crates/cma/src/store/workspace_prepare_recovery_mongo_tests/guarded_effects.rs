@@ -175,6 +175,10 @@ impl Fixture {
             }},
         )
         .await;
+        assert_eq!(
+            self.store.workspace_operation(&self.claimed).await,
+            Err(SandboxStoreError::Conflict)
+        );
         let mut current = self.claimed.clone();
         current.hydrate_operation_lease(Some(successor.clone()));
         assert_eq!(
@@ -311,6 +315,11 @@ async fn workspace_expiry_classifies_stale_and_current_fences() {
             .insert("phase", "fencing_rollback");
     }
     assert_eq!(after, expected);
+    successor.phase = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    assert_eq!(
+        f.store.workspace_operation(&current).await.unwrap(),
+        (successor.clone(), successor.originating_fence())
+    );
     f.drop_database().await;
 }
 
@@ -352,7 +361,17 @@ async fn workspace_renewal_refuses_a_newer_numbered_fence_under_same_ordinary_cl
         .unwrap();
     let after = f.snapshot().await.0;
     let persisted = after.get_document("op_lease").unwrap();
-    assert!(persisted.get_i64("lease_until_ms").unwrap() > successor.lease_until_ms);
+    let renewed_until = persisted.get_i64("lease_until_ms").unwrap();
+    assert!(renewed_until > successor.lease_until_ms);
+    assert_eq!(
+        f.store
+            .workspace_operation(&current)
+            .await
+            .unwrap()
+            .0
+            .lease_until_ms,
+        renewed_until
+    );
     assert_eq!(
         after.get_str("work_lease_expires_at").unwrap(),
         grant.expires_at

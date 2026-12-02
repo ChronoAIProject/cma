@@ -60,6 +60,9 @@ pub(in crate::store) async fn operation(
     store: &MongoSandboxStore,
     workspace: &Workspace,
 ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+    let acquired = workspace
+        .operation_lease()
+        .ok_or(SandboxStoreError::Conflict)?;
     let work = crate::store::work_claim_authority::workspace_claim(workspace)?;
     let row = store.workspaces.find_one(doc! {"$and": [
         work,
@@ -78,6 +81,14 @@ pub(in crate::store) async fn operation(
     let active: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let originating_fence = active.originating_fence();
+    if active.op_id != acquired.op_id
+        || active.op_kind != acquired.op_kind
+        || active.op_fence != acquired.op_fence
+        || active.owner_member != acquired.owner_member
+        || originating_fence != acquired.originating_fence()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
     Ok((active, originating_fence))
 }
 
