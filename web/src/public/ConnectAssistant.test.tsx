@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { PUBLIC_RECORD, publicClient } from '../test/public';
@@ -44,6 +44,44 @@ describe('connection assistant', () => {
       expect(calls[1]).toEqual(calls[0]);
     },
   );
+  it('keeps both actions disabled until a connection command settles', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const client = publicClient();
+    const onRecheck = vi.fn();
+    let reject!: (error: Error) => void;
+    vi.mocked(client.requests.createConnection).mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    render(
+      <ConnectAssistant
+        client={client}
+        requestId={PUBLIC_RECORD.id}
+        service={service}
+        onSatisfied={vi.fn()}
+        onRecheck={onRecheck}
+      />,
+    );
+    const connect = screen.getByRole('button', { name: 'Connect' });
+    const verify = screen.getByRole('button', { name: 'Verify' });
+    fireEvent.click(connect);
+    fireEvent.click(connect);
+    fireEvent.click(verify);
+    expect(client.requests.createConnection).toHaveBeenCalledOnce();
+    expect(onRecheck).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(connect).toBeDisabled();
+      expect(verify).toBeDisabled();
+    });
+    await act(async () => reject(new Error('offline')));
+    await screen.findByRole('alert');
+    await waitFor(() => {
+      expect(connect).toBeEnabled();
+      expect(verify).toBeEnabled();
+    });
+  });
+
   it('recovers a same-tab handoff without storing the hosted URL or creating another command', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-06T00:00:00Z'));

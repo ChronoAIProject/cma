@@ -8,6 +8,7 @@ import {
   type ServiceConnectionState,
 } from '@cma/client';
 import { Button } from '../ui/Button';
+import { useLocalActionMutation } from '../data/localActionMutation';
 import { connectionCopy, connectionStates } from '../vocabulary/connect';
 import { refusalSentence } from '../vocabulary/errors';
 import { publicCopy } from '../vocabulary/needs';
@@ -51,7 +52,8 @@ export function ConnectAssistant({
   const [state, setState] = useState<ServiceConnectionState | undefined>(
     handoff === undefined ? undefined : 'pending',
   );
-  const [busy, setBusy] = useState(false);
+  const connectionMutation = useLocalActionMutation();
+  const busy = connectionMutation.isPending;
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string>();
   const [verifying, setVerifying] = useState(false);
@@ -181,41 +183,42 @@ export function ConnectAssistant({
     command.current ??= { key: crypto.randomUUID(), intent: crypto.randomUUID() };
     const selected = command.current;
     active.current = true;
-    setBusy(true);
     setError(undefined);
-    void client.requests
-      .createConnection(
-        { service_id: service.service, launch_id: requestId, intent_id: selected.intent },
-        { idempotencyKey: selected.key },
-      )
-      .then(
-        (result) => {
-          if (!live.current) return;
-          const url = secureSetupUrl(result.hosted_url);
-          if (url === undefined) {
+    connectionMutation.run(() =>
+      client.requests
+        .createConnection(
+          { service_id: service.service, launch_id: requestId, intent_id: selected.intent },
+          { idempotencyKey: selected.key },
+        )
+        .then(
+          (result) => {
+            if (!live.current) return;
+            const url = secureSetupUrl(result.hosted_url);
+            if (url === undefined) {
+              popup.current?.close();
+              setError(connectionCopy.invalidUrl);
+              return;
+            }
+            setHandoff({ ...result, hosted_url: url });
+            rememberConnectionReturn(requestId, service.service, result);
+            setState('pending');
+            if (popup.current !== null && !popup.current.closed) popup.current.location.href = url;
+            else setBlocked(true);
+          },
+          (cause: unknown) => {
             popup.current?.close();
-            setError(connectionCopy.invalidUrl);
-            return;
-          }
-          setHandoff({ ...result, hosted_url: url });
-          rememberConnectionReturn(requestId, service.service, result);
-          setState('pending');
-          if (popup.current !== null && !popup.current.closed) popup.current.location.href = url;
-          else setBlocked(true);
-        },
-        (cause: unknown) => {
-          popup.current?.close();
-          if (!live.current) return;
-          if (!isUnsettledCommand(cause)) command.current = undefined;
-          setError(refusalSentence(cause));
-        },
-      )
-      .finally(() => {
-        active.current = false;
-        if (live.current) setBusy(false);
-      });
+            if (!live.current) return;
+            if (!isUnsettledCommand(cause)) command.current = undefined;
+            setError(refusalSentence(cause));
+          },
+        )
+        .finally(() => {
+          active.current = false;
+        }),
+    );
   };
   const verify = () => {
+    if (active.current) return;
     if (handoff === undefined || state !== 'pending') {
       onRecheck();
       return;

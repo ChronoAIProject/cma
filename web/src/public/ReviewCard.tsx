@@ -3,6 +3,7 @@ import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { Button } from '../ui/Button';
+import { useLocalActionMutation } from '../data/localActionMutation';
 import {
   checkCredentialRecoveryOwner,
   CredentialAccountError,
@@ -74,7 +75,8 @@ export function ReviewCard({
   );
   const [connectionsReady, setConnectionsReady] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const startMutation = useLocalActionMutation();
+  const busy = startMutation.isPending;
   const [error, setError] = useState<string | undefined>(
     storageBlocked
       ? publicCopy.storageReadUnavailable
@@ -116,7 +118,7 @@ export function ReviewCard({
     setError(next.snapshot?.recovery === undefined ? undefined : credentialSetupMessage);
   };
 
-  const start = async (explicit = false) => {
+  const start = (explicit = false) => {
     const controller = lifetime.current;
     if (
       controller === undefined ||
@@ -142,108 +144,110 @@ export function ReviewCard({
         acknowledgements: [],
       },
     };
-    setBusy(true);
     setError(undefined);
-    let attempt: DraftRecoverySnapshot | undefined;
-    let dispatched = false;
-    try {
-      attempt = replaceDraftRecovery(record.id, snapshot, {
-        owner,
-        confirmedDigest: command.current.body.trust_confirmed_digest,
-        command: command.current,
-      });
-      setSaved({ snapshot: attempt, blocked: false });
-      await checkCredentialRecoveryOwner(recovery?.owner, controller.signal);
-      if (controller.signal.aborted) return;
-      assertDraftRecovery(record.id, attempt);
-      dispatched = true;
-      const result = await client.requests.start(record.id, command.current.body, {
-        idempotencyKey: command.current.key,
-      });
-      command.current = undefined;
-      clearDraftRecovery(record.id, attempt);
-      unresolved.current = false;
-      setUncertain(false);
-      onChanged(result);
-    } catch (cause) {
-      if (!dispatched && controller.signal.aborted) return;
-      if (cause instanceof DraftRecoveryChangedError) {
-        setSaved((current) => ({ ...current, blocked: true }));
-        explicitRetryRequired.current = true;
-        setError(publicCopy.storageChanged);
-        return;
-      }
-      if (!dispatched && !(cause instanceof CredentialAccountError)) {
-        explicitRetryRequired.current = true;
-        setUncertain(true);
-        setError(publicCopy.storageUnavailable);
-        return;
-      }
-      const credentialRefusal = needsSandboxCredentialSetup(cause);
-      const unknown =
-        !credentialRefusal && (!dispatched || unresolved.current || isUnsettledCommand(cause));
-      unresolved.current = unknown;
-      setUncertain(unknown);
-      const required = credentialRefusal || cause instanceof CredentialAccountError;
-      setNeedsSignIn(required);
-      explicitRetryRequired.current = true;
-      if (!unknown) command.current = undefined;
-      setError(refusalSentence(cause));
-      if (attempt !== undefined) {
-        const retained: DraftCredentialRecovery = {
+    const selectedCommand = command.current;
+    startMutation.run(async () => {
+      let attempt: DraftRecoverySnapshot | undefined;
+      let dispatched = false;
+      try {
+        controller.signal.throwIfAborted();
+        attempt = replaceDraftRecovery(record.id, snapshot, {
           owner,
-          confirmedDigest:
-            command.current === undefined
-              ? confirmed
-                ? trust?.commands_digest
-                : undefined
-              : command.current.body.trust_confirmed_digest,
-          command: command.current,
-        };
-        try {
-          const updated = replaceDraftRecovery(record.id, attempt, retained);
-          setSaved({ snapshot: updated, blocked: false });
-        } catch (storageError) {
-          if (storageError instanceof DraftRecoveryChangedError) {
-            setSaved((current) => ({ ...current, blocked: true }));
-            setError(publicCopy.storageChanged);
-            return;
-          }
-          // The write-ahead packet remains recoverable if this update fails.
-          command.current = attempt.recovery?.command;
-          unresolved.current = command.current !== undefined;
-          setUncertain(unresolved.current);
+          confirmedDigest: selectedCommand.body.trust_confirmed_digest,
+          command: selectedCommand,
+        });
+        setSaved({ snapshot: attempt, blocked: false });
+        await checkCredentialRecoveryOwner(recovery?.owner, controller.signal);
+        if (controller.signal.aborted) return;
+        assertDraftRecovery(record.id, attempt);
+        dispatched = true;
+        const result = await client.requests.start(record.id, selectedCommand.body, {
+          idempotencyKey: selectedCommand.key,
+        });
+        command.current = undefined;
+        clearDraftRecovery(record.id, attempt);
+        unresolved.current = false;
+        setUncertain(false);
+        onChanged(result);
+      } catch (cause) {
+        if (!dispatched && controller.signal.aborted) return;
+        if (cause instanceof DraftRecoveryChangedError) {
+          setSaved((current) => ({ ...current, blocked: true }));
+          explicitRetryRequired.current = true;
+          setError(publicCopy.storageChanged);
+          return;
+        }
+        if (!dispatched && !(cause instanceof CredentialAccountError)) {
+          explicitRetryRequired.current = true;
+          setUncertain(true);
           setError(publicCopy.storageUnavailable);
+          return;
         }
+        const credentialRefusal = needsSandboxCredentialSetup(cause);
+        const unknown =
+          !credentialRefusal && (!dispatched || unresolved.current || isUnsettledCommand(cause));
+        unresolved.current = unknown;
+        setUncertain(unknown);
+        const required = credentialRefusal || cause instanceof CredentialAccountError;
+        setNeedsSignIn(required);
+        explicitRetryRequired.current = true;
+        if (!unknown) command.current = undefined;
+        setError(refusalSentence(cause));
+        if (attempt !== undefined) {
+          const retained: DraftCredentialRecovery = {
+            owner,
+            confirmedDigest:
+              command.current === undefined
+                ? confirmed
+                  ? trust?.commands_digest
+                  : undefined
+                : command.current.body.trust_confirmed_digest,
+            command: command.current,
+          };
+          try {
+            const updated = replaceDraftRecovery(record.id, attempt, retained);
+            setSaved({ snapshot: updated, blocked: false });
+          } catch (storageError) {
+            if (storageError instanceof DraftRecoveryChangedError) {
+              setSaved((current) => ({ ...current, blocked: true }));
+              setError(publicCopy.storageChanged);
+              return;
+            }
+            // The write-ahead packet remains recoverable if this update fails.
+            command.current = attempt.recovery?.command;
+            unresolved.current = command.current !== undefined;
+            setUncertain(unresolved.current);
+            setError(publicCopy.storageUnavailable);
+          }
+        }
+        if (
+          cause instanceof ApiError &&
+          [
+            'launch_requirements_not_met',
+            'trust_confirmation_mismatch',
+            'launch_not_startable',
+            'launch_changed',
+            'idempotency_recovery_required',
+          ].includes(cause.code ?? '')
+        ) {
+          if (cause.code === 'launch_requirements_not_met') {
+            setConnectionsReady(false);
+            setConnectionRevision((value) => value + 1);
+          }
+          try {
+            onChanged(await client.requests.read(record.id));
+          } catch {
+            /* Keep the last observed review when its refresh fails. */
+          }
+        }
+      } finally {
+        active.current = false;
       }
-      if (
-        cause instanceof ApiError &&
-        [
-          'launch_requirements_not_met',
-          'trust_confirmation_mismatch',
-          'launch_not_startable',
-          'launch_changed',
-          'idempotency_recovery_required',
-        ].includes(cause.code ?? '')
-      ) {
-        if (cause.code === 'launch_requirements_not_met') {
-          setConnectionsReady(false);
-          setConnectionRevision((value) => value + 1);
-        }
-        try {
-          onChanged(await client.requests.read(record.id));
-        } catch {
-          /* Keep the last observed review when its refresh fails. */
-        }
-      }
-    } finally {
-      active.current = false;
-      setBusy(false);
-    }
+    });
   };
   const satisfy = () => {
     setConnectionsReady(true);
-    if (!ownerReview && (trust === undefined || confirmed)) void start();
+    if (!ownerReview && (trust === undefined || confirmed)) start();
   };
   const canStart = connectionsReady && (trust === undefined || confirmed);
   const connectionTarget: ConnectionTarget = { type: 'launch', id: record.id };
@@ -257,7 +261,7 @@ export function ReviewCard({
         <Button
           variant="primary"
           disabled={busy || (!storageBlocked && (needsSignIn || (!uncertain && !canStart)))}
-          onClick={() => (storageBlocked ? retryRead() : void start(true))}
+          onClick={() => (storageBlocked ? retryRead() : start(true))}
         >
           {storageBlocked || uncertain
             ? publicCopy.retry
