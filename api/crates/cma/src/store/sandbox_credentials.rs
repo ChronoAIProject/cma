@@ -28,6 +28,12 @@ pub(super) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
 pub(super) const SANDBOX_CREDENTIAL_REVOCATIONS: &str = "sandbox_credential_revocations";
 const CREDENTIAL_KIND: &str = "sandbox-credential";
 
+pub(in crate::store) fn decode_issuance_record(
+    row: Document,
+) -> Result<crate::sandbox::CredentialIssuance, CredentialCustodyError> {
+    issuance_record::decode(row)
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CredentialDocument {

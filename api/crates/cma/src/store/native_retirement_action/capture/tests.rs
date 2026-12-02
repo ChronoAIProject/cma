@@ -3,6 +3,7 @@ use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
 use layer2_core::{SandboxId, SubjectId};
 
+mod credential_custody;
 mod fixtures;
 mod migrated_mint;
 mod startup;
@@ -275,8 +276,8 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
-            "_id": parent.id.as_str(), "record": {
-                "operation_id": "newly-observed-mint", "sandbox_id": parent.id.as_str(),
+            "_id": parent.id.as_str(), "document_schema_version": 1_i64, "record": {
+                "operation_id": "mint_00000000-0000-4000-8000-000000000011", "sandbox_id": parent.id.as_str(),
                 "owner": parent.owner.as_str(), "generation": 1_i64,
                 "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),
                               "request_digest": "b".repeat(64) },
@@ -288,6 +289,7 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         })
         .await
         .unwrap();
+    credential_custody::seed(&database, &parent).await;
     let request = RetireRequest {
         sandbox_id: &parent.id,
         owner: &parent.owner,
@@ -295,6 +297,7 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         member: "fixture-manager",
         now_ms: 1_800_000_000_000,
     };
+    credential_custody::reject_malformed_issuance(&database, &store, &parent, &request).await;
     let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
         panic!("expected both original and fresh credential debt at admission");
     };
@@ -325,8 +328,9 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     assert_eq!(mint.issuance.as_ref().unwrap().generation, 1);
     assert_eq!(
         mint.issuance.as_ref().unwrap().mint_op_id,
-        "newly-observed-mint"
+        "mint_00000000-0000-4000-8000-000000000011"
     );
+    credential_custody::prove_finalization(&database, &store, &parent, &new_key, &authority).await;
     let parent_row = parents.find_one(filter).await.unwrap().unwrap();
     assert!(!parent_row.contains_key("retirement_preemption"));
     let groups: ExpectedDebtGroups = bson::deserialize_from_document(

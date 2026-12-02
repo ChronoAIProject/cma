@@ -256,7 +256,8 @@ pub(in crate::store) async fn retirement_inventory(
 
     let mut issuance_authority = None;
     if let Some(row) = issuance {
-        let issuance: CredentialIssuance = decode(&row, "record")?;
+        let issuance =
+            crate::store::sandbox_credentials::decode_issuance_record(row).map_err(invalid)?;
         if issuance.owner != retire.owner_id
             || issuance.sandbox_id != retire.sandbox_id
             || !sandbox.credential.source.is_managed()
