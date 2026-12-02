@@ -161,6 +161,7 @@ fn number(value: Option<&Bson>) -> i64 {
 
 // Scoped recovery reads 32 candidates plus one row to detect a continuation.
 const AUTHORITY_PAGE_LIMIT: i64 = 33;
+const AUTHORITY_CONTROL_APP: &str = "e1-authority-profile-control";
 
 fn authority_page_filter() -> Document {
     // The one serving member in this fixture owns every Sandbox bucket.
@@ -171,19 +172,16 @@ fn authority_page_filter() -> Document {
     }
 }
 
-pub(in crate::startup::recovery) async fn check_inventory_holds_authority_page(
+pub(in crate::startup::recovery) async fn check_authority_profile_control(
     db: &Database,
     runtime_uri: &str,
-    launched: DateTime,
-) -> DateTime {
-    assert!(
-        !authority_read_after(db, launched).await,
-        "reconciliation must wait for provider inventory"
-    );
+) {
     let before_control = clock(db).await;
-    tokio::time::sleep(Duration::from_millis(2)).await;
-    let control = mongodb::Client::with_uri_str(runtime_uri)
+    let mut options = mongodb::options::ClientOptions::parse(runtime_uri)
         .await
+        .unwrap();
+    options.app_name = Some(AUTHORITY_CONTROL_APP.to_owned());
+    let control = mongodb::Client::with_options(options)
         .unwrap()
         .database(db.name());
     let mut cursor = control
@@ -194,22 +192,50 @@ pub(in crate::startup::recovery) async fn check_inventory_holds_authority_page(
         .await
         .unwrap();
     assert!(cursor.advance().await.unwrap());
-    assert!(authority_read_after(db, before_control).await);
+    assert!(
+        authority_read(db, AUTHORITY_CONTROL_APP, doc! {"$gte": before_control}).await,
+        "the profiler must record the scoped authority control"
+    );
+}
+
+pub(in crate::startup::recovery) async fn inventory_release_boundary(db: &Database) -> DateTime {
     let released_at = clock(db).await;
-    assert!(!authority_read_after(db, released_at).await);
-    tokio::time::sleep(Duration::from_millis(2)).await;
+    // Let the profiler clock advance before the provider can return inventory.
+    while clock(db).await <= released_at {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     released_at
+}
+
+pub(in crate::startup::recovery) async fn assert_authority_held(
+    db: &Database,
+    launched: DateTime,
+    released_at: DateTime,
+) {
+    assert!(
+        !authority_read(db, APP, doc! {"$gte": launched, "$lte": released_at}).await,
+        "reconciliation must wait for provider inventory"
+    );
 }
 
 pub(in crate::startup::recovery) async fn authority_read_after(
     db: &Database,
-    since: DateTime,
+    released_at: DateTime,
 ) -> bool {
+    authority_read(db, APP, doc! {"$gt": released_at}).await
+}
+
+async fn authority_read(db: &Database, app_name: &str, interval: Document) -> bool {
     let filter = authority_page_filter();
-    commands(db, doc! {"$gt": since})
+    let rows: Vec<Document> = db
+        .collection::<Document>("system.profile")
+        .find(doc! {"appName": app_name, "ts": interval, "command.find": "sandboxes"})
         .await
-        .iter()
-        .any(|entry| is_authority_page(entry, &filter))
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    rows.iter().any(|entry| is_authority_page(entry, &filter))
 }
 
 fn is_authority_page(entry: &Document, expected: &Document) -> bool {

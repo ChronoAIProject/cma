@@ -89,14 +89,26 @@ pub(super) mod mongo {
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let (release, held) = watch::channel(false);
         let (inventory_seen, mut observed) = watch::channel(0_u32);
+        let (release_stamp, mut released) = watch::channel(None);
+        let stamp_once = Arc::new(tokio::sync::OnceCell::new());
+        let inventory_db = fixture.db.clone();
         let stub = Router::new().fallback_service(get(move |path: axum::extract::OriginalUri| {
             let mut held = held.clone();
             let inventory_seen = inventory_seen.clone();
+            let release_stamp = release_stamp.clone();
+            let stamp_once = stamp_once.clone();
+            let inventory_db = inventory_db.clone();
             async move {
                 assert!(path.path().starts_with("/apis/"));
                 if path.path().ends_with("/sandboxes") {
                     inventory_seen.send_modify(|calls| *calls += 1);
                     held.wait_for(|released| *released).await.unwrap();
+                    stamp_once
+                        .get_or_init(|| async {
+                            let boundary = profile::inventory_release_boundary(&inventory_db).await;
+                            release_stamp.send_replace(Some(boundary));
+                        })
+                        .await;
                 }
                 axum::Json(serde_json::json!({
                     "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
@@ -144,11 +156,11 @@ pub(super) mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
-        let released_at =
-            profile::check_inventory_holds_authority_page(&fixture.db, &fixture.uri, launched)
-                .await;
+        profile::check_authority_profile_control(&fixture.db, &fixture.uri).await;
         release.send_replace(true);
         timeout(Duration::from_secs(10), async {
+            let released_at = (*released.wait_for(Option::is_some).await.unwrap()).unwrap();
+            profile::assert_authority_held(&fixture.db, launched, released_at).await;
             while !profile::authority_read_after(&fixture.db, released_at).await {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
