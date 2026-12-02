@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 import { applyAppearance } from '../theme/appearance';
 import { controlExamples } from './controls';
+import { collectionExamples } from './collections';
 import { feedbackExamples } from './feedback';
 import { overlayExamples } from './overlays';
 import { iconExamples } from './icons';
@@ -17,6 +18,7 @@ import './catalogue.css';
 
 const groups = [
   { label: 'Controls', examples: controlExamples },
+  { label: 'Collections and navigation', examples: collectionExamples },
   { label: 'Overlays', examples: overlayExamples },
   { label: 'Status and layout', examples: feedbackExamples },
   { label: 'Assets', examples: iconExamples },
