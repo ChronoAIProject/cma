@@ -1,5 +1,9 @@
 //! The kernel-neutral sandbox adapter contract.
 use crate::desktop_ownership::{challenge, open, DesktopOwnedRuntime};
+use crate::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner,
+};
 use crate::stale_turn::StaleTurnProducer;
 use tokio::sync::mpsc;
 mod runtime_inspection;
@@ -19,6 +23,22 @@ pub trait SandboxAdapter: Send + Sync {
     fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         None
     }
+    async fn challenge_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge> {
+        Err(unsupported("Sandbox ownership exchange is unavailable"))
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement> {
+        Err(unsupported("Sandbox ownership exchange is unavailable"))
+    }
+
     fn browser(&self) -> Option<&dyn crate::BrowserAdapter> {
         None
     }

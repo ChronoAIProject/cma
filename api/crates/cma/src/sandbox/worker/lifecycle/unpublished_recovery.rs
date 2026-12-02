@@ -1,12 +1,16 @@
-use std::time::{Instant, SystemTime};
+#[cfg(test)]
+use std::time::Instant;
+use std::time::SystemTime;
 
+#[cfg(test)]
+use layer2_core::sandbox::{
+    store::SandboxLifecycleAgentScope,
+    work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
+    SandboxEventKind,
+};
 use layer2_core::{
     rfc3339_at,
-    sandbox::{
-        store::SandboxLifecycleAgentScope,
-        work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
-        Sandbox, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence,
-    },
+    sandbox::{Sandbox, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence},
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RuntimeAdoptionRequest, RuntimeHandle,
@@ -14,9 +18,13 @@ use layer3_adapter::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-use super::super::{support::WorkerFailure, SandboxWorker};
+#[cfg(test)]
+use super::super::support::WorkerFailure;
+use super::super::SandboxWorker;
 use super::home_recovery::retained_revive_successor;
-use super::support::{lifecycle_lease, model_error};
+#[cfg(test)]
+use super::support::lifecycle_lease;
+use super::support::model_error;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use crate::store::MongoSandboxStore;
@@ -26,13 +34,14 @@ use layer2_core::sandbox::SandboxStatus;
 impl SandboxWorker {
     /// This phase records the provider's durable receipt before the existing
     /// retained-home lifecycle is allowed to suspend or replace any runtime.
-    pub(super) async fn quiesce_unpublished_runtime(
+    #[cfg(test)]
+    pub(super) async fn quiesce_unpublished_runtime_for_legacy_fixture(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = Instant::now();
-        let result = self.quiescence_receipt(&sandbox, now).await;
+        let result = self.quiescence_receipt(&sandbox, now, None).await;
         let completed = now + started.elapsed();
         let receipt = match result {
             Ok(mut receipt) => {
@@ -82,6 +91,7 @@ impl SandboxWorker {
         &self,
         sandbox: &Sandbox,
         now: SystemTime,
+        custody: Option<(&MongoSandboxStore, &OperationContext)>,
     ) -> Result<SandboxUnpublishedRecoveryQuiescence, SandboxStoreError> {
         let state = sandbox
             .lifecycle
@@ -95,6 +105,9 @@ impl SandboxWorker {
         let proof = &state.proof;
         if proof.boot_id.is_none() {
             let request = self.nonexecuting_recovery_request(sandbox).await?;
+            if let Some((store, ctx)) = custody {
+                confirm_quiescence_claim(store, ctx).await?;
+            }
             self.dependencies
                 .adapter
                 .runtime_recovery()
@@ -141,6 +154,9 @@ impl SandboxWorker {
         .map_err(|error| observed_recovery_failure(sandbox, error))?;
         if !self.lifecycle_state_matches(sandbox).await? {
             return Err(SandboxStoreError::Conflict);
+        }
+        if let Some((store, ctx)) = custody {
+            confirm_quiescence_claim(store, ctx).await?;
         }
         let evidence = self
             .dependencies
@@ -214,6 +230,10 @@ impl SandboxWorker {
     }
 }
 
+#[path = "unpublished_recovery_numbered.rs"]
+mod numbered;
+use numbered::confirm_quiescence_claim;
+
 fn unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("original runtime quiescence is incomplete".into())
 }
@@ -235,6 +255,7 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
     recovery_failure(error)
 }
 
+#[cfg(test)]
 fn quiescence_failure(error: &SandboxStoreError, attempts: u32) -> WorkerFailure {
     let (kind, budget) = if matches!(error, SandboxStoreError::Corrupt(_)) {
         (WorkRetryFailure::ExternalAction, WORK_RETRY_EXTERNAL_BUDGET)
