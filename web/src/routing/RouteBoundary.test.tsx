@@ -2,7 +2,7 @@ import { lazy, useState, type ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { useTestSuspenseQuery } from '../data/testing/suspenseQuery';
+import { useRouteQueryFixture } from '../data/testing/routeQuery.test-support';
 import { renderWithQueryClient } from '../test/query';
 import { RouteBoundary } from './RouteBoundary';
 import { RouteNavigation } from './RouteNavigation';
@@ -82,10 +82,9 @@ it('resets the failed query before a route retry', async () => {
     .mockRejectedValueOnce(new Error('Fixture network failure'))
     .mockResolvedValueOnce('Loaded documentation');
   function Documentation() {
-    const { data } = useTestSuspenseQuery(['documentation'], queryFn);
-    return <h1>{data}</h1>;
+    return <h1>{useRouteQueryFixture(queryFn)}</h1>;
   }
-  const { unmount } = renderWithQueryClient(
+  renderWithQueryClient(
     <NavigationFixture>
       <Documentation />
     </NavigationFixture>,
@@ -101,5 +100,4 @@ it('resets the failed query before a route retry', async () => {
   expect(queryFn).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: 'Loaded documentation' })).toHaveFocus();
   expect(document.title).toBe('Loaded documentation · CMA');
-  unmount();
 });

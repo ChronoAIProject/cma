@@ -210,8 +210,15 @@ function MenuRowsExample() {
 }
 
 export const overlayExamples: readonly Example[] = [
-  { name: 'Menu', render: MenuExample },
-  { name: 'MenuRow', render: MenuRowsExample },
+  {
+    name: 'Menu',
+    render: () => (
+      <>
+        <MenuExample />
+        <MenuRowsExample />
+      </>
+    ),
+  },
   { name: 'MoreActions', render: MoreActionsExample },
   { name: 'Popover', render: PopoverExample },
   { name: 'Modal', render: ModalExample },

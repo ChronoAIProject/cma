@@ -1,6 +1,6 @@
 import { chooseOptionValue } from '../test/select';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
@@ -164,12 +164,11 @@ describe('operator capabilities and record views', () => {
       'Activity',
     ]);
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sandboxes & usage' }), {
-      key: 'ArrowRight',
-    });
+    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
+    await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity' }), { key: 'Home' });
+    await userEvent.keyboard('{Home}');
     expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
@@ -408,7 +407,8 @@ describe('operator record tables', () => {
       );
 
       // Switching back to the first tab via keyboard Home scrolls the strip back to reveal it.
-      fireEvent.keyDown(reloadedSettings, { key: 'Home' });
+      act(() => reloadedSettings.focus());
+      await userEvent.keyboard('{Home}');
       expect(reloadedSandboxes).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBe(0);
       expect(reloadedSandboxes.getBoundingClientRect().left).toBeGreaterThanOrEqual(
@@ -417,7 +417,7 @@ describe('operator record tables', () => {
       await screen.findByText('Research Sandbox');
 
       // Switching back to Platform settings reveals it again.
-      fireEvent.click(reloadedSettings);
+      await userEvent.click(reloadedSettings);
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(

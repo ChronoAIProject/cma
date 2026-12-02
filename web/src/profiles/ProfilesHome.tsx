@@ -99,12 +99,7 @@ export function ProfilesHome({
           setCursor(undefined);
           setState({ items: [], loading: true });
         }}
-      />
-      <div
-        id="profile-list"
-        role="tabpanel"
-        aria-labelledby={`profile-tab-${kind}`}
-        aria-busy={state.loading}
+        loading={state.loading}
       >
         <ul className="profile-card-grid">
           {state.items.map((profile) => {
@@ -161,7 +156,7 @@ export function ProfilesHome({
             More profiles
           </Button>
         )}
-      </div>
+      </ProfileTabs>
     </section>
   );
 }

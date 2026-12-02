@@ -1,11 +1,10 @@
-import { ApiError } from '@cma/client';
 import { scopeValue } from './scope';
 import { useAccessSummaries } from './useAccessSummaries';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useSharedAgentList } from '../data/resourceLists';
 import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { ResourceLink } from './ResourceLink';
 import { Button } from '../ui/Button';
@@ -13,7 +12,6 @@ import { creationLabels } from '../agent/provenance';
 import { TreeRow } from '../shell/TreeRow';
 import '../shell/Tree.css';
 import { NavigationTree } from '../shell/NavigationTree';
-import { isInventoryTaskStatus } from '../shell/navigationStatuses';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -38,62 +36,7 @@ export function SharedAgentNavigation({
   const label = shared ? 'Shared Agents' : 'Organization Agents';
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      // Leave time to commit the authorized inventory before its 15-second read deadline.
-      const deadline = performance.now() + 12_000;
-      const page = await client.agents.provenanceInventory({
-        shared,
-        organization,
-        taskStatus: isInventoryTaskStatus(statusFilter) ? statusFilter : undefined,
-        cursor,
-        limit: 50,
-        signal,
-      });
-      if (
-        page.next !== undefined &&
-        (page.next === '' || (cursor !== undefined && page.next <= cursor))
-      )
-        throw new Error('Shared Agent pagination did not advance. Refresh this scope.');
-      let previous = cursor;
-      for (const row of page.items) {
-        if (previous !== undefined && row.agent_id <= previous)
-          throw new Error('Shared Agent order changed. Refresh this scope.');
-        previous = row.agent_id;
-      }
-      // The provenance projection can retain the creation placeholder while
-      // the authorized point read contains the current title.
-      const titles = new Map<string, string>();
-      const refused = new Set<string>();
-      let next = 0;
-      const worker = async () => {
-        while (next < page.items.length) {
-          signal.throwIfAborted();
-          const remaining = Math.floor(deadline - performance.now());
-          if (remaining <= 0) return;
-          const row = page.items[next++]!;
-          try {
-            const detail = await client.agents.readAccessible(row.agent_id, {
-              signal,
-              timeoutMs: Math.min(3000, remaining),
-            });
-            signal.throwIfAborted();
-            titles.set(row.agent_id, taskTitle({ id: detail.id, title: detail.title }));
-          } catch (error) {
-            signal.throwIfAborted();
-            if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status))
-              refused.add(row.agent_id);
-          }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(4, page.items.length) }, worker));
-      return {
-        value: { ...page, items: page.items.filter((row) => !refused.has(row.agent_id)), titles },
-      };
-    },
-    [client, cursor, organization, shared, statusFilter],
-  );
-  const current = useAuthorizedRead(read, true);
+  const current = useSharedAgentList(client, cursor, organization, shared, statusFilter);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, current.reload);
   const page = current.state.status === 'ready' ? current.state.value : undefined;
