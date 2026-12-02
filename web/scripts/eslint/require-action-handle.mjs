@@ -18,11 +18,18 @@ function literalCondition(context, expression) {
 }
 
 function rendered(context, node, component) {
-  let returned = component.body.type !== 'BlockStatement';
+  let returned = false;
   let child = node;
   for (const parent of context.sourceCode.getAncestors(node).reverse()) {
-    if (parent === component) return returned;
-    if (isFunction(parent)) return false;
+    if (isFunction(parent)) {
+      const contributes =
+        returned || (child === parent.body && parent.body.type !== 'BlockStatement');
+      if (parent === component) return contributes;
+      if (!contributes || !isCollectionCallback(parent)) return false;
+      // The returned element becomes part of the map result. Follow that result to the component.
+      returned = false;
+    }
+    if (parent.type === 'CallExpression' && !isCollectionCallback(child)) return false;
     if (parent.type === 'IfStatement' || parent.type === 'ConditionalExpression') {
       const truth = literalCondition(context, parent.test);
       if (
@@ -53,6 +60,16 @@ function rendered(context, node, component) {
   return false;
 }
 
+function isCollectionCallback(node) {
+  const call = node.parent;
+  return (
+    isFunction(node) &&
+    call?.type === 'CallExpression' &&
+    call.arguments[0] === node &&
+    ['map', 'flatMap'].includes(member(call.callee))
+  );
+}
+
 function handleType(context, expression) {
   const { program, esTreeNodeToTSNodeMap } = context.sourceCode.parserServices ?? {};
   if (!program) return;
@@ -74,19 +91,37 @@ function isHandle(context, expression) {
   );
 }
 
-function visit(context, node, predicate, seen = new Set()) {
-  node = resolveAlias(context, node);
-  if (!node?.type || seen.has(node)) return false;
-  seen.add(node);
+function visit(context, node, predicate) {
+  if (!node?.type) return false;
   if (predicate(node)) return true;
-  if (node.type === 'Identifier') {
-    const def = binding(context, node)?.defs[0];
-    if (def?.type === 'FunctionName' && visit(context, def.node, predicate, seen)) return true;
-  }
   return (context.sourceCode.visitorKeys[node.type] ?? []).some((key) =>
     Array.isArray(node[key])
-      ? node[key].some((child) => visit(context, child, predicate, seen))
-      : visit(context, node[key], predicate, seen),
+      ? node[key].some((child) => visit(context, child, predicate))
+      : visit(context, node[key], predicate),
+  );
+}
+
+function dispatches(context, expression, bypassesHandle, seen = new Set()) {
+  const callback = resolveAlias(context, expression);
+  if (!callback || seen.has(callback)) return false;
+  seen.add(callback);
+  if (bypassesHandle(callback)) return true;
+  if (callback.type === 'ConditionalExpression')
+    return [callback.consequent, callback.alternate].some((branch) =>
+      dispatches(context, branch, bypassesHandle, seen),
+    );
+
+  // Follow functions the handler calls. Reading a handle does not execute its initializer.
+  const def = binding(context, callback)?.defs[0];
+  const handler = def?.type === 'FunctionName' ? def.node : callback;
+  return (
+    isFunction(handler) &&
+    visit(
+      context,
+      handler.body,
+      (node) =>
+        node.type === 'CallExpression' && dispatches(context, node.callee, bypassesHandle, seen),
+    )
   );
 }
 
@@ -119,6 +154,42 @@ function adapterTargets(context, options) {
 
 const events = /^(?:onClick|onSubmit|onKeyDown|onKeyUp)$/;
 const dispatchMethods = ['run', 'reconcile'];
+
+function effectiveAttributes(context, attributes) {
+  const effective = new Map();
+  const seen = new Set();
+
+  function set(name, expression, node) {
+    if (name === 'action' || events.test(name)) effective.set(name, { expression, node });
+  }
+
+  function spread(expression) {
+    const object = resolveAlias(context, expression);
+    if (object?.type !== 'ObjectExpression' || seen.has(object)) {
+      // An unknown spread can replace the handle, but cannot prove a known bypass was removed.
+      effective.delete('action');
+      return;
+    }
+    seen.add(object);
+    for (const prop of object.properties) {
+      if (prop.type === 'SpreadElement') {
+        spread(prop.argument);
+        continue;
+      }
+      const key = prop.computed ? resolveAlias(context, prop.key) : prop.key;
+      if (key.type === 'Literal') set(key.value, prop.value, prop);
+      else if (!prop.computed) set(key.name, prop.value, prop);
+      else effective.delete('action');
+    }
+    seen.delete(object);
+  }
+
+  for (const attr of attributes) {
+    if (attr.type === 'JSXSpreadAttribute') spread(attr.argument);
+    else set(attr.name.name, attr.value?.expression, attr);
+  }
+  return effective;
+}
 
 function sameHandle(context, left, right) {
   if (left === right) return true;
@@ -156,23 +227,15 @@ export default {
 
     function control(state, node) {
       const custom = imported(context, node.name, 'ActionButton', 'ui/actions/ActionButton');
-      const attrs = node.attributes.filter((attr) => attr.type === 'JSXAttribute');
+      const attrs = effectiveAttributes(context, node.attributes);
       if (custom) {
-        const action = attrs.find((attr) => attr.name.name === 'action');
-        const expression = action?.value?.expression;
-        if (
-          !expression ||
-          !isHandle(context, expression) ||
-          node.attributes
-            .slice(node.attributes.indexOf(action) + 1)
-            .some((attr) => attr.type === 'JSXSpreadAttribute' || attr.name.name === 'action')
-        ) {
+        const expression = attrs.get('action')?.expression;
+        if (!expression || !isHandle(context, expression)) {
           context.report({ node, messageId: 'handle' });
         } else state.handles.add(resolveAlias(context, expression));
       }
-      for (const attr of attrs) {
-        const name = attr.name.name;
-        if (events.test(name)) state.controls.push({ attr, nativeClick: name === 'onClick' });
+      for (const [name, attr] of attrs) {
+        if (events.test(name)) state.controls.push({ ...attr, nativeClick: name === 'onClick' });
       }
     }
 
@@ -198,8 +261,7 @@ export default {
           seen.add(state.name);
           if (state.handles.size === 0)
             context.report({ node: component, messageId: 'missing', data: { entry: state.name } });
-          for (const { attr, nativeClick } of state.controls) {
-            const expression = attr.value?.expression;
+          for (const { node, expression, nativeClick } of state.controls) {
             function bypassesHandle(original) {
               const callee = resolveAlias(context, original);
               if (state.adapters.has(binding(context, callee))) return true;
@@ -211,16 +273,8 @@ export default {
                 ![...state.handles].some((shared) => sameHandle(context, shared, handle))
               );
             }
-            const bypass =
-              bypassesHandle(expression) ||
-              visit(
-                context,
-                expression,
-                (value) =>
-                  (nativeClick && (value.async || value.type === 'AwaitExpression')) ||
-                  (value.type === 'CallExpression' && bypassesHandle(value.callee)),
-              );
-            if (bypass) context.report({ node: attr, messageId: 'bypass' });
+            if (dispatches(context, expression, bypassesHandle))
+              context.report({ node, messageId: 'bypass' });
           }
         }
         for (const name of names)
