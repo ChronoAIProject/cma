@@ -186,7 +186,8 @@ export function TriggerWizard({
     if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
-    form.clearErrors(['content', 'root.validation']);
+    form.clearErrors('content');
+    form.clearErrors('root.validation');
   };
   const editSource = (source: SourceDraft) => {
     setSourceDraft(source);
@@ -287,7 +288,8 @@ export function TriggerWizard({
       const current = await client.triggers.read(document.id);
       onChange(current);
       resetSaved(current);
-      form.clearErrors(['content', 'root.validation']);
+      form.clearErrors('content');
+      form.clearErrors('root.validation');
       setConfirmed(false);
       setReloadConfirm(false);
       setPlacementConflict(false);

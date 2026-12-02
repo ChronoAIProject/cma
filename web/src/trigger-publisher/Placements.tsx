@@ -11,6 +11,7 @@ import { IconPlusOutline16, IconTrashOutline16 } from '../ui/icons';
 import type { TriggerPublisherClient } from './client';
 import {
   appendSource,
+  emptySourceDraft,
   hasSourceDraft,
   validateSourceDraft,
   type SourceDraft,
