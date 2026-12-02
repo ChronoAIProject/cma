@@ -665,7 +665,8 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
     renewed.hydrate_operation_lease(Some(lease));
     assert!(same_recovery_observation(&original, &renewed));
 
-    let cases: [(&str, fn(&mut Agent)); 9] = [
+    type ObservationChange = (&'static str, fn(&mut Agent));
+    let cases: [ObservationChange; 9] = [
         ("settings", |agent| {
             agent.conversation.settings = Some(agent.settings())
         }),

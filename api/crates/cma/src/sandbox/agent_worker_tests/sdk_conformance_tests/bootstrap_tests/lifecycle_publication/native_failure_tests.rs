@@ -442,7 +442,10 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                 )
             })
             .count();
-        assert_eq!(trace.sends(&admitted.id), [h.runtime.clone()]);
+        assert_eq!(
+            trace.sends(&admitted.id).as_slice(),
+            std::slice::from_ref(&h.runtime)
+        );
         let bodies = publication.bodies.load(Ordering::SeqCst);
         let commits = publication.commits.load(Ordering::SeqCst);
         match fault {
