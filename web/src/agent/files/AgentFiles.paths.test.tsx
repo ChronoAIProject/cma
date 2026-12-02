@@ -258,7 +258,7 @@ it.each([true, false])(
     expect(onAccessChanged).toHaveBeenCalledOnce();
     first.unmount();
     const reopened = render(view(false));
-    expect(screen.getByRole('status')).toHaveTextContent('Checking file access');
+    expect(screen.getByText('Checking file access. Your unsaved changes are kept.')).toBeVisible();
     reopened.rerender(view());
     await waitFor(() =>
       expect(files.list).toHaveBeenLastCalledWith('agent-one', 'cma', expect.any(Object)),

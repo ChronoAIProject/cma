@@ -44,7 +44,7 @@ export function useCommand<Input, Output>({
     };
   }, [authority]);
 
-  const { isPending, mutateAsync } = useMutation(
+  const { isPending, mutateAsync, variables } = useMutation(
     {
       mutationFn: async ({ input, context, send }: Attempt<Input, Output>) => {
         context.signal.throwIfAborted();
@@ -88,5 +88,5 @@ export function useCommand<Input, Output>({
     [authority, client, invalidate, mutateAsync, send],
   );
 
-  return { run, isPending };
+  return { run, isPending, input: variables?.input };
 }
