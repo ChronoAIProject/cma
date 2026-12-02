@@ -172,6 +172,7 @@ impl MongoSandboxStore {
             ] },
         };
         let mut fields = doc! { "op_image_update_intent": encoded };
+        let mut absent = bson::Document::new();
         if let Some(evidence) = request.evidence {
             copy_maintenance_evidence(&mut next, evidence);
             let lifecycle = bson::serialize_to_document(&next.lifecycle)
@@ -180,18 +181,25 @@ impl MongoSandboxStore {
                 "document_schema_version",
                 crate::store::work_schema::sandbox_version(&next),
             );
+            // An absent field stays absent, exactly as the aggregate serializes
+            // it: the envelope reader treats a present key as migration state.
             for field in [
                 "runtime_update",
                 "runtime_migration_admission",
                 "custom_runtime",
             ] {
-                fields.insert(
-                    format!("record.lifecycle.{field}"),
-                    lifecycle.get(field).cloned().unwrap_or(Bson::Null),
-                );
+                let path = format!("record.lifecycle.{field}");
+                match lifecycle.get(field) {
+                    Some(value) => fields.insert(path, value.clone()),
+                    None => absent.insert(path, ""),
+                };
             }
             next.validate()
                 .map_err(|error| corrupt(error.to_string()))?;
+        }
+        let mut mutation = doc! { "$set": fields };
+        if !absent.is_empty() {
+            mutation.insert("$unset", absent);
         }
         let outcome = transition_with_fence_where(
             &self.sandboxes,
@@ -200,7 +208,7 @@ impl MongoSandboxStore {
             lease.op_fence,
             "reviving",
             predicate,
-            doc! { "$set": fields },
+            mutation,
         )
         .await
         .map_err(guarded)?;
