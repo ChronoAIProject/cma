@@ -10,6 +10,110 @@ pub(super) enum Source {
     Binding,
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_native_receiver_requires_the_original_recorded_allocation() {
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use mongodb::bson::Bson;
+
+    let (store, database) = create_store().await;
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let mut sandbox = harness.create().await;
+    let native = store.claimed_prepared_create_fixture(sandbox.clone()).await;
+    sandbox.id = native.id;
+    let ctx = admit(&store, sandbox, &layer2_core::now_rfc3339()).await;
+    let read_current = || store.read_executing_cold_create_receiver(&ctx);
+    assert!(read_current().await.unwrap().is_none());
+    assert_eq!(
+        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert!(read_current().await.unwrap().is_none());
+
+    let mut bound = store.read_executing_create(&ctx).await.unwrap().unwrap();
+    let revision = bound.revision;
+    bound.runtime = native.runtime;
+    bound.lifecycle.home = native.lifecycle.home;
+    bound.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    bound.revision += 1;
+    assert_eq!(
+        store
+            .save_cold_create_progress(&ctx, revision, &bound)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let reopened = MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let observed = reopened
+        .read_executing_cold_create_receiver(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed.runtime, bound.runtime);
+    assert_eq!(observed.lifecycle.home, bound.lifecycle.home);
+
+    let mut stale = ctx.clone();
+    stale.lease.op_fence += 1;
+    assert!(store
+        .read_executing_cold_create_receiver(&stale)
+        .await
+        .unwrap()
+        .is_none());
+
+    let rows = database.collection::<Document>("sandboxes");
+    let filter = doc! {"_id": ctx.sandbox_id.as_str()};
+    let row = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    let original = row.get_document("op_create_allocation_dispatch").unwrap();
+    for (field, value) in [
+        ("allocation_id", Bson::from("foreign-allocation")),
+        ("op_id", Bson::from("foreign-operation")),
+        ("origin_fence", Bson::Int64(2)),
+        ("runtime_generation", Bson::Int64(2)),
+    ] {
+        let mut changed = original.clone();
+        changed.insert(field, value);
+        assert_eq!(
+            rows.update_one(
+                filter.clone(),
+                doc! {"$set": {"op_create_allocation_dispatch": changed}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+            1
+        );
+        assert!(read_current().await.unwrap().is_none(), "{field}");
+    }
+    assert_eq!(
+        rows.update_one(
+            filter.clone(),
+            doc! {"$unset": {"op_create_allocation_dispatch": ""}},
+        )
+        .await
+        .unwrap()
+        .matched_count,
+        1
+    );
+    assert!(read_current().await.unwrap().is_none());
+    assert_eq!(
+        rows.update_one(
+            filter,
+            doc! {"$set": {
+                "op_create_allocation_dispatch": original.clone(),
+                "record.lifecycle.home.native_pool.claim.uid": "foreign-claim",
+            }},
+        )
+        .await
+        .unwrap()
+        .matched_count,
+        1
+    );
+    assert!(read_current().await.unwrap().is_none());
+    database.drop().await.unwrap();
+}
+
 pub(super) async fn exercise_bootstrap_replay(source: Source) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use layer2_core::sandbox::SandboxCredentialSource;
