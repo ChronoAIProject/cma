@@ -353,12 +353,17 @@ mod tests {
             let (activate, activated) = oneshot::channel();
             let (task, stopped) =
                 updates::spawn_observed(Arc::downgrade(self), activated, updates, recorder);
-            // The recorder can run before reconnect supplies the real input writer.
-            let input = ConversationInputSender::spawn(1, |_| async {
-                Err(layer3_adapter::AdapterError::Rejected(
-                    "recovery input has not been connected".into(),
-                ))
-            });
+            // Shut down the temporary writer before staging. Publication must
+            // refuse this entry until reconnect supplies a live input writer.
+            let writer_runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("create the recovery fixture writer runtime");
+            let input = {
+                let _entered = writer_runtime.enter();
+                ConversationInputSender::spawn(1, |_| async { unreachable!() })
+            };
+            writer_runtime.shutdown_background();
+            assert!(input.is_closed());
             let entry = RegistryEntry {
                 manager_authority,
                 conversation_id: target.conversation_id.clone(),
