@@ -10,7 +10,10 @@ const AT: &str = "2026-09-05T00:31:00Z";
 fn predecessor_row(id: &str, mut record: Document) -> Document {
     let lifecycle = record.get_document_mut("lifecycle").unwrap();
     let hold = lifecycle.get_document_mut("checkpoint_capture").unwrap();
-    let runtime = hold.get_document("runtime").unwrap().clone();
+    let runtime = hold.get_document_mut("runtime").unwrap();
+    // Use a valid persisted boot identity in the migration envelope.
+    runtime.insert("boot_id", "c".repeat(32));
+    let runtime = runtime.clone();
     let resume = hold.get_str("phase").unwrap() == "resume_writers";
     let authority = hold.get_document_mut("authority").unwrap();
     let generation = convergence::int(authority, "generation").unwrap();
