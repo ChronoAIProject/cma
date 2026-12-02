@@ -1,38 +1,49 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { NavigationTree } from './NavigationTree';
+import { Tree } from '../ui/Tree';
+import { useTreeFocus } from './useTreeFocus';
 import { TreeRow } from './TreeRow';
 
 const navigate = vi.fn();
 const action = { id: 'open', label: 'Open details', icon: null };
 
-function fixture(showChild = true) {
+function Fixture({ showChild = true }: { readonly showChild?: boolean }) {
+  const focus = useTreeFocus();
   return (
     <>
       <button>Before</button>
-      <NavigationTree aria-label="Agents">
-        <TreeRow
-          nodeId="parent"
-          level={1}
-          label="Parent"
-          icon={null}
-          onNavigate={navigate}
-          actions={[action]}
-        />
-        {showChild ? (
+      <div {...focus}>
+        <Tree
+          aria-label="Agents"
+          expandedKeys={new Set(['parent'])}
+          selectedKey={showChild ? 'child' : undefined}
+        >
           <TreeRow
-            nodeId="child"
-            parentId="parent"
-            level={2}
-            label="Child"
+            nodeId="parent"
+            level={1}
+            label="Parent"
             icon={null}
+            controlsId="parent-children"
+            expanded
             onNavigate={navigate}
             actions={[action]}
-            selected
-          />
-        ) : null}
-      </NavigationTree>
+          >
+            {showChild ? (
+              <TreeRow
+                nodeId="child"
+                parentId="parent"
+                level={2}
+                label="Child"
+                icon={null}
+                onNavigate={navigate}
+                actions={[action]}
+                selected
+              />
+            ) : null}
+          </TreeRow>
+        </Tree>
+      </div>
       <button>After</button>
     </>
   );
@@ -40,7 +51,7 @@ function fixture(showChild = true) {
 
 it('tabs to the selected row, remembers arrow focus, and exits the tree in one Tab', async () => {
   const user = userEvent.setup();
-  render(fixture());
+  render(<Fixture />);
   const tree = within(screen.getByRole('tree'));
   const parent = tree.getByRole('treeitem', { name: /^Parent/ });
   const child = tree.getByRole('treeitem', { name: /^Child/ });
@@ -61,7 +72,7 @@ it('tabs to the selected row, remembers arrow focus, and exits the tree in one T
 
 it('opens Options from a row and returns focus on Escape or moves out on Tab', async () => {
   const user = userEvent.setup();
-  render(fixture());
+  render(<Fixture />);
   const child = screen.getByRole('treeitem', { name: /^Child/ });
   await user.tab();
   await user.tab();
@@ -81,10 +92,10 @@ it('opens Options from a row and returns focus on Escape or moves out on Tab', a
 
 it('returns focus to a visible parent if a focused child disappears', async () => {
   const user = userEvent.setup();
-  const view = render(fixture());
+  const view = render(<Fixture />);
   await user.tab();
   await user.tab();
   expect(screen.getByRole('treeitem', { name: /^Child/ })).toHaveFocus();
-  view.rerender(fixture(false));
+  view.rerender(<Fixture showChild={false} />);
   await waitFor(() => expect(screen.getByRole('treeitem', { name: /^Parent/ })).toHaveFocus());
 });
