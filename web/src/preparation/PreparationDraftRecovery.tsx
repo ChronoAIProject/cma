@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentDraft } from '../agent/draft';
 import type { AgentDetail } from '../api/types';
@@ -111,7 +112,9 @@ export function PreparationDraftRecovery({
         </>
       ) : null}
       {state.records.some((record) => !matchesLineage(record, detail)) ? (
-        <p role="status">A saved draft belongs to a different environment. It is kept unchanged.</p>
+        <AsyncStatus as="p" live="polite">
+          A saved draft belongs to a different environment. It is kept unchanged.
+        </AsyncStatus>
       ) : null}
       {state.records
         .filter((record) => matchesLineage(record, detail))
