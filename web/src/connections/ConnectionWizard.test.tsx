@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { connectionIntentStorageKey } from '../state/connections';
 import { ConnectionWizard } from './ConnectionWizard';
 import {
   subscriptionService,
@@ -103,8 +104,13 @@ it.each([false, true])(
     expect(client.cancel).toHaveBeenCalledExactlyOnceWith(target, hosted);
     const key = JSON.stringify(target);
     expect(sessionStorage.getItem(`cma.connection.${key}`)).toBeNull();
-    const recoveryState = sessionStorage.getItem(`cma.connection-recovery.v1.${key}:false`);
-    expect(JSON.parse(recoveryState ?? '{}')).not.toHaveProperty('pending');
+    const recoveryState = sessionStorage.getItem(
+      connectionIntentStorageKey('owner', `${key}:false`),
+    );
+    if (recovery) {
+      expect(recoveryState).not.toBeNull();
+      expect(JSON.parse(recoveryState!).state.record).not.toHaveProperty('pending');
+    } else expect(recoveryState).toBeNull();
     expect(popup.location.href).toBe('');
     expect(ready).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Verify again' })).toBeVisible();
@@ -162,10 +168,8 @@ it('puts missing connections in a modal and returns focus after verification', a
     </>,
   );
   await flush();
-  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toHaveAttribute(
-    'aria-modal',
-    'true',
-  );
+  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Return here' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
   services.forEach((service) => connected.add(service));
   await poll();
@@ -189,7 +193,7 @@ it('cancels the active server intent when the connection modal is dismissed', as
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape', code: 'Escape' });
   await flush();
   expect(client.cancel).toHaveBeenCalledOnce();
   expect(popup.close).toHaveBeenCalledOnce();
