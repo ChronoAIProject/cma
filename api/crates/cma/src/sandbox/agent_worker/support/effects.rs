@@ -236,15 +236,13 @@ impl AgentOperationClaim {
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
             }
             if context.lease.op_kind == MajorOpKind::StopAgent
-                && !store
-                    .get_workspace(&self.workspace_id)
-                    .await?
-                    .is_some_and(|workspace| {
-                        matches!(
-                            workspace.status,
-                            WorkspaceStatus::Ready | WorkspaceStatus::Removing
-                        )
-                    })
+                && !matches!(
+                    store
+                        .get_workspace(&self.workspace_id)
+                        .await?
+                        .map(|workspace| workspace.status),
+                    Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing)
+                )
             {
                 return Ok(Outcome::Superseded);
             }
