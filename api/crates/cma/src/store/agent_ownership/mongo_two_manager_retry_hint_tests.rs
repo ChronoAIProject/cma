@@ -178,6 +178,45 @@ impl Fixture {
         })
     }
 
+    async fn fence_values(&self) -> [i64; 5] {
+        let ownership = self.store.agent_ownership.as_ref().unwrap();
+        let rows = [
+            (
+                &ownership.members,
+                self.authority.token.instance_id.as_str(),
+                "effect_revision",
+            ),
+            (&ownership.owners, self.agent.id.as_str(), "effect_revision"),
+            (
+                &self.store.sandboxes,
+                self.agent.sandbox_id.as_str(),
+                "runtime_writer_claim_fence",
+            ),
+            (
+                &self.store.workspaces,
+                self.agent.workspace_id.as_str(),
+                "runtime_writer_claim_fence",
+            ),
+            (
+                &self.store.worktrees,
+                self.agent.worktree_id.as_str(),
+                "runtime_writer_claim_fence",
+            ),
+        ];
+        let mut values = [0; 5];
+        for ((collection, id, field), value) in rows.into_iter().zip(&mut values) {
+            let row = collection
+                .find_one(doc! {"_id": id})
+                .await
+                .unwrap()
+                .unwrap();
+            if row.contains_key(field) {
+                *value = row.get_i64(field).unwrap();
+            }
+        }
+        values
+    }
+
     async fn assert_held(&self) {
         assert!(matches!(
             self.authority
@@ -282,63 +321,85 @@ async fn ownership_retry_hint_snapshot_read_conflicts_with_competing_runtime_and
 {
     for (collection, field, value) in [
         (
-            "sandbox",
+            "sandboxes",
             "record.runtime.runtime_id",
             Bson::String("new-runtime".into()),
         ),
         (
-            "sandbox",
+            "sandboxes",
             "record.runtime.boot_id",
             Bson::String("new-boot".into()),
         ),
         (
-            "sandbox",
+            "sandboxes",
             "record.runtime.runtime_version",
             Bson::String("new-version".into()),
         ),
         (
-            "sandbox",
+            "sandboxes",
             "record.runtime.provision_generation",
             Bson::Int64(2),
         ),
         (
-            "sandbox",
+            "sandboxes",
             "record.lifecycle.runtime_generation_high_water",
             Bson::Int64(2),
         ),
-        ("agent", "agent_command_admission_fence", Bson::Int64(1)),
+        ("agents", "agent_command_admission_fence", Bson::Int64(1)),
         (
-            "agent",
+            "agents",
             "record.requested_stop_reason",
             Bson::String("sandbox_retired".into()),
         ),
         (
-            "agent",
+            "agents",
             "record.deleted_at",
             Bson::String("2026-11-18T00:00:00Z".into()),
         ),
+        (
+            "worktrees",
+            "sandbox_id",
+            Bson::String("other-sandbox".into()),
+        ),
+        (
+            "worktrees",
+            "workspace_id",
+            Bson::String("other-workspace".into()),
+        ),
+        (
+            "workspaces",
+            "sandbox_id",
+            Bson::String("other-sandbox".into()),
+        ),
+        ("workspaces", "shard_id", Bson::Null),
+        ("agents", "shard_id", Bson::Null),
     ] {
-        let point = if collection == "sandbox" {
-            PausePoint::After("find", "sandboxes")
-        } else {
-            PausePoint::After("find", "agents")
-        };
-        let (fixture, gate) = Fixture::new(Some(point)).await;
+        let (fixture, gate) = Fixture::new(Some(PausePoint::After("find", collection))).await;
         let gate = gate.unwrap();
-        let writer = fixture.spawn_write();
-        gate.arrived().await;
         let Fixture {
             client,
             name,
             store,
             agent,
             ..
-        } = fixture;
-        let (rows, id) = if collection == "sandbox" {
-            (&store.sandboxes, agent.sandbox_id.as_str())
-        } else {
-            (&store.agents, agent.id.as_str())
+        } = &fixture;
+        let (rows, id) = match collection {
+            "sandboxes" => (&store.sandboxes, agent.sandbox_id.as_str()),
+            "workspaces" => (&store.workspaces, agent.workspace_id.as_str()),
+            "worktrees" => (&store.worktrees, agent.worktree_id.as_str()),
+            "agents" => (&store.agents, agent.id.as_str()),
+            _ => unreachable!(),
         };
+        let value = if field == "shard_id" {
+            use layer2_core::operation_keys::{sandbox_shard_id, SHARD_BUCKET_COUNT};
+            let bucket = sandbox_shard_id(agent.sandbox_id.as_str());
+            Bson::Int32(i32::from((bucket + 1) % SHARD_BUCKET_COUNT))
+        } else {
+            value
+        };
+        let before = fixture.fence_values().await;
+        let writer = fixture.spawn_write();
+        gate.arrived().await;
         // This commits after the transaction's snapshot read but before its CAS.
         let changed = rows
             .update_one(doc! {"_id": id}, doc! {"$set": {field: value}})
@@ -347,8 +408,9 @@ async fn ownership_retry_hint_snapshot_read_conflicts_with_competing_runtime_and
         assert_eq!(changed.modified_count, 1, "{field}");
         gate.resume();
         assert!(!writer.await.unwrap(), "{field}");
-        assert_unwritten(&store, &agent).await;
-        client.database(&name).drop().await.unwrap();
+        assert_unwritten(store, agent).await;
+        assert_eq!(fixture.fence_values().await, before, "{collection}.{field}");
+        client.database(name).drop().await.unwrap();
     }
 }
 
@@ -409,67 +471,20 @@ async fn ownership_retry_hint_original_owner_cannot_write_after_takeover_expiry_
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_transaction_really_writes_member_owner_and_parent_fences() {
     let (fixture, _) = Fixture::new(None).await;
-    let Fixture {
-        client,
-        name,
-        store,
-        agent,
-        authority,
-        ..
-    } = &fixture;
-    let ownership = store.agent_ownership.as_ref().unwrap();
-    let mut before = Vec::new();
-    let fences = [
-        (
-            &ownership.members,
-            authority.token.instance_id.as_str(),
-            "effect_revision",
-        ),
-        (&ownership.owners, agent.id.as_str(), "effect_revision"),
-        (
-            &store.sandboxes,
-            agent.sandbox_id.as_str(),
-            "runtime_writer_claim_fence",
-        ),
-        (
-            &store.workspaces,
-            agent.workspace_id.as_str(),
-            "runtime_writer_claim_fence",
-        ),
-        (
-            &store.worktrees,
-            agent.worktree_id.as_str(),
-            "runtime_writer_claim_fence",
-        ),
-    ];
-    for (rows, id, field) in fences {
-        before.push(
-            rows.find_one(doc! {"_id": id})
-                .await
-                .unwrap()
-                .unwrap()
-                .get_i64(field)
-                .unwrap_or(0),
-        );
-    }
+    let before = fixture.fence_values().await;
     assert!(fixture.spawn_write().await.unwrap());
-    for ((rows, id, field), previous) in fences.into_iter().zip(before) {
-        assert_eq!(
-            rows.find_one(doc! {"_id": id})
-                .await
-                .unwrap()
-                .unwrap()
-                .get_i64(field)
-                .unwrap(),
-            previous + 1
-        );
-    }
+    assert_eq!(fixture.fence_values().await, before.map(|value| value + 1));
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap().as_ref(),
-        Some(agent)
+        fixture
+            .store
+            .get_agent(&fixture.agent.id)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&fixture.agent)
     );
     fixture.assert_held().await;
-    client.database(name).drop().await.unwrap();
+    fixture.client.database(&fixture.name).drop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
