@@ -4,6 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import { ChannelEditor, type Channel } from './ChannelEditor';
 
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 it('keeps same-name channel rows concise and independently selectable with the keyboard', async () => {
   const owner = '00000000-0000-4000-8000-000000000383';

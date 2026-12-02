@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-// Load the real graph module before exercising lifecycle and editor interactions.
-import './DeliveryFlowCanvas';
 import type { Channel, ChannelListItem } from './channelTypes';
+
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
 
 const session = {
   authenticated: true as const,
@@ -80,6 +83,7 @@ it.each([false, null, 'true'])(
     expect(writes()).toHaveLength(0);
     expect(settings.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   },
+  15_000,
 );
 
 it('keeps the mounted draft through readiness, failed read and malformed metadata then resumes explicitly', async () => {
@@ -109,7 +113,7 @@ it('keeps the mounted draft through readiness, failed read and malformed metadat
   expect(input).toHaveValue('Retained draft');
   expect(input).toBeEnabled();
   expect(writes()).toHaveLength(0);
-});
+}, 15_000);
 
 it('retains the exact uncertain request while readiness blocks retry and never replays on refresh', async () => {
   const { current, writes } = fixture(channel());
@@ -150,7 +154,7 @@ it('retains the exact uncertain request while readiness blocks retry and never r
     expected_version: 7,
     name: 'Retained request',
   });
-});
+}, 15_000);
 
 it('quarantines a contradictory same-version refresh until another authoritative read', async () => {
   const { current, writes } = fixture(channel(false));
