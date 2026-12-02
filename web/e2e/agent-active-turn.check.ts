@@ -24,7 +24,7 @@ for (const theme of ['light', 'dark']) {
         await page.goto('/agents/agt_contract');
         await expect.poll(() => fixture.streams.size).toBe(1);
         const status = page.getByRole('region', { name: 'What the agent is working through' });
-        await expect(status.locator('.thinking__phase > span:first-child')).toHaveText('Working');
+        await expect(status.getByRole('status')).toHaveText('Working');
 
         fixture.live('text_delta', '- First item\n');
         const assistant = page.getByRole('article', { name: 'Chrono Agent' });
@@ -35,9 +35,7 @@ for (const theme of ['light', 'dark']) {
         await expect(assistant.locator('time')).toHaveCount(0);
         await expect(assistant.locator('.message__avatar')).toHaveCount(1);
         await expect(status).toHaveCount(1);
-        await expect(status.locator('.thinking__phase > span:first-child')).toHaveText(
-          'Responding',
-        );
+        await expect(status.getByRole('status')).toHaveText('Responding');
         await expect(status.getByText('21s', { exact: true })).toHaveAttribute('aria-live', 'off');
         await expect(status.locator('.agent-mascot')).toHaveCount(0);
         await expect(page.getByRole('heading', { name: 'Working on it' })).toHaveCount(0);
@@ -82,18 +80,12 @@ for (const theme of ['light', 'dark']) {
         await page.screenshot({ path: info.outputPath(`streaming-${theme}-${width}.png`) });
 
         await page.clock.fastForward(299_000);
-        await expect(status.locator('.thinking__phase > span:first-child')).toHaveText(
-          'Responding',
-        );
+        await expect(status.getByRole('status')).toHaveText('Responding');
         await page.clock.fastForward(1000);
-        await expect(status.locator('.thinking__phase > span:first-child')).toHaveText(
-          'No new activity seen here',
-        );
+        await expect(status.getByRole('status')).toHaveText('No new activity seen here');
         await expect(status).toContainText('for 5m');
         fixture.live('text_delta', ' updated');
-        await expect(status.locator('.thinking__phase > span:first-child')).toHaveText(
-          'Responding',
-        );
+        await expect(status.getByRole('status')).toHaveText('Responding');
 
         fixture.append({ type: 'message', role: 'assistant', content: `${reply} updated` });
         await expect(caret).toHaveCount(0);
@@ -139,7 +131,7 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     expect((await accepted).status()).toBe(202);
     expect(await (await completedCommand).json()).toMatchObject({ status: 'completed' });
     const progress = page.locator('.thinking');
-    await expect(progress.locator('.thinking__phase > span:first-child')).toHaveText('Stopping…');
+    await expect(progress.getByRole('status')).toHaveText('Stopping…');
     const interrupted = page.locator('.workspace-stopped');
     await expect(interrupted).toHaveCount(0);
     const answer = page.getByRole('article', { name: 'Chrono Agent' });
@@ -158,11 +150,11 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
         turn_sequence: next,
       },
     );
-    await expect(progress.locator('.thinking__phase > span:first-child')).toHaveText('Working');
+    await expect(progress.getByRole('status')).toHaveText('Working');
     fixture.append({ type: 'turn_completed', turn_sequence: 1 });
     fixture.live('text_delta', 'Next turn only', next);
     await expect(page.getByText('Next turn only', { exact: true })).toBeVisible();
-    await expect(progress.locator('.thinking__phase > span:first-child')).toHaveText('Responding');
+    await expect(progress.getByRole('status')).toHaveText('Responding');
     await expect(interrupted).toHaveCount(0);
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.errors).toEqual([]);

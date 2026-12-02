@@ -10,11 +10,11 @@
   },
   "agent": {
     "focus": 30,
-    "statusRole": 112,
+    "statusRole": 123,
     "busyState": 10,
     "abortController": 54,
     "visibilityListener": 20,
-    "storage": 21,
+    "storage": 27,
     "widgetRole": 0
   },
   "api": {

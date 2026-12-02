@@ -86,7 +86,7 @@ it.each(['reply', 'reasoning', 'tool', 'plan'] as const)(
       reply: 'Working',
       plan: 'Working',
     }[kind];
-    expect(screen.getByText(phase, { exact: true })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent(phase);
   },
 );
 

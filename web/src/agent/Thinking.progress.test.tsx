@@ -48,7 +48,7 @@ it('advances elapsed time while text arrives every 100ms and measures silence fr
   expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
   appendChunk();
   expect(notice()).not.toBeInTheDocument();
-  expect(screen.getByText('Responding', { exact: true })).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Responding');
   expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('5m 20s');
 });
 

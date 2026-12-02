@@ -1,4 +1,3 @@
-import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useRef, useState } from 'react';
 import { elapsedTime } from './workspaceTime';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
@@ -97,11 +96,9 @@ export function Thinking({
     <section className="thinking" aria-label="What the agent is working through">
       <div className="thinking__key">
         <span className="thinking__phase">
-          <AsyncStatus
-            as="span"
-            kind="loading"
-            message={stopStatusText(stopPresentation, status === 'stopping') ?? label}
-          />
+          <span role="status" aria-live="polite">
+            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+          </span>
           {stalled ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
           ) : null}

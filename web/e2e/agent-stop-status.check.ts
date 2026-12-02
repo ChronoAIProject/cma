@@ -117,7 +117,7 @@ for (const viewportWidth of [390, 1600]) {
         await page.goto(agentUrl);
         await expect(stopButton(page)).toBeEnabled();
         await stopButton(page).click();
-        const statuses = page.locator('.thinking__phase > span:first-child');
+        const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
         const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
         const ended = statuses.filter({
@@ -201,9 +201,7 @@ for (const viewportWidth of [390, 1600]) {
         await stopButton(page).click();
         const pendingStop = page.getByRole('button', { name: 'Stopping response', exact: true });
         await expect(pendingStop).toBeDisabled();
-        await expect(
-          page.locator('.thinking__phase').getByText('Stopping…', { exact: true }),
-        ).toHaveCount(1);
+        await expect(page.getByRole('status').filter({ hasText: /^Stopping…$/ })).toHaveCount(1);
         await expect(checkStatus(page)).toHaveCount(0);
         await page.getByRole('button', { name: 'View activity' }).click();
         await expect(page.getByText(deliveredText)).toBeVisible();
@@ -211,9 +209,7 @@ for (const viewportWidth of [390, 1600]) {
         await page.clock.fastForward(30_001);
         await expect(waitingNotice(page)).toHaveCount(1);
         await expect(checkStatus(page)).toBeInViewport();
-        await expect(
-          page.locator('.thinking__phase').getByText('Stopping…', { exact: true }),
-        ).toHaveCount(0);
+        await expect(page.getByRole('status').filter({ hasText: /^Stopping…$/ })).toHaveCount(0);
         await expect(pendingStop).toHaveAccessibleDescription('Stopping…');
         expect(fixture.streams.has(tail!)).toBe(true);
 

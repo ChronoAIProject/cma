@@ -85,7 +85,7 @@ export function registerAgentRedesignCases() {
           0,
         );
         const activity = page.getByRole('region', { name: 'What the agent is working through' });
-        await expect(activity.getByText('Working', { exact: true })).toBeVisible();
+        await expect(activity.getByRole('status')).toHaveText('Working');
         await expect(
           page.getByText('I’m reviewing the project files.', { exact: true }),
         ).toBeVisible();
