@@ -399,8 +399,7 @@
   align-items: center;
   gap: 4px;
 }
-.sidebar__account > .profile,
-.sidebar__account > .sidebar__sign-in {
+.sidebar__account > :not(.sidebar__settings) {
   flex: 1;
   min-width: 0;
 }

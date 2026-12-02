@@ -72,7 +72,7 @@
   min-width: 0;
 }
 
-.catalogue .table {
+.catalogue [role='region']:has(> table) {
   /* Keep the visually hidden action header inside the table scrollport. */
   position: relative;
 }
