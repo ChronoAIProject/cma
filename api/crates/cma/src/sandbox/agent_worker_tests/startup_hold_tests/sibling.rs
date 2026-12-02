@@ -341,12 +341,10 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_claim() {
     use super::super::sdk_conformance_tests::ScopedBootstrap;
-    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
     use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
-    use layer2_core::agent_ownership::ScopedCandidate;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
@@ -398,20 +396,7 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
         )
         .unwrap();
     record_hold(h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
-    let router = Arc::new(ShardRouter::new(owner.instance_id.clone()));
-    let membership = owner.subscribe_membership().borrow().clone();
-    router
-        .replace_membership(&membership, Instant::now())
-        .unwrap();
-    let routing = DispatchRouting::new(owner.clone(), router);
-    let placement = routing.snapshot(Instant::now()).unwrap();
-    let scope = placement.work_scope().unwrap();
-    let candidate = |agent: &Agent| ScopedCandidate {
-        id: agent.id.clone(),
-        sandbox_id: agent.sandbox_id.clone(),
-        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
-        placement_revision: scope.placement_revision,
-    };
+    let routing = hold_routing(owner);
     let before = h.stored(&control.id).await;
     let stop = before.operation_lease().expect("owner Stop is admitted");
     assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
@@ -419,7 +404,7 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
     // Start with a routed candidate so the delay lands on the advisory read.
     store.delay_read("get_agent", 1, Duration::from_secs(2));
     let started = Instant::now();
-    let target = candidate(&control);
+    let target = hold_candidate(&routing, &control);
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&control.id));
     let run = worker.run_scheduled_outcome_in(&target, now, &attempt, &routing);
     tokio::pin!(run);
@@ -447,10 +432,11 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
     assert!(current.operation_lease().is_none());
     assert_eq!(current.operation_fence(), stop.op_fence);
     assert_eq!(store.calls.lock().unwrap().get("get_agent"), Some(&1));
+    let sibling_target = hold_candidate(&routing, &sibling);
     let sibling_attempt = LifecycleAttempt::new(Phase::Execution, Some(&sibling.id));
     assert_eq!(
         worker
-            .run_scheduled_outcome_in(&candidate(&sibling), now, &sibling_attempt, &routing)
+            .run_scheduled_outcome_in(&sibling_target, now, &sibling_attempt, &routing)
             .await
             .unwrap(),
         ScheduleOutcome::Idle
@@ -468,6 +454,7 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
 #[tokio::test(start_paused = true)]
 async fn startup_sibling_hold_shares_one_deadline_across_agent_and_binding_reads() {
     use super::super::startup_scheduling_tests::install_memory_startup;
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
 
     let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     h.now = SystemTime::now();
@@ -476,21 +463,25 @@ async fn startup_sibling_hold_shares_one_deadline_across_agent_and_binding_reads
     let (owners, owner) = coordinator().await;
     owners.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     h.registry.install_ownership(owner.clone());
+    let routing = hold_routing(&owner);
+    let target = hold_candidate(&routing, &agent);
     let worker = runner(&h, store.clone(), Some(owner), true);
     install_memory_startup(&worker, h.store.clone());
     record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
 
-    // run_one first reads the Agent to route it. Delay the following advisory
-    // Agent read and the first advisory binding read, leaving claim storage live.
-    store.delay_read("get_agent", 2, Duration::from_millis(100));
+    // The prequalified candidate keeps both delays on the shared advisory path.
+    store.delay_read("get_agent", 1, Duration::from_millis(100));
     store.delay_read("get_sandbox", 1, Duration::from_millis(100));
     let started = Instant::now();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(180), worker.run_one(&agent.id, h.now))
-            .await
-            .expect("the first read must consume part of the binding check budget")
-            .unwrap()
-    );
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
+    let outcome = tokio::time::timeout(
+        Duration::from_millis(180),
+        worker.run_scheduled_outcome_in(&target, h.now, &attempt, &routing),
+    )
+    .await
+    .expect("the first read must consume part of the binding check budget")
+    .unwrap();
+    assert_eq!(outcome, ScheduleOutcome::Completed);
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert_eq!(h.stored(&agent.id).await.status, AgentStatus::Ready);
     let calls = store.calls.lock().unwrap();
