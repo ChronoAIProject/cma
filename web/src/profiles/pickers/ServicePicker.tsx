@@ -1,7 +1,10 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusElement } from '../../ui/focus/focusElement';
+import { usePickerServices } from '../../data/profiles/pickers';
 import { Presence } from '../../ui/Presence';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
-import { catalogFailure, type CatalogFailure } from '../catalogFailure';
+import { catalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
 import { IconSearchOutline16 } from '../../ui/icons';
 import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
@@ -27,41 +30,24 @@ export function ServicePicker({
   const searchId = useId();
   const helpId = useId();
   const searchInput = useRef<HTMLInputElement>(null);
-  const resultStatus = useRef<HTMLParagraphElement>(null);
+  const resultId = useId();
   const [query, setQuery] = useState('');
   const searchTerm = query.trim().toLocaleLowerCase();
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<{
-    catalog: ServiceCatalogClient | undefined;
-    entries: readonly ServiceCatalogEntry[];
-    loading: boolean;
-    error?: CatalogFailure;
-  }>({ catalog, entries: [], loading: catalog !== undefined });
-  if (state.catalog !== catalog) {
-    setState({ catalog, entries: [], loading: catalog !== undefined });
+  const [lastCatalog, setLastCatalog] = useState(catalog);
+  if (lastCatalog !== catalog) {
+    setLastCatalog(catalog);
     setQuery('');
   }
-  const unavailable = catalog === undefined || state.loading || state.error !== undefined;
-  useEffect(() => {
-    if (catalog === undefined) return;
-    const request = new AbortController();
-    void catalog
-      .listServices({ signal: request.signal })
-      .then((entries) => {
-        if (!request.signal.aborted) setState({ catalog, entries, loading: false });
-      })
-      .catch((error: unknown) => {
-        if (!request.signal.aborted)
-          setState({ catalog, entries: [], loading: false, error: catalogFailure(error) });
-      });
-    return () => request.abort();
-  }, [catalog, reload]);
+  const services = usePickerServices(catalog);
+  const error = services.error === null ? undefined : catalogFailure(services.error);
+  const catalogEntries = error === undefined ? (services.data ?? []) : [];
+  const unavailable = catalog === undefined || services.loading || error !== undefined;
   const fixedIds = new Set(fixed.map(({ id }) => id));
   const selectedIds = new Set(value);
-  const catalogIds = new Set(state.entries.map(({ id }) => id));
+  const catalogIds = new Set(catalogEntries.map(({ id }) => id));
   const entries: ServiceCatalogEntry[] = [
     ...fixed.map(({ id, reason }) => ({ id, name: id, description: reason })),
-    ...state.entries.filter(({ id }) => !fixedIds.has(id)),
+    ...catalogEntries.filter(({ id }) => !fixedIds.has(id)),
     ...value
       .filter((id) => !catalogIds.has(id) && !fixedIds.has(id))
       .map((id) => ({ id, name: 'Service unavailable' })),
@@ -77,9 +63,9 @@ export function ServicePicker({
   const resultText =
     catalog === undefined
       ? 'The service catalogue is unavailable.'
-      : state.loading
+      : services.loading
         ? 'Loading services'
-        : state.error
+        : error
           ? ''
           : searchTerm && matchCount === 0
             ? 'No services match your search.'
@@ -122,7 +108,7 @@ export function ServicePicker({
                     (!matches || !catalogIds.has(entry.id)) &&
                     event.target === document.activeElement
                   )
-                    searchInput.current?.focus();
+                    focusElement(searchInput.current);
                   onChange(
                     event.target.checked
                       ? [...value, entry.id]
@@ -145,25 +131,24 @@ export function ServicePicker({
         ))}
       </ul>
       <>
-        <p
-          ref={resultStatus}
-          role="status"
-          aria-live="polite"
+        <AsyncStatus
+          as="p"
+          id={resultId}
+          live="polite"
           aria-atomic="true"
           tabIndex={-1}
           className={resultText ? 'profile-field__help' : 'sr-only'}
         >
           {resultText}
-        </p>
+        </AsyncStatus>
         <Presence>
-          {catalog === undefined ? null : state.loading ? null : state.error !== undefined ? (
+          {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
             <CatalogFailureNotice
-              failure={state.error}
+              failure={error}
               disabled={disabled}
               onRetry={() => {
-                resultStatus.current?.focus();
-                setState({ catalog, entries: [], loading: true });
-                setReload((version) => version + 1);
+                focusElement(document.getElementById(resultId));
+                services.retry();
               }}
             />
           ) : null}
