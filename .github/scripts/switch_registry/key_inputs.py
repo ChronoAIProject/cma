@@ -6,50 +6,9 @@ from ci_tracks.syntax import descendants
 from effective_config_scope import attribute_items
 
 from .callback_flow import ENVIRONMENT, PATHS, arguments, path_parts
+from .key_receivers import KeyReceivers, call_parts
 from .source_index import ancestry, text
 
-# These standard operations transform their syntactic operands. Local methods
-# that could have the same spelling are still accounted for when resolved.
-STANDARD_METHODS = {
-    "as_deref",
-    "as_str",
-    "clone",
-    "collect",
-    "concat",
-    "contains",
-    "filter",
-    "filter_map",
-    "get",
-    "insert",
-    "into_iter",
-    "into_values",
-    "is_empty",
-    "is_none",
-    "is_some",
-    "iter",
-    "map",
-    "ok",
-    "ok_or_else",
-    "parse",
-    "remove",
-    "byte_offset",
-    "find",
-    "flatten",
-    "into_string",
-    "len",
-    "map_err",
-    "map_or",
-    "next",
-    "or_else",
-    "split_once",
-    "starts_with",
-    "strip_prefix",
-    "to_owned",
-    "to_string",
-    "trim",
-    "trim_start",
-    "unwrap_or_default",
-}
 STANDARD_FUNCTIONS = {
     "Err",
     "Ok",
@@ -90,31 +49,6 @@ def let_value(node):
     return binding.child_by_field_name("value") if binding is not None else None
 
 
-def receiver_type(receiver):
-    binding = let_binding(receiver)
-    if binding is None:
-        return None
-    annotation = binding.child_by_field_name("type")
-    while annotation is not None and annotation.type in {
-        "reference_type",
-        "generic_type",
-    }:
-        annotation = annotation.child_by_field_name("type")
-    if annotation is not None and annotation.type in {
-        "type_identifier",
-        "scoped_type_identifier",
-    }:
-        return annotation
-    value = binding.child_by_field_name("value")
-    if value is None:
-        return None
-    if value.type == "struct_expression":
-        return value.child_by_field_name("name")
-    if value.type in {"identifier", "scoped_identifier"}:
-        return value
-    return None
-
-
 def item_for(index, identity, node):
     for item in index.owner(identity.path, node):
         if item.identity == identity:
@@ -144,6 +78,7 @@ def lookup_parameter(node):
 class KeyInputs:
     def __init__(self, index, analysis):
         self.index = index
+        self.receivers = KeyReceivers(index)
         self.analysis = analysis
         self.pending = deque()
         self.visited = set()
@@ -266,23 +201,18 @@ class KeyInputs:
         if call in self.callback_calls:
             return
         function = call.child_by_field_name("function")
-        callee = function
-        if function.type == "generic_function":
-            callee = function.child_by_field_name("function")
+        callee, generics = call_parts(call)
         if callee.type == "field_expression":
-            method = text(callee.child_by_field_name("field"))
-            receiver = callee.child_by_field_name("value")
-            if text(receiver) == "self":
-                paths = self.index.qualify(item.identity.path, callee, ("Self", method))
-            elif (annotation := receiver_type(receiver)) is not None:
-                parts = path_parts(annotation)
-                paths = self.index.qualify(item.identity.path, callee, (*parts, method))
-            else:
-                paths = set()
-            if method in STANDARD_METHODS and all(
-                path[0] in {"std", "core"} for path in paths
-            ):
-                return
+            _, _, standard, definitions = self.receivers.method(
+                item.identity.path, callee, generics
+            )
+            if definitions:
+                self.guard_definitions(definitions)
+            elif standard is None:
+                self.analysis.reject(
+                    item, call, "unresolved method in switch key source"
+                )
+            return
         elif callee.type in PATHS:
             paths = self.index.qualify(
                 item.identity.path, function, path_parts(function)
@@ -311,6 +241,9 @@ class KeyInputs:
         ):
             self.analysis.reject(item, call, "unresolved function in switch key source")
             return
+        self.guard_definitions(definitions)
+
+    def guard_definitions(self, definitions):
         for target in definitions:
             self.analysis.guard(target)
             self.add(target, target.node.child_by_field_name("body"), producer=True)

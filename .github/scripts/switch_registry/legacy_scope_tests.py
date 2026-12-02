@@ -370,3 +370,87 @@ fn key_suffix() -> String { ["CMA_TEST_", "ENABLED"].concat() }
             source.replace("key_suffix().to_owned()", "external::key()"),
             "unresolved function in switch key source",
         )
+
+    def test_factory_receiver_binds_same_named_method(self):
+        selector = "api/crates/demo/src/selector.rs"
+        source = """
+pub struct Selector;
+pub fn make() -> Selector { Selector }
+impl Selector {
+    pub fn to_string(&self) -> String {
+        ["CMA_TEST_", "ENABLED"].concat()
+    }
+}
+"""
+        self.write(selector, source)
+        base = (self.root / self.entrypoint).read_text()
+        self.write(self.entrypoint, base + "\nmod selector;\n")
+        consumer = """
+pub fn server(mut lookup: impl FnMut(&str) -> Option<String>) -> bool {
+    let selected = super::selector::make().to_string();
+    let selected_result = lookup(&selected).as_deref() == Some("true");
+    lookup("CMA_TEST_ENABLED").is_some() || relay::receives(&mut lookup) || selected_result
+}
+"""
+        callback_fixture(self, self.entrypoint, consumer=consumer)
+        self.mutation(
+            selector,
+            source.replace('"CMA_TEST_", "ENABLED"', '"CMA_REVIEW_", "CAPTURE"'),
+            READ_FAILURE,
+        )
+
+    def test_unproved_trait_dispatch_on_factory_result_is_incomplete(self):
+        callback_fixture(self, self.entrypoint)
+        selector = "api/crates/demo/src/selector.rs"
+        self.write(
+            selector,
+            """
+pub trait SelectKey {
+    fn to_string(&self) -> String { ["CMA_TEST_", "ENABLED"].concat() }
+}
+struct Selector;
+impl SelectKey for Selector {}
+pub fn make() -> impl SelectKey { Selector }
+""",
+        )
+        base = (self.root / self.entrypoint).read_text()
+        self.write(self.entrypoint, base + "\nmod selector;\n")
+        self.gate()
+        self.mutation(
+            CONSUMER,
+            "use super::selector::SelectKey;\n"
+            + CONSUMER_SOURCE.replace(
+                '    lookup("CMA_TEST_ENABLED").is_some()',
+                "    let key = super::selector::make().to_string();\n"
+                '    lookup(&key).is_some() || lookup("CMA_TEST_ENABLED").is_some()',
+            ),
+            "unresolved method in switch key source",
+        )
+
+    def test_extension_trait_cannot_supply_a_standard_method_by_name(self):
+        consumer = CONSUMER_SOURCE.replace(
+            '    lookup("CMA_TEST_ENABLED").is_some()',
+            '    lookup(&"CMA_TEST_ENABLED".to_string()).is_some()',
+        )
+        callback_fixture(
+            self,
+            self.entrypoint,
+            consumer=consumer.replace(
+                "relay::receives(&mut lookup)",
+                'relay::receives(&mut lookup) || lookup("CMA_TEST_ENABLED").is_some()',
+            ),
+        )
+        consumer = (self.root / CONSUMER).read_text()
+        self.mutation(
+            CONSUMER,
+            """
+trait SelectKey {
+    fn to_string(self) -> String;
+}
+impl<T> SelectKey for T {
+    fn to_string(self) -> String { ["CMA_TEST_", "ENABLED"].concat() }
+}
+"""
+            + consumer,
+            "unresolved method in switch key source",
+        )
