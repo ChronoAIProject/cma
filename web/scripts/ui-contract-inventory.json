@@ -156,14 +156,6 @@
     "status": "migrated"
   },
   {
-    "issue": 5363,
-    "source": "src/resources/AgentInventory.tsx",
-    "primitive": "useAuthorizedQuery",
-    "browserSpec": "agents-inventory-accessibility.check.ts",
-    "scenario": "LOCAL Agents announces filter results",
-    "status": "migrated"
-  },
-  {
     "issue": 5367,
     "source": "src/bots/BotsList.tsx",
     "primitive": "data",
@@ -183,5 +175,13 @@
     "primitive": "form",
     "scenario": "Consumer creation focuses the first invalid field",
     "status": "planned"
+  },
+  {
+    "issue": 5363,
+    "source": "src/resources/AgentInventory.tsx",
+    "primitive": "data",
+    "browserSpec": "agents-inventory-accessibility.check.ts",
+    "scenario": "LOCAL Agents announces filter results",
+    "status": "migrated"
   }
 ]
