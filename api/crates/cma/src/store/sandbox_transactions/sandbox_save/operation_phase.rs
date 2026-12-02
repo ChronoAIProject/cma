@@ -25,7 +25,7 @@ pub(crate) struct MongoSandboxPhases<'a> {
 enum PhaseWrite<T> {
     Known(Confirmed<T>),
     Unknown {
-        session: ClientSession,
+        session: Box<ClientSession>,
         error: mongodb::error::Error,
         applied: T,
     },
@@ -394,7 +394,7 @@ impl MongoSandboxPhases<'_> {
                 }
                 CommitOutcome::Unknown(error) => {
                     return Ok(PhaseWrite::Unknown {
-                        session,
+                        session: Box::new(session),
                         error,
                         applied,
                     })
