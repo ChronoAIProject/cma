@@ -14,13 +14,14 @@ import { Alert } from '../ui/Alert';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusTarget } from '../ui/focus';
 import { DocumentComments } from './DocumentComments';
 import { DocumentDiscardDialog } from './DocumentDiscardDialog';
 import { DocumentTitle, documentTitleError } from './DocumentTitle';
 import { useCommentsPanel } from './useCommentsPanel';
 import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
-import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
+import { DocumentSaveButton, DocumentSaveNotice, DocumentSaveStatus } from './DocumentSaveNotice';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { downloadDocumentDraft } from './documentDownload';
 import * as documentLimits from './documentLimits';
@@ -70,6 +71,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const mutation = useDocumentRequest(client, id, viewer);
   const runUpdate = useDocumentCommand<DocumentView>();
   const titleInput = useRef<HTMLInputElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const exportHelp = useId();
   const exportEnabled = savedDocumentExportEnabled();
@@ -190,6 +192,11 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           retained.key,
         );
         if (request.signal.aborted) return;
+        if (
+          saveButton.current &&
+          saveButton.current.ownerDocument.activeElement === saveButton.current
+        )
+          focusTarget(titleInput.current, { preventScroll: true });
         setLoaded({
           generation: detailGeneration,
           document,
@@ -269,6 +276,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               title={title}
               owner={owner}
               editable={owner && !preview && !conflict}
+              reading={preview}
               saving={busy}
               onChange={setTitle}
               onSave={save}
@@ -284,29 +292,13 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         ) : null}
         {loaded ? (
           <div className="document-page__controls">
-            <AsyncStatus
-              as="span"
-              live="polite"
-              className="document-workspace__save-status document-page__save-status"
-              data-dirty={dirty || undefined}
-              data-unconfirmed={(intent !== undefined && !busy) || undefined}
-            >
-              {busy
-                ? 'Saving…'
-                : conflict
-                  ? 'Version changed'
-                  : intent
-                    ? 'Save not confirmed'
-                    : dirty
-                      ? 'Unsaved changes'
-                      : 'Saved'}
-              {preview && dirty && !busy && !conflict ? (
-                <>
-                  {' · '}
-                  <span>Switch to Edit to save</span>
-                </>
-              ) : null}
-            </AsyncStatus>
+            <DocumentSaveStatus
+              busy={busy}
+              conflict={conflict}
+              pending={intent !== undefined}
+              dirty={dirty}
+              preview={preview}
+            />
             <div className="document-page__actions">
               {owner ? (
                 <div className="document-workspace__mode" role="group" aria-label="Document mode">
@@ -358,7 +350,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                 />
               ) : null}
               {owner ? (
-                <DocumentSaveButton unavailable={!canSave} pending={!!intent} onSave={save} />
+                <DocumentSaveButton
+                  ref={saveButton}
+                  unavailable={!canSave}
+                  pending={!!intent}
+                  onSave={save}
+                />
               ) : null}
             </div>
           </div>

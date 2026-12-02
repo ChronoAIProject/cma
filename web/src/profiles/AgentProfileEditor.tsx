@@ -3,7 +3,7 @@ import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useRef } from 'react';
 import { useForm, useWatch, type FieldPath, type FieldPathValue } from 'react-hook-form';
 import { Form } from '../ui/Form';
-import { AgentProfileEditorNavigation } from './AgentProfileEditorNavigation';
+import { ProfileDraftNavigation } from './ProfileDraftNavigation';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
@@ -104,7 +104,10 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
         </div>
         {editor.profile?.retiredAt === undefined ? null : <span>Retired</span>}
       </header>
-      <AgentProfileEditorNavigation dirty={editor.dirty} />
+      <ProfileDraftNavigation
+        dirty={editor.dirty}
+        description="Your Agent Profile draft has unsaved changes."
+      />
       <Form
         invalidSubmit={editor.validationAttempt}
         noValidate

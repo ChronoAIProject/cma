@@ -1,4 +1,6 @@
+import { raceWithAbortSignal } from '@cma/client';
 import { useConcurrentCommands } from '../data/command';
+import { useQuerySession } from '../data/queryIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDraft } from './draft';
 import {
@@ -43,6 +45,7 @@ export function useComposerAttachments(
   const setItems = draft?.setAttachments ?? setLocal;
   const [notice, setNotice] = useState<{ readonly message: string }>();
   const startUpload = useConcurrentCommands();
+  const { ready: canUpload } = useQuerySession();
   const active = useRef(new Map<string, { cancel: () => void }>());
 
   useEffect(() => {
@@ -85,13 +88,16 @@ export function useComposerAttachments(
       );
       return;
     }
+    if (!canUpload) return;
     const next = items
       .filter((item) => item.status === 'queued' && !active.current.has(item.key))
       .slice(0, Math.max(0, 2 - active.current.size));
     for (const item of next) {
       if (item.file === undefined) continue;
       const file = item.file;
-      const request = startUpload((signal) => upload(file, { idempotencyKey: item.key, signal }));
+      const request = startUpload((signal) =>
+        raceWithAbortSignal(signal, () => upload(file, { idempotencyKey: item.key, signal })),
+      );
       active.current.set(item.key, request);
       setItems((current) =>
         current.map((entry) =>
@@ -102,7 +108,7 @@ export function useComposerAttachments(
       );
       void request.result.then(
         (uploaded) => {
-          if (request.signal.aborted) return;
+          if (active.current.get(item.key) !== request || request.signal.aborted) return;
           setItems((current) =>
             current.map((entry) =>
               entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
@@ -110,14 +116,19 @@ export function useComposerAttachments(
           );
         },
         (reason: unknown) => {
-          if (request.signal.aborted) return;
+          if (active.current.get(item.key) !== request) return;
+          const error = request.signal.aborted
+            ? 'Upload interrupted. Retry to continue.'
+            : reason instanceof Error
+              ? reason.message
+              : 'Upload failed. Try again.';
           setItems((current) =>
             current.map((entry) =>
               entry.key === item.key && entry.file !== undefined
                 ? {
                     ...entry,
                     status: 'error',
-                    error: reason instanceof Error ? reason.message : 'Upload failed. Try again.',
+                    error,
                   }
                 : entry,
             ),
@@ -125,7 +136,7 @@ export function useComposerAttachments(
         },
       );
     }
-  }, [enabled, items, setItems, startUpload, upload]);
+  }, [canUpload, enabled, items, setItems, startUpload, upload]);
 
   const add = useCallback(
     (files: readonly File[]) => {
