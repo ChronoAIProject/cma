@@ -6,7 +6,9 @@ use layer3_adapter::owner_protocol::{
     SandboxTransportOwner,
 };
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use super::state::ProviderVerification;
 
 pub(super) fn sandbox_receiver(
     stores: &crate::store::MongoStores,
@@ -52,6 +54,7 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
 }
 
 pub(super) struct ProductionAdapters {
+    pub verification: Option<ProviderVerification>,
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
@@ -155,6 +158,7 @@ pub(super) async fn production_adapter(
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
     let mut pool_admission = None;
+    let mut verification = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -172,6 +176,9 @@ pub(super) async fn production_adapter(
         )
         .await
         .map_err(|e| e.to_string())?;
+        let verified = Arc::new(OnceLock::new());
+        let serving_client = verified_kubernetes_client(&connection.client, verified.clone());
+        let mut verify_home: Option<ProviderVerification> = None;
         let admission = Arc::new(
             MongoNativePoolAdmission::for_sandbox_store(
                 &store,
@@ -189,35 +196,72 @@ pub(super) async fn production_adapter(
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
                     let homes = layer3_adapter::agent_sandbox::NativeHomeVolumes::new(
+                        serving_client.clone(),
+                        settings.clone(),
+                        &connection.authority,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let proof = layer3_adapter::agent_sandbox::NativeHomeVolumes::new(
                         connection.client.clone(),
                         settings.clone(),
                         &connection.authority,
                     )
                     .map_err(|e| e.to_string())?;
-                    homes
-                        .preflight(policy)
-                        .await
-                        .map_err(|e| format!("native VCT authority is not usable: {e}"))?;
+                    let policy = policy.clone();
+                    verify_home = Some(Box::pin(async move {
+                        proof
+                            .preflight(&policy)
+                            .await
+                            .map_err(|e| format!("native VCT authority is not usable: {e}"))
+                    }));
                     Arc::new(homes)
                 } else {
                     let homes = layer3_adapter::provider::PersistentHomeVolumes::namespaced(
+                        serving_client.clone(),
+                        &settings.namespace,
+                        &config.deployment_id,
+                        &connection.authority,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let proof = layer3_adapter::provider::PersistentHomeVolumes::namespaced(
                         connection.client.clone(),
                         &settings.namespace,
                         &config.deployment_id,
                         &connection.authority,
                     )
                     .map_err(|e| e.to_string())?;
-                    homes
-                        .preflight(policy)
-                        .await
-                        .map_err(|e| format!("retained native seed is not usable: {e}"))?;
+                    let policy = policy.clone();
+                    verify_home = Some(Box::pin(async move {
+                        proof
+                            .preflight(&policy)
+                            .await
+                            .map_err(|e| format!("retained native seed is not usable: {e}"))
+                    }));
                     Arc::new(homes)
                 };
                 native_homes = Some((homes, policy.clone()));
             }
         }
-        let client = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
+        let inventory = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             connection.client,
+            settings.clone(),
+            &connection.authority,
+            runtime_capacity.clone(),
+        )
+        .map_err(|e| e.to_string())?;
+        verification = Some(Box::pin(async move {
+            inventory
+                .inventory()
+                .await
+                .map_err(|e| format!("agent-sandbox API unavailable: {e}"))?;
+            if let Some(verify_home) = verify_home {
+                verify_home.await?;
+            }
+            let _ = verified.set(());
+            Ok(())
+        }) as ProviderVerification);
+        let client = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
+            serving_client,
             settings.clone(),
             &connection.authority,
             runtime_capacity.clone(),
@@ -226,10 +270,6 @@ pub(super) async fn production_adapter(
         .with_staging_startup_failure(config.staging_startup_failure.clone())
         .with_native_pool_admission(admission.clone());
         pool_admission = Some(admission);
-        client
-            .inventory()
-            .await
-            .map_err(|e| format!("agent-sandbox API unavailable: {e}"))?;
         let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
             client.clone(),
             config.runtime.agent_sandbox_runtime_transport,
@@ -327,6 +367,7 @@ pub(super) async fn production_adapter(
         adapter = adapter.with_home_volumes(homes);
     }
     Ok(ProductionAdapters {
+        verification,
         // None until the model gateway can attest to the paying credential and enforce phase limits.
         model_funding: None,
         runtime_capacity,
@@ -339,6 +380,52 @@ pub(super) async fn production_adapter(
             config,
         )?,
     })
+}
+
+fn verified_kubernetes_client(client: &kube::Client, verified: Arc<OnceLock<()>>) -> kube::Client {
+    let raw = client.clone();
+    let service = tower::service_fn(move |request| {
+        let raw = raw.clone();
+        let verified = verified.clone();
+        async move {
+            if verified.get().is_none() {
+                return Err(kube::Error::Service(
+                    "native runtime verification is pending".into(),
+                ));
+            }
+            raw.send(request).await
+        }
+    });
+    kube::Client::new(service, client.default_namespace()).with_valid_until(*client.valid_until())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn native_transport_refuses_requests_until_provider_verification_completes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let sent = Arc::new(AtomicUsize::new(0));
+    let recorded = sent.clone();
+    let provider = kube::Client::new(
+        tower::service_fn(move |_request: axum::http::Request<kube::client::Body>| {
+            recorded.fetch_add(1, Ordering::SeqCst);
+            async { Ok::<_, kube::Error>(axum::http::Response::new(kube::client::Body::empty())) }
+        }),
+        "fixture",
+    );
+    let verified = Arc::new(OnceLock::new());
+    let serving = verified_kubernetes_client(&provider, verified.clone());
+    let request = || {
+        axum::http::Request::post("/fixture")
+            .body(kube::client::Body::empty())
+            .unwrap()
+    };
+    assert!(serving.send(request()).await.is_err());
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+
+    verified.set(()).unwrap();
+    assert!(serving.send(request()).await.unwrap().status().is_success());
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
 }
 
 fn register_owner_control(

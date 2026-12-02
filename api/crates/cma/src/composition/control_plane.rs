@@ -465,6 +465,7 @@ impl ControlPlaneComposition {
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
         Ok(Self {
+            provider_verification: adapters.verification,
             creation_outcomes,
             activity_worker,
             workers,

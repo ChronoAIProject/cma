@@ -194,47 +194,92 @@ async fn drain_during_publish_cannot_reopen_generation() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
     let gate = Gate::new();
     let dependency = Dependency::default();
     dependency.checked(Clock::now(), true);
-    let app = Router::new()
+    let openapi = OpenApi::default();
+    let app = layer1_public::rest::router()
+        .route("/livez", get(crate::health::liveness))
         .route("/ready", get(crate::health::liveness))
         .route("/readyz", get(crate::health::liveness))
         .route("/api/v1/sandboxes", get(|| async { "admitted" }));
-    let service = gate::Generation::new(app, None, None, Some(dependency.clone()));
+    let service = gate::Generation::new(openapi.protect(app), None, None, Some(dependency.clone()));
     assert!(gate.publish(service.clone()));
 
+    let (started, running) = tokio::sync::oneshot::channel();
     let (release, held) = tokio::sync::oneshot::channel();
     let mut shutdown = ShutdownCoordinator::new();
-    let failure = Arc::new(OnceLock::new());
-    start_warmup(
-        &mut shutdown,
-        dependency.clone(),
-        failure.clone(),
-        async move {
-            held.await.unwrap();
-            Err("warmup failed".into())
-        },
-    );
-    for path in ["/ready", "/readyz", "/api/v1/sandboxes"] {
-        assert_eq!(response(&gate, path).await, axum::http::StatusCode::OK);
+    openapi.start(&mut shutdown, dependency.clone(), move || {
+        started.send(()).unwrap();
+        held.blocking_recv().unwrap();
+        panic!("warmup failed");
+    });
+    running.await.unwrap();
+    for path in ["/livez", "/ready", "/readyz", "/api/v1/sandboxes"] {
+        assert_eq!(response(&gate, path).await, StatusCode::OK);
+    }
+    for path in ["/openapi.json", "/agent-manager/openapi.json"] {
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
     }
 
-    release.send(()).unwrap();
-    dependency.failed().await;
-    assert_eq!(failure.get().map(String::as_str), Some("warmup failed"));
+    // Membership loss has chosen recovery while the cache work is still held.
+    assert!(!dependency.has_failed());
     gate.withdraw();
+    let deadline = Clock::now() + PRESTOP_LIMIT;
+    let release = async {
+        tokio::task::yield_now().await;
+        release.send(()).unwrap();
+    };
+    let (joined, ()) = tokio::join!(openapi.join_workers(shutdown, deadline), release);
+    assert_eq!(
+        joined.unwrap().unwrap_err(),
+        "OpenAPI cache initialization failed: warmup failed"
+    );
+    assert!(dependency.has_failed());
     dependency.checked(Clock::now(), true);
     assert!(!gate.publish(service));
     for path in ["/ready", "/readyz", "/api/v1/sandboxes"] {
-        assert_eq!(
-            response(&gate, path).await,
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-        );
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
     }
-    assert_eq!(shutdown.drain().await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_openapi_prevents_confirming_generation_drain() {
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+        "true",
+    )])
+    .unwrap();
+    let gate = Gate::new();
+    let openapi = OpenApi::default();
+    let service = gate::Generation::new(openapi.protect(Router::new()), None, None, None);
+    assert!(gate.publish(service.clone()));
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut shutdown = ShutdownCoordinator::new();
+    openapi.start(&mut shutdown, Dependency::default(), move || {
+        started.send(()).unwrap();
+        held.blocking_recv().unwrap();
+    });
+    running.await.unwrap();
+    gate.close_for(DrainCause::PreStop);
+    let draining = teardown(&config, &gate, service.clone(), None, shutdown);
+    let expire = async {
+        tokio::time::advance(PRESTOP_LIMIT).await;
+    };
+    let (drained, ()) = tokio::join!(draining, expire);
+    // Release the real blocking task so the test runtime can shut down.
+    release.send(()).unwrap();
+    assert!(
+        drained.is_err(),
+        "held initialization must leave drain unconfirmed"
+    );
+    assert!(!gate.publish(service));
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(response(&gate, path).await, StatusCode::SERVICE_UNAVAILABLE);
+    }
 }
 
 async fn response(gate: &Gate, path: &str) -> axum::http::StatusCode {

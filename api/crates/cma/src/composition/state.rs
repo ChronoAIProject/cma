@@ -3,7 +3,11 @@ use super::*;
 use axum::Router;
 
 use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
+#[cfg(test)]
 mod openapi;
+
+pub(super) type ProviderVerification =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>;
 
 pub(crate) enum StartupComposition {
     Execution(Box<ControlPlaneComposition>),
@@ -42,13 +46,10 @@ impl StartupComposition {
             .await?,
         )))
     }
-
-    pub(crate) async fn warm_openapi() -> Result<(), String> {
-        openapi::warm(layer1_public::rest::openapi_cache::warm).await
-    }
 }
 
 pub(crate) struct ControlPlaneComposition {
+    pub(super) provider_verification: Option<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
     pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
     pub router: Router,
@@ -79,6 +80,13 @@ pub(crate) struct ControlPlaneComposition {
 }
 
 impl ControlPlaneComposition {
+    pub(crate) async fn verify_provider(&mut self) -> Result<(), String> {
+        match self.provider_verification.take() {
+            Some(verification) => verification.await,
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn start_lifecycle_generation(
         &mut self,
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
