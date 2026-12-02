@@ -1,3 +1,4 @@
+import { useOperatorReadActions } from '../data/operator';
 import { Fragment, useId, useRef, useState } from 'react';
 import type { WarmPoolView } from '@cma/client';
 import { Badge } from '../ui/Badge';
@@ -103,6 +104,7 @@ export function WarmPoolRow({
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
   const watermarkHintId = useId();
+  const reads = useOperatorReadActions(client);
   const [target, setTarget] = useState(String(pool.target_replicas));
   const [revision, setRevision] = useState(pool.revision);
   const [pendingAction, setPendingAction] = useState<'saving' | 'retrying' | 'reading'>();
@@ -191,7 +193,7 @@ export function WarmPoolRow({
     submitting.current = true;
     setPendingAction('reading');
     try {
-      const result = await client.admin.listWarmPools();
+      const result = await reads.pools();
       const current = result.items.find((item) => item.id === pool.id);
       if (current === undefined) throw new Error('Pool missing');
       setTarget(String(current.target_replicas));

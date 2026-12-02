@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
@@ -32,37 +33,42 @@ function Harness({ onLazyMount = () => {} }: { readonly onLazyMount?: () => void
   );
 }
 
-it('names the tablist and ties every tab to the panel it controls', () => {
+it('names the tablist and links each selected tab to its panel', async () => {
+  const user = userEvent.setup();
   render(<Harness />);
   expect(screen.getByRole('tablist', { name: 'Sandbox sections' })).toBeInTheDocument();
-  for (const tab of screen.getAllByRole('tab')) {
-    const panel = document.getElementById(tab.getAttribute('aria-controls')!);
-    expect(panel).toHaveAttribute('role', 'tabpanel');
-    expect(panel).toHaveAttribute('aria-labelledby', tab.id);
-  }
-  expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('tabpanel', { name: 'Overview' })).toHaveTextContent('Overview content');
-  expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
+  for (const tab of screen.getAllByRole('tab')) {
+    await user.click(tab);
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    const panel = screen.getByRole('tabpanel', { name: tab.textContent ?? '' });
+    expect(tab).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id);
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
+  }
 });
 
-it('moves and selects with arrow keys, wraps at the ends, and keeps one tab stop', () => {
+it('moves and selects with arrow keys, wraps at the ends, and keeps one tab stop', async () => {
+  const user = userEvent.setup();
   render(<Harness />);
   const tab = (name: string) => screen.getByRole('tab', { name });
-  fireEvent.keyDown(tab('Overview'), { key: 'ArrowRight' });
+  await user.tab();
+  expect(tab('Overview')).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
   expect(tab('Workspaces')).toHaveAttribute('aria-selected', 'true');
   expect(tab('Workspaces')).toHaveFocus();
   expect(tab('Workspaces')).toHaveAttribute('tabindex', '0');
   expect(tab('Overview')).toHaveAttribute('tabindex', '-1');
-  fireEvent.keyDown(tab('Workspaces'), { key: 'ArrowLeft' });
-  fireEvent.keyDown(tab('Overview'), { key: 'ArrowLeft' });
+  await user.keyboard('{ArrowLeft}');
+  await user.keyboard('{ArrowLeft}');
   expect(tab('Activity')).toHaveAttribute('aria-selected', 'true');
-  fireEvent.keyDown(tab('Activity'), { key: 'ArrowRight' });
+  await user.keyboard('{ArrowRight}');
   expect(tab('Overview')).toHaveFocus();
-  fireEvent.keyDown(tab('Overview'), { key: 'End' });
+  await user.keyboard('{End}');
   expect(tab('Activity')).toHaveFocus();
-  fireEvent.keyDown(tab('Activity'), { key: 'Home' });
+  await user.keyboard('{Home}');
   expect(tab('Overview')).toHaveAttribute('aria-selected', 'true');
-  fireEvent.keyDown(tab('Overview'), { key: 'Enter' });
+  await user.keyboard('{Enter}');
   expect(tab('Overview')).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -89,7 +95,8 @@ it('renders a lazy panel only once it is first opened, then keeps it', () => {
   expect(screen.getByText('Activity content')).not.toBeVisible();
 });
 
-it('reveals the selected tab on external selection, keyboard navigation, and narrow resize', () => {
+it('reveals the selected tab on external selection, keyboard navigation, and narrow resize', async () => {
+  const user = userEvent.setup();
   const observers: ResizeObserverCallback[] = [];
   vi.stubGlobal(
     'ResizeObserver',
@@ -145,7 +152,8 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     );
 
     // Keyboard Home wraps back to Overview and reveals the left edge.
-    fireEvent.keyDown(activity, { key: 'Home' });
+    act(() => activity.focus());
+    await user.keyboard('{Home}');
     expect(onSelect).toHaveBeenCalledWith('overview');
     rerender(
       <SandboxTabs label="Sandbox sections" selected="overview" onSelect={onSelect} tabs={tabs} />,
@@ -156,7 +164,9 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     );
 
     // Keyboard End jumps to Activity and reveals it again.
-    fireEvent.keyDown(overview, { key: 'End' });
+    act(() => overview.focus());
+    await user.keyboard('{End}');
+    expect(onSelect).toHaveBeenCalledWith('activity');
     rerender(
       <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
     );

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
-import { defaultSelection, sorts, statuses, type Range, type Selection } from './model';
+import {
+  defaultSelection,
+  sorts,
+  statuses,
+  type Range,
+  type Selection,
+} from '../usage/metrics/model';
+import { clearUsageReturn, readUsageReturn, saveUsageReturn } from './usageReturn';
 
 const ranges: readonly Range[] = ['1h', '24h', '7d', '30d', 'custom'];
 const fields = [
@@ -15,8 +22,6 @@ const fields = [
   'sort',
   'order',
 ] as const;
-const signInSelectionKey = 'cma:usage-sign-in-selection';
-const signInSelectionLifetime = 10 * 60 * 1000;
 export function readUsageSelection(search: string, admin: boolean): Selection {
   const values = new URLSearchParams(search);
   const selected = { ...defaultSelection };
@@ -54,41 +59,12 @@ function subscribe(listener: () => void) {
 export function retainUsageSelectionForSignIn(principal: string | undefined): void {
   if (!principal || window.location.pathname !== '/usage') return;
   const search = usageSearch(readUsageSelection(window.location.search, false), false);
-  try {
-    if (search) {
-      sessionStorage.setItem(
-        signInSelectionKey,
-        JSON.stringify({ principal, search, expiresAt: Date.now() + signInSelectionLifetime }),
-      );
-    } else {
-      sessionStorage.removeItem(signInSelectionKey);
-    }
-  } catch {
-    // The login link can still restore the Usage page when storage is unavailable.
-    return;
-  }
+  saveUsageReturn(principal, search);
 }
 
 function readSignInSelection(principal: string | undefined) {
   if (!principal || window.location.pathname !== '/usage' || window.location.search) return '';
-  try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(signInSelectionKey) ?? 'null');
-    if (typeof saved !== 'object' || saved === null) return '';
-    if (
-      'principal' in saved &&
-      saved.principal === principal &&
-      'expiresAt' in saved &&
-      typeof saved.expiresAt === 'number' &&
-      saved.expiresAt > Date.now() &&
-      'search' in saved &&
-      typeof saved.search === 'string'
-    ) {
-      return usageSearch(readUsageSelection(saved.search, false), false);
-    }
-  } catch {
-    return '';
-  }
-  return '';
+  return usageSearch(readUsageSelection(readUsageReturn(principal), false), false);
 }
 
 export function useUsageSelection(admin: boolean, principal?: string) {
@@ -114,11 +90,7 @@ export function useUsageSelection(admin: boolean, principal?: string) {
     if (admin || !principal || window.location.pathname !== '/usage') return;
     const restoredSearch = readSignInSelection(principal);
     if (restoredSearch) update(readUsageSelection(restoredSearch, false));
-    try {
-      sessionStorage.removeItem(signInSelectionKey);
-    } catch {
-      // The selection can still be restored in the current document.
-    }
+    clearUsageReturn();
   }, [admin, principal, update]);
   return [selection, update] as const;
 }

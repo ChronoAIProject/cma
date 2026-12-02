@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import type { WarmPoolList } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WarmPools } from './WarmPools';

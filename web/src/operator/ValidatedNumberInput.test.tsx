@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { expect, it } from 'vitest';
 import { ValidatedNumberInput } from './ValidatedNumberInput';
 

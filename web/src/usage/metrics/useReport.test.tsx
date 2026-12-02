@@ -1,9 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { asOf, metricsClient, reportFixture } from './testFixtures';
-import { prefetchUsageReport, useUsageReport } from './useReport';
+import { prefetchUsageReport, useUsageReport } from '../../data/usageReport';
 
 afterEach(() => vi.useRealTimers());
 it('polls a pending report and resumes that report after the popup is hidden', async () => {
