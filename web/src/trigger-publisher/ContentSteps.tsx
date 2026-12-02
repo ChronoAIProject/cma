@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
 import type { SetStateAction } from 'react';
@@ -60,9 +61,9 @@ export function TargetStep({
       ))}
       <Presence>
         {sentence === '' ? null : (
-          <p className="trigger-result" role="status">
+          <AsyncStatus as="p" live="polite" className="trigger-result">
             {sentence}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
       <TrustDisclosures profiles={profiles} />
@@ -110,9 +111,9 @@ export function ReuseStep({
           onChange={(agent) => onChange({ ...value, agent })}
         />
       </div>
-      <p className="trigger-result" role="status">
+      <AsyncStatus as="p" live="polite" className="trigger-result">
         {reuseExplanation(value)}
-      </p>
+      </AsyncStatus>
     </>
   );
 }
