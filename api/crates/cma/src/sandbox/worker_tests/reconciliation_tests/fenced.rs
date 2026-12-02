@@ -1,5 +1,5 @@
 use super::super::harness::fenced_mongo::{Fixture, LeaseTiming};
-use super::inventory::RetainedHomes;
+use super::inventory::{adopted_status, RetainedHomes};
 use super::*;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
@@ -219,33 +219,37 @@ impl MongoReconciliation {
         let mut sandbox = self.harness.create().await;
         sandbox.lifecycle.home = Some(Box::new(self.homes.retained_home(&sandbox.id)));
         let now = SystemTime::now();
-        let handle = self
-            .harness
-            .adapter
-            .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                1,
-                sandbox_spec(&sandbox, "test").unwrap(),
-            ))
-            .await
-            .unwrap();
-        let status = self.harness.adapter.runtime_status(&handle).await.unwrap();
         let material = self
             .harness
             .credentials
             .issue(&sandbox, 1, now)
             .await
             .unwrap();
-        sandbox.status = SandboxStatus::Active;
         sandbox.credential.key_generation = 1;
+        sandbox.credential.current = Some(material.authority.clone());
+        let mut binding = SandboxWorker::bootstrap_fixture_runtime(
+            self.harness.adapter.as_ref(),
+            &mut sandbox,
+            material,
+            layer2_core::sandbox::ProvisioningExecution::default(),
+            rfc3339_at(now),
+        )
+        .await;
+        let handle = RuntimeHandle::new(binding.runtime_id.clone());
+        binding.runtime_version = self
+            .harness
+            .backend
+            .snapshot(&handle)
+            .await
+            .unwrap()
+            .request
+            .image
+            .uri;
+        let status = self.harness.adapter.runtime_status(&handle).await.unwrap();
+        assert!(status.installation_ready && status.credential_ready);
+        sandbox.status = SandboxStatus::Active;
         sandbox.credential.delivered = true;
-        sandbox.credential.current = Some(material.authority);
-        sandbox.runtime = Some(RuntimeBinding {
-            runtime_id: handle.0,
-            runtime_version: pinned_runtime_image(),
-            provision_generation: Some(1),
-            boot_id: Some(status.boot_id),
-            bound_at: rfc3339_at(now),
-        });
+        sandbox.runtime = Some(binding);
         sandbox.lifecycle.runtime_generation_high_water = 1;
         sandbox.hydrate_operation_lease(None);
         sandbox.work = SandboxWorkState::settled(rfc3339_at(now));
@@ -333,7 +337,7 @@ pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unk
         assert_eq!(fixture.stored(&active.id).await, active);
         let adapter = fixture.adapter(&original_default);
         let handle = RuntimeHandle::new(source.runtime_id.clone());
-        let old_boot = adapter.runtime_status(&handle).await.unwrap();
+        let old_boot = adopted_status(adapter.as_ref(), &active).await;
         assert_eq!(source.boot_id.as_ref(), Some(&old_boot.boot_id));
         let original_request = fixture.backend().request().await;
         assert_eq!(original_request.image.uri, original_image);
@@ -450,11 +454,8 @@ pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unk
                     .count()
             };
             assert_eq!(resume_count(&effects), resume_count(&before_calls) + 1);
-            let boot = fixture
-                .adapter(&newer)
-                .runtime_status(&handle)
-                .await
-                .unwrap();
+            let adapter = fixture.adapter(&newer);
+            let boot = adopted_status(adapter.as_ref(), &recovered).await;
             assert_eq!(replacement.boot_id.as_ref(), Some(&boot.boot_id));
             assert_eq!(replacement.provision_generation, Some(boot.generation));
             assert_eq!(recovered.lifecycle.home.as_deref(), Some(home.as_ref()));
