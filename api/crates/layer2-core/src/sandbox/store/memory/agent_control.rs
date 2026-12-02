@@ -319,6 +319,17 @@ impl InMemorySandboxStore {
                     kind,
                 }),
         );
+        if current.status == AgentStatus::Deleting && mutation.agent.status == AgentStatus::Deleted
+        {
+            let lease = current
+                .operation_lease()
+                .ok_or(SandboxStoreError::Conflict)?;
+            super::workspace_lifecycle::record_agent_delete_witness(
+                &mut next,
+                lease,
+                &mutation.agent,
+            )?;
+        }
         save_record!(
             next,
             agents,
