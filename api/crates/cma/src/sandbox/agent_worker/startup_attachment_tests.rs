@@ -366,7 +366,6 @@ async fn fixture(
             workspace,
             worktree,
             runtime,
-            agent_resource_preparation: false,
         },
     }
 }
