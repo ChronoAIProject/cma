@@ -19,7 +19,7 @@ import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
 import './AppError.css';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
@@ -50,6 +50,7 @@ import { createQueryClient } from './data/queryClient';
 import { QueryIdentityReady, useQueryIdentityReady } from './data/queryIdentity';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
+const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
 
 export function App() {
   const browserRouter = useAppRouter();
@@ -77,6 +78,11 @@ export function App() {
           <AppContent authEpoch={scope.epoch} browserRouter={browserRouter} />
         </RouteNavigation>
       </QueryIdentityReady>
+      {QueryDevtools && (
+        <Suspense fallback={null}>
+          <QueryDevtools />
+        </Suspense>
+      )}
     </QueryClientProvider>
   );
 }
