@@ -48,10 +48,26 @@ pub(super) fn settle_offline_child(
     } else {
         None
     };
+    // The parent's proved suspension already quiesced these Agents. Project
+    // that status inside the candidate so Delete can use the canonical transition.
+    let target = if matches!(
+        before.status,
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+    ) {
+        let mut paused = before.clone();
+        paused
+            .transition(AgentStatus::Paused, at.to_owned(), None)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let target = AgentControlTarget::from(&paused);
+        state.agents.insert(paused.id.clone(), paused);
+        target
+    } else {
+        AgentControlTarget::from(&before)
+    };
     let staged = stage_workspace_removal_delete(
         state,
         AgentDeleteRequest {
-            target: AgentControlTarget::from(&before),
+            target,
             requested_at: at.to_owned(),
         },
     )

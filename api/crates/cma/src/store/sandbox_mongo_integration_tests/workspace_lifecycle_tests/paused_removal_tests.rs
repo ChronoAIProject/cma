@@ -536,7 +536,12 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
             requested_at: at.clone(),
         })
         .await;
-    assert_eq!(standalone, Err(AgentControlStoreError::Conflict));
+    assert_eq!(
+        standalone,
+        Err(AgentControlStoreError::Unavailable(
+            SandboxStoreError::Conflict.to_string()
+        ))
+    );
     assert_eq!(
         store
             .workspaces

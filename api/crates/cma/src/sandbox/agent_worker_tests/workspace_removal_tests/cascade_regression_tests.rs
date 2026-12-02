@@ -143,6 +143,12 @@ async fn paused_workspace_removal_refuses_a_parent_without_pause_custody() {
 
 #[tokio::test]
 async fn active_workspace_removal_rejects_an_unpublished_child_delete() {
+    for linked in [true, false] {
+        verify_unpublished_child_delete_is_refused(linked).await;
+    }
+}
+
+async fn verify_unpublished_child_delete_is_refused(linked: bool) {
     use layer2_core::sandbox::store::AgentDeleteRequest;
 
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
@@ -185,6 +191,9 @@ async fn active_workspace_removal_rejects_an_unpublished_child_delete() {
         .unwrap()
         .unwrap();
     tree.status = WorktreeStatus::Removed;
+    if !linked {
+        tree.agent_id = None;
+    }
     tree.revision += 1;
     store
         .save_worktree(tree.revision - 1, tree.clone())
@@ -206,33 +215,23 @@ async fn active_workspace_removal_rejects_an_unpublished_child_delete() {
         config,
         requests.clone(),
     );
-    for associate in [Some(unproved.id.clone()), None] {
-        if tree.agent_id != associate {
-            tree.agent_id = associate;
-            tree.revision += 1;
-            store
-                .save_worktree(tree.revision - 1, tree.clone())
-                .await
-                .unwrap();
-        }
-        assert_eq!(
-            worker.run_one(&workspace.id, SystemTime::now()).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        let remaining = store.get_workspace(&workspace.id).await.unwrap().unwrap();
-        assert_eq!(remaining.status, WorkspaceStatus::Removing);
-        assert!(remaining.removed_at.is_none());
-        let parent = store
-            .get_sandbox(&workspace.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(store
-            .pending_workspace_removal_paths(&parent)
-            .unwrap()
-            .is_empty());
-        assert!(requests.lock().unwrap().is_empty());
-    }
+    assert_eq!(
+        worker.run_one(&workspace.id, SystemTime::now()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let remaining = store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    assert_eq!(remaining.status, WorkspaceStatus::Removing);
+    assert!(remaining.removed_at.is_none());
+    let parent = store
+        .get_sandbox(&workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .pending_workspace_removal_paths(&parent)
+        .unwrap()
+        .is_empty());
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
