@@ -107,9 +107,7 @@ async fn default_store_admission_never_claims_legacy_ready_rows_and_cleanup_keep
         .unwrap();
     assert_eq!(original.state, WarmSandboxState::Claimed);
 
-    // Production opens this default state and no longer configures a legacy pin.
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert!(store.warm_runtime_version.is_none());
     let SandboxAdmissionResult::Created(fresh) = store
         .admit_sandbox(admission("sbx_new", "new-version-admission", 10, clock))
         .await

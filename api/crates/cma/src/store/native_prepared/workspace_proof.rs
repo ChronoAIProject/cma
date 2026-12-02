@@ -141,41 +141,6 @@ pub(crate) fn requests(
 }
 
 impl NativePreparedWorkspaceProof {
-    /// Call only with the actual successful receipt returned by preparation.
-    pub(crate) fn prepared(
-        record: &WarmSandbox,
-        receipt: WorkspaceReceipt,
-    ) -> Result<Self, SandboxStoreError> {
-        let proof = Self {
-            contract_version: 1,
-            plan_sha256: model::digest(&record.plan)?,
-            runtime: record
-                .runtime
-                .clone()
-                .ok_or_else(|| model::corrupt("workspace proof runtime missing"))?,
-            home: record
-                .home
-                .clone()
-                .ok_or_else(|| model::corrupt("workspace proof home missing"))?,
-            prepare: receipt,
-            setup: None,
-            initialization: None,
-        };
-        proof.validate(record)?;
-        Ok(proof)
-    }
-
-    pub(crate) fn completed(
-        &self,
-        record: &WarmSandbox,
-        receipt: SetupReceipt,
-    ) -> Result<Self, SandboxStoreError> {
-        let mut proof = self.clone();
-        proof.setup = Some(receipt);
-        proof.validate(record)?;
-        Ok(proof)
-    }
-
     pub(crate) fn initialized(
         record: &WarmSandbox,
         request: &InitializeWorkspaceRequest,

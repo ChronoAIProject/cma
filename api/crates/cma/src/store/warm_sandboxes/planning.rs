@@ -5,6 +5,7 @@ use layer2_core::sandbox::{
     ProvisioningExecution, SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState,
 };
 use layer2_core::{SandboxProfileId, ServiceId};
+use layer3_adapter::HomeVolumePolicy;
 use mongodb::bson::{doc, Bson};
 
 use super::{document, read, unavailable};
@@ -31,7 +32,7 @@ impl MongoSandboxStore {
     pub(crate) async fn reconcile_warmup_target(
         &self,
         profile_id: &SandboxProfileId,
-        runtime_version: &str,
+        runtime: (&str, Option<&HomeVolumePolicy>),
         baseline: &[ServiceId],
         execution: ProvisioningExecution,
         at: &str,
@@ -42,7 +43,7 @@ impl MongoSandboxStore {
             match plan(
                 self,
                 profile_id,
-                runtime_version,
+                runtime,
                 baseline,
                 execution,
                 at,
@@ -81,7 +82,7 @@ impl MongoSandboxStore {
 async fn plan(
     store: &MongoSandboxStore,
     profile_id: &SandboxProfileId,
-    runtime_version: &str,
+    (runtime_version, home_policy): (&str, Option<&HomeVolumePolicy>),
     baseline: &[ServiceId],
     execution: ProvisioningExecution,
     at: &str,
@@ -162,8 +163,7 @@ async fn plan(
         if record.state == WarmSandboxState::Retiring {
             continue;
         }
-        let home_matches = record.home.as_ref().map(|home| &home.request.policy)
-            == store.warm_home_policy.as_ref()
+        let home_matches = record.home.as_ref().map(|home| &home.request.policy) == home_policy
             || (record.state == WarmSandboxState::Preparing && record.home.is_none());
         if Some(&record.plan) == desired.as_ref() && home_matches && retained < target {
             retained += 1;

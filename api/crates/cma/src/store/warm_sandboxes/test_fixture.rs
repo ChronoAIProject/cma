@@ -21,8 +21,7 @@ pub(super) async fn fixture(
     FixtureClock,
 ) {
     let (client, name) = database("warmup").await;
-    let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    store.warm_runtime_version = Some(IMAGE.into());
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let profiles = MongoProfileStore::open(&client, &name).await.unwrap();
     // Claim eligibility uses Mongo's $$NOW. Anchor each fixture on that
     // server so an ahead worker clock cannot seed an ineligible warm row.
@@ -82,7 +81,7 @@ pub(super) async fn reconcile(
     store
         .reconcile_warmup_target(
             &profile.id,
-            IMAGE,
+            (IMAGE, None),
             &[],
             ProvisioningExecution::default(),
             clock.stamp(0).as_str(),

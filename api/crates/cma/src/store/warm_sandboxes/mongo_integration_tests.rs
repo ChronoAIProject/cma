@@ -365,7 +365,7 @@ async fn claimed_reservation_transfers_reclaim_authority_to_owned_sandbox() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn claimed_home_transfers_atomically_and_refuses_the_previous_warm_worker() {
-    let (client, name, mut store, _, profile, clock) = fixture(1).await;
+    let (client, name, store, _, profile, clock) = fixture(1).await;
     reconcile(&store, &profile, clock).await;
     let preparing = store
         .claim_warmup_work(clock.stamp(0).as_str(), clock.stamp(60).as_str())
@@ -392,7 +392,6 @@ async fn claimed_home_transfers_atomically_and_refuses_the_previous_warm_worker(
         storage_generation: "original-disk".into(),
     })
     .unwrap();
-    store.warm_home_policy = Some(home.request.policy.clone());
     next.home = Some(Box::new(home.clone()));
     next.runtime = Some(RuntimeBinding {
         boot_id: None,
