@@ -349,6 +349,15 @@ test('catalogue menus stay open after keyboard navigation scrolls the trigger in
     await expect(menu).toBeHidden();
     await expect(button).toBeFocused();
 
+    await button.evaluate((trigger) => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Simulate focus scrolling that is still moving when the menu reopens.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+        { once: true },
+      );
+    });
     await page.keyboard.press('Enter');
     await expect(menu.getByRole('menuitemradio', { name: choice, exact: true })).toBeChecked();
     await page.locator('#Menu').getByRole('heading', { name: 'Menu', exact: true }).click();
