@@ -153,6 +153,15 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
+
+    /// Recheck a refused StartAgent claim for a terminal, effect-free Workspace lineage change.
+    async fn reject_startup_lineage(
+        &self,
+        _claim: &AgentStartupClaim,
+        _scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
     /// Confirm a live StartAgent lease for timeout routing or rollback.
     async fn startup_recovery_custody(
         &self,

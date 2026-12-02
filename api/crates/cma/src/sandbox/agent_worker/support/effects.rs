@@ -254,6 +254,14 @@ impl AgentOperationClaim {
             .await
             .map_err(|_| SandboxStoreError::Unavailable("Agent custody read expired".into()))??
         else {
+            if context.lease.phase == OpExecPhase::Executing
+                && scope_is_current()
+                && store
+                    .reject_startup_lineage(startup, scope_is_current)
+                    .await?
+            {
+                return Ok(Outcome::Published);
+            }
             return Ok(Outcome::StaleFence);
         };
 

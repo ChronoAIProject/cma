@@ -72,6 +72,15 @@ impl AgentWorkerStore for MongoSandboxStore {
         super::agent_worker_transaction::startup_custody(self, claim, renew, false).await
     }
 
+    async fn reject_startup_lineage(
+        &self,
+        claim: &AgentStartupClaim,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        super::agent_log_segments::startup_failure::reject_lineage(self, claim, scope_is_current)
+            .await
+    }
+
     async fn startup_recovery_custody(
         &self,
         claim: &AgentStartupClaim,

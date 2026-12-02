@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+use layer2_core::agent_ownership::AgentPlacementTarget;
 
 pub(super) async fn repair_workspace_commit(store: &MongoSandboxStore, id: &AgentId) {
     let agent = store.get_agent(id).await.unwrap().unwrap();
@@ -25,17 +27,49 @@ pub(super) async fn repair_workspace_commit(store: &MongoSandboxStore, id: &Agen
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
-    for repair in [true, false] {
-        let fixture = Fixture::new().await;
+    for (repair, foreign_owner) in [(true, false), (false, true), (false, false)] {
+        let fixture = Fixture::with_options(false, true).await;
         let h = &fixture.bootstrap.harness;
         let waiting = fixture.bootstrap.admit(None).await;
         fixture.bootstrap.ready().await;
-        assert!(h
-            .worker
-            .run_one(&waiting.id, SystemTime::now())
+        let mut worktree = h
+            .store
+            .get_worktree(&waiting.worktree_id)
             .await
-            .unwrap());
-        let (claimed, now) = fixture.claim(&waiting.id).await;
+            .unwrap()
+            .unwrap();
+        let previous_revision = worktree.revision;
+        worktree.base_commit = fixture
+            .bootstrap
+            .ready_workspace
+            .resolved_commit
+            .clone()
+            .unwrap();
+        worktree.revision += 1;
+        h.store
+            .save_worktree(previous_revision, worktree)
+            .await
+            .unwrap();
+        let authority = fixture
+            .coordinator
+            .as_ref()
+            .unwrap()
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: waiting.id.clone(),
+                sandbox_id: waiting.sandbox_id.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let claim = authority
+            .run(fixture.claim_startup(&waiting, None))
+            .await
+            .unwrap()
+            .map_err(|error| error.store_error)
+            .unwrap()
+            .unwrap();
+        let claimed = claim.agent.clone();
+        assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
         assert_eq!(claimed.status, AgentStatus::Starting);
         assert_eq!(
             claimed.operation_lease().map(|lease| lease.op_kind),
@@ -58,7 +92,7 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             workspace.resolved_commit.as_ref(),
             Some(&original_worktree.base_commit)
         );
-        if repair {
+        if !foreign_owner {
             let revision = workspace.revision;
             workspace.resolved_commit = Some("b".repeat(40));
             workspace.revision += 1;
@@ -66,7 +100,6 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
                 .save_workspace(revision, workspace.clone())
                 .await
                 .unwrap();
-            *fixture.trace.repair_after_abort.lock().unwrap() = Some(claimed.id.clone());
         } else {
             // A consistently foreign Workspace cannot be constructed through the public store.
             let changed = fixture.admin.database(&fixture.database)
@@ -86,12 +119,20 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
                 .unwrap()
                 .unwrap();
         }
+        if repair {
+            *fixture.trace.repair_after_abort.lock().unwrap() = Some(claimed.id.clone());
+        }
         fixture.transient(doc! {"times":1_i32}.into()).await;
         let requests = h.backend.requests().await.len();
         let result = h
             .worker
-            .execute_claimed_for_test(claimed.clone(), now)
-            .await;
+            .execute_numbered_startup_for_test(claim, &authority)
+            .await
+            .map(|outcome| assert_eq!(outcome, Outcome::Published))
+            .map_err(|error| match error {
+                ExecError::Store(error) => error,
+                other => panic!("unexpected startup error: {other}"),
+            });
         fixture.disable().await;
         let agent = h.stored(&claimed.id).await;
         let parent = h

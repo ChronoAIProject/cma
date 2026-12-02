@@ -27,7 +27,9 @@ use crate::store::startup_open::{RESOLVED_SKILLS, SKILL_FAILURE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxStore;
 
+mod lineage;
 mod notice;
+pub(in crate::store) use lineage::reject_lineage;
 pub(crate) use notice::startup_revision_filter;
 pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
 mod projection;

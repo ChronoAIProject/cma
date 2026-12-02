@@ -27,6 +27,20 @@ pub(in crate::store) async fn startup_hierarchy(
     agent: &Agent,
     session: &mut mongodb::ClientSession,
 ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+    Ok(read_startup_hierarchy(store, agent, session)
+        .await?
+        .filter(|hierarchy| {
+            hierarchy.workspace.owner == hierarchy.sandbox.owner
+                && hierarchy.workspace.resolved_commit.is_some()
+        }))
+}
+
+/// Load the hierarchy while allowing the failure writer to examine a foreign Workspace.
+pub(in crate::store) async fn read_startup_hierarchy(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
     let sandbox = store
         .sandboxes
         .find_one(doc! {"_id": agent.sandbox_id.as_str()})
@@ -67,14 +81,12 @@ pub(in crate::store) async fn startup_hierarchy(
     if sandbox.status != SandboxStatus::Active
         || sandbox.runtime.is_none()
         || workspace.status != WorkspaceStatus::Ready
-        || workspace.resolved_commit.is_none()
         || !matches!(
             worktree.status,
             WorktreeStatus::Creating | WorktreeStatus::Ready
         )
         || worktree.agent_id.as_ref() != Some(&agent.id)
         || agent.owner != sandbox.owner
-        || workspace.owner != sandbox.owner
         || worktree.owner != sandbox.owner
         || workspace.sandbox_id != sandbox.id
         || worktree.sandbox_id != sandbox.id
@@ -105,10 +117,11 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         workspace_fence,
         worktree,
     } = hierarchy;
-    for (collection, id, status, revision, fence) in [
+    for (collection, id, owner, status, revision, fence) in [
         (
             &store.sandboxes,
             sandbox.id.as_str(),
+            sandbox.owner.as_str(),
             "active",
             sandbox.revision,
             *sandbox_fence,
@@ -116,6 +129,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         (
             &store.workspaces,
             workspace.id.as_str(),
+            workspace.owner.as_str(),
             "ready",
             workspace.revision,
             *workspace_fence,
@@ -123,6 +137,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         (
             &store.worktrees,
             worktree.id.as_str(),
+            worktree.owner.as_str(),
             worktree.status.name(),
             worktree.revision,
             None,
@@ -132,7 +147,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
             .update_one(
                 doc! {
                     "_id": id,
-                    "owner": sandbox.owner.as_str(),
+                    "owner": owner,
                     "status": status,
                     "revision": i64::try_from(revision).map_err(invalid)?,
                     "op_lease.op_fence": record_bson(&fence).map_err(invalid)?,
@@ -369,7 +384,10 @@ pub(in crate::store) async fn verify_startup_source(
 
 /// Renewal may extend the deadline of the lease, while the admitted effect
 /// identity and hard operation deadline remain immutable.
-pub(super) fn same_startup_operation(persisted: &ActiveOpLease, claimed: &ActiveOpLease) -> bool {
+pub(in crate::store) fn same_startup_operation(
+    persisted: &ActiveOpLease,
+    claimed: &ActiveOpLease,
+) -> bool {
     persisted.op_id == claimed.op_id
         && persisted.op_kind == claimed.op_kind
         && persisted.op_fence == claimed.op_fence
@@ -379,7 +397,15 @@ pub(super) fn same_startup_operation(persisted: &ActiveOpLease, claimed: &Active
         && persisted.deadline_at_ms == claimed.deadline_at_ms
 }
 
-pub(super) fn same_startup_parents(
+pub(in crate::store) fn same_startup_parents(
+    hierarchy: &StartupHierarchy,
+    claim: &AgentStartupClaim,
+) -> bool {
+    same_startup_parent_identity(hierarchy, claim)
+        && hierarchy.workspace.resolved_commit == claim.workspace.resolved_commit
+}
+
+pub(in crate::store) fn same_startup_parent_identity(
     hierarchy: &StartupHierarchy,
     claim: &AgentStartupClaim,
 ) -> bool {
@@ -395,12 +421,11 @@ pub(super) fn same_startup_parents(
         && workspace.id == claim.workspace.id
         && workspace.name == claim.workspace.name
         && workspace.created_at == claim.workspace.created_at
-        && workspace.resolved_commit == claim.workspace.resolved_commit
         && hierarchy.sandbox_fence == claim.sandbox_fence
         && hierarchy.workspace_fence == claim.workspace_fence
 }
 
-pub(super) fn startup_write_filter(
+pub(in crate::store) fn startup_write_filter(
     row: &Document,
     claim: &AgentStartupClaim,
 ) -> Result<Document, GuardedWriteError> {
