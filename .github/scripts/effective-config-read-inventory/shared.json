@@ -7,6 +7,7 @@
   "api/crates/cma-journey-probe/src/runner.rs": [["runtime","loader_import","e6d2251a21951a54cbe4b50831841ab2b4c0019634a58913a4069f83547f3ee7",1]],
   "api/crates/cma-journey-probe/src/tests/mod.rs": [["runtime","loader_import","77ee5af661af0de3fc36ee409116b6cd5ca90cfeff30e0681fde0184f95781f7",1],["runtime","macro_read","a022eaf4b9aad44f3a2c8041fe56e5ef235407c2df1482734c1fa24e59090439",1]],
   "api/crates/cma-journey-probe/src/tests/wire.rs": [["runtime","loader_import","868a9f6709334e61d259933415da5772649c9669ac789031a2a97563e8ef4cdb",1]],
+  "api/crates/cma-runtime-policy/tests/acceptance_contract.rs": [["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1]],
   "api/crates/cma-service-auth/src/mongodb_authority.rs": [["runtime","env_read","b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",1]],
   "api/crates/cma-service-migrations/src/tests.rs": [["runtime","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",1]],
   "api/crates/cma-service-migrations/src/transaction_tests.rs": [["test","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",2]],
