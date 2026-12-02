@@ -28,6 +28,11 @@ RESPONSES_REPLAY_INPUTS = frozenset({
     "web/src/api-client/responses-v2.ts",
     "web/src/api-client/streaming.ts",
 })
+WEB_SCREENSHOT_WORKFLOWS = frozenset({
+    ".github/workflows/ci-web.yml",
+    ".github/workflows/ci-web-screenshots.yml",
+})
+PUBLIC_CONTRACT_FIXTURES = "api/crates/layer1-public/tests/fixtures/public-contract/"
 
 
 def closure(seeds, edges):
@@ -110,7 +115,13 @@ def select(paths, workspace=None, force_all=False):
         parts = PurePosixPath(path).parts
         if not path or path.startswith("/") or ".." in parts:
             raise ValueError("invalid changed path")
-        if path.startswith(".github/workflows/"):
+        if path.startswith(PUBLIC_CONTRACT_FIXTURES):
+            selected.add("web")
+            reasons.append("web-screenshot-fixtures")
+        if path in WEB_SCREENSHOT_WORKFLOWS:
+            selected.add("web")
+            reasons.append("web-screenshot-workflow")
+        elif path.startswith(".github/workflows/"):
             reasons.append("workflow-repo-only")
         elif path in BUILD_OWNERS:
             selected.update(BUILD_OWNERS[path])

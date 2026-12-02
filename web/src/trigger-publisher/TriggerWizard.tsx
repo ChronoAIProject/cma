@@ -2,14 +2,14 @@ import { Presence } from '../ui/Presence';
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent, TriggerDocument } from '@cma/client';
 import type { CommandOptions } from '../api/client';
+import { Form } from '../ui/Form';
+import { useWizardForm } from './wizardForm';
+import { WizardActions } from './WizardActions';
+import { useProfileReconciliation } from './useProfileReconciliation';
+import { setFormIssues } from '../ui/forms/structuredResolver';
 import { Button } from '../ui/Button';
 import { InlineConfirm } from '../ui/InlineConfirm';
-import {
-  IconChevronLeftOutline14,
-  IconChevronRightOutline14,
-  IconCheckOutline16,
-  IconRefreshOutline16,
-} from '../ui/icons';
+import { IconRefreshOutline16 } from '../ui/icons';
 import type { PublisherProfileChoice, TriggerPublisherClient } from './client';
 import { PresentationStep, ReuseStep, TargetStep } from './ContentSteps';
 import { Placements } from './Placements';
@@ -23,7 +23,7 @@ import {
   type SourceDraft,
   type SourceError,
 } from './sourceDraft';
-import { blankContent, STEP_NAMES, validateStep, type SelectedProfiles } from './model';
+import { STEP_NAMES, validateStep, type SelectedProfiles } from './model';
 import { usePublisherCommand } from './transaction';
 
 interface CommandResult {
@@ -33,44 +33,72 @@ interface CommandResult {
 
 export function TriggerWizard({
   client,
+  owner,
   document,
   initialStep = 0,
   onChange,
   onPublished,
   onLock,
   onSaved,
+  registerDiscard,
 }: {
   readonly client: TriggerPublisherClient;
+  readonly owner: string;
   readonly document?: TriggerDocument;
   readonly initialStep?: number;
   readonly onChange: (document: TriggerDocument) => void;
   readonly onPublished: (document: TriggerDocument) => void;
   readonly onLock: (locked: boolean) => void;
   readonly onSaved: (document: TriggerDocument, step: number) => void;
+  readonly registerDiscard?: (discard: (() => void) | undefined) => void;
 }) {
-  const [content, setContent] = useState<TriggerContent>(document?.draft ?? blankContent);
   const [step, setStep] = useState(initialStep);
   const [profiles, setProfiles] = useState<SelectedProfiles>({});
   const [reconciling, setReconciling] = useState(false);
   const [profilesKey, setProfilesKey] = useState('');
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState(false);
-  const [sourceDraft, setSourceDraft] = useState(emptySourceDraft);
-  const [sourceError, setSourceError] = useState<SourceError>();
   const [placementLocked, setPlacementLocked] = useState(false);
   const [placementConflict, setPlacementConflict] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [notice, setNotice] = useState('');
   const [profileReload, setProfileReload] = useState(0);
-  const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const wizard = useRef<HTMLElement>(null);
+  const sources = activeSources(document);
+  const {
+    form,
+    content,
+    sourceDraft,
+    errors,
+    resetSaved,
+    validateCurrentStep,
+    navigationPrompt,
+    discardDraft,
+  } = useWizardForm(owner, document, profiles, sources.length);
+  useLayoutEffect(() => {
+    registerDiscard?.(discardDraft);
+    return () => registerDiscard?.(undefined);
+  }, [registerDiscard, discardDraft]);
+  const sourceError: SourceError | undefined = (['label', 'source_url'] as const).flatMap(
+    (field) => {
+      const message = form.getFieldState(`source.${field}`, form.formState).error?.message;
+      return message ? [{ field, message }] : [];
+    },
+  )[0];
+  const setSourceError = (error?: SourceError) => {
+    form.clearErrors('source');
+    if (error)
+      form.setError(`source.${error.field}`, { type: 'authoring', message: error.message });
+  };
+  const setSourceDraft = (source: SourceDraft) =>
+    form.setValue('source', source, { shouldDirty: true });
+  const [invalidAttempt, setInvalidAttempt] = useState(0);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
       onChange(result.document);
-      setContent(result.document.draft);
+      resetSaved(result.document);
       setConfirmed(false);
       setRetiring(false);
       setNotice(
@@ -84,8 +112,30 @@ export function TriggerWizard({
       else onSaved(result.document, step);
     },
     (failure) => {
+      if (!failure.uncertain && !failure.conflict && failure.field) {
+        const mappedField =
+          (['sandbox', 'workspace', 'agent'] as const)
+            .map((kind) => `target.${kind}_profile`)
+            .find((field) => failure.field?.startsWith(field)) ?? failure.field;
+        if (!mappedField.startsWith('placements.')) {
+          setFormIssues(form, [
+            {
+              path: [
+                'content',
+                ...mappedField.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part)),
+              ],
+              code: 'server',
+              message: failure.message,
+            },
+          ]);
+        }
+      }
       if (failure.field?.startsWith('target.')) setStep(0);
-      if (failure.field?.startsWith('presentation.') || failure.field === 'first_message')
+      if (
+        failure.field?.startsWith('presentation.') ||
+        failure.field?.startsWith('quick_messages') ||
+        failure.field === 'first_message'
+      )
         setStep(2);
       if (
         !failure.uncertain &&
@@ -103,55 +153,16 @@ export function TriggerWizard({
     onLock(command.locked || placementLocked);
     return () => onLock(false);
   }, [command.locked, placementLocked, onLock]);
-  const targetsKey = JSON.stringify(content.target);
-  const profileRequestKey = `${targetsKey}:${String(profileReload)}`;
   const profileBusy =
-    reconciling || (content.target.inline === undefined && profilesKey !== profileRequestKey);
-  useEffect(() => {
-    const request = new AbortController();
-    activeProfile.current?.abort();
-    activeProfile.current = request;
-    const target = JSON.parse(targetsKey) as TriggerContent['target'];
-    if (target.inline !== undefined) {
-      queueMicrotask(() => {
-        if (request.signal.aborted) return;
-        setProfiles({});
-        setProfileErrors({});
-        setProfilesKey(profileRequestKey);
-      });
-      return () => request.abort();
-    }
-    void Promise.all(
-      (['sandbox', 'workspace', 'agent'] as const).map(async (kind) => {
-        const reference = target[`${kind}_profile`];
-        if (reference.id === '') return { kind };
-        try {
-          return {
-            kind,
-            profile: await client.readProfile(kind, reference, { signal: request.signal }),
-          };
-        } catch {
-          return {
-            kind,
-            error: 'This pinned profile revision could not be loaded. Choose it again or retry.',
-          };
-        }
-      }),
-    ).then((results) => {
-      if (request.signal.aborted) return;
-      const next: SelectedProfiles = {};
-      const failures: Record<string, string> = {};
-      for (const result of results) {
-        if ('profile' in result && result.profile !== undefined) next[result.kind] = result.profile;
-        if ('error' in result && result.error !== undefined)
-          failures[`target.${result.kind}_profile`] = result.error;
-      }
-      setProfiles(next);
-      setProfileErrors(failures);
-      setProfilesKey(profileRequestKey);
-    });
-    return () => request.abort();
-  }, [client, targetsKey, profileRequestKey]);
+    useProfileReconciliation(
+      client,
+      content.target,
+      profileReload,
+      profilesKey,
+      setProfiles,
+      setProfileErrors,
+      setProfilesKey,
+    ) || reconciling;
   useLayoutEffect(() => {
     heading.current?.focus();
   }, [step]);
@@ -163,16 +174,20 @@ export function TriggerWizard({
       ? command.failure
       : undefined;
   useEffect(() => {
-    if (Object.keys(errors).length > 0 || fieldFailure) {
+    if (invalidAttempt > 0 || fieldFailure) {
       wizard.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
     }
-  }, [step, errors, fieldFailure]);
+  }, [step, invalidAttempt, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {
-    setContent(next);
+    const current = form.getValues('content');
+    form.setValue('content', typeof next === 'function' ? next(current) : next, {
+      shouldDirty: true,
+    });
     if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
-    setErrors({});
+    form.clearErrors('content');
+    form.clearErrors('root.validation');
   };
   const editSource = (source: SourceDraft) => {
     setSourceDraft(source);
@@ -193,7 +208,6 @@ export function TriggerWizard({
   };
   const locked = command.locked || placementLocked || profileBusy;
   const unavailable = document?.availability === 'retired';
-  const sources = activeSources(document);
   const checkSource = () => {
     const error = hasSourceDraft(sourceDraft)
       ? validateSourceDraft(sourceDraft, sources.length)
@@ -201,8 +215,10 @@ export function TriggerWizard({
     setSourceError(error);
     return error === undefined;
   };
-  const saveDraft = async (options: CommandOptions): Promise<TriggerDocument> => {
-    const body = structuredClone(content);
+  const saveDraft = async (
+    options: CommandOptions,
+    body = structuredClone(form.getValues('content')),
+  ): Promise<TriggerDocument> => {
     if (document === undefined) {
       const created = await client.triggers.create({ content: body }, options);
       if (!options.signal?.aborted) onChange(created);
@@ -218,21 +234,26 @@ export function TriggerWizard({
     return saved;
   };
   const save = (publish: boolean) => {
-    setErrors(allErrors);
-    if (Object.keys(allErrors).length > 0) {
-      setStep(Object.keys(validateStep(0, content, profiles)).length > 0 ? 0 : 2);
-      return;
-    }
-    if (publish && !confirmed) return;
-    if (!checkSource()) {
-      setStep(3);
-      return;
-    }
+    if (locked || unavailable || (publish && !confirmed)) return;
+    void form.handleSubmit(
+      (values) => submit(publish, values.content, values.source),
+      () => {
+        if (Object.keys(validateStep(0, content, profiles)).length > 0) setStep(0);
+        else if (Object.keys(validateStep(2, content, profiles)).length > 0) setStep(2);
+        else if (!checkSource()) setStep(3);
+        setInvalidAttempt((value) => value + 1);
+      },
+    )();
+  };
+  const submit = (publish: boolean, content: TriggerContent, source: SourceDraft) => {
     let saved: TriggerDocument | undefined;
-    const pendingSource = hasSourceDraft(sourceDraft) ? sourceDraft : undefined;
+    const pendingSource = hasSourceDraft(source) ? source : undefined;
     let sourceSaved = false;
     void command.submit(async (options) => {
-      saved ??= await saveDraft({ ...options, idempotencyKey: `${options.idempotencyKey}:draft` });
+      saved ??= await saveDraft(
+        { ...options, idempotencyKey: `${options.idempotencyKey}:draft` },
+        content,
+      );
       // A failed publish can be retried after the source has already been registered.
       if (pendingSource !== undefined && !sourceSaved) {
         saved = await appendSource(client, saved, pendingSource, options);
@@ -266,8 +287,9 @@ export function TriggerWizard({
     try {
       const current = await client.triggers.read(document.id);
       onChange(current);
-      setContent(current.draft);
-      setErrors({});
+      resetSaved(current);
+      form.clearErrors('content');
+      form.clearErrors('root.validation');
       setConfirmed(false);
       setReloadConfirm(false);
       setPlacementConflict(false);
@@ -282,214 +304,197 @@ export function TriggerWizard({
       setReconciling(false);
     }
   };
-  const failureField = fieldFailure?.field;
-  const normalizedField =
-    (['sandbox', 'workspace', 'agent'] as const)
-      .map((kind) => `target.${kind}_profile`)
-      .find((field) => failureField?.startsWith(field)) ?? failureField;
-  const fieldErrors = {
-    ...errors,
-    ...profileErrors,
-    ...(normalizedField === undefined ? {} : { [normalizedField]: fieldFailure?.message ?? '' }),
-  };
+  const fieldErrors = { ...errors, ...profileErrors };
+  const rootError = form.formState.errors.root?.validation?.message;
   const revision = (document?.revision_count ?? 0) + 1;
   const conflict = command.failure?.conflict === true || placementConflict;
+  const advance = () => {
+    if (locked || unavailable) return;
+    if (!validateCurrentStep(step)) {
+      setInvalidAttempt((value) => value + 1);
+      return;
+    }
+    setStep((value) => value + 1);
+  };
   return (
     <section className="trigger-wizard" aria-labelledby="trigger-step-heading" ref={wizard}>
-      <ol className="trigger-steps" aria-label="Publishing steps">
-        {STEP_NAMES.map((name, index) => {
-          const current = step === index;
-          return (
-            <li key={name} aria-current={current ? 'step' : undefined}>
-              <span className="trigger-steps__number">{index + 1}</span>
-              {name}
-              {current ? <span className="sr-only"> (current step)</span> : null}
-            </li>
-          );
-        })}
-      </ol>
-      <h2 id="trigger-step-heading" ref={heading} tabIndex={-1}>
-        {STEP_NAMES[step]}
-      </h2>
-      {unavailable ? (
-        <p className="trigger-result">
-          This Trigger is retired. Existing launch records remain available.
-        </p>
-      ) : null}
-      {step === 0 ? (
-        <>
-          <TargetStep
-            client={client}
+      <Form
+        noValidate
+        invalidSubmit={invalidAttempt}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (step < 4) advance();
+          else if (!conflict) save(true);
+        }}
+      >
+        <ol className="trigger-steps" aria-label="Publishing steps">
+          {STEP_NAMES.map((name, index) => {
+            const current = step === index;
+            return (
+              <li key={name} aria-current={current ? 'step' : undefined}>
+                <span className="trigger-steps__number">{index + 1}</span>
+                {name}
+                {current ? <span className="sr-only"> (current step)</span> : null}
+              </li>
+            );
+          })}
+        </ol>
+        <h2 id="trigger-step-heading" ref={heading} tabIndex={-1}>
+          {STEP_NAMES[step]}
+        </h2>
+        {unavailable ? (
+          <p className="trigger-result">
+            This Trigger is retired. Existing launch records remain available.
+          </p>
+        ) : null}
+        {step === 0 ? (
+          <>
+            <TargetStep
+              client={client}
+              value={content}
+              profiles={profiles}
+              errors={fieldErrors}
+              disabled={locked || unavailable}
+              onChange={update}
+              onSelect={select}
+            />
+            {Object.keys(profileErrors).length === 0 ? null : (
+              <Button
+                icon={<IconRefreshOutline16 />}
+                disabled={locked}
+                onClick={() => setProfileReload((value) => value + 1)}
+              >
+                Retry profile revisions
+              </Button>
+            )}
+          </>
+        ) : null}
+        {step === 1 ? (
+          <ReuseStep
+            value={content.reuse}
+            disabled={locked || unavailable}
+            onChange={(reuse) => update({ ...content, reuse })}
+          />
+        ) : null}
+        {step === 2 ? (
+          <PresentationStep
+            key={profileReload}
             value={content}
-            profiles={profiles}
             errors={fieldErrors}
             disabled={locked || unavailable}
             onChange={update}
-            onSelect={select}
           />
-          {Object.keys(profileErrors).length === 0 ? null : (
-            <Button
-              icon={<IconRefreshOutline16 />}
-              disabled={locked}
-              onClick={() => setProfileReload((value) => value + 1)}
-            >
-              Retry profile revisions
-            </Button>
-          )}
-        </>
-      ) : null}
-      {step === 1 ? (
-        <ReuseStep
-          value={content.reuse}
-          disabled={locked || unavailable}
-          onChange={(reuse) => update({ ...content, reuse })}
-        />
-      ) : null}
-      {step === 2 ? (
-        <PresentationStep
-          key={profileReload}
-          value={content}
-          errors={fieldErrors}
-          disabled={locked || unavailable}
-          onChange={update}
-        />
-      ) : null}
-      {step === 3 ? (
-        <Placements
-          key={profileReload}
-          client={client}
-          document={document}
-          sources={sources}
-          sourceDraft={sourceDraft}
-          sourceError={sourceError}
-          onEdit={editSource}
-          onValidation={setSourceError}
-          disabled={
-            command.locked ||
-            conflict ||
-            profileBusy ||
-            unavailable ||
-            Object.keys(allErrors).length > 0
-          }
-          saveDraft={saveDraft}
-          onChange={onChange}
-          onLock={setPlacementLocked}
-          onConflict={() => setPlacementConflict(true)}
-        />
-      ) : null}
-      {step === 4 ? (
-        <PublishReview
-          content={content}
-          profiles={profiles}
-          sources={sources}
-          sourceDraft={sourceDraft}
-          revision={revision}
-          confirmed={confirmed}
-          disabled={locked || unavailable}
-          onConfirm={setConfirmed}
-        />
-      ) : null}
-      <Presence>
-        {command.failure === undefined && !placementConflict ? null : (
-          <div className="trigger-failure" role="alert">
-            <p>
-              {command.failure?.message ?? 'The saved draft changed. Your changes are still here.'}
-            </p>
-            {command.failure?.uncertain ? (
-              <Button disabled={command.pending} onClick={command.retry}>
-                Retry original request
-              </Button>
-            ) : null}
-            {conflict ? (
-              reloadConfirm ? (
-                <InlineConfirm
-                  question="Replace your unsaved changes with the current saved draft?"
-                  confirmLabel="Load current draft"
-                  busy={locked}
-                  onConfirm={() => void reload()}
-                  onCancel={() => setReloadConfirm(false)}
-                />
-              ) : (
-                <Button disabled={locked} onClick={() => setReloadConfirm(true)}>
-                  Load current draft
-                </Button>
-              )
-            ) : null}
-          </div>
-        )}
-      </Presence>
-      <Presence>
-        {notice || command.pending || profileBusy ? (
-          <p className="trigger-notice" role="status">
-            {notice ||
-              (command.pending ? 'Saving Trigger' : profileBusy ? 'Loading profile revisions' : '')}
-          </p>
         ) : null}
-      </Presence>
-      <footer className="trigger-actions">
-        <Button
-          icon={<IconChevronLeftOutline14 />}
-          disabled={locked || step === 0}
-          onClick={() => {
+        {step === 3 ? (
+          <Placements
+            key={profileReload}
+            client={client}
+            document={document}
+            sources={sources}
+            sourceDraft={sourceDraft}
+            sourceError={sourceError}
+            onEdit={editSource}
+            onValidation={setSourceError}
+            disabled={
+              command.locked ||
+              conflict ||
+              profileBusy ||
+              unavailable ||
+              Object.keys(allErrors).length > 0
+            }
+            saveDraft={saveDraft}
+            onChange={onChange}
+            onSavedDraft={resetSaved}
+            onLock={setPlacementLocked}
+            onConflict={() => setPlacementConflict(true)}
+          />
+        ) : null}
+        {step === 4 ? (
+          <PublishReview
+            content={content}
+            profiles={profiles}
+            sources={sources}
+            sourceDraft={sourceDraft}
+            revision={revision}
+            confirmed={confirmed}
+            disabled={locked || unavailable}
+            onConfirm={setConfirmed}
+          />
+        ) : null}
+        {rootError && (
+          <p className="trigger-error" role="alert">
+            {rootError}
+          </p>
+        )}
+        <Presence>
+          {command.failure === undefined && !placementConflict ? null : (
+            <div className="trigger-failure" role="alert">
+              <p>
+                {command.failure?.message ??
+                  'The saved draft changed. Your changes are still here.'}
+              </p>
+              {command.failure?.uncertain ? (
+                <Button disabled={command.pending} onClick={command.retry}>
+                  Retry original request
+                </Button>
+              ) : null}
+              {conflict ? (
+                reloadConfirm ? (
+                  <InlineConfirm
+                    question="Replace your unsaved changes with the current saved draft?"
+                    confirmLabel="Load current draft"
+                    busy={locked}
+                    onConfirm={() => void reload()}
+                    onCancel={() => setReloadConfirm(false)}
+                  />
+                ) : (
+                  <Button disabled={locked} onClick={() => setReloadConfirm(true)}>
+                    Load current draft
+                  </Button>
+                )
+              ) : null}
+            </div>
+          )}
+        </Presence>
+        <Presence>
+          {notice || command.pending || profileBusy ? (
+            <p className="trigger-notice" role="status">
+              {notice ||
+                (command.pending
+                  ? 'Saving Trigger'
+                  : profileBusy
+                    ? 'Loading profile revisions'
+                    : '')}
+            </p>
+          ) : null}
+        </Presence>
+        <WizardActions
+          step={step}
+          locked={locked}
+          unavailable={unavailable}
+          conflict={conflict}
+          confirmed={confirmed}
+          revision={revision}
+          document={document}
+          retiring={retiring}
+          pending={command.locked}
+          onBack={() => {
             setStep((value) => value - 1);
-            setErrors({});
-            setSourceError(undefined);
+            form.clearErrors();
             setConfirmed(false);
           }}
-        >
-          Back
-        </Button>
-        <Button disabled={locked || unavailable || conflict} onClick={() => save(false)}>
-          Save draft
-        </Button>
-        {step < 4 ? (
-          <Button
-            variant="primary"
-            icon={<IconChevronRightOutline14 />}
-            disabled={locked || unavailable}
-            onClick={() => {
-              const validation = validateStep(step, content, profiles);
-              setErrors(validation);
-              if (Object.keys(validation).length > 0 || (step === 3 && !checkSource())) return;
-              setStep((value) => value + 1);
-            }}
-          >
-            Next
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            icon={<IconCheckOutline16 />}
-            disabled={locked || unavailable || !confirmed || conflict}
-            onClick={() => save(true)}
-          >
-            Publish revision {revision}
-          </Button>
-        )}
-      </footer>
-      {document?.availability === 'published' ? (
-        <div className="trigger-retire">
-          {retiring ? (
-            <InlineConfirm
-              question={`Retire ${document.draft.presentation.title}? New launches will be refused; existing launches remain.`}
-              confirmLabel="Retire Trigger"
-              busy={locked}
-              cancelDisabled={command.locked}
-              onCancel={() => setRetiring(false)}
-              onConfirm={() => {
-                void command.submit(async (options) => ({
-                  document: await client.triggers.retire(document.id, options),
-                  published: false,
-                }));
-              }}
-            />
-          ) : (
-            <Button disabled={locked} onClick={() => setRetiring(true)}>
-              Retire Trigger
-            </Button>
-          )}
-        </div>
-      ) : null}
+          onSave={() => save(false)}
+          onRetiring={setRetiring}
+          onRetire={() => {
+            if (!document) return;
+            void command.submit(async (options) => ({
+              document: await client.triggers.retire(document.id, options),
+              published: false,
+            }));
+          }}
+        />
+      </Form>
+      {navigationPrompt}
     </section>
   );
 }
