@@ -37,6 +37,9 @@ fn runner(
     ownership: Option<Arc<OwnershipCoordinator>>,
     enabled: bool,
 ) -> Arc<AgentWorker> {
+    let holder = ownership
+        .as_ref()
+        .map_or("startup-sibling-worker", |owner| owner.instance_id.as_str());
     AgentWorker::new(
         AgentWorkerDependencies {
             store,
@@ -46,7 +49,7 @@ fn runner(
             updates: h.updates.clone(),
             operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
         },
-        AgentWorkerConfig::new("startup-sibling-worker", DEPLOYMENT_ID)
+        AgentWorkerConfig::new(holder, DEPLOYMENT_ID)
             .with_ownership(ownership)
             .with_startup_sibling_hold(enabled),
     )
@@ -75,81 +78,187 @@ async fn record_hold(h: &Harness, worker: &AgentWorker, due_at: Instant) -> Sand
     sandbox
 }
 
+async fn due_startup(
+    worker: &AgentWorker,
+    owner: &OwnershipCoordinator,
+    buckets: &[u16],
+    now: SystemTime,
+    limit: u16,
+) -> Vec<AgentId> {
+    let scope = layer2_core::agent_ownership::WorkScope {
+        member_instance_id: &owner.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets,
+        placement_revision: 1,
+    };
+    worker
+        .due_work_in(now, limit, &scope)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|candidate| candidate.id)
+        .collect()
+}
+
 #[tokio::test(start_paused = true)]
 async fn startup_sibling_hold_suppresses_every_closed_attempt_and_wakes_one_due_probe() {
-    for owned in [false, true] {
-        let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-        let other =
-            Harness::with_store(h.store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-        let one = h.admit("held-one", vec![]).await;
-        let two = h.admit("held-two", vec![]).await;
-        let healthy = other.admit("healthy", vec![]).await;
-        let store = fixture::Store::new(h.store.clone());
-        let (owners, owner) = coordinator().await;
-        let worker = runner(&h, store.clone(), owned.then(|| owner.clone()), true);
-        let queued = worker.due_work(h.now, 3).await.unwrap();
-        assert!(queued.contains(&one.id) && queued.contains(&two.id));
-        let started = Instant::now();
-        let due_at = started + ADAPTER_INTERVAL;
-        let _ = record_hold(&h, &worker, due_at).await;
-        let before = h.backend.requests().await.len();
+    use super::super::startup_scheduling_tests::install_memory_startup;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use layer2_core::agent_ownership::ScopedCandidate;
 
-        assert_eq!(
-            worker.due_work(h.now, 1).await.unwrap().as_slice(),
-            std::slice::from_ref(&healthy.id)
-        );
-        assert!(other
-            .worker
-            .run_scheduled(&healthy.id, h.now)
-            .await
-            .unwrap());
-        assert_eq!(other.stored(&healthy.id).await.status, AgentStatus::Ready);
-        // A held sibling must return before asking the coordinator, even from
-        // work that was queued before the negative inspection was observed.
-        for _ in 0..89 {
-            tokio::time::advance(Duration::from_secs(10)).await;
-            if owned {
-                owner.maintain().await.unwrap();
-            }
-            owners.partition(true);
-            let now = h.now + started.elapsed();
-            assert!(worker.due_work(now, 1).await.unwrap().is_empty());
-            for held in [&one, &two] {
-                assert!(!worker.run_one(&held.id, now).await.unwrap());
-            }
-            owners.partition(false);
-        }
-        tokio::time::advance(Duration::from_secs(9)).await;
-        owners.partition(true);
-        assert!(!worker
-            .run_one(&one.id, h.now + started.elapsed())
-            .await
-            .unwrap());
-        assert_eq!(worker.next_startup_probe(), Some(due_at));
-        {
-            let calls = store.calls.lock().unwrap();
-            assert!(!calls.contains_key("claim_agent_work"));
-            assert!(!calls.contains_key("commit_agent_work"));
-        }
-        assert_eq!(h.backend.requests().await.len(), before);
-        assert_eq!(h.stored(&one.id).await, one);
-        assert_eq!(h.stored(&two.id).await, two);
-        owners.partition(false);
-        for held in [&one, &two] {
-            assert!(owners.owner(&held.id).await.unwrap().is_none());
-        }
-
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let now = h.now + started.elapsed();
-        let probe = worker.due_work(now, 1).await.unwrap();
-        assert_eq!(probe.len(), 1);
-        assert!(probe[0] == one.id || probe[0] == two.id);
-        assert!(worker.run_one(&probe[0], now).await.unwrap());
-        assert_eq!(
-            store.calls.lock().unwrap().get("claim_agent_work"),
-            Some(&1)
-        );
+    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut other = Harness::with_store_services_home(
+        h.store.clone(),
+        Arc::new(EmptyAgentSkillResolver),
+        1,
+        None,
+        true,
+    )
+    .await;
+    h.now = SystemTime::now();
+    other.now = h.now;
+    let one = h.admit("held-one", vec![]).await;
+    let two = h.admit("held-two", vec![]).await;
+    let healthy = other.admit("healthy", vec![]).await;
+    let store = fixture::Store::new(h.store.clone());
+    let (owners, owner) = coordinator().await;
+    for agent in [&one, &two, &healthy] {
+        owners.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     }
+    h.registry.install_ownership(owner.clone());
+    other.registry.install_ownership(owner.clone());
+    let worker = runner(&h, store.clone(), Some(owner.clone()), true);
+    install_memory_startup(&worker, h.store.clone());
+    let worker_without_owner = runner(&h, store.clone(), None, true);
+    let healthy_worker = runner(
+        &other,
+        fixture::Store::new(h.store.clone()),
+        Some(owner.clone()),
+        false,
+    );
+    install_memory_startup(&healthy_worker, h.store.clone());
+    let mut buckets = vec![
+        layer2_core::sandbox_shard_id(one.sandbox_id.as_str()),
+        layer2_core::sandbox_shard_id(healthy.sandbox_id.as_str()),
+    ];
+    buckets.sort_unstable();
+    buckets.dedup();
+    let now = SystemTime::now();
+    let queued = due_startup(&worker, &owner, &buckets, now, 4).await;
+    assert!(queued.contains(&one.id) && queued.contains(&two.id));
+    let one_before = h.stored(&one.id).await;
+    let two_before = h.stored(&two.id).await;
+
+    let started = Instant::now();
+    // A same-operation probe must be due while the numbered StartAgent is live.
+    let probe_interval = Duration::from_secs(20);
+    let due_at = started + probe_interval;
+    record_hold(&h, &worker, due_at).await;
+    record_hold(&h, &worker_without_owner, due_at).await;
+    let before = h.backend.requests().await.len();
+    assert_eq!(
+        due_startup(&worker, &owner, &buckets, now, 1).await,
+        [healthy.id.clone()]
+    );
+    assert!(healthy_worker.run_one(&healthy.id, now).await.unwrap());
+    assert_eq!(other.stored(&healthy.id).await.status, AgentStatus::Ready);
+
+    // Previously queued work must be held before either ownership or startup custody.
+    for _ in 0..19 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        owner.maintain().await.unwrap();
+        owners.partition(true);
+        let observed_at = now + started.elapsed();
+        assert!(due_startup(&worker, &owner, &buckets, observed_at, 1)
+            .await
+            .is_empty());
+        for held in [&one, &two] {
+            assert!(!worker.run_one(&held.id, observed_at).await.unwrap());
+        }
+        owners.partition(false);
+    }
+    tokio::time::advance(Duration::from_millis(999)).await;
+    owners.partition(true);
+    assert!(!worker
+        .run_one(&one.id, now + started.elapsed())
+        .await
+        .unwrap());
+    let routing = DispatchRouting::fixture();
+    let placement = routing.snapshot(Instant::now()).unwrap();
+    let scope = placement.work_scope().unwrap();
+    let queued_without_owner = ScopedCandidate {
+        id: one.id.clone(),
+        sandbox_id: one.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(one.sandbox_id.as_str()),
+        placement_revision: scope.placement_revision,
+    };
+    assert_eq!(
+        worker_without_owner
+            .run_scheduled_outcome_in(
+                &queued_without_owner,
+                now + started.elapsed(),
+                &LifecycleAttempt::new(Phase::Execution, Some(&one.id)),
+                &routing,
+            )
+            .await
+            .unwrap(),
+        ScheduleOutcome::Idle
+    );
+    assert_eq!(worker.next_startup_probe(), Some(due_at));
+    {
+        let calls = store.calls.lock().unwrap();
+        assert!(!calls.contains_key("claim_agent_work"));
+        assert!(!calls.contains_key("commit_agent_work"));
+    }
+    assert_eq!(h.backend.requests().await.len(), before);
+    assert_eq!(h.stored(&one.id).await, one_before);
+    assert_eq!(h.stored(&two.id).await, two_before);
+    owners.partition(false);
+    for held in [&one, &two] {
+        assert!(owners.owner(&held.id).await.unwrap().is_none());
+    }
+
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let probe_at = now + started.elapsed();
+    let probe = due_startup(&worker, &owner, &buckets, probe_at, 1).await;
+    let [probed] = probe.as_slice() else {
+        panic!("expected one due startup probe, got {probe:?}");
+    };
+    assert!(probed == &one.id || probed == &two.id);
+    let sibling = if probed == &one.id {
+        &two_before
+    } else {
+        &one_before
+    };
+    assert!(worker.run_one(probed, probe_at).await.unwrap());
+    assert_eq!(h.stored(probed).await.status, AgentStatus::Ready);
+    assert_eq!(h.stored(&sibling.id).await, *sibling);
+    assert_eq!(
+        store.calls.lock().unwrap().get("claim_agent_work"),
+        Some(&1)
+    );
+
+    // A later runtime hold cannot hide the untouched sibling's expired startup.
+    let lease = h.store.startup_lease_for_test(&sibling.id).unwrap();
+    let expires = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(lease.deadline_at_ms).unwrap());
+    assert!(probe_at < expires);
+    record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
+    assert!(due_startup(
+        &worker,
+        &owner,
+        &buckets,
+        expires - Duration::from_millis(1),
+        1
+    )
+    .await
+    .is_empty());
+    assert_eq!(
+        due_startup(&worker, &owner, &buckets, expires, 1).await,
+        [sibling.id.clone()]
+    );
 }
 
 #[tokio::test(start_paused = true)]
