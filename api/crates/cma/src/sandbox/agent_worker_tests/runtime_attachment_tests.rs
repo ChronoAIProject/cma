@@ -157,6 +157,10 @@ impl StartupAttemptPersistence for RetryableMemoryAttempt<'_> {
         panic!("absent-runtime fixture must not observe a startup hold")
     }
 
+    fn observe_startup_skill_failure(&self, _: crate::store::startup_open::StartupSkillFailure) {
+        panic!("absent-runtime fixture must not observe a startup skill failure")
+    }
+
     async fn publish_open_notice(
         &self,
         _: &OperationContext,
