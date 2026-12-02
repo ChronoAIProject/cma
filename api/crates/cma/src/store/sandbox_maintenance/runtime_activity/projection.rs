@@ -132,6 +132,7 @@ pub(super) fn agent() -> Document {
         "record.conversation.runtime_generation",
         "record.conversation.last_seq",
         "record.conversation.active_turn",
+        "record.conversation.turn_timeout.version",
         "record.conversation.queued_messages.sequence",
         "record.conversation.queued_messages.state",
         "record.conversation.operation.sequence",
@@ -141,6 +142,8 @@ pub(super) fn agent() -> Document {
         "record.work.lease",
         "record.requested_stop_reason",
         "record.work.cleanup_debt.operation_id",
+        "record.work.cleanup_not_before",
+        "record.work.live_skills.status",
     ])
 }
 
