@@ -362,6 +362,7 @@ async fn claim_operation(
             .as_mut()
             .ok_or(domain(SandboxStoreError::Conflict))?
             .expires_at = expires_at;
+        workspace.hydrate_operation_lease(Some(lease));
     }
     Ok(applied)
 }

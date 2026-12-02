@@ -14,6 +14,8 @@ mod effect_target;
 mod removal;
 mod removal_children;
 mod renewal;
+#[cfg(test)]
+pub(in crate::store) use effect_target::pin_effect_target_outcome;
 pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
 pub(in crate::store) use removal::stage_workspace_removal;
 pub(in crate::store) use removal_children::{
@@ -22,6 +24,8 @@ pub(in crate::store) use removal_children::{
 pub(in crate::store) use renewal::{
     live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
 };
+#[cfg(test)]
+pub(in crate::store) use renewal::{renew_workspace_operation, NumberedRenewal};
 
 pub(in crate::store) async fn admitted_candidate(
     store: &MongoSandboxStore,

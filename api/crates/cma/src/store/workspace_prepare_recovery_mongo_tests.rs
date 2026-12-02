@@ -2,6 +2,9 @@ use super::*;
 use layer2_core::sandbox::store::WorkspaceAdmissionStore;
 use layer2_core::{Authorization, Caller, Capability};
 
+#[path = "workspace_prepare_recovery_mongo_tests/guarded_effects.rs"]
+mod guarded_effects;
+
 fn failed(parent: &Sandbox) -> Workspace {
     let mut value = workspace(parent);
     value.status = WorkspaceStatus::Failed;
