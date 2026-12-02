@@ -12,7 +12,7 @@ use mongodb::ClientSession;
 use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 
 impl MongoSandboxStore {
-    pub(super) async fn retained_agents_in_scope(
+    pub(in crate::store) async fn retained_agents_in_scope(
         &self,
         scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
         filter: Document,
