@@ -284,6 +284,7 @@ function PublisherEditor({
                 key={triggerId ?? `new:${String(newVersion)}`}
                 client={client}
                 owner={owner}
+                commandKey={triggerId === undefined ? 'new' : `trigger:${triggerId}`}
                 document={document}
                 initialStep={initialStep}
                 onChange={updateDocument}
