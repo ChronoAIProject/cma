@@ -77,8 +77,6 @@ pub(crate) use reconciliation::SandboxReconciler;
 #[cfg(test)]
 mod agent_worker_tests;
 #[cfg(test)]
-mod offline_snapshot_export;
-#[cfg(test)]
 mod worker_tests;
 #[cfg(test)]
 pub(crate) use runtime_mapping::sandbox_spec;

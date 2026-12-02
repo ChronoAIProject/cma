@@ -19,16 +19,11 @@ export function modelCatalogReady(
   return (
     agentInitialized(detail.status, detail.readyAt) ||
     sandbox.status === 'active' ||
-    events.some((event) => {
-      if (event.sandboxId !== detail.sandbox.id || event.kind.type !== 'work_step_completed')
-        return false;
-      const step = event.kind.step;
-      return (
-        typeof step === 'object' &&
-        step !== null &&
-        'kind' in step &&
-        step.kind === 'deliver_initial_credential'
-      );
-    })
+    events.some(
+      (event) =>
+        event.sandboxId === detail.sandbox.id &&
+        event.kind.type === 'status_changed' &&
+        event.kind.to === 'active',
+    )
   );
 }

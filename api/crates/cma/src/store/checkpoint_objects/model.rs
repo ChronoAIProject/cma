@@ -1,5 +1,5 @@
 use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
-use layer3_adapter::hosted::{CheckpointArchiveReceipt, MAX_CHECKPOINT_ARCHIVE_BYTES};
+use layer3_adapter::hosted::MAX_CHECKPOINT_ARCHIVE_BYTES;
 use layer3_adapter::Result as AdapterResult;
 use mongodb::bson::{doc, DateTime, Document};
 use mongodb::options::IndexOptions;
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{rejected, unavailable, MongoCheckpointObjectStore};
+#[cfg(test)]
 use crate::store::checkpoint_storage::UPLOAD_LIFETIME;
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
@@ -16,6 +17,7 @@ pub(super) const GATES: &str = "checkpoint_archive_gates";
 pub(super) const TOMBSTONES: &str = "checkpoint_archive_tombstones";
 pub(super) const SHARED_RECEIPT_STATE: &str = "shared_receipt";
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ArchiveIdentity {
     pub object_reference: String,
@@ -23,15 +25,14 @@ pub(super) struct ArchiveIdentity {
     pub size_bytes: u64,
 }
 
+#[cfg(test)]
 impl ArchiveIdentity {
     pub(super) fn from_input(
         object_reference: String,
         sha256: String,
         size_bytes: u64,
     ) -> AdapterResult<Self> {
-        if reference_digest(&object_reference) != Some(sha256.as_str())
-            || !(1..=MAX_CHECKPOINT_ARCHIVE_BYTES).contains(&size_bytes)
-        {
+        if !valid_archive_identity(&object_reference, &sha256, size_bytes) {
             return Err(rejected("checkpoint archive metadata is invalid"));
         }
         Ok(Self {
@@ -39,14 +40,6 @@ impl ArchiveIdentity {
             sha256,
             size_bytes,
         })
-    }
-
-    pub(super) fn receipt(&self) -> CheckpointArchiveReceipt {
-        CheckpointArchiveReceipt {
-            object_reference: self.object_reference.clone(),
-            sha256: self.sha256.clone(),
-            size_bytes: self.size_bytes,
-        }
     }
 }
 
@@ -97,70 +90,9 @@ pub(super) struct ManifestDoc {
     pub(super) snapshot_export: Option<SnapshotExportOrigin>,
 }
 
-/// A capture that reused another stage still owns its immutable receipt.
-/// Its own stage can be reclaimed independently of this record.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SharedArchiveReceipt {
-    #[serde(rename = "_id")]
-    pub(super) id: String,
-    pub(super) document_schema_version: i64,
-    pub(super) state: String,
-    pub(super) sandbox_id: String,
-    pub(super) snapshot_export: SnapshotExportOrigin,
-    pub(super) object_reference: String,
-    pub(super) sha256: String,
-    pub(super) size_bytes: i64,
-    pub(super) published_stage_id: String,
-}
-
-impl SharedArchiveReceipt {
-    pub(super) fn id_for(stage: &ManifestDoc) -> String {
-        format!("shared_{}", stage.id)
-    }
-
-    pub(super) fn new(
-        stage: &ManifestDoc,
-        snapshot_export: SnapshotExportOrigin,
-        winner: &ManifestDoc,
-    ) -> Self {
-        Self {
-            id: Self::id_for(stage),
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
-            state: SHARED_RECEIPT_STATE.into(),
-            sandbox_id: stage.sandbox_id.clone(),
-            snapshot_export,
-            object_reference: winner.object_reference.clone(),
-            sha256: winner.sha256.clone(),
-            size_bytes: winner.size_bytes,
-            published_stage_id: winner.id.clone(),
-        }
-    }
-
-    pub(super) fn accepts(&self, stage: &ManifestDoc, identity: &ArchiveIdentity) -> bool {
-        self.id == Self::id_for(stage)
-            && self.document_schema_version == DOCUMENT_SCHEMA_VERSION
-            && self.state == SHARED_RECEIPT_STATE
-            && self.sandbox_id == stage.sandbox_id
-            && Some(self.snapshot_export) == stage.snapshot_export
-            && self.object_reference == identity.object_reference
-            && self.sha256 == identity.sha256
-            && self.size_bytes == identity.size_bytes as i64
-    }
-
-    pub(super) fn document(&self) -> AdapterResult<Document> {
-        mongodb::bson::serialize_to_document(self)
-            .map_err(|_| unavailable("snapshot export receipt could not be encoded"))
-    }
-
-    pub(super) fn read(document: Document) -> AdapterResult<Self> {
-        mongodb::bson::deserialize_from_document(document)
-            .map_err(|_| unavailable("snapshot export receipt is corrupt"))
-    }
-}
-
 impl ManifestDoc {
-    pub(super) fn for_snapshot_export(
+    #[cfg(test)]
+    pub(super) fn historical_snapshot_fixture(
         sandbox_id: &str,
         identity: &ArchiveIdentity,
         origin: SnapshotExportOrigin,
@@ -190,6 +122,7 @@ impl ManifestDoc {
         )
     }
 
+    #[cfg(test)]
     fn stage(
         id: String,
         sandbox_id: &str,
@@ -218,6 +151,7 @@ impl ManifestDoc {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn matches(&self, sandbox_id: &str, identity: &ArchiveIdentity) -> bool {
         self.sandbox_id == sandbox_id
             && self.object_reference == identity.object_reference
@@ -246,6 +180,11 @@ pub(super) fn validate_reference(reference: &str) -> AdapterResult<()> {
         .ok_or_else(|| rejected("checkpoint archive reference is invalid"))
 }
 
+fn valid_archive_identity(reference: &str, sha256: &str, size_bytes: u64) -> bool {
+    reference_digest(reference) == Some(sha256)
+        && (1..=MAX_CHECKPOINT_ARCHIVE_BYTES).contains(&size_bytes)
+}
+
 fn reference_digest(reference: &str) -> Option<&str> {
     let digest = reference.strip_prefix("home-")?.strip_suffix(".cma")?;
     (digest.len() == 64
@@ -262,6 +201,7 @@ fn object_key(sandbox_id: &str, id: &str) -> String {
     )
 }
 
+#[cfg(test)]
 pub(super) fn manifest_document(manifest: &ManifestDoc) -> AdapterResult<Document> {
     mongodb::bson::serialize_to_document(manifest)
         .map_err(|_| unavailable("checkpoint archive metadata could not be encoded"))
@@ -284,12 +224,7 @@ pub(super) fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
         && (manifest.state != ArchiveState::Published || manifest.upload_confirmed)
         && (manifest.state != ArchiveState::Uploading || !manifest.upload_confirmed)
         && u64::try_from(manifest.size_bytes).ok().is_some_and(|size| {
-            ArchiveIdentity::from_input(
-                manifest.object_reference.clone(),
-                manifest.sha256.clone(),
-                size,
-            )
-            .is_ok()
+            valid_archive_identity(&manifest.object_reference, &manifest.sha256, size)
         });
     if valid {
         Ok(manifest)
@@ -352,6 +287,7 @@ pub(super) fn manifest_indexes() -> Vec<IndexModel> {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -361,12 +297,12 @@ mod snapshot_export_tests {
     use super::*;
 
     #[test]
-    fn snapshot_stage_replays_its_capture_authority_and_isolates_successor_cleanup() {
+    fn historical_snapshot_stage_validates_capture_authority_and_storage_key() {
         let digest = sha256_hex(b"exported home");
         let identity =
             ArchiveIdentity::from_input(format!("home-{digest}.cma"), digest, 13).unwrap();
         let stage = |capture_epoch, claim_fence| {
-            ManifestDoc::for_snapshot_export(
+            ManifestDoc::historical_snapshot_fixture(
                 "sbx_offline_export",
                 &identity,
                 SnapshotExportOrigin {

@@ -28,26 +28,28 @@ it('follows the current lifecycle operation before the stored status changes', (
   ).toMatchObject({ action: 'preparing', label: 'Pausing' });
 });
 
-it('shows a parked runtime failure instead of ongoing preparation', () => {
-  expect(
-    sandboxVisual(
-      {
-        status: 'rotating',
-        lifecycle: {
-          operation: { opId: 'update', opKind: 'update_sandbox_image' },
-          result: {
-            state: 'failed',
-            code: 'runtime_update_parked',
-            continuing: false,
-            actions: [],
-            operationId: 'update',
+it.each(['active', 'paused'] as const)(
+  'shows a parked runtime failure on a settled %s Sandbox',
+  (status) => {
+    expect(
+      sandboxVisual(
+        {
+          status,
+          lifecycle: {
+            result: {
+              state: 'failed',
+              code: 'runtime_update_parked',
+              continuing: false,
+              actions: [],
+              operationId: 'update',
+            },
           },
         },
-      },
-      false,
-    ),
-  ).toEqual({ action: 'failed', label: 'Runtime update needs attention' });
-});
+        false,
+      ),
+    ).toEqual({ action: 'failed', label: 'Runtime update needs attention' });
+  },
+);
 
 it.each(['active', 'reviving', 'failed'] as const)('treats stale %s as unknown', (status) => {
   expect(sandboxVisual({ status }, true)).toEqual(sandboxVisual(undefined, false));

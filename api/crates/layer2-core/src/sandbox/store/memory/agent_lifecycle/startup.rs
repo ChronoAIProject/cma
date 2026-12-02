@@ -11,8 +11,10 @@ use crate::sandbox::{SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod interruption;
+mod offline_worktree;
 mod parents;
 pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
+pub(in crate::sandbox::store::memory) use offline_worktree::offline_worktree_materialization;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;
 
@@ -39,6 +41,7 @@ pub(in crate::sandbox::store) struct MemoryStartupCommand {
 pub(in crate::sandbox::store) struct MemoryStartupPublication {
     lease: ActiveOpLease,
     proof: AgentStartupReady,
+    home_identity: String,
     source_tree: Worktree,
     ready_tree: Worktree,
     logs: [AgentLogEntry; 2],
@@ -218,16 +221,17 @@ pub(super) fn publish(
             "invalid Agent startup proof",
         ));
     }
-    let pin_matches = startup
+    let matching_pin = startup
         .open
         .as_ref()
-        .is_some_and(|pin| pin.matches_ready(claim, proof));
+        .filter(|pin| pin.matches_ready(claim, proof));
     if let Some(prior) = &startup.publication {
         if &prior.proof != proof || prior.source_tree != claim.worktree {
             return Ok(Superseded);
         }
         return Ok(
-            if pin_matches && published_matches(state, claim, prior, startup.first_command.as_ref())
+            if matching_pin.is_some()
+                && published_matches(state, claim, prior, startup.first_command.as_ref())
             {
                 Replayed
             } else {
@@ -235,9 +239,11 @@ pub(super) fn publish(
             },
         );
     }
+    let Some(pin) = matching_pin else {
+        return Ok(Superseded);
+    };
     let now = millis(SystemTime::now());
-    if !pin_matches
-        || !startup.receiver_matches(claim)
+    if !startup.receiver_matches(claim)
         || !current_hierarchy(state, claim)
         || lease.lease_until_ms <= now
         || lease.deadline_at_ms <= now
@@ -340,6 +346,7 @@ pub(super) fn publish(
     settled.publication = Some(MemoryStartupPublication {
         lease: lease.clone(),
         proof: proof.clone(),
+        home_identity: pin.home_identity().to_owned(),
         source_tree: claim.worktree.clone(),
         ready_tree: tree,
         logs,
