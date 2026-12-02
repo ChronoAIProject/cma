@@ -20,6 +20,8 @@ use std::{
 };
 use tokio::sync::{Notify, RwLock};
 use tower::ServiceExt;
+#[path = "effective_config_tests.rs"]
+mod effective_config_tests;
 #[path = "partition_tests.rs"]
 mod partition_tests;
 #[path = "refusal_tests.rs"]
@@ -195,6 +197,7 @@ impl Fixture {
             )
             .merge(partition_tests::routes(eg_auth.clone()))
             .merge(streaming_tests::routes(eg_auth.clone()))
+            .merge(effective_config_tests::routes(eg_auth.clone()))
             .with_state(control.clone())
             .merge(cma_service_auth::session::router(eg_auth))
             .layer(from_fn_with_state(

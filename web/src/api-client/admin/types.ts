@@ -148,3 +148,21 @@ export const activitySummary = object(activityFields);
 export type ActivitySummary = Output<typeof activitySummary>;
 export const activityRecord = object({ ...activityFields, detail: dictionary(text) });
 export type ActivityRecord = Output<typeof activityRecord>;
+
+const activityCoverage = object({
+  status: enumeration('unknown', 'partial'),
+  scope: enumeration('request_audit'),
+  retention_days: positiveInteger,
+  policy_retained_from: text,
+  effective_retention_verified: boolean,
+  gaps: array(text),
+});
+export type ActivityCoverage = Output<typeof activityCoverage>;
+
+export function activityPage<T>(parse: Parser<T>) {
+  return object({
+    items: array(parse),
+    next: nullable(text),
+    coverage: optional(activityCoverage),
+  });
+}

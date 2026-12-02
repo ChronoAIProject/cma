@@ -301,18 +301,16 @@ impl Fixture {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Probe {
-    async fn desktop_ownership_challenge(
-        &self,
-        _: &RuntimeHandle,
-    ) -> Result<DesktopOwnershipChallenge> {
+impl layer3_adapter::desktop_ownership::DesktopOwnedRuntime for Probe {
+    async fn challenge(&self, handle: &RuntimeHandle) -> Result<DesktopOwnershipChallenge> {
+        assert_eq!(handle.as_str(), self.runtime_id);
         Ok(DesktopOwnershipChallenge {
             nonce: "fixture-challenge".into(),
             valid_for_ms: 10_000,
         })
     }
 
-    async fn open_desktop_owned(
+    async fn open(
         &self,
         handle: &RuntimeHandle,
         claim: &DesktopOwnership,
@@ -326,6 +324,18 @@ impl SandboxAdapter for Probe {
         self.sockets.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Socket(self.sockets.clone())))
     }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for Probe {
+    fn desktop_ownership(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> Option<&dyn layer3_adapter::desktop_ownership::DesktopOwnedRuntime> {
+        assert_eq!(handle.as_str(), self.runtime_id);
+        Some(self)
+    }
+
     fn capabilities(&self) -> AdapterCapabilities {
         panic!("unexpected runtime effect")
     }

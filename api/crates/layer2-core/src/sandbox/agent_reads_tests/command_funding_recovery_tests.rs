@@ -168,17 +168,17 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
             submission("unknown-admission"),
         )
     };
-    assert!(matches!(
-        admit().await,
-        Err(CommandAdmissionError::Ledger(
-            CommandLedgerError::Unavailable
-        ))
-    ));
-    let replay = admit().await.unwrap();
+    let accepted = admit().await.unwrap();
     let page = PageRequest::new(1, None).unwrap();
     assert_eq!(
         funding.pending_commands(&page).await.unwrap().items,
-        vec![replay.receipt.command_id]
+        vec![accepted.receipt.command_id.clone()]
+    );
+    assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
+    assert_eq!(admit().await.unwrap().receipt, accepted.receipt);
+    assert_eq!(
+        funding.pending_commands(&page).await.unwrap().items,
+        vec![accepted.receipt.command_id]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 }

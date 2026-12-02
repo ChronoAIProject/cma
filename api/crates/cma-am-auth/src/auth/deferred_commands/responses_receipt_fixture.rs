@@ -52,6 +52,12 @@ pub(super) struct ResponsesHarness {
 
 impl ResponsesHarness {
     pub(super) fn new() -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::with_read_only_input_receipts(false)
+    }
+
+    pub(super) fn with_read_only_input_receipts(
+        enabled: bool,
+    ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
         Box::pin(async move {
             let auth_fixture = DeferredFixture::new().await;
             let state = auth_fixture.seed().await;
@@ -106,11 +112,14 @@ impl ResponsesHarness {
             );
             let reads = AgentReadService::new(sandbox_store.clone(), Arc::new(NoRuntimeResources))
                 .with_resource_access(access.clone());
-            let raw_v2 = v2::router(v2::ResponsesV2State::new(
-                AgentPageOrigin::new("https://cma.example").unwrap(),
-                commands,
-                reads,
-            ));
+            let raw_v2 = v2::router(
+                v2::ResponsesV2State::new(
+                    AgentPageOrigin::new("https://cma.example").unwrap(),
+                    commands,
+                    reads,
+                )
+                .with_read_only_input_receipts(enabled),
+            );
             let app = raw_v2.clone().layer(middleware::from_fn_with_state(
                 auth_fixture.auth.clone(),
                 crate::auth::attach_subject,
@@ -132,7 +141,7 @@ impl ResponsesHarness {
     pub(super) fn send(
         &self,
         request: Request<Body>,
-    ) -> Pin<Box<dyn Future<Output = axum::response::Response>>> {
+    ) -> Pin<Box<dyn Future<Output = axum::response::Response> + Send>> {
         let app = self.app.clone();
         Box::pin(async move { app.oneshot(request).await.unwrap() })
     }
