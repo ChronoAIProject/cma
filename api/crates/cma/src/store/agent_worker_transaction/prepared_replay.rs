@@ -230,6 +230,9 @@ async fn apply_startup(
     tree.transition(layer2_core::sandbox::WorktreeStatus::Ready)
         .map_err(invalid)?;
     let mut next = current.clone();
+    next.work.resolved_skills = Some(
+        super::startup_open::resolved_skills(&row, &current, &payload, None).map_err(invalid)?,
+    );
     next.conversation.conversation_id = Some(proof.conversation_id.clone());
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
@@ -254,6 +257,7 @@ async fn apply_startup(
         "originating_fence": i64::try_from(claim.lease.originating_fence()).map_err(invalid)?,
         "open_request_sha256": &proof.open_request_sha256,
         "open_provenance": provenance_bson,
+        "resolved_skills": record_bson(&next.work.resolved_skills).map_err(invalid)?,
         "worktree_source": record_bson(&claim.worktree).map_err(invalid)?,
         "owner_member": &claim.lease.owner_member,
         "receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
@@ -341,7 +345,8 @@ pub(in crate::store) async fn finish_startup(
             "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
         "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
         "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
-        "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": ""}},
+        "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
+        (super::startup_open::RESOLVED_SKILLS): ""}},
     )
     .await?;
     if finished != TransitionOutcome::Applied {

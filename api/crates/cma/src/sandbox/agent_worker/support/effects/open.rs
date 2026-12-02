@@ -98,8 +98,8 @@ impl AgentOperationClaim {
             &startup.sandbox,
             &startup.worktree,
         );
-        let payload = match material.payload {
-            Some(payload) => payload,
+        let (payload, resolved_skills) = match material.payload {
+            Some(payload) => (payload, None),
             None => {
                 use crate::sandbox::agent_skills::AgentSkillResolutionError;
                 let resolver = &worker.dependencies.skills;
@@ -110,30 +110,27 @@ impl AgentOperationClaim {
                     AgentSkillResolutionError::NotFound(_)
                     | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
                 };
-                let resolved;
-                let material = match startup.agent.work.resolved_skills.as_deref() {
-                    Some(material) => material,
-                    None => {
-                        resolved = resolver
-                            .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
-                            .await
-                            .map_err(resolve_error)?;
-                        &resolved
-                    }
+                let resolved = match &startup.agent.work.resolved_skills {
+                    Some(material) => material.clone(),
+                    None => resolver
+                        .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
+                        .await
+                        .map_err(resolve_error)?,
                 };
-                let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
+                let skills = resolver.runtime_skills(&resolved).map_err(resolve_error)?;
                 let home = AgentHomeRequest::new(
                     key.as_str(),
                     options.clone(),
                     &startup.agent.profile.content.system_prompt,
                     skills,
                 );
-                render_open_agent_plan(
+                let payload = render_open_agent_plan(
                     &home,
                     self.worktree.clone(),
                     expected.base_commit.clone(),
                     config,
-                )?
+                )?;
+                (payload, Some(resolved))
             }
         };
         if payload.rt_op_id != key.as_str()
@@ -144,7 +141,12 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         match persistence
-            .pin_open_payload(&self.context, &payload, &provenance)
+            .pin_open_payload(
+                &self.context,
+                &payload,
+                &provenance,
+                resolved_skills.as_deref(),
+            )
             .await
             .map_err(|error| match error {
                 SandboxStoreError::Conflict => error.into(),
@@ -272,7 +274,8 @@ impl AgentOperationClaim {
         lease: &ActiveOpLease,
     ) -> layer3_adapter::Result<RuntimeHandle> {
         let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
-        let (runtime, _) = inspection_park::observe(
+        let started = tokio::time::Instant::now();
+        let inspected = inspection_park::observe(
             &startup.agent,
             &startup.sandbox,
             Some(lease),
@@ -283,7 +286,11 @@ impl AgentOperationClaim {
                 &worker.config.deployment_id,
             ),
         )
-        .await?;
+        .await;
+        if lease.phase == OpExecPhase::Executing {
+            worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
+        }
+        let (runtime, _) = inspected?;
         if lease.phase == OpExecPhase::Executing {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)

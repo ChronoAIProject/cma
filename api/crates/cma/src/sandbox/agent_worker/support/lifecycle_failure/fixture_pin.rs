@@ -28,7 +28,7 @@ impl AgentStartupWrites {
         let current = || authority.is_current();
         let scoped = self.scope(claim, &current);
         let confirmed = scoped
-            .pin_open_payload(context, payload, &provenance)
+            .pin_open_payload(context, payload, &provenance, None)
             .await?;
         match confirmed {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => Ok(()),

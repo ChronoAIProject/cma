@@ -218,11 +218,19 @@ pub(super) fn plan(
     current: &ControlSnapshot,
     request: &AgentRestartRequest,
 ) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogEntry>), AgentControlStoreError> {
+    let agent = &current.agent;
+    // A competing admission consumes the Stop witness. Reject stale requests
+    // before classifying evidence missing from a current Stopped Agent.
+    if request.target.expected_status != AgentStatus::Stopped
+        || agent.status != AgentStatus::Stopped
+        || agent.revision != request.target.expected_revision
+    {
+        return Err(AgentControlStoreError::Conflict);
+    }
     let source = request
         .observed_process
         .as_ref()
-        .ok_or(AgentControlStoreError::Conflict)?;
-    let agent = &current.agent;
+        .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
     let sandbox = &current.sandbox;
     let stored = read_owner_stop_acknowledgement(&current.row, agent)
         .map_err(|error| match error {
@@ -230,9 +238,7 @@ pub(super) fn plan(
             other => store_error(other),
         })?
         .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
-    if request.target.expected_status != AgentStatus::Stopped
-        || agent.revision != request.target.expected_revision
-        || current.workspace.status != WorkspaceStatus::Ready
+    if current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
         || sandbox.in_flight_operation().is_some()
