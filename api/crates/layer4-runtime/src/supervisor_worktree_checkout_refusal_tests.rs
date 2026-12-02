@@ -34,7 +34,31 @@ async fn rejected_checkout_retains_git_and_allows_a_numbered_successor() {
     assert!(!fixture.config.agent_home(SLOT).exists());
     assert!(fixture.supervisor.bridge(SLOT).await.is_none());
 
-    let mut successor = fixture.open(2, 'b', "1");
+    use layer3_adapter::wire::v4::PURGE_AGENT_SLOT_PATH;
+    let path = PURGE_AGENT_SLOT_PATH.replace("{slot}", SLOT);
+    let purge = fixture.request(
+        2,
+        1,
+        PurgeAgentSlotPayload {
+            rt_op_id: "c".repeat(64),
+            slot: AgentSlot::new(SLOT),
+            worktree: Some(original.request.resources.worktree.clone()),
+        },
+    );
+    let response = fixture.post(&path, &purge).await;
+    assert!(!response.status().is_success());
+    let retained: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(retained["code"], "agent_purge_checkout_retained");
+    assert_eq!(
+        retained["detail"],
+        format!(
+            "{}: the staged branch has foreign or changed authority",
+            original.request.rt_op_id
+        ),
+    );
+    assert_eq!(git(&["rev-parse", &branch]), commit);
+
+    let mut successor = fixture.open(3, 'b', "1");
     successor.request.resources.worktree.name = "replacement".into();
     let response: OpenAgentCompleteResponse = fixture
         .post(OPEN_AGENT_COMPLETE_PATH, &successor)
@@ -44,12 +68,12 @@ async fn rejected_checkout_retains_git_and_allows_a_numbered_successor() {
         .json()
         .await
         .unwrap();
-    assert_eq!(response.authority_fence, 2);
+    assert_eq!(response.authority_fence, 3);
     assert_eq!(response.receipt.rt_op_id, successor.request.rt_op_id);
     assert_eq!(git(&["rev-parse", &branch]), commit);
 
     let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &original).await;
     assert!(!response.status().is_success());
     assert_eq!(git(&["rev-parse", &branch]), commit);
-    fixture.stop(3).await;
+    fixture.stop(4).await;
 }

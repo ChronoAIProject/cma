@@ -18,7 +18,9 @@ impl Failure<'_> {
                     return Err(invalid("Purge proof does not match reservation"));
                 }
             }
-            StartupRollbackProof::Worktree(_) if self.cause != RollbackCause::EffectRefused => {
+            StartupRollbackProof::Worktree(refusal)
+                if !refusal.observed_on_purge && self.cause != RollbackCause::EffectRefused =>
+            {
                 return Err(invalid(
                     "Agent checkout refusal requires EffectRefused rollback",
                 ));
@@ -31,7 +33,7 @@ impl Failure<'_> {
     pub(super) fn bind_terminal_proof(
         &self,
         row: &Document,
-        reservation: &Document,
+        reservation: &mut Document,
         filter: &mut Document,
     ) -> Result<bool, ApplyError> {
         match self.proof {
@@ -41,10 +43,20 @@ impl Failure<'_> {
                 {
                     return Ok(false);
                 }
-                filter.insert("startup_purge_reservation", reservation);
+                filter.insert("startup_purge_reservation", &*reservation);
             }
             StartupRollbackProof::Worktree(refusal) => {
                 let marker = serialize_to_bson(refusal).map_err(invalid)?;
+                if refusal.observed_on_purge {
+                    if row.get_document("startup_purge_reservation").ok() != Some(reservation)
+                        || row.contains_key(WORKTREE_REFUSAL)
+                    {
+                        return Ok(false);
+                    }
+                    filter.insert("startup_purge_reservation", &*reservation);
+                    reservation.insert(WORKTREE_REFUSAL, marker);
+                    return Ok(true);
+                }
                 if row.get(WORKTREE_REFUSAL) != Some(&marker)
                     || row.contains_key("startup_purge_reservation")
                 {
@@ -109,6 +121,11 @@ impl Failure<'_> {
 
     pub(super) fn retains_command(&self) -> bool {
         matches!(self.proof, StartupRollbackProof::Worktree(_))
+            && matches!(
+                self.rollback.claim.agent.origin,
+                layer2_core::sandbox::AgentOrigin::Manual
+                    | layer2_core::sandbox::AgentOrigin::WorkspaceProfile { .. }
+            )
     }
 
     pub(super) async fn check_startup_command(

@@ -86,6 +86,14 @@ pub struct AgentWorktreeRecoveryMutation {
     pub workspace: Workspace,
 }
 
+fn recovery_startup_id(agent: &Agent, requester: &SubjectId, operation_id: &str) -> String {
+    crate::DeterministicKeyTree::ingress_scope_key(
+        requester.as_str(),
+        "recover_agent_worktree",
+        &format!("{}:{operation_id}", agent.id),
+    )
+}
+
 fn valid_operation(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -140,6 +148,17 @@ impl Agent {
             .worktree_recoveries
             .first()
             .map_or(&self.worktree_id, |attempt| &attempt.original_worktree.id)
+    }
+
+    /// Match the numbered startup admitted for the most recent replacement Worktree.
+    pub fn is_worktree_recovery_startup(&self, lease: &ActiveOpLease) -> bool {
+        lease.op_kind == MajorOpKind::StartAgent
+            && self.work.worktree_recoveries.last().is_some_and(|attempt| {
+                self.worktree_id == attempt.successor_worktree_id
+                    && lease.originating_fence() > attempt.original_next_fence
+                    && lease.op_id
+                        == recovery_startup_id(self, &attempt.requested_by, &attempt.operation_id)
+            })
     }
 
     pub fn validate_worktree_recoveries(&self) -> Result<(), SandboxModelError> {
@@ -395,11 +414,7 @@ pub fn plan_agent_worktree_recovery(
         .and_then(|seconds| seconds.checked_mul(1000))
         .and_then(|millis| i64::try_from(millis).ok())
         .ok_or(Error::WorktreeRecoveryConflict)?;
-    let start_id = crate::DeterministicKeyTree::ingress_scope_key(
-        caller.subject.as_str(),
-        "recover_agent_worktree",
-        &format!("{}:{operation_id}", agent.id),
-    );
+    let start_id = recovery_startup_id(agent, &caller.subject, operation_id);
     let mut startup = ActiveOpLease::successor(
         None,
         start_id,

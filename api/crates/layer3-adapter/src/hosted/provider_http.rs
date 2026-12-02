@@ -57,10 +57,19 @@ pub(super) fn decode_control_bytes(
         .map_err(|_| AdapterError::Rejected("runtime control response is malformed".into()))
 }
 
+pub(super) fn checkout_refusal_code(request: &super::HostedMutation) -> Option<&'static str> {
+    match request {
+        super::HostedMutation::OpenComplete(_) => Some("agent_worktree_checkout_retained"),
+        super::HostedMutation::PurgeSlot(_) => Some("agent_purge_checkout_retained"),
+        _ => None,
+    }
+}
+
 pub(super) fn decode_mutation_failure(
     status: http::StatusCode,
     bytes: &[u8],
     install_skill: bool,
+    checkout_refusal_code: Option<&str>,
 ) -> Option<AdapterError> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -81,6 +90,15 @@ pub(super) fn decode_mutation_failure(
         || failure.retryable != (status == http::StatusCode::SERVICE_UNAVAILABLE)
     {
         return None;
+    }
+    if !failure.retryable
+        && checkout_refusal_code == Some(failure.code)
+        && !failure.detail.is_empty()
+    {
+        return Some(AdapterError::Rejected(format!(
+            "{}: {}",
+            failure.code, failure.detail
+        )));
     }
     if !failure.retryable
         && matches!(
@@ -364,7 +382,7 @@ mod tests {
             } else {
                 http::StatusCode::BAD_REQUEST
             };
-            let error = decode_mutation_failure(status, &bytes, false);
+            let error = decode_mutation_failure(status, &bytes, false, None);
             assert_eq!(
                 matches!(error, Some(AdapterError::OperationIdentityConflict(_))),
                 conflict

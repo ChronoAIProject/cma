@@ -10,6 +10,13 @@ use layer3_adapter::wire::v4::{
     OpenAgentCompleteReceipt, PreparedAgentResources, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::supervisor) struct CheckoutRefusal {
+    pub authority_fence: u64,
+    pub detail: String,
+}
+
 impl Supervisor {
     pub(crate) async fn validate_open_agent_receipt(
         &self,
@@ -110,6 +117,12 @@ impl Supervisor {
                 .is_some_and(|target| target != &binding.worktree)
             {
                 return Err(invalid_slot_record());
+            }
+            if let Some(refusal) = &binding.checkout_refusal {
+                return Err(RuntimeError::rejected(
+                    "agent_purge_checkout_retained",
+                    format!("{}: {}", binding.operation, refusal.detail),
+                ));
             }
         } else if let Some(target) = &request.worktree {
             crate::paths::safe_component(&target.workspace, "workspace name")?;
@@ -233,7 +246,8 @@ impl Supervisor {
             &request.worktree.workspace,
             &request.worktree.name,
         );
-        let mut binding = match SlotBinding::read(&self.config, &request.agent_id)? {
+        let prior = SlotBinding::read(&self.config, &request.agent_id)?;
+        let mut binding = match prior {
             Some(binding)
                 if binding.operation == operation
                     && binding.workspace == *workspace
@@ -241,8 +255,18 @@ impl Supervisor {
             {
                 binding
             }
-            Some(_) => return Err(invalid_slot_record()),
-            None => {
+            prior => {
+                if let Some(previous) = &prior {
+                    if previous.workspace != *workspace
+                        || previous.worktree.workspace != request.worktree.workspace
+                        || previous.worktree == request.worktree
+                        || previous.checkout_refusal.as_ref().is_none_or(|failure| {
+                            permit.accepted_fence() <= failure.authority_fence
+                        })
+                    {
+                        return Err(invalid_slot_record());
+                    }
+                }
                 if DirectoryIdentity::inspect(&home)?.is_some()
                     || DirectoryIdentity::inspect(&worktree)?.is_some()
                 {
@@ -272,6 +296,7 @@ impl Supervisor {
                     home_adoption: None,
                     worktree_identity: None,
                     worktree_stage_attempt: 0,
+                    checkout_refusal: None,
                     registration: None,
                     conversation: None,
                     writer: None,
@@ -282,17 +307,27 @@ impl Supervisor {
                 binding
             }
         };
+        if let Some(refusal) = &binding.checkout_refusal {
+            return Err(RuntimeError::rejected(
+                "agent_worktree_checkout_retained",
+                refusal.detail.clone(),
+            ));
+        }
         if binding.registration.is_none() {
             binding = match self.prepare_worktree_stage(permit, binding.clone()).await {
                 Ok(Ok(binding)) => binding,
                 Ok(Err(refusal)) => return Ok(Err(refusal)),
                 Err(error) if error.code == "worktree_add_indeterminate" && !error.retryable => {
                     let config = self.config.clone();
-                    let detached = self
+                    let refusal = CheckoutRefusal {
+                        authority_fence: permit.accepted_fence(),
+                        detail: error.detail.clone(),
+                    };
+                    let retained = self
                         .mutations
                         .mutation_ledger()?
                         .publish_mutation(permit, move || {
-                            let current = SlotBinding::read(&config, &binding.slot)?
+                            let mut current = SlotBinding::read(&config, &binding.slot)?
                                 .ok_or_else(invalid_slot_record)?;
                             if current.operation != binding.operation
                                 || current.workspace != binding.workspace
@@ -309,11 +344,12 @@ impl Supervisor {
                             {
                                 return Err(invalid_slot_record());
                             }
-                            // Only the slot record is released. Leave the disputed Git state in place.
-                            SlotBinding::remove(&config, &current.slot)
+                            // Keep this evidence across a lost response or runtime restart.
+                            current.checkout_refusal = Some(refusal);
+                            current.write(&config)
                         })
                         .await?;
-                    return match detached {
+                    return match retained {
                         Ok(()) => Err(RuntimeError::rejected(
                             "agent_worktree_checkout_retained",
                             error.detail,

@@ -16,6 +16,7 @@ impl AgentStartupWriteCustody
                 reserved.map(|reserved| AgentPurgePlan {
                     authority_fence: reserved.authority_fence,
                     provenance: reserved.provenance,
+                    open_payload_sha256: reserved.open_payload_sha256,
                 })
             })
     }

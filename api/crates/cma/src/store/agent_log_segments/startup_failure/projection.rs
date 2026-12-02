@@ -399,11 +399,11 @@ impl Failure<'_> {
             .as_ref()
             .filter(|_| !self.retains_command())
         {
-            let identity = doc! {
-                "op_id": &lease.op_id,
-                "admission_key": lease.effect_keys(id)
-                    .supervisor_operation_key("open_agent_complete").as_str(),
-            };
+            let identity = crate::store::startup_open::startup_command_operation(
+                &row,
+                &projection.agent,
+                lease,
+            )?;
             if !store
                 .startup_failure_matches(
                     scope.session(),
