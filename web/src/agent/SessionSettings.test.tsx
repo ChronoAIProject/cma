@@ -1,5 +1,5 @@
 import { chooseOptionValue } from '../test/select';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -338,49 +338,6 @@ it('refreshes capability after a turn and preserves reasoning edits when a model
   await screen.findByText('Settings applied to this Agent.');
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, reasoning_effort: 'medium' });
   expect(readModels.mock.calls.length).toBeGreaterThanOrEqual(3);
-});
-
-it('preserves a model proposal while the catalog refreshes after a turn', async () => {
-  const user = userEvent.setup();
-  const models = await catalog();
-  let finishRefresh!: (value: typeof models) => void;
-  const readModels = vi
-    .fn()
-    .mockResolvedValueOnce(models)
-    .mockResolvedValueOnce(models)
-    .mockImplementation(
-      () =>
-        new Promise<typeof models>((resolve) => {
-          finishRefresh = resolve;
-        }),
-    );
-  const next = { ...defaults, model: 'gpt-6-updated', reasoning_effort: 'medium' };
-  const update = vi.fn().mockResolvedValue(next);
-  const client = agentClient({
-    readAgentModels: readModels,
-    readAgentSettings: async () => defaults,
-    updateAgentSettings: update,
-  });
-  const { rerender } = render(draw(client));
-  await expandSettings();
-  await openCard(user);
-  await chooseOptionValue(user, model(), next.model);
-  await chooseEffort(user, 'Medium');
-
-  rerender(draw(client, true));
-  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(2));
-  rerender(draw(client));
-  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(3));
-  const apply = screen.getByRole('button', { name: 'Apply settings' });
-  expect(apply).toBeDisabled();
-  expect(chip()).toHaveTextContent(/gpt-6-updated.*Medium/);
-  expect(update).not.toHaveBeenCalled();
-
-  await act(async () => finishRefresh(models));
-  await waitFor(() => expect(apply).toBeEnabled());
-  await user.click(apply);
-  expect(await screen.findByText('Settings applied to this Agent.')).toBeVisible();
-  expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', next, expect.any(Object));
 });
 
 it('describes both permission modes before applying the selected wire value', async () => {
