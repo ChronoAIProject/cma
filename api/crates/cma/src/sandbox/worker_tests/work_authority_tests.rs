@@ -1769,6 +1769,66 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+    async fn b1_phase_writes_retry_known_aborts_without_advancing_authority_twice() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+        let admin = fixture.client.database("admin");
+        let conflict = || {
+            admin.run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": { "times": 1_i32 },
+                "data": {
+                    "failCommands": ["update"],
+                    "appName": fixture.rows.namespace().db,
+                    "errorCode": 112_i32,
+                    "errorLabels": ["TransientTransactionError"],
+                },
+            })
+        };
+        let count = |reply: &bson::Document| {
+            reply
+                .get_i64("count")
+                .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
+        };
+        let off = || admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"});
+        let phases = fixture.store.sandbox_phases("reviving");
+        let ready_at = fixture.now_ms + 100;
+        let before = conflict().await.unwrap();
+        let scheduled = phases.schedule_retry(&fixture.ctx, ready_at).await;
+        assert_eq!(count(&off().await.unwrap()), count(&before) + 1);
+        assert_eq!(scheduled.unwrap(), Confirmed::Applied(()));
+        let mut updated = fixture.ctx.clone();
+        updated.attempt += 1;
+        let identity = doc! {"_id": fixture.ctx.resource_id()};
+        let row = fixture
+            .rows
+            .find_one(identity.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get_i64("op_attempt").unwrap(),
+            i64::from(updated.attempt)
+        );
+        assert_eq!(row.get_i64("op_retry_at_ms").unwrap(), ready_at);
+        assert_eq!(fixture.read_lease().await, fixture.ctx.lease);
+
+        let before = conflict().await.unwrap();
+        let cause = RollbackCause::EffectRefused;
+        let marked = phases.mark_fencing_rollback(&updated, Some(cause)).await;
+        assert_eq!(count(&off().await.unwrap()), count(&before) + 1);
+        assert_eq!(marked.unwrap(), Confirmed::Applied(cause));
+        let row = fixture.rows.find_one(identity).await.unwrap().unwrap();
+        assert_eq!(
+            row.get_i64("op_attempt").unwrap(),
+            i64::from(updated.attempt)
+        );
+        let mut lease = fixture.ctx.lease.clone();
+        lease.phase = OpExecPhase::FencingRollback;
+        assert_eq!(fixture.read_lease().await, lease);
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
     async fn b1_recovery_resolves_ambiguous_r1_commit_and_refuses_late_c() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
         let admin = fixture.client.database("admin");
