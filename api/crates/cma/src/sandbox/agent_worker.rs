@@ -366,10 +366,10 @@ impl AgentWorker {
             .scoped_operations
             .get()
             .ok_or_else(attempt::scoped_store_unavailable)?;
-        Ok(authority
+        authority
             .run(claim.execute(self, operations, &|| authority.is_current()))
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))??)
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
     }
 }
 
