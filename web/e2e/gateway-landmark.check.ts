@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
@@ -132,22 +133,26 @@ test('LOCAL Channels and Consumers share status announcements across navigation'
   );
   const announcer = page.locator('[data-live-announcer]');
   const polite = announcer.locator('[aria-live="polite"]');
+  const channelSidebar = page.getByRole('region', { name: 'Channels', exact: true });
+  const consumerSidebar = page.getByRole('region', { name: 'Consumers', exact: true });
   try {
     await page.goto('/event-gateway');
-    await expect(page.getByText('Loading channels…')).toBeVisible();
-    await expect(polite.getByRole('img', { name: 'Loading channels…' })).toHaveCount(1);
+    await expect(
+      page.getByRole('main').getByText('Loading channels…', { exact: true }),
+    ).toBeVisible();
+    await expect(polite.getByText('Loading channels…', { exact: true })).toHaveCount(1);
     releaseChannels();
-    await expect(page.getByText('No channels yet.')).toBeVisible();
-    await expect(polite.getByRole('img', { name: 'No channels yet.' })).toHaveCount(1);
+    await expect(channelSidebar.getByText('No channels yet.', { exact: true })).toBeVisible();
+    await expect(polite.getByText('No channels yet.', { exact: true })).toHaveCount(1);
     await page
       .getByRole('navigation', { name: 'Event Gateway navigation' })
       .getByRole('button', { name: 'Consumers', exact: true })
       .press('Enter');
-    await expect(page.getByText('Loading consumers…')).toBeVisible();
-    await expect(polite.getByRole('img', { name: 'Loading consumers…' })).toHaveCount(1);
+    await expect(consumerSidebar.getByText('Loading consumers…', { exact: true })).toBeVisible();
+    await expect(polite.getByText('Loading consumers…', { exact: true })).toHaveCount(1);
     releaseConsumers();
-    await expect(page.getByText('No consumers yet.')).toBeVisible();
-    await expect(polite.getByRole('img', { name: 'No consumers yet.' })).toHaveCount(1);
+    await expect(consumerSidebar.getByText('No consumers yet.', { exact: true })).toBeVisible();
+    await expect(polite.getByText('No consumers yet.', { exact: true })).toHaveCount(1);
     await expect(announcer).toHaveCount(1);
   } finally {
     releaseChannels();
@@ -200,8 +205,9 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
   const assertive = announcer.locator('[aria-live="assertive"]');
   const polite = announcer.locator('[aria-live="polite"]');
   const refresh = page.getByRole('button', { name: 'Refresh channels', exact: true });
-  const failure = assertive.getByRole('img', { name: message });
-  const empty = polite.getByRole('img', { name: 'No channels yet.' });
+  const channels = page.getByRole('region', { name: 'Channels', exact: true });
+  const failure = assertive.getByText(message, { exact: true });
+  const empty = polite.getByText('No channels yet.', { exact: true });
   await expect(failure).toHaveCount(1);
   async function retryWith(outcome: boolean, result: typeof failure) {
     let release!: () => void;
@@ -209,27 +215,35 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
       release = resolve;
     });
     failed = outcome;
-    const previous = await result.getAttribute('aria-labelledby');
+    const previous = await result.count();
     const before = reads;
     await refresh.press('Enter');
     try {
       await expect.poll(() => reads).toBe(before + 1);
-      await expect(result).toHaveAttribute('aria-labelledby', previous!);
+      await expect(result).toHaveCount(previous);
       await expect(refresh).toBeFocused();
     } finally {
       release();
     }
     await expect(refresh).toHaveAttribute('aria-disabled', 'false');
     await expect(refresh).toBeFocused();
-    await expect(result).not.toHaveAttribute('aria-labelledby', previous!);
-    await expect(result).toHaveCount(1);
+    await expect(result).toHaveCount(previous + 1);
   }
   await retryWith(true, failure);
   failed = false;
   await refresh.press('Enter');
   await expect(empty).toHaveCount(1);
   await retryWith(false, empty);
-  await expect(failure).toHaveCount(0);
+  await expect(channels.getByText(message, { exact: true })).toHaveCount(0);
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => {
+    const engine = (window as unknown as { axe: typeof axe }).axe;
+    const { violations } = await engine.run('[data-live-announcer]', {
+      runOnly: ['role-img-alt'],
+    });
+    return violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }));
+  });
+  expect(violations).toEqual([]);
   expect(boundary.writes).toEqual([]);
 });
 
@@ -285,7 +299,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(
           page
             .locator('[data-live-announcer] [aria-live="assertive"]')
-            .getByRole('img', { name: 'Channels are temporarily unavailable.' }),
+            .getByText('Channels are temporarily unavailable.', { exact: true }),
         ).toHaveCount(1);
         await expect(welcome).toBeHidden();
         await expect(retry).toBeInViewport();
@@ -300,8 +314,7 @@ for (const theme of ['light', 'dark'] as const) {
 
         const announcement = page
           .locator('[data-live-announcer] [aria-live="assertive"]')
-          .getByRole('img', { name: 'Channels are temporarily unavailable.' });
-        const initialId = await announcement.getAttribute('aria-labelledby');
+          .getByText('Channels are temporarily unavailable.', { exact: true });
         for (const result of ['failure', 'success'] as const) {
           phase = result;
           retryReady = new Promise<void>((resolve) => {
@@ -319,8 +332,7 @@ for (const theme of ['light', 'dark'] as const) {
           if (result === 'failure') {
             await expect(retry).toBeEnabled();
             await expect(retry).toBeFocused();
-            await expect(announcement).toHaveCount(1);
-            await expect(announcement).not.toHaveAttribute('aria-labelledby', initialId!);
+            await expect(announcement).toHaveCount(2);
           }
         }
         await expect(welcome).toBeVisible();

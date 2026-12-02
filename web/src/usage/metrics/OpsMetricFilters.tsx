@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
 import { CustomRangeFields } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
@@ -107,9 +108,9 @@ export function OpsMetricFilters({
         errorId={errorId}
       />
       {selection.search && (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           This saved report has a legacy search. Choose a Sandbox and apply filters to replace it.
-        </p>
+        </AsyncStatus>
       )}
       <div className="usage-filter-submit">
         <Button
@@ -132,9 +133,9 @@ export function OpsMetricFilters({
         Clear filters
       </Button>
       {changed && (
-        <p className="usage-filter-notice" role="status">
+        <AsyncStatus as="p" live="polite" className="usage-filter-notice">
           Changes apply when you select Apply filters.
-        </p>
+        </AsyncStatus>
       )}
       {error && (
         <p className="usage-filter-range-error" id={errorId} role="alert">

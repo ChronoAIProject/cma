@@ -43,7 +43,12 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => rejectRead(new Error('Channel read failed')));
   expect(sidebar.getByText('Channel read failed')).toBeVisible();
-  expect(await screen.findByRole('img', { name: 'Channel read failed' })).toBeInTheDocument();
+  await waitFor(() => {
+    const region = document.querySelector<HTMLElement>(
+      '[data-live-announcer] [aria-live="assertive"]',
+    );
+    expect(region).toHaveTextContent('Channel read failed');
+  });
   expect(refresh).toHaveFocus();
   await actor.keyboard('{Enter}');
   expect(await sidebar.findByText('No channels yet.')).toBeVisible();
@@ -85,15 +90,14 @@ it.each([
         `[data-live-announcer] [aria-live="${mode}"]`,
       );
       if (!region) throw new Error('Missing shared announcement channel');
-      return within(region).getByRole('img', { name: result });
+      return within(region).getAllByText(result, { exact: true });
     };
-    await waitFor(() => expect(announcement()).toBeInTheDocument());
-    const first = announcement();
+    await waitFor(() => expect(announcement()).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Refresh channels' }));
-    expect(announcement()).toBe(first);
+    expect(announcement()).toHaveLength(1);
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => settleRefresh(response()));
-    await waitFor(() => expect(announcement()).not.toBe(first));
+    await waitFor(() => expect(announcement()).toHaveLength(2));
   },
 );
 

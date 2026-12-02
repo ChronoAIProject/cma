@@ -1,5 +1,5 @@
 import type { EventWorkerProfileInput } from '@cma/client';
-import { tabRecords } from './tabRecords';
+import { tabStorage } from './persisted';
 
 export interface WorkerSaveIntent {
   readonly key: string;
@@ -10,7 +10,7 @@ const storageKey = (owner: string, id: string) =>
   `cma:event-worker-save:${encodeURIComponent(owner)}:${encodeURIComponent(id)}`;
 
 export function readIntent(owner: string, id: string): WorkerSaveIntent | undefined {
-  const raw = tabRecords.get(storageKey(owner, id));
+  const raw = tabStorage().getItem(storageKey(owner, id));
   if (raw === null) return undefined;
   const value = JSON.parse(raw) as WorkerSaveIntent;
   if (
@@ -29,8 +29,8 @@ export function readIntent(owner: string, id: string): WorkerSaveIntent | undefi
   return value;
 }
 export function retainIntent(owner: string, id: string, intent: WorkerSaveIntent) {
-  tabRecords.write(storageKey(owner, id), JSON.stringify(intent));
+  tabStorage().setItem(storageKey(owner, id), JSON.stringify(intent));
 }
 export function clearIntent(owner: string, id: string) {
-  tabRecords.clear(storageKey(owner, id));
+  tabStorage().removeItem(storageKey(owner, id));
 }
