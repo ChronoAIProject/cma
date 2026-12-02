@@ -5,7 +5,7 @@ import { ConnectionWizard } from './ConnectionWizard';
 import type { ConnectionClient, ConnectionReport, ConnectionTarget } from './client';
 
 const target: ConnectionTarget = { type: 'launch', id: 'original-launch' };
-const flush = () => act(async () => undefined);
+const flush = () => act(async () => vi.dynamicImportSettled());
 const poll = () => act(async () => vi.advanceTimersByTimeAsync(2000));
 const fallback = () => screen.queryByRole('link', { name: 'Continue in NyxID' });
 
