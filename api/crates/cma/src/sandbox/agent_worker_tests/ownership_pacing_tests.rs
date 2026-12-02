@@ -306,6 +306,10 @@ async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_wo
             coordinator.background_cleanup_deferred(&agent.id).await,
             enabled
         );
+        assert_eq!(
+            fixture.run(&candidate).await,
+            crate::sandbox::agent_worker::ScheduleOutcome::Idle
+        );
         assert_eq!(h.stored(&agent.id).await, failed);
         assert_eq!(h.backend.requests().await.len(), before);
         assert_eq!(receiver.mutations().len(), mutations_before);

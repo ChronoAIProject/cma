@@ -79,6 +79,7 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
     for read_ms in [0, 200, 2_100, 30_000] {
         let (fixture, receiver) = scoped_receiver().await;
         let harness = &fixture.harness;
+        harness.backend.record_receiver_observations();
         let (admitted, command_id) =
             pending_startup_command(&fixture, "desktop-retry-boundary").await;
         let original_command = harness
