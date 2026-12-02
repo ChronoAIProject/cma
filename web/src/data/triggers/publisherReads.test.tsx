@@ -48,3 +48,30 @@ it('reads publisher pages by cursor and rejects a cursor that does not advance',
   await waitFor(() => expect(hook.result.current.state.status).toBe('error'));
   expect(list).toHaveBeenLastCalledWith({ cursor: 'next', signal: expect.any(AbortSignal) });
 });
+
+it('withdraws a successful list on owner change and recovers from an explicit transient retry', async () => {
+  const { client } = publisherFixture();
+  const list = vi
+    .fn<typeof client.triggers.list>()
+    .mockResolvedValueOnce({ items: [draft] })
+    .mockRejectedValueOnce(new TypeError('Fixture transport unavailable'))
+    .mockResolvedValueOnce({ items: [] });
+  const source = { ...client, triggers: { ...client.triggers, list } };
+  const hook = renderHook(({ owner }) => usePublisherTriggers({ owner, client: source }), {
+    initialProps: { owner: 'first' },
+  });
+  await waitFor(() =>
+    expect(hook.result.current.state).toEqual({ status: 'ready', value: { items: [draft] } }),
+  );
+  hook.rerender({ owner: 'second' });
+  expect(hook.result.current.state).toEqual({ status: 'loading' });
+  await waitFor(() =>
+    expect(hook.result.current.state).toMatchObject({ status: 'error', transient: true }),
+  );
+  expect(list).toHaveBeenCalledTimes(2);
+  act(() => hook.result.current.reload());
+  await waitFor(() =>
+    expect(hook.result.current.state).toEqual({ status: 'ready', value: { items: [] } }),
+  );
+  expect(list).toHaveBeenCalledTimes(3);
+});

@@ -33,6 +33,14 @@ test('Platform Settings retains a draft after a revision conflict', async ({ pag
   await page.getByRole('button', { name: 'Edit Agent log retention' }).press('Enter');
   const retention = page.getByRole('spinbutton', { name: 'Agent log retention (days)' });
   await retention.fill('45');
+  await page.getByRole('tab', { name: 'Warm pools' }).click();
+  await expect(page.getByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Stay' }).click();
+  await expect(page.getByRole('tab', { name: 'Platform settings' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(retention).toHaveValue('45');
   const save = page.getByRole('button', { name: 'Save settings' });
   await save.press('Enter');
   await expect(page.getByText('Your draft is retained.', { exact: false })).toBeVisible();
@@ -49,4 +57,9 @@ test('Platform Settings retains a draft after a revision conflict', async ({ pag
     originalRevision + 1,
   ]);
   expect(writes.at(-1)?.settings.retention.agent_log_days).toBe(45);
+  await page.getByRole('tab', { name: 'Warm pools' }).click();
+  await expect(page.getByRole('tab', { name: 'Warm pools' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });

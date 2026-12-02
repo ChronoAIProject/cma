@@ -1,8 +1,13 @@
+import { ApiError } from '@cma/client';
 import { hashKey, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import type { DocumentsClient } from '../../api/documents';
 import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
 import { useQuerySession } from '../queryIdentity';
+import { clearObservedRetryFloor, rememberRetryFloor, waitForRetryFloor } from '../authorizedRetry';
+
+const quotaRefreshIntervalMs = 3_000;
+const quotaRefreshAttempts = 5;
 
 export function useDocumentQuery<Value>(
   client: DocumentsClient,
@@ -18,7 +23,8 @@ export function useDocumentQuery<Value>(
   const owner = session.subject ?? viewer ?? observer;
   const source = resourceScopeId(client);
   const lifetime = resourceScopeId(session.signal);
-  const generation = JSON.stringify([owner, session.epoch, source, lifetime, enabled]);
+  const authority = JSON.stringify([owner, session.epoch, source]);
+  const generation = JSON.stringify([authority, lifetime, enabled]);
   const observerScope = [owner, session.epoch, 'documents', source, lifetime, observer];
   const key = [...observerScope, enabled && read !== undefined, ...scope];
   const hash = hashKey(key);
@@ -46,7 +52,8 @@ export function useDocumentQuery<Value>(
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       refetchInterval: poll
-        ? (query) => poll(query.state.data, query.state.dataUpdateCount)
+        ? ({ state }) =>
+            state.status === 'success' ? poll(state.data, state.dataUpdateCount) : false
         : false,
       refetchIntervalInBackground: false,
     },
@@ -71,8 +78,56 @@ export function useDocumentQuery<Value>(
     pending: !enabled || !read || current?.status === 'pending' || current === undefined,
     enabled,
     generation,
+    authority,
     cancel: () => void queryClient.cancelQueries({ queryKey: observerScope }),
   };
+}
+
+export function useDocumentQuotaQuery(
+  client: DocumentsClient,
+  deletedDocumentId: string | undefined,
+  revision: number,
+  viewer: string,
+) {
+  const cache = useQueryClient(useResourceQueryClient());
+  const retryScope = JSON.stringify(['document-quota', viewer, resourceScopeId(client)]);
+  const quota = client.quota;
+  return useDocumentQuery(
+    client,
+    ['quota', deletedDocumentId, revision],
+    quota
+      ? async (signal) => {
+          // Refresh starts a new observation without bypassing a server deadline.
+          const observed = await waitForRetryFloor(cache, retryScope, signal);
+          try {
+            const value = await quota({ deletedDocumentId, signal });
+            signal.throwIfAborted();
+            clearObservedRetryFloor(cache, retryScope, observed);
+            return value;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof ApiError && (error.status === 429 || error.status === 503)) {
+              const delay = error.retryAfterMs ?? 0;
+              if (Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647) {
+                rememberRetryFloor(cache, retryScope, {
+                  retryAt: Date.now() + delay,
+                  failures: 1,
+                  httpStatus: error.status,
+                });
+              }
+            }
+            throw error;
+          }
+        }
+      : undefined,
+    viewer,
+    (value, updates) =>
+      value?.state === 'ready' &&
+      value.reclaim_state === 'pending' &&
+      updates <= quotaRefreshAttempts
+        ? quotaRefreshIntervalMs
+        : false,
+  );
 }
 
 export function useDocumentSearch(query: string): string {

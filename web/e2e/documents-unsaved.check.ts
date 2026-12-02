@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { LocalDocuments, documentId } from './documents.fixture';
@@ -188,7 +189,10 @@ for (const change of ['title', 'body', 'both']) {
       await page.evaluate(() => ({ state: window.history.state, length: window.history.length })),
     ).toEqual(history);
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect(titleOf(page)).toBeDisabled();
+    await expect(page.locator('header').getByRole('heading', { level: 1 })).toHaveText(
+      expectedTitle,
+    );
+    await expect(titleOf(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
     await page.getByRole('link', { name: 'Artifacts', exact: true }).click();
     await stay(page);
@@ -294,8 +298,31 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   const metrics = new LocalUsageMetrics();
   await metrics.route(page);
   await titleOf(page).fill('Usage draft');
+  await editorOf(page).press('ControlOrMeta+a');
+  await page.keyboard.insertText('Draft body');
+  await expect(editorOf(page)).toHaveText('Draft body');
+  await expect(page.locator('.document-workspace__save-status')).toHaveText('Unsaved changes');
   const editor = await editorOf(page).elementHandle();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.ok(editor);
+  let allowRecheck!: () => void;
+  const recheck = new Promise<void>((resolve) => {
+    allowRecheck = resolve;
+  });
+  await page.route('**/auth/session', async (route) => {
+    await recheck;
+    await route.fallback();
+  });
+  const renewal = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/auth/session',
+  );
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(editorOf(page)).toHaveCount(0);
+    expect(await editor.evaluate((node) => node.isConnected)).toBe(true);
+  } finally {
+    allowRecheck();
+  }
+  await renewal;
   await expect(titleOf(page)).toHaveValue('Usage draft');
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
@@ -307,10 +334,25 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   await expect(confirm(page)).toHaveCount(0);
   await usage.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(titleOf(page)).toHaveValue('Usage draft');
+  await expect(editorOf(page)).toHaveText('Draft body');
   expect(await editorOf(page).evaluate((node, original) => node === original, editor)).toBe(true);
   await page.getByRole('button', { name: 'Back to artifacts' }).click();
   await stay(page);
   expect(fixture.writes).toEqual([]);
+});
+
+test('LOCAL a session renewal discards the old editor after document access is refused', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = await openDocument(page, baseURL!);
+  const editor = await editorOf(page).elementHandle();
+  assert.ok(editor);
+  fixture.exists = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+  await expect(editorOf(page)).toHaveCount(0);
+  expect(await editor.evaluate((node) => node.isConnected)).toBe(false);
 });
 
 test('LOCAL unsaved Back restores an older entry without the app history marker', async ({

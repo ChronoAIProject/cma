@@ -211,3 +211,30 @@ it('refuses a retained prefix for a different turn without showing its bytes', a
   expect(read).toHaveBeenCalledOnce();
   expect(view.result.current.conversation.messages).toEqual([]);
 });
+
+it('aborts a retained prefix on viewer change and ignores the previous viewer’s late bytes', async () => {
+  let finish!: (value: typeof page) => void;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ output: null, offset: 0, content: '', next: null });
+  const client = agentClient({ readRetainedOutput: read });
+  const conversation = history();
+  const hook = renderHook(
+    ({ viewerId }) => useRetainedOutput({ client, agentId: 'agent', viewerId }, conversation),
+    { initialProps: { viewerId: 'former' } },
+  );
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  hook.rerender({ viewerId: 'current' });
+  expect(hook.result.current.conversation.messages).toEqual([]);
+  const options = read.mock.calls[0]?.at(-1);
+  expect(options?.signal?.aborted).toBe(true);
+  await act(async () => finish(page));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(hook.result.current.conversation.messages).toEqual([]);
+});

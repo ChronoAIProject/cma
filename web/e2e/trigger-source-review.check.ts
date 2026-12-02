@@ -180,3 +180,37 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL first draft save preserves the originating step at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await expect(page.getByRole('heading', { name: 'What it opens' })).toBeVisible();
+      const repository = harness.fixture.publicJourneys.repository;
+      await page.getByLabel('GitHub repository (optional)').fill(repository.url);
+      await page.getByLabel('GitHub repository ref').fill(repository.reference);
+      await next.press('Enter');
+      await next.press('Enter');
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Saved draft');
+      await next.press('Enter');
+      const heading = page.getByRole('heading', { name: 'Where it lives', exact: true });
+      await expect(heading).toBeFocused();
+      await page.getByRole('button', { name: 'Save draft', exact: true }).press('Enter');
+      await expect(page).toHaveURL(/\/triggers\/manage\/.+/);
+      await expect(heading).toBeFocused();
+      expect(
+        harness.commands.filter((command) => command.path === '/api/v1/triggers'),
+      ).toHaveLength(1);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
