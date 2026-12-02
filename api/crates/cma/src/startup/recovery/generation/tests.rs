@@ -199,7 +199,7 @@ async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
     let gate = Gate::new();
     let dependency = Dependency::default();
     dependency.checked(Clock::now(), true);
-    let openapi = OpenApi::default();
+    let mut openapi = OpenApi::default();
     let app = layer1_public::rest::router()
         .route("/livez", get(crate::health::liveness))
         .route("/ready", get(crate::health::liveness))
@@ -210,8 +210,7 @@ async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
 
     let (started, running) = tokio::sync::oneshot::channel();
     let (release, held) = tokio::sync::oneshot::channel();
-    let mut shutdown = ShutdownCoordinator::new();
-    openapi.start(&mut shutdown, dependency.clone(), move || {
+    openapi.start(dependency.clone(), move || {
         started.send(()).unwrap();
         held.blocking_recv().unwrap();
         panic!("warmup failed");
@@ -232,9 +231,9 @@ async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
         tokio::task::yield_now().await;
         release.send(()).unwrap();
     };
-    let (joined, ()) = tokio::join!(openapi.join_workers(shutdown, deadline), release);
+    let (joined, ()) = tokio::join!(openapi.join(deadline), release);
     assert_eq!(
-        joined.unwrap().unwrap_err(),
+        joined.unwrap_err(),
         "OpenAPI cache initialization failed: warmup failed"
     );
     assert!(dependency.has_failed());
@@ -247,25 +246,36 @@ async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
 
 #[tokio::test(start_paused = true)]
 async fn held_openapi_prevents_confirming_generation_drain() {
+    assert_held_openapi_drain("true", DrainCause::PreStop).await;
+    assert_held_openapi_drain("false", DrainCause::Shutdown).await;
+}
+
+async fn assert_held_openapi_drain(containment: &str, cause: DrainCause) {
     let config = crate::config::test_fixture::configured(&[(
         "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
-        "true",
+        containment,
     )])
     .unwrap();
     let gate = Gate::new();
-    let openapi = OpenApi::default();
+    let mut openapi = OpenApi::default();
     let service = gate::Generation::new(openapi.protect(Router::new()), None, None, None);
     assert!(gate.publish(service.clone()));
     let (started, running) = tokio::sync::oneshot::channel();
     let (release, held) = tokio::sync::oneshot::channel();
-    let mut shutdown = ShutdownCoordinator::new();
-    openapi.start(&mut shutdown, Dependency::default(), move || {
+    openapi.start(Dependency::default(), move || {
         started.send(()).unwrap();
         held.blocking_recv().unwrap();
     });
     running.await.unwrap();
-    gate.close_for(DrainCause::PreStop);
-    let draining = teardown(&config, &gate, service.clone(), None, shutdown);
+    gate.close_for(cause);
+    let draining = drain::teardown_with_openapi(
+        &config,
+        &gate,
+        service.clone(),
+        None,
+        ShutdownCoordinator::new(),
+        &mut openapi,
+    );
     let expire = async {
         tokio::time::advance(PRESTOP_LIMIT).await;
     };

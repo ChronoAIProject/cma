@@ -30,7 +30,7 @@ pub(super) mod mongo {
     async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
         const COUNT: u32 = 50_000;
         if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
-            crate::startup::run_fixture_process().await;
+            super::run_fixture_process().await;
             return;
         }
         let fixture = Fixture::start(COUNT, false).await;
@@ -513,4 +513,91 @@ pub(super) mod mongo {
             .build()
             .unwrap()
     }
+}
+
+pub(super) async fn verify_shard_membership(
+    fixture: &fixture::Fixture,
+    bind: &str,
+    authority: &str,
+    replicas: &str,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let inventory = listener.local_addr().unwrap();
+    let (entered, observed) = watch::channel(false);
+    let stub = Router::new().fallback(move || {
+        let entered = entered.clone();
+        async move {
+            entered.send_replace(true);
+            std::future::pending::<axum::http::StatusCode>().await
+        }
+    });
+    let provider = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
+    let mut command = fixture.command(bind, &inventory.to_string(), authority);
+    command
+        .env("CMA_E1_PROCESS_CHILD", "shard-membership")
+        .env("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", replicas);
+    let output = tokio::time::timeout(Duration::from_secs(35), command.output())
+        .await
+        .expect("shard membership check exceeded its deadline")
+        .unwrap();
+    assert!(*observed.borrow(), "the provider must see a held request");
+    assert!(
+        output.status.success(),
+        "shard membership with replicas={replicas}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    provider.abort();
+    assert!(provider.await.unwrap_err().is_cancelled());
+}
+
+async fn run_fixture_process() {
+    if std::env::var("CMA_E1_PROCESS_CHILD").as_deref() != Ok("shard-membership") {
+        crate::startup::serve().await.unwrap();
+        return;
+    }
+    let StartupConfig::Execution(config) = StartupConfig::from_env().unwrap() else {
+        panic!("fixture requires the execution composition");
+    };
+    let StartupComposition::Execution(mut composition) = StartupComposition::build(
+        &config,
+        #[cfg(feature = "qualification-hooks")]
+        None,
+    )
+    .await
+    .unwrap() else {
+        panic!("fixture requires the execution generation");
+    };
+    let manager = composition.agent_manager.clone();
+    let router = composition.shard_router.clone();
+    let initial = router
+        .snapshot(tokio::time::Instant::now())
+        .map(|view| view.valid_until());
+    assert_eq!(initial.is_some(), manager.is_none());
+    if let Some(manager) = &manager {
+        manager.activate().await.unwrap();
+    }
+    let mut shutdown = ShutdownCoordinator::new();
+    composition.start_shard_membership(&mut shutdown);
+    let membership = async {
+        if let Some(initial_deadline) = initial {
+            tokio::time::sleep_until(initial_deadline).await;
+            assert!(router.snapshot(tokio::time::Instant::now()).is_some());
+        } else {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while router.snapshot(tokio::time::Instant::now()).is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the generation must publish distributed placement");
+        }
+    };
+    tokio::select! {
+        () = membership => (),
+        result = composition.verify_provider() => panic!("provider inventory must remain held: {result:?}"),
+    }
+    super::withdraw_fixture_placement(router.clone());
+    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
+    assert_eq!(shutdown.drain().await, 0);
+    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
 }

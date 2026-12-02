@@ -91,13 +91,20 @@ impl ControlPlaneComposition {
         &mut self,
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
     ) {
-        if let Some(membership) = self.shard_membership.take() {
-            membership.register(shutdown);
-        }
+        self.start_shard_membership(shutdown);
         if let Some(dispatcher) = self.creation_dispatcher.take() {
             dispatcher.resume_pending();
         }
         Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
+    }
+
+    pub(crate) fn start_shard_membership(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
     }
 
     /// Consume the prepared worker once so a repeated start cannot register it again.
