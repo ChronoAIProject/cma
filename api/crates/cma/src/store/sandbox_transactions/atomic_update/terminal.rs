@@ -6,7 +6,7 @@ use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
@@ -36,11 +36,44 @@ impl SettledImageUpdate {
 }
 
 pub(super) struct ImageUpdateTerminal<'a> {
-    pub(super) next: &'a Sandbox,
+    pub(super) next: &'a mut Sandbox,
     pub(super) dispatch: Option<&'a ImageUpdateBatchDispatch>,
     pub(super) receipt_sha256: &'a str,
     pub(super) companions: Document,
     pub(super) rollback: Option<(QuiescenceProof, RollbackCause)>,
+}
+
+fn record_rollback_failure(
+    sandbox: &mut Sandbox,
+    target_image: &str,
+    restored_image: &str,
+    cause: RollbackCause,
+) {
+    let Some(state) = sandbox.lifecycle.runtime_update.as_mut() else {
+        return;
+    };
+    let Some(request) = state.request.as_mut().filter(|request| {
+        request.target_version == target_image
+            && request.started_at.is_some()
+            && request.completed_at.is_none()
+    }) else {
+        return;
+    };
+    let (class, detail) = match cause {
+        RollbackCause::EffectRefused => (
+            "terminal_validation",
+            "the runtime image update was refused",
+        ),
+        RollbackCause::Deadline => (
+            "runtime_update_failed",
+            "the runtime image update timed out",
+        ),
+    };
+    request.failure.get_or_insert_with(|| TypedFailure {
+        class: class.into(),
+        detail: detail.into(),
+    });
+    state.observed_version = restored_image.into();
 }
 
 impl MongoSandboxStore {
@@ -179,6 +212,16 @@ impl MongoSandboxStore {
             || next.pending_followup_update().is_some()
         {
             return Err(conflict());
+        }
+        if let Some((_, cause)) = &publication.rollback {
+            record_rollback_failure(
+                next,
+                &target.target_image,
+                &target.original.runtime_version,
+                *cause,
+            );
+            next.validate()
+                .map_err(|error| corrupt(error.to_string()))?;
         }
         let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
         fields.remove("pending_followup_update");
