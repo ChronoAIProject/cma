@@ -135,8 +135,6 @@ test('measures owning-layer operations by file and keeps baseline equality and c
   const { write, run, freeze, git, commit } = fixture(t);
   git('init', '-q');
   write('src/ui/consumer.ts', 'button.focus();');
-  freeze();
-  const baseline = commit();
 
   const contract = {
     'ui/focus.ts': {
@@ -146,6 +144,8 @@ test('measures owning-layer operations by file and keeps baseline equality and c
   };
   write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
   write('src/ui/focus.ts', 'target.focus();');
+  freeze();
+  const baseline = commit();
   assert.equal(run([], baseline).status, 0, 'the named owner operation has an exact count');
 
   write('src/ui/focus.ts', 'target.focus(); fallback.focus();');
@@ -153,6 +153,27 @@ test('measures owning-layer operations by file and keeps baseline equality and c
   assert.equal(extraOwnerSite.status, 1);
   assert.match(extraOwnerSite.stderr, /ui\/focus\.ts focus is 2, owner contract records 1/);
 
+  contract['ui/focus.ts'].counts.focus = 2;
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
+  const raisedAllowance = run([], baseline);
+  assert.equal(raisedAllowance.status, 1);
+  assert.match(raisedAllowance.stderr, /ui\/focus\.ts focus owner allowance increased from 1 to 2/);
+
+  contract['ui/focus.ts'].counts.focus = 1;
+  contract['ui/added.ts'] = {
+    reason: 'Another focus implementation.',
+    counts: { focus: 1 },
+  };
+  write('src/ui/added.ts', 'target.focus();');
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
+  write('src/ui/focus.ts', 'target.focus();');
+  const expandedScope = run([], baseline);
+  assert.equal(expandedScope.status, 1);
+  assert.match(expandedScope.stderr, /ui\/added\.ts focus owner allowance increased from 0 to 1/);
+
+  delete contract['ui/added.ts'];
+  write('src/ui/added.ts', 'export {};');
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
   write('src/ui/focus.ts', 'target.focus();');
   write('src/ui/consumer.ts', 'button.focus(); other.focus();');
   freeze();
@@ -168,4 +189,36 @@ test('measures owning-layer operations by file and keeps baseline equality and c
   assert.equal(run([], baseline).status, 0);
   const current = commit();
   assert.deepEqual(JSON.parse(run(['--print', current]).stdout), freeze());
+
+  write('src/ui/focus.ts', 'export {};');
+  write('scripts/migration-counts-owner-sites.json', '{}');
+  assert.equal(run([], current).status, 0, 'a removed owner operation lowers its allowance');
+});
+
+test('uses the original owner ceilings when the base predates the manifest', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  write('src/ui/consumer.ts', 'export {};');
+  freeze();
+  const baseline = commit();
+  const contract = {
+    'api-client/cancellation.ts': {
+      reason: 'The shared request cancellation implementation.',
+      counts: { abortController: 1 },
+    },
+  };
+
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
+  write('src/api-client/cancellation.ts', 'new AbortController();');
+  assert.equal(run([], baseline).status, 0);
+
+  contract['api-client/cancellation.ts'].counts.abortController = 2;
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
+  write('src/api-client/cancellation.ts', 'new AbortController(); new AbortController();');
+  const raisedAllowance = run([], baseline);
+  assert.equal(raisedAllowance.status, 1);
+  assert.match(
+    raisedAllowance.stderr,
+    /api-client\/cancellation\.ts abortController owner allowance increased from 1 to 2/,
+  );
 });
