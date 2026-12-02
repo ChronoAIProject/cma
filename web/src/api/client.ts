@@ -140,6 +140,7 @@ export interface AgentLifecycleOperationEvent {
 export interface AgentLifecycleOperationView {
   readonly id: string;
   readonly accepted_at?: string;
+  readonly responseTime?: number;
   readonly status: string;
   readonly phase: string;
   readonly agent_id?: string;

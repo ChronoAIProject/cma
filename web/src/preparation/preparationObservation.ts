@@ -1,4 +1,4 @@
-import type { AgentLifecycleOperationView } from '../api/client';
+import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import { orderedProvisioningEvents } from '../create/agentProvisioning';
 
 export function preparationServerTiming(operation?: AgentLifecycleOperationView) {
@@ -30,25 +30,38 @@ export function advancePreparationAnchor(
   return previous && previous.time + (next.sample - previous.sample) >= next.time ? previous : next;
 }
 
-// The Task Home handoff carries the same observation to the Agent route.
-// Retain its projection for as long as either view owns the snapshot.
 const anchors = new WeakMap<AgentLifecycleOperationView, PreparationAnchor>();
+// Recover the same projection after a view remounts or drops its unreadable snapshot.
+// The cache is tab-local and contains only timing evidence from authorized reads.
+const recentAnchors = new WeakMap<CmaWebClient, Map<string, PreparationAnchor>>();
+const recentLimit = 32;
 
 export function recordPreparationObservation(
   operation: AgentLifecycleOperationView,
-  previous?: AgentLifecycleOperationView,
+  client: CmaWebClient,
+  owner?: string,
 ) {
-  if (anchors.has(operation)) return;
-  const { observed } = preparationServerTiming(operation);
-  if (observed === undefined) return;
-  const related = previous?.id === operation.id && previous.accepted_at === operation.accepted_at;
-  anchors.set(
-    operation,
-    advancePreparationAnchor(related ? anchors.get(previous) : undefined, {
-      time: observed,
-      sample: performance.now(),
-    }),
-  );
+  const { acceptedAt, observed } = preparationServerTiming(operation);
+  if (acceptedAt === undefined || observed === undefined) return;
+  const next = {
+    time: Math.max(observed, operation.responseTime ?? observed),
+    sample: performance.now(),
+  };
+  if (owner === undefined) {
+    anchors.set(operation, advancePreparationAnchor(anchors.get(operation), next));
+    return;
+  }
+  let recent = recentAnchors.get(client);
+  if (!recent) {
+    recent = new Map();
+    recentAnchors.set(client, recent);
+  }
+  const key = JSON.stringify([owner, operation.id, Date.parse(acceptedAt)]);
+  const anchor = advancePreparationAnchor(recent.get(key), next);
+  recent.delete(key);
+  recent.set(key, anchor);
+  if (recent.size > recentLimit) recent.delete(recent.keys().next().value!);
+  anchors.set(operation, anchor);
 }
 
 export function preparationObservationAnchor(operation?: AgentLifecycleOperationView) {
