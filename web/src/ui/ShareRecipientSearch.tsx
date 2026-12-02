@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { createRequestCancellation } from '../api-client/cancellation';
+import { AsyncStatus } from './AsyncStatus';
 import { ComboBox } from './ComboBox';
 import './Input.css';
 import { Button } from './Button';
@@ -37,7 +39,7 @@ export function ShareRecipientSearch<Person extends Identity>({
   const status = loading ? 'Finding people…' : empty ? 'No matching people.' : '';
   useEffect(() => {
     if (!searchable) return;
-    const request = new AbortController();
+    const request = createRequestCancellation();
     const timer = setTimeout(() => {
       void search(text, request.signal).then(
         (people) => {
@@ -153,9 +155,14 @@ export function ShareRecipientSearch<Person extends Identity>({
               ))}
             </ul>
           ) : null}
-          <p role="status" aria-atomic="true" className={status ? undefined : 'sr-only'}>
+          <AsyncStatus
+            as="p"
+            live="polite"
+            aria-atomic="true"
+            className={status ? undefined : 'sr-only'}
+          >
             {status}
-          </p>
+          </AsyncStatus>
           {error ? (
             <p role="alert">People could not be loaded. Adjust the search to retry.</p>
           ) : null}
