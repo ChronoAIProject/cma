@@ -138,7 +138,7 @@ impl QueuedRevive {
             .unwrap()
     }
 
-    fn operations(&self) -> AgentOperationService {
+    fn operations(&self) -> Arc<AgentOperationService> {
         AgentOperationService::new(self.fixture.store.clone(), self.registry.clone())
     }
 
