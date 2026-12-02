@@ -13,6 +13,7 @@ use layer2_core::{
         Sandbox,
     },
 };
+use layer3_adapter::RetainedStartupPolicyPredecessor;
 
 use super::{
     credential::ManagedSandboxCredentials,
@@ -30,6 +31,7 @@ use super::{
         SandboxReceiverCustody, SandboxWorker,
     },
 };
+use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
@@ -55,16 +57,24 @@ pub(super) struct SandboxReceiver(pub(super) Arc<dyn SandboxReceiverCustody>);
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for SandboxReceiver {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
-        incumbent: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        let epoch = self.0.confirm_epoch(scope, incumbent).await?;
-        if epoch == Some(incumbent.owner_epoch) && incumbent.owner_epoch > 0 {
-            trace_dispatch(incumbent, "custody_confirmed");
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        let authority = self.0.confirm_operation(scope, claim).await?;
+        if let Some(SandboxOperationAuthority::Receiver(confirmed)) = &authority {
+            let owner = &confirmed.acknowledgement.owner;
+            if claim.owner_epoch > 0
+                && owner.epoch == claim.owner_epoch
+                && owner.instance_id == scope.member_instance_id
+                && owner.runtime.sandbox_id == claim.sandbox_id.as_str()
+                && tokio::time::Instant::now() < confirmed.valid_until
+            {
+                trace_dispatch(claim, "custody_confirmed");
+            }
         }
-        Ok(epoch)
+        Ok(authority)
     }
 
     async fn confirm_active_credential_receiver(
@@ -125,6 +135,20 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                 | MajorOpKind::ReviveSandbox
                 | MajorOpKind::UpdateSandboxImage
         )
+    }
+
+    async fn prove_stopped_source(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
+        match ctx.lease.op_kind {
+            MajorOpKind::UpdateSandboxImage => {
+                self.image_update
+                    .prove_stopped_without_image_update_launch(ctx)
+                    .await
+            }
+            _ => Ok(None),
+        }
     }
 
     async fn create(

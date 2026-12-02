@@ -238,7 +238,10 @@ pub(super) mod b3_mongo_contracts {
         let previous_worker = retained_worker_for(store.clone(), adapter.clone(), other).await;
         let custody =
             Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
-        let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver);
+        let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver {
+            store: store.clone(),
+            previous: stale.clone(),
+        });
         let effects =
             retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
         let previous_effects =
@@ -281,18 +284,98 @@ pub(super) mod b3_mongo_contracts {
         client.database(&database).drop().await.unwrap();
     }
 
-    struct PauseSuccessorReceiver;
+    struct PauseSuccessorReceiver {
+        store: Arc<MongoSandboxStore>,
+        previous: crate::sandbox::worker::fenced_timeout::OperationContext,
+    }
 
     #[async_trait::async_trait]
     impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
-        async fn confirm_epoch(
+        async fn confirm_operation(
             &self,
             scope: &layer2_core::agent_ownership::WorkScope<'_>,
-            incumbent: &crate::sandbox::worker::fenced_timeout::OperationContext,
-        ) -> Result<Option<u64>, layer2_core::sandbox::SandboxStoreError> {
+            claim: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        ) -> Result<
+            Option<crate::agent_manager::takeover::SandboxOperationAuthority>,
+            layer2_core::sandbox::SandboxStoreError,
+        > {
+            use crate::agent_manager::takeover::{
+                ConfirmedSandboxReceiver, SandboxOperationAuthority,
+            };
+            use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+            use layer3_adapter::owner_protocol::{
+                SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+            };
+            use layer3_adapter::wire::v4::RuntimeIdentity;
+
             assert_eq!(scope.member_instance_id, "fixture-member");
-            assert_eq!(incumbent.lease.owner_member, "fixture-previous-member");
-            Ok(Some(incumbent.owner_epoch + 1))
+            assert_eq!(self.previous.lease.owner_member, "fixture-previous-member");
+            assert_eq!(claim.lease.owner_member, scope.member_instance_id);
+            assert_eq!(claim.owner_epoch, self.previous.owner_epoch + 1);
+            assert_eq!(claim.lease.op_id, self.previous.lease.op_id);
+            assert_eq!(
+                claim.lease.originating_fence(),
+                self.previous.lease.originating_fence()
+            );
+            assert!(claim.lease.op_fence > self.previous.lease.op_fence);
+            assert_eq!(
+                claim.lease.deadline_at_ms,
+                self.previous.lease.deadline_at_ms
+            );
+            assert_eq!(claim.quiescence_target, self.previous.quiescence_target);
+            assert_eq!(
+                self.store
+                    .read_admitted_sandbox_operation(
+                        &claim.sandbox_id,
+                        layer2_core::sandbox_shard_id(claim.sandbox_id.as_str()),
+                    )
+                    .await?
+                    .as_ref(),
+                Some(claim)
+            );
+            let QuiescenceTarget::RetainedRuntime {
+                runtime_id,
+                boot_id,
+                home_identity,
+            } = &claim.quiescence_target
+            else {
+                panic!("Pause must retain its exact runtime, boot and Home");
+            };
+            let observed_at = tokio::time::Instant::now();
+            let now_ms = self
+                .store
+                .sandbox_phases("pausing")
+                .server_time_ms()
+                .await?;
+            let Some(remaining) = claim
+                .lease
+                .lease_until_ms
+                .min(claim.lease.deadline_at_ms)
+                .checked_sub(now_ms)
+                .filter(|remaining| *remaining > 0)
+                .and_then(|remaining| u64::try_from(remaining).ok())
+            else {
+                return Ok(None);
+            };
+            Ok(Some(SandboxOperationAuthority::Receiver(
+                ConfirmedSandboxReceiver {
+                    handle: RuntimeHandle::new(runtime_id),
+                    acknowledgement: SandboxOwnerAcknowledgement {
+                        owner: SandboxTransportOwner {
+                            protocol: OWNER_PROTOCOL_VERSION,
+                            runtime: RuntimeIdentity {
+                                sandbox_id: claim.sandbox_id.to_string(),
+                                generation: claim.runtime_generation,
+                                home_identity: home_identity.clone(),
+                                boot_id: boot_id.clone(),
+                            },
+                            instance_id: claim.lease.owner_member.clone(),
+                            epoch: claim.owner_epoch,
+                        },
+                    },
+                    valid_until: observed_at + Duration::from_millis(remaining),
+                },
+            )))
         }
     }
 

@@ -7,7 +7,62 @@ use super::super::SandboxWorker;
 use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 
+/// The durable dispatch and the outbound payload must name the same receiver.
+pub(super) fn revive_receiver_identity(
+    batch: &super::reopen_owned::RetainedReopenBatch,
+    observed: &RuntimeStatus,
+) -> Result<layer3_adapter::wire::v4::RuntimeIdentity, RetainedEffectError> {
+    let identity = layer3_adapter::wire::v4::RuntimeIdentity {
+        sandbox_id: observed.sandbox_id.clone(),
+        generation: observed.generation,
+        home_identity: observed.home_identity.clone(),
+        boot_id: observed.boot_id.clone(),
+    };
+    if batch
+        .request()
+        .provenance
+        .as_ref()
+        .is_none_or(|provenance| provenance.runtime != identity)
+    {
+        return Err(AdapterError::Rejected(
+            "Revive payload receiver differs from verified boot".into(),
+        )
+        .into());
+    }
+    Ok(identity)
+}
+
 impl SandboxWorker {
+    /// Reconfirm the exact replacement boot immediately before sending the
+    /// already durably admitted batch.
+    pub(super) async fn send_confirmed_revive_batch(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        runtime: &RuntimeHandle,
+        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
+        batch: super::reopen_owned::RetainedReopenBatch,
+        dispatch: &super::conversations::RetainedReopenDispatch,
+    ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        crate::sandbox::worker::with_confirmed_sandbox_receiver(
+            ctx,
+            runtime,
+            receiver,
+            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
+        )
+        .await
+        .map_err(|error| match error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
+                RetainedEffectError::CustodyLost
+            }
+            SandboxStoreError::Unavailable(message) => AdapterError::Unavailable(message).into(),
+            other => AdapterError::Rejected(other.to_string()).into(),
+        })?
+        .ok_or(RetainedEffectError::CustodyLost)?
+        .map_err(RetainedEffectError::from)
+    }
+
     /// The dispatcher supplies the image and generation from the fenced
     /// admission document. Return the observed boot for the reopen batch.
     #[allow(dead_code, reason = "B1 wires the scoped Op 7 effects at cutover")]
