@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
@@ -16,8 +17,10 @@ import {
   setAppearance,
   useAppearance,
 } from '../theme/appearance';
-import { BUILD_LOOKUP_TIMEOUT_MS, describeBuilds, readServiceBuilds } from './buildVersions';
+import { describeBuilds, readServiceBuilds } from './buildVersions';
 import { ServiceAuthorizationDialog } from './ServiceAuthorizationDialog';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useProfileRead } from '../data/profileReads';
 import { PrivacyExportDialog } from './PrivacyExportDialog';
 import './ProfileMenu.css';
 import {
@@ -66,7 +69,13 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : `Account menu for ${accountName}`;
   const showInitials = user.avatarUrl === undefined || avatarBroken;
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [builds, setBuilds] = useState<Awaited<ReturnType<typeof readServiceBuilds>>>();
+  const { data: builds } = useProfileRead(
+    undefined,
+    readServiceBuilds,
+    ['service-builds', open],
+    readServiceBuilds,
+    open,
+  );
   const buildInfo = describeBuilds(builds);
   const fallbackRef = useRef<HTMLElement>(null);
   const copyAttempt = useRef(0);
@@ -74,21 +83,6 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     copyAttempt.current += 1;
     setCopyState('idle');
   };
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    const controller = new AbortController();
-    const deadline = window.setTimeout(() => controller.abort(), BUILD_LOOKUP_TIMEOUT_MS);
-    void readServiceBuilds(controller.signal).then((result) => {
-      window.clearTimeout(deadline);
-      if (current) setBuilds(result);
-    });
-    return () => {
-      current = false;
-      window.clearTimeout(deadline);
-      controller.abort();
-    };
-  }, [open]);
   useEffect(() => {
     if (copyState !== 'failed' || !fallbackRef.current) return;
     const range = document.createRange();
@@ -208,8 +202,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     }
     const route = MENU_ROUTES[id];
     if (route !== undefined) {
-      setOpen(false);
-      triggerRef.current?.focus();
+      flushSync(() => setOpen(false));
       onNavigate?.(route);
       return;
     }
@@ -240,13 +233,18 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
 
   return (
     <>
-      <span className="sr-only" role="status" aria-live="polite">
-        {copyState === 'copied'
-          ? 'Build version copied'
-          : copyState === 'failed'
-            ? 'Could not copy. Select the build version to copy it manually.'
-            : ''}
-      </span>
+      {copyState !== 'idle' && (
+        <AsyncStatus
+          as="span"
+          className="sr-only"
+          kind="complete"
+          message={
+            copyState === 'copied'
+              ? 'Build version copied'
+              : 'Could not copy. Select the build version to copy it manually.'
+          }
+        />
+      )}
       <Menu
         open={open}
         side="top"
@@ -270,7 +268,6 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
             aria-label={accountLabel}
             onClick={() => {
               clearCopy();
-              setBuilds(undefined);
               setOpen((wasOpen) => !wasOpen);
             }}
           >
@@ -303,20 +300,16 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
         <ServiceAuthorizationDialog
           key={user.id}
           owner={user.id}
-          onClose={() => {
-            setAuthorizationOwner(undefined);
-            triggerRef.current?.focus();
-          }}
+          getReturnFocus={() => triggerRef.current}
+          onClose={() => setAuthorizationOwner(undefined)}
         />
       )}
       {user.privacyExport === true && exportOwner === user.id && (
         <PrivacyExportDialog
           key={user.id}
           owner={user.id}
-          onClose={() => {
-            setExportOwner(undefined);
-            triggerRef.current?.focus();
-          }}
+          getReturnFocus={() => triggerRef.current}
+          onClose={() => setExportOwner(undefined)}
         />
       )}
     </>

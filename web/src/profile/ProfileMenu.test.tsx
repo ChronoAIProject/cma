@@ -130,8 +130,8 @@ describe('account menu', () => {
     await screen.findByText(/Signing in again will not change that access/);
     expect(screen.queryByRole('link', { name: 'Sign in again' })).toBeNull();
     expect(
-      within(screen.getByRole('dialog', { name: 'Service authorization' })).getByRole('status'),
-    ).toHaveTextContent('The account grant status could not be verified.');
+      await screen.findByRole('img', { name: 'The account grant status could not be verified.' }),
+    ).toBeInTheDocument();
   });
   it('keeps the original tab when its query cannot be restored through ordinary sign-in', async () => {
     window.history.replaceState(null, '', '/event-gateway?unsupported=state');
@@ -316,8 +316,10 @@ it('copies all three serving build identities even when the Gateway is unready',
     );
   }
   expect(await screen.findByRole('menuitem', { name: 'Build version copied' })).toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Build version copied');
-  expect(screen.getByRole('menu')).not.toContainElement(screen.getByRole('status'));
+  expect(await screen.findByRole('img', { name: 'Build version copied' })).toBeInTheDocument();
+  expect(screen.getByRole('menu')).not.toContainElement(
+    screen.getByRole('img', { name: 'Build version copied' }),
+  );
 });
 
 it('keeps the three revisions readable and selected when the clipboard refuses them', async () => {
@@ -330,12 +332,12 @@ it('keeps the three revisions readable and selected when the clipboard refuses t
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
   expect(writeText).toHaveBeenCalledOnce();
-  expect(screen.getByRole('status')).toHaveTextContent('Could not copy');
+  expect(await screen.findByRole('img', { name: /Could not copy/ })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(window.getSelection()?.toString()).toBe(copiedBuilds);
   writeText.mockResolvedValue(undefined);
   await actor.click(screen.getByRole('menuitem', { name: /Copy build version/ }));
-  expect(screen.getByRole('status')).toHaveTextContent('Build version copied');
+  expect(await screen.findByRole('img', { name: 'Build version copied' })).toBeInTheDocument();
 });
 
 it('provides a selectable identity when the Clipboard API is absent', async () => {
@@ -345,7 +347,7 @@ it('provides a selectable identity when the Clipboard API is absent', async () =
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
-  expect(screen.getByRole('status')).toHaveTextContent('Could not copy');
+  expect(await screen.findByRole('img', { name: /Could not copy/ })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: /Copy build version/ })).toHaveAttribute(
     'aria-disabled',
@@ -408,6 +410,7 @@ it('bounds a slow Gateway lookup and preserves the healthy Agent Manager result'
     'true',
   );
   await act(async () => vi.advanceTimersByTimeAsync(BUILD_LOOKUP_TIMEOUT_MS));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(
     screen.getByRole('menuitem', {
       name: 'Copy build version · Web 0.20.22 · AM 0.22.34 · EG unavailable',
