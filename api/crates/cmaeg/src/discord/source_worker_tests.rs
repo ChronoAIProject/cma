@@ -25,6 +25,7 @@ impl SourcePort for Port {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         mut stop: watch::Receiver<bool>,
         _: super::super::status::StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -207,6 +208,7 @@ impl SourcePort for HistoryPort {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        recovery_revision: Option<&'a str>,
         stop: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -219,7 +221,7 @@ impl SourcePort for HistoryPort {
             status.event_committed(true);
         }
         handles.push(status.clone());
-        self.port.connect(record, stop, status)
+        self.port.connect(record, recovery_revision, stop, status)
     }
 }
 fn history(view: &NativeDiscordConnectionStatus) -> serde_json::Value {
