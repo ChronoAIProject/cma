@@ -97,6 +97,17 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
             .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
             .await
             .unwrap());
+        let row = store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let fence = i64::try_from(agent.operation_lease().unwrap().op_fence).unwrap();
+        assert_eq!(
+            row.get_document("op_lease").unwrap(),
+            &doc! {"op_fence": fence}
+        );
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().unwrap(),
             done.agent

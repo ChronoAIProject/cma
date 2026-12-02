@@ -394,6 +394,9 @@ async fn apply_publication_observed(
         .await?;
         insert_logs(store, &integrity.documents, session).await?;
     }
+    if observed.is_some() {
+        prepared_open_ready::settle_startup_lease(store, &current, session).await?;
+    }
     if matches!(
         mutation.agent_logs.first(),
         Some(layer2_core::sandbox::AgentLogKind::TurnInterrupted { .. })
