@@ -28,7 +28,6 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     let (stopped, source) = stopped_agent(&store).await;
     let first = request(&stopped, &source, "first-restart", [1; 32]);
     let competing = request(&stopped, &source, "second-restart", [1; 32]);
-
     let mut stale = first.clone();
     stale
         .observed_process
@@ -79,7 +78,6 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     );
     assert!(row.get(STOP_RECEIPT_FIELD).is_none());
     assert!(read_control_receipts(&row, &starting).is_ok());
-
     let mut ready_again = starting;
     ready_again.work.settle(TWO_MINUTES.into());
     ready_again.conversation.runtime_generation = Some(2);
@@ -114,7 +112,6 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         store.schedule_agent_restart(revoked).await,
         Err(AgentControlStoreError::NotFound)
     );
-
     let mut conflict = replay.clone();
     conflict.claim = request(&ready_again, &source, replay.claim.key(), [2; 32]).claim;
     assert_eq!(
@@ -131,6 +128,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_restart_admission_respects_the_shared_creation_capacity() {
+    use futures_util::TryStreamExt as _;
     let (client, name) = database("owner_restart_capacity").await;
     crate::store::MongoOperationStore::open_for_test(&client, &name)
         .await
@@ -209,12 +207,15 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
     ));
     scope.release().abort_transaction().await.unwrap();
 
+    let fresh_id = fresh_creation.agent_id.clone();
     let (restarted, created) = tokio::join!(
         store.schedule_agent_restart(request(&stopped, &source, "restart", [3; 32])),
         store.admit_agent(fresh_creation),
     );
-    match (restarted, created) {
-        (Ok(_), Err(SandboxStoreError::AgentLimitReached { limit: 1, live: 1 })) => {}
+    let (restart_status, created_status, winner) = match (restarted, created) {
+        (Ok(_), Err(SandboxStoreError::AgentLimitReached { limit: 1, live: 1 })) => {
+            (AgentStatus::Restarting, None, &stopped.id)
+        }
         (
             Err(
                 AgentControlStoreError::Conflict
@@ -240,22 +241,24 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
                     .await,
                 Err(AgentControlStoreError::LimitReached { limit: 1, live: 1 }),
             );
+            (AgentStatus::Stopped, Some(AgentStatus::Starting), &fresh_id)
         }
         (restarted, created) => panic!(
             "expected exactly one live slot reservation, restart {restarted:?}, create: {created:?}"
         ),
-    }
-    assert_eq!(
-        store
-            .agents
-            .count_documents(doc! {
-                "workspace_id": stopped.workspace_id.as_str(),
-                "status": {"$in": crate::store::agents::LIVE_STATUSES},
-            })
-            .await
-            .unwrap(),
-        1
-    );
+    };
+    let persisted_restart = store.get_agent(&stopped.id).await.unwrap().unwrap();
+    let persisted_creation = store.get_agent(&fresh_id).await.unwrap();
+    assert_eq!(persisted_restart.status, restart_status);
+    assert_eq!(persisted_creation.map(|agent| agent.status), created_status);
+    let filter = doc! {
+        "workspace_id": stopped.workspace_id.as_str(),
+        "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused", "restarting"]},
+    };
+    let mut live = store.agents.find(filter).await.unwrap();
+    let row = live.try_next().await.unwrap().unwrap();
+    assert_eq!(row.get_str("_id").unwrap(), winner.as_str());
+    assert!(live.try_next().await.unwrap().is_none());
     client.database(&name).drop().await.unwrap();
 }
 
@@ -299,7 +302,6 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
         .await
         .unwrap()
         .unwrap();
-
     let open = AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
         crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
@@ -438,7 +440,6 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
         )
         .await
         .unwrap();
-
     stop_fixture_on_parent(store, ready, &sandbox, requested_at, stopped_at).await
 }
 

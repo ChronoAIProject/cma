@@ -442,7 +442,24 @@ pub(super) async fn settle_fixture_stop(
             Some(AgentStopReason::Owner),
         )
         .unwrap();
-    let fields = crate::store::agents::agent_replacement_fields(&stopped).unwrap();
+    assert!(stopped.operation_lease().is_none());
+    assert_eq!(stopped.operation_fence(), lease.op_fence);
+    let mut fields = crate::store::agents::agent_replacement_fields(&stopped).unwrap();
+    crate::store::agent_log_integrity::carry_integrity_for_revision(
+        &row,
+        &admitted,
+        &stopped,
+        &mut fields,
+    )
+    .unwrap();
+    let settlement = doc! {
+        "operation_id": &lease.op_id,
+        "op_fence": i64::try_from(lease.op_fence).unwrap(),
+        "observation_generation": i64::try_from(stopped.revision).unwrap(),
+    };
+    fields.insert("agent_settled_operation", settlement.clone());
+    let finality = mongodb::bson::serialize_to_bson(&acknowledgement).unwrap();
+    fields.insert("agent_stop_finality", finality.clone());
     let mut tx = store.client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(
@@ -467,5 +484,16 @@ pub(super) async fn settle_fixture_stop(
         store.get_agent(&stopped.id).await.unwrap(),
         Some(stopped.clone())
     );
+    let settled = store
+        .agents
+        .find_one(doc! {"_id": stopped.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settled.get_document("agent_settled_operation").unwrap(),
+        &settlement
+    );
+    assert_eq!(settled.get("agent_stop_finality"), Some(&finality));
     stopped
 }
