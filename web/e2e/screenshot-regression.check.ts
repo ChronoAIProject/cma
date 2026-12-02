@@ -1,0 +1,47 @@
+import { expect, test } from '@playwright/test';
+
+test.beforeEach(async ({ page, colorScheme, baseURL }, { config }) => {
+  if (
+    config.updateSnapshots !== 'none' &&
+    (process.platform !== 'linux' ||
+      process.env.GITHUB_ACTIONS !== 'true' ||
+      process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
+  ) {
+    throw new Error('Update screenshot baselines using the manual CI workflow.');
+  }
+  if (colorScheme !== 'light' && colorScheme !== 'dark') {
+    throw new Error('Screenshot projects require a fixed light or dark color scheme.');
+  }
+  // Fixtures are self-contained. Keep third-party requests out of the capture.
+  await page.route('**/*', (route) =>
+    new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort(),
+  );
+  await page.clock.setFixedTime(new Date('2026-10-29T02:00:00Z'));
+  await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
+});
+
+test('component catalogue', async ({ page }) => {
+  await page.goto('/component-catalogue');
+  await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect(page).toHaveScreenshot('component-catalogue.png', { fullPage: true });
+});
+
+test('Agent conversation', async ({ page }) => {
+  await page.goto('/agents/agt_contract');
+  await expect(
+    page.getByText('Add a test for an empty channel list.', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('It passes locally.', { exact: false })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect(page).toHaveScreenshot('agent-conversation.png');
+});
+
+test('Event Gateway', async ({ page }) => {
+  await page.goto('/event-gateway');
+  await expect(page.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+  // The channel list is inside a closed navigation drawer on mobile.
+  await expect(page.getByText('Team workspace', { exact: true })).toBeAttached();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect(page).toHaveScreenshot('event-gateway.png');
+});

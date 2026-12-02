@@ -1,0 +1,61 @@
+name: "Web screenshots"
+on:
+  pull_request:
+    branches: ["develop", "main"]
+    paths:
+      - "web/**"
+      - "api/crates/layer1-public/tests/fixtures/public-contract/**"
+      - ".github/scripts/install-contract-browser.mjs"
+      - ".github/workflows/ci-web-screenshots.yml"
+  workflow_dispatch: {}
+permissions:
+  contents: "read"
+concurrency:
+  group: "web-screenshots-${{ github.event_name }}-${{ github.ref }}"
+  cancel-in-progress: true
+jobs:
+  screenshot-regression:
+    name: "Screenshot regression"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: "web"
+    steps:
+      - uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          persist-credentials: false
+      - uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - name: "Install locked dependencies"
+        run: "npm ci"
+      - name: "Install pinned Chromium"
+        run: "node ../.github/scripts/install-contract-browser.mjs"
+      - name: "Compare fixture screenshots"
+        if: "github.event_name == 'pull_request'"
+        run: >-
+          node node_modules/playwright/cli.js test
+          --config e2e/screenshot-regression.config.ts --update-snapshots=none
+      - name: "Generate baseline candidates"
+        if: "github.event_name == 'workflow_dispatch'"
+        run: >-
+          node node_modules/playwright/cli.js test
+          --config e2e/screenshot-regression.config.ts --update-snapshots=all
+      - name: "Upload baseline candidates for review"
+        if: "github.event_name == 'workflow_dispatch' && success()"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "screenshot-baselines-${{ github.sha }}"
+          path: "web/e2e/screenshot-baselines/**/*.png"
+          if-no-files-found: "error"
+          retention-days: 7
+      - name: "Upload comparison failures"
+        if: "failure()"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "screenshot-failures-${{ github.sha }}"
+          path: "web/e2e/test-results/screenshot-regression/**/*.png"
+          if-no-files-found: "ignore"
+          retention-days: 7
