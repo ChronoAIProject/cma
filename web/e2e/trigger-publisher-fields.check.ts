@@ -41,14 +41,18 @@ for (const width of [390, 1600]) {
       const reasoning = page.getByRole('button', { name: 'Reasoning effort', exact: true });
       const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
       await expect(permissions).toHaveText('Guarded');
+      const initialReasoning = await reasoning.innerText();
       await reasoning.focus();
       await page.keyboard.down('Enter');
       await expect(reasoning).toBeFocused();
       await expect(reasoning).toHaveAttribute('aria-expanded', 'false');
       await page.keyboard.up('Enter');
+      await page.keyboard.press('v');
       const choices = page.getByRole('listbox', { name: 'Reasoning effort' }).getByRole('option');
       await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
-      await choices.last().press('Enter');
+      await expect(choices.last()).toBeFocused();
+      await expect(reasoning).toHaveText(initialReasoning);
+      await page.keyboard.press('Enter');
       await expect(reasoning).toBeFocused();
       await expect(reasoning).toHaveText('Very high');
 
@@ -100,7 +104,10 @@ for (const width of [390, 1600]) {
       await expect(permissions).toBeFocused();
       await expect(permissions).toHaveAttribute('aria-expanded', 'false');
       await page.keyboard.up('Enter');
-      await page.getByRole('option', { name: 'Autonomous', exact: true }).press('Enter');
+      await page.keyboard.press('a');
+      await expect(page.getByRole('option', { name: 'Autonomous', exact: true })).toBeFocused();
+      await expect(permissions).toHaveText('Guarded');
+      await page.keyboard.press('Enter');
       await expect(permissions).toBeFocused();
       await expect(permissions).toHaveText('Autonomous');
       for (let index = 0; index < 4; index += 1) await next.press('Enter');

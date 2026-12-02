@@ -266,11 +266,29 @@ describe('the value picker', () => {
     expect(trigger).toHaveFocus();
 
     await user.keyboard('{Enter}s');
-    expect(screen.getByRole('option', { name: 'Second option' })).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    const option = await screen.findByRole('option', { name: 'Second option' });
+    await waitFor(() => expect(option).toHaveFocus());
     expect(onChange).not.toHaveBeenCalled();
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('uses text typed during keyboard opening as search instead of selecting a value', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Picker label="Agent" value="a" options={OPTIONS} onChange={onChange} searchable />);
+    await user.tab();
+    await user.keyboard('{Enter}s');
+
+    const search = await screen.findByRole('textbox', { name: 'Search agent' });
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('s');
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('focuses search, keeps it separate from selection and clears it after dismissal', async () => {
