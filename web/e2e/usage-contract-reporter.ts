@@ -1,9 +1,9 @@
 import type { FullConfig, FullResult, Reporter, Suite, TestCase } from '@playwright/test/reporter';
 import inventory from '../scripts/ui-contract-inventory.json' with { type: 'json' };
 
-const entries = inventory.filter(
-  (entry) => entry.primitive === 'useAsyncAction' && entry.status === 'migrated',
-);
+const scenarios = inventory.entries
+  .filter((entry) => entry.primitive === 'useAsyncAction' && entry.status === 'migrated')
+  .flatMap(({ browser }) => browser.filter(({ config }) => config === 'e2e/usage.config.ts'));
 
 export default class UsageContractReporter implements Reporter {
   private protectedCases: TestCase[] = [];
@@ -14,9 +14,9 @@ export default class UsageContractReporter implements Reporter {
         file
           .allTests()
           .filter((test) =>
-            entries.some(
-              ({ browserSpec, scenario }) =>
-                file.title === browserSpec && test.title.startsWith(`${scenario} (`),
+            scenarios.some(
+              ({ spec, title }) =>
+                `e2e/${file.title}` === spec && test.title.startsWith(`${title} (`),
             ),
           ),
       ),

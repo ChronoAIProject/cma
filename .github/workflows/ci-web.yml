@@ -126,6 +126,19 @@ jobs:
           node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs ../.github/scripts/ui-primitives-ci.test.mjs ../.github/scripts/operations-effective-config-ci.test.mjs
           npm run e2e:mechanics
       -
+        name: "Fetch the UI contract inventory base"
+        if: "github.event.pull_request.base.sha != ''"
+        timeout-minutes: 2
+        env:
+          CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
+        run: git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"
+      -
+        name: "UI contract inventory integrity"
+        timeout-minutes: 5
+        env:
+          CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
+        run: "node --test ../.github/scripts/ui-contract-inventory.test.mjs"
+      -
         name: "Local compiled connection journeys"
         timeout-minutes: 5
         run: "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts"
@@ -169,7 +182,13 @@ jobs:
         timeout-minutes: 5
         env:
           CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
-        run: "node node_modules/playwright/cli.js test --config e2e/ui-primitives.config.ts"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts"
+      -
+        name: "Local shared action contracts"
+        timeout-minutes: 5
+        env:
+          CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
       -
         name: "UI primitive failure evidence"
         if: "failure() && steps.ui_primitives.outcome == 'failure'"

@@ -2,46 +2,20 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
-import requireActionHandle, { actionEntries } from './scripts/eslint/require-action-handle.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
+import noLocalFocusRecovery from './scripts/eslint/no-local-focus-recovery.mjs';
+import requireActionHandle from './scripts/eslint/require-action-handle.mjs';
+import noAdHocLiveRegion from './scripts/eslint/no-ad-hoc-live-region.mjs';
+import { guardConfig } from './scripts/ui-contracts/inventory.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
 const fieldBindingMessage = 'Spread the FormField binding onto the validated control.';
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
-    'no-local-focus-recovery': {
-      meta: {
-        type: 'problem',
-        schema: [],
-        messages: { usePrimitive: 'Use useFocusRecovery for focus handoffs in this surface.' },
-      },
-      create(context) {
-        return {
-          CallExpression(node) {
-            const callee = node.callee;
-            if (callee.type !== 'MemberExpression') return;
-            const member =
-              !callee.computed && callee.property.type === 'Identifier'
-                ? callee.property.name
-                : callee.property.type === 'Literal'
-                  ? callee.property.value
-                  : undefined;
-            const event = node.arguments[0];
-            if (
-              member === 'focus' ||
-              (member === 'addEventListener' &&
-                callee.object.type === 'Identifier' &&
-                callee.object.name === 'document' &&
-                event?.type === 'Literal' &&
-                ['keydown', 'keypress', 'keyup'].includes(event.value))
-            ) {
-              context.report({ node, messageId: 'usePrimitive' });
-            }
-          },
-        };
-      },
-    },
+    'no-local-focus-recovery': noLocalFocusRecovery,
+    'require-action-handle': requireActionHandle,
+    'no-ad-hoc-live-region': noAdHocLiveRegion,
   },
 };
 
@@ -97,28 +71,10 @@ export default tseslint.config(
       ],
     },
   },
-  {
-    files: [
-      'src/trigger-publisher/QuickMessageFields.tsx',
-      'src/services/channelForm/Fields.tsx',
-      'src/agent/files/FileExplorerControls.tsx',
-      'src/agent/files/FileToolbar.tsx',
-      'src/documents/DocumentComments.tsx',
-      'src/documents/DocumentPage.tsx',
-      'src/documents/DocumentRegistry.tsx',
-      'src/documents/DocumentSaveNotice.tsx',
-      'src/documents/useCommentsPanel.ts',
-      'src/operator/ActivityRecords.tsx',
-      'src/operator/PlatformSettings.tsx',
-      'src/operator/SpendPolicyLists.tsx',
-      'src/profile/PrivacyExportDialog.tsx',
-      'src/resources/AgentInventory.tsx',
-      'src/shell/ManagerNavigation.tsx',
-      'src/shell/NavigationFilters.tsx',
-    ],
-    plugins: { 'ui-contracts': uiContracts },
-    rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
-  },
+  { plugins: { 'ui-contracts': uiContracts } },
+  ...guardConfig('focus'),
+  ...guardConfig('action'),
+  ...guardConfig('live'),
   {
     files: [
       'src/agent/StreamEntry.tsx',
@@ -132,10 +88,5 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
     plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
-  },
-  {
-    files: actionEntries.map(({ source }) => source),
-    plugins: { cma: { rules: { 'require-action-handle': requireActionHandle } } },
-    rules: { 'cma/require-action-handle': 'error' },
   },
 );

@@ -141,7 +141,6 @@ function SettingsEditor({
   useEffect(() => {
     if (validationAttempt === lastFocusedAttempt.current) return;
     lastFocusedAttempt.current = validationAttempt;
-    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit validation request places the cursor in the invalid field.
     formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);

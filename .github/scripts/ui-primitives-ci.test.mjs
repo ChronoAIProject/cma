@@ -1,120 +1,95 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { jobRunning } from "./ci-web-jobs.mjs";
+import { browserConfigs } from "../../web/scripts/ui-contracts/inventory.mjs";
+import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
+import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-report.mjs";
+import { jobWith } from "./ci-web-jobs.mjs";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const workflow = read("../workflows/ci-web.yml");
-const config = read("../../web/e2e/ui-primitives.config.ts");
-const inventory = JSON.parse(read("../../web/scripts/ui-contract-inventory.json"));
-const eslintConfig = read("../../web/eslint.config.js");
-const name = "Local UI primitive contracts";
-const command = "node node_modules/playwright/cli.js test --config e2e/ui-primitives.config.ts";
-
-function verifyWorkflow(source) {
-  const entry = jobRunning(source, name)
-    .split(`name: "${name}"`)[1]
-    ?.split("\n      -")[0];
-  assert.ok(entry?.split("\n").includes(`        run: "${command}"`));
-  assert.doesNotMatch(entry, /continue-on-error|\bif:/);
-  assert.match(entry, /timeout-minutes: 5/);
-  assert.match(source, /node --test [^\n]*ui-primitives-ci\.test\.mjs/);
-}
-
-function migratedFocusEntries(entries) {
-  const focusEntries = entries.filter((entry) => entry.primitive === "useFocusRecovery");
-  for (const entry of focusEntries)
-    assert.ok(["planned", "migrated"].includes(entry.status), entry.source);
-  const migrated = focusEntries.filter((entry) => entry.status === "migrated");
-  assert.ok(migrated.length, "Register at least one migrated focus contract");
-  return migrated;
-}
-
-function verifyConfig(source, entries) {
-  assert.match(source, /\bworkers: 1\b/);
-  assert.match(source, /\bretries: 0\b/);
-  assert.match(source, /\bforbidOnly: true\b/);
-  const selection = source.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
-  assert.ok(selection, "The browser config must name each contract file");
-  for (const entry of entries)
-    assert.ok(selection.includes(`'${entry.browserSpec}'`), entry.browserSpec);
-}
-
-function verifyDiscovery(list, entries) {
-  for (const entry of entries) {
-    const spec = read(`../../web/e2e/${entry.browserSpec}`);
-    // Matrix cases are listed at the shared helper's source location.
-    const matrixCase =
-      spec.includes("operationsAccessibilityTest as test") &&
-      spec.includes(`test('${entry.scenario}'`);
-    assert.ok(
-      list.split("\n").some((line) =>
-        line.includes(entry.scenario) &&
-        (line.includes(entry.browserSpec) || (matrixCase && line.includes("operations-a11y-matrix.ts:"))),
-      ),
-      `The runner must discover ${entry.scenario}`,
-    );
-  }
-}
-
-function verifyFocusSuite(entries, discovery) {
-  const migrated = migratedFocusEntries(entries);
-  verifyConfig(config, migrated);
-  verifyDiscovery(discovery, migrated);
-  for (const entry of migrated) {
-    const implementation = read(`../../web/${entry.source}`);
-    assert.ok(implementation.includes(`${entry.primitive}(`), entry.source);
-    assert.ok(eslintConfig.includes(`'${entry.source}'`), entry.source);
-  }
-  assert.match(eslintConfig, /['"]ui-contracts\/no-local-focus-recovery['"]:\s*['"]error['"]/);
-}
-
-const discovery = execFileSync(
-  process.execPath,
-  ["node_modules/playwright/cli.js", "test", "--config", "e2e/ui-primitives.config.ts", "--list"],
-  { cwd: new URL("../../web/", import.meta.url), encoding: "utf8" },
+const require = createRequire(
+  new URL("../../web/package.json", import.meta.url),
 );
+const yaml = require("js-yaml");
+const root = fileURLToPath(new URL("../../web/", import.meta.url));
+const workflow = readFileSync(
+  new URL("../workflows/ci-web.yml", import.meta.url),
+  "utf8",
+);
+const checks = "node --test ../.github/scripts/ui-contract-inventory.test.mjs";
+const fetchBase =
+  'git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"';
+const runner = "node scripts/ui-contracts/run-browser.mjs run";
 
-test("the Web gate executes the focus contracts with strict runner settings", () => {
+function verifyWorkflow(source, configs = browserConfigs()) {
+  const parsed = yaml.load(source);
+  const job = jobWith(
+    parsed,
+    (step) => step.run === checks,
+    "UI contract inventory integrity",
+  );
+  const integrityIndex = job.steps.findIndex((step) => step.run === checks);
+  const integrity = job.steps[integrityIndex];
+  const fetch = job.steps[integrityIndex - 1];
+  assert.equal(
+    integrity.env?.CMA_UI_CONTRACT_BASE,
+    "${{ github.event.pull_request.base.sha }}",
+  );
+  assert.equal(fetch?.run, fetchBase);
+  assert.equal(fetch.if, "github.event.pull_request.base.sha != ''");
+  assert.equal(
+    fetch.env?.CMA_UI_CONTRACT_BASE,
+    integrity.env.CMA_UI_CONTRACT_BASE,
+  );
+  assert.equal(fetch["continue-on-error"], undefined);
+  for (const location of [job, integrity]) {
+    assert.equal(location.if, undefined);
+    assert.equal(location["continue-on-error"], undefined);
+  }
+  for (const config of configs) {
+    const command = `${runner} ${config}`;
+    const matches = job.steps.filter((step) => step.run === command);
+    assert.equal(
+      matches.length,
+      1,
+      `Execute the registered suite exactly once: ${config}`,
+    );
+    const [step] = matches;
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+    assert.ok(
+      step["timeout-minutes"] > 0,
+      `Give ${config} an independent deadline`,
+    );
+    for (const variable of ["PLAYWRIGHT_JSON_OUTPUT_FILE", "CMA_E2E_BROWSERS"])
+      assert.equal(step.env?.[variable], undefined);
+  }
+}
+
+test("Web CI executes each registered config and its inventory check", () => {
   verifyWorkflow(workflow);
-  verifyFocusSuite(inventory, discovery);
+  for (const config of browserConfigs()) {
+    const { report, status } = browserReport(config, false);
+    assert.equal(status, 0);
+    verifyBrowserReport(report, { root, config });
+  }
 });
 
-test("CI rejects omission, retries, permissive failure and undiscovered scenarios", () => {
-  const migrated = migratedFocusEntries(inventory);
-  const { browserSpec, scenario } = migrated[0];
-  assert.throws(() => verifyConfig(config.replace(`'${browserSpec}'`, ""), migrated));
-  assert.throws(() => verifyConfig(config.replace("retries: 0", "retries: 1"), migrated));
-  assert.throws(() => verifyWorkflow(workflow.replace(command, "")));
+test("rejects a removed or filtered workflow run and permissive failure", () => {
+  const config = browserConfigs()[0];
+  const command = `${runner} ${config}`;
+  for (const replacement of [
+    "true",
+    `${command} --grep subset`,
+    `true"\n        continue-on-error: true\n        run: "${command}`,
+  ])
+    assert.throws(() => verifyWorkflow(workflow.replace(command, replacement)));
+  assert.throws(() => verifyWorkflow(workflow.replace(checks, "true")));
+  assert.throws(() => verifyWorkflow(workflow.replace(fetchBase, "true")));
   assert.throws(() =>
-    verifyWorkflow(workflow.replace(`run: "${command}"`, `continue-on-error: true\n        run: "${command}"`)),
+    verifyWorkflow(
+      workflow.replace("github.event.pull_request.base.sha", "''"),
+    ),
   );
-  assert.throws(() =>
-    verifyDiscovery(discovery.split("\n").filter((line) => !line.includes(scenario)).join("\n"), migrated),
-  );
-});
-
-test("Focus and Actions can share the inventory while each suite owns its contracts", () => {
-  const mixed = [
-    {
-      issue: 4930,
-      source: "src/operator/BindingHolds.tsx",
-      primitive: "useAsyncAction",
-      browserSpec: "binding-holds.check.ts",
-      scenario: "LOCAL binding refresh admits one activation and preserves the next Tab stop",
-      status: "migrated",
-    },
-    ...inventory,
-    {
-      issue: 5174,
-      source: "src/operator/records.tsx",
-      primitive: "useAsyncAction",
-      browserSpec: "operations-activity-refresh.check.ts",
-      scenario: "Operations Activity keeps keyboard focus through a failed refresh and retry",
-      status: "migrated",
-    },
-  ];
-  verifyFocusSuite(mixed, discovery);
-  assert.throws(() => verifyFocusSuite(mixed, ""), /The runner must discover/);
 });
