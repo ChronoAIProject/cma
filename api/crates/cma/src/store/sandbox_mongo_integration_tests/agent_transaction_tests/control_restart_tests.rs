@@ -16,6 +16,7 @@ mod retiring_runtime_capture;
 mod retiring_runtime_missing;
 mod retiring_runtime_non_native;
 mod retiring_runtime_non_native_delete;
+mod rollback;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -282,7 +283,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     let mut restart = request(&stopped, &source, "dispatch", [1; 32]);
     restart.requested_at.clone_from(&timestamp);
     let accepted = store.schedule_agent_restart(restart).await.unwrap();
-    let claimed = cancellation::claim_restart(&store, &stopped, "restart-worker", now).await;
+    let claimed = cancellation::claim_restart(&store, &stopped, "restart-worker", 1, now).await;
     let work = store.agent_restart_work(&claimed).await.unwrap();
     assert_eq!(work.acceptance, accepted);
     assert!(work.dispatched_open.is_none());
@@ -353,7 +354,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
             .unwrap(),
         armed
     );
-    cancellation::exercise_dispatched_teardown(&store, &stopped, replay, &accepted, now).await;
+    rollback::exercise_dispatched_teardown(&store, &stopped, replay, &accepted).await;
     client.database(&name).drop().await.unwrap();
 }
 
