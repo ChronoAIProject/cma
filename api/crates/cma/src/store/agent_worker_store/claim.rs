@@ -7,7 +7,8 @@ use crate::store::{
     sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS},
 };
 use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, GuardedWriteError, PreemptionOutcome, TransitionOutcome,
+    preempt_with_fence, transition_with_fence_where, GuardedWriteError, PreemptionOutcome,
+    TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::agent_ownership::{execution_owner, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
@@ -182,19 +183,21 @@ impl MongoSandboxStore {
         }
         // Pin the exact scoped observation before the lifecycle primitive.
         // This write also rechecks expiry against the store clock at dispatch.
-        let pinned = self
-            .agents
-            .update_one(
-                doc! {"$and": [
-                    predicate,
-                    doc! {"revision": i64::try_from(agent.revision).map_err(invalid)?,
-                        "op_lease": row.get_document("op_lease").map_err(invalid)?},
-                ]},
-                doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
-            )
-            .session(&mut *session)
-            .await?;
-        if pinned.matched_count != 1 {
+        let pinned = transition_with_fence_where(
+            &self.agents,
+            session,
+            agent.id.as_str(),
+            original.op_fence,
+            "starting",
+            doc! {"$and": [
+                predicate,
+                doc! {"revision": i64::try_from(agent.revision).map_err(invalid)?,
+                    "op_lease": row.get_document("op_lease").map_err(invalid)?},
+            ]},
+            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
+        )
+        .await?;
+        if pinned != TransitionOutcome::Applied {
             return Ok(None);
         }
         let epoch = crate::store::sandbox_mongo::record_bson(&receiver_epoch).map_err(invalid)?;
