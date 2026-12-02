@@ -308,7 +308,7 @@ impl MongoSandboxStore {
         now: std::time::SystemTime,
     ) -> Result<Option<StagedAgentControl>, layer2_core::sandbox::store::SandboxStoreError> {
         use super::agent_control_lineage::{
-            fence_control_lineage, load_control_snapshot, LineageError,
+            fence_control_lineage, load_control_snapshot, workspace_permits_stop, LineageError,
         };
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
         use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
@@ -386,6 +386,11 @@ impl MongoSandboxStore {
                 LineageError::Domain(_) => SandboxStoreError::Conflict,
                 LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
             })?;
+        if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+            && !workspace_permits_stop(&snapshot.workspace)
+        {
+            return Ok(None);
+        }
         self.fence_agent_effect_transaction(&current.id, tx)
             .await
             .map_err(|error| match error {
