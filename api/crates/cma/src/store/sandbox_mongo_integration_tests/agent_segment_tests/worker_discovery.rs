@@ -3,6 +3,148 @@ use super::retained_assessment::{fixture, ready_source};
 use super::*;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
+use layer2_core::agent_ownership::{
+    Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+};
+use layer2_core::sandbox::store::{
+    AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, StartupWorkFilter,
+};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+};
+
+const STARTUP_MEMBER: &str = "fixture-adopted-startup";
+
+async fn due_startup_candidate(
+    store: &MongoSandboxStore,
+    scope: &WorkScope<'_>,
+    agent: &Agent,
+) -> Option<ScopedCandidate<AgentId>> {
+    let holds = Default::default();
+    let page = store
+        .due_in(
+            scope,
+            std::time::SystemTime::now(),
+            None,
+            20,
+            AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
+        )
+        .await
+        .unwrap();
+    page.candidates
+        .into_iter()
+        .find(|candidate| candidate.id == agent.id)
+}
+
+pub(super) async fn publish_adopted_startup(store: &MongoSandboxStore, agent: &Agent) -> Agent {
+    let store = Arc::new(
+        store
+            .clone()
+            .enable_agent_ownership(STARTUP_MEMBER.into())
+            .await
+            .unwrap(),
+    );
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: STARTUP_MEMBER,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let candidate = due_startup_candidate(&store, &scope, agent)
+        .await
+        .expect("the adopted Starting Agent remains discoverable");
+    assert_eq!(candidate.sandbox_id, agent.sandbox_id);
+    let ownership = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: STARTUP_MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 1,
+        },
+    )
+    .await
+    .unwrap();
+    let authority = ownership.acquire(&agent.id).await.unwrap().unwrap();
+    authority
+        .run(async {
+            let now = std::time::SystemTime::now();
+            let claim = store
+                .claim_in(&scope, &candidate, now, None)
+                .await
+                .map_err(|error| error.store_error)
+                .unwrap()
+                .unwrap();
+            assert_eq!(claim.agent.id, agent.id);
+            assert_eq!(
+                claim.agent.conversation.last_seq,
+                agent.conversation.last_seq
+            );
+            let effect_key = claim
+                .lease
+                .effect_keys(agent.id.as_str())
+                .supervisor_operation_key("open_agent_complete");
+            let base = claim.workspace.resolved_commit.clone().unwrap();
+            let payload = OpenAgentCompletePayload {
+                rt_op_id: effect_key.to_string(),
+                resources: AgentResourcePlan {
+                    agent_id: layer3_adapter::AgentSlot(agent.id.to_string()),
+                    worktree: WorktreeTarget {
+                        workspace: claim.workspace.name.clone(),
+                        name: claim.worktree.name.clone(),
+                    },
+                    base: base.clone(),
+                    files: vec![],
+                    symlinks: vec![],
+                    skills: vec![],
+                },
+                launch: AgentProcessPlan {
+                    program: "fixture-agent".into(),
+                    args: vec![],
+                    env: Default::default(),
+                },
+            };
+            store
+                .scoped_agent_startup_writes()
+                .unwrap()
+                .pin_fixture_startup_open(&claim, &payload)
+                .await
+                .unwrap();
+            let proof = AgentStartupReady {
+                agent_id: agent.id.clone(),
+                effect_key: effect_key.to_string(),
+                open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+                authority_fence: claim.lease.op_fence,
+                runtime_generation: claim
+                    .agent
+                    .conversation
+                    .runtime_generation
+                    .unwrap_or_default()
+                    .checked_add(1)
+                    .unwrap(),
+                conversation_id: format!("retained-conversation-{}", agent.id),
+                worktree_path: claim.worktree.path.clone(),
+                worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+                worktree_base_commit: base,
+            };
+            assert_eq!(
+                store
+                    .publish_startup_ready(&claim, &proof, &layer2_core::rfc3339_at(now))
+                    .await
+                    .unwrap(),
+                AgentStartupPublication::Committed,
+            );
+        })
+        .await
+        .unwrap();
+    assert!(due_startup_candidate(&store, &scope, agent).await.is_none());
+    store.get_agent(&agent.id).await.unwrap().unwrap()
+}
+
 pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: Agent) -> Agent {
     let collection = &store.agents;
     let row = collection
