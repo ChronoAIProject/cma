@@ -234,6 +234,14 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(handle)
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> crate::Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
+    }
+
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         self.scoped_inventory().await
     }

@@ -346,6 +346,26 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.runtime_termination(handle).await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        if self.agent_sandbox.is_none() && self.opensandbox.is_none() {
+            return Err(AdapterError::Unsupported(
+                "runtime existence checks require a configured provider".into(),
+            ));
+        }
+        let mut absence = Ok(false);
+        for backend in [&self.agent_sandbox, &self.opensandbox]
+            .into_iter()
+            .flatten()
+        {
+            match backend.runtime_exists_for_sandbox(sandbox_id).await {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) => absence = Err(error),
+            }
+        }
+        absence
+    }
+
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         let mut all = Vec::new();
         for backend in [&self.agent_sandbox, &self.opensandbox]

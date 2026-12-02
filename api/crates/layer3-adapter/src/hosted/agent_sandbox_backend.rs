@@ -280,6 +280,14 @@ super::adapter::native_hosted_backend! {
         self.client.runtime_termination(handle).await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
+    }
+
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.client
             .inventory()
