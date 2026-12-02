@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "06efca441eb49aa931e312fba837ec796de9b7367b07711aeb47779d5ef6611d"
+LEGACY_SCOPE_DIGEST = "bd440ad2b9aac8ba921dd8f073320d5a1fff0eb57c07ef25cf6bde49b0a764df"
 
 ADAPTERS = {
     (
@@ -194,12 +194,12 @@ ADAPTERS = {
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "82e985f5995ede83a0fc8377fdab23fba1e729354c69666be867da9bbd835f71",
+    ): "e47b786d9fb8e0448ddcf8a70296e2cf0ca627f29879b5a9248cde18a1fb93de",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "4f8b2ba379facd0e317abcf0dac4d6e8e54455385955dcae940644e60c0850f0",
+    ): "4452c19e1ad099f28e93c074996086224f9e46550f2661a5dfd18151fb2f33e9",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",
