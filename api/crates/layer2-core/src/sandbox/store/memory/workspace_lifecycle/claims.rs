@@ -49,12 +49,22 @@ impl InMemorySandboxStore {
             _ => return Ok(None),
         };
         if effect.lease.lease_until_ms <= now_ms {
-            effect.lease = if effect.lease.owner_member == holder {
-                effect.lease.reacquire_expired(now_ms)
+            let successor = effect
+                .target
+                .is_none()
+                .then(|| current.restart_undispatched_removal(&effect.lease, holder, now_ms))
+                .flatten();
+            if let Some(lease) = successor {
+                effect.originating_fence = lease.op_fence;
+                effect.lease = lease;
             } else {
-                effect.lease.take_over(holder.into(), now_ms)
+                effect.lease = if effect.lease.owner_member == holder {
+                    effect.lease.reacquire_expired(now_ms)
+                } else {
+                    effect.lease.take_over(holder.into(), now_ms)
+                }
+                .ok_or(SandboxStoreError::Conflict)?;
             }
-            .ok_or(SandboxStoreError::Conflict)?;
         } else if effect.lease.owner_member != holder {
             return Ok(None);
         }

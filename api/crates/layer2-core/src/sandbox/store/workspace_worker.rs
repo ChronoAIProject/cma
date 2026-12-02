@@ -111,7 +111,60 @@ impl WorkspaceEffectTarget {
     }
 }
 
+impl Sandbox {
+    /// Fence offline Workspace settlement to a retained, physically stopped home.
+    pub fn workspace_offline_pause_fence(&self) -> Option<u64> {
+        let lease = self.operation_lease()?;
+        (self.status == SandboxStatus::Paused
+            && self.runtime.is_none()
+            && self.in_flight_operation().is_none()
+            && self.lifecycle.runtime_provision.is_none()
+            && self.lifecycle.checkpoint_capture.is_none()
+            && !self.retirement_archive_pending()
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .is_some()
+            && matches!(
+                lease.op_kind,
+                MajorOpKind::PauseSandbox
+                    | MajorOpKind::ReviveSandbox
+                    | MajorOpKind::UpdateSandboxImage
+            )
+            && !lease.op_id.is_empty()
+            && !lease.owner_member.is_empty()
+            && lease.originating_fence() > 0
+            && lease.originating_fence() <= lease.op_fence)
+            .then_some(lease.op_fence)
+    }
+}
+
 impl Workspace {
+    /// Replace an expired removal whose effect never acquired a runtime target.
+    /// Callers must prove absence of the target under the same write fence.
+    pub fn restart_undispatched_removal(
+        &self,
+        previous: &ActiveOpLease,
+        holder: &str,
+        now_ms: i64,
+    ) -> Option<ActiveOpLease> {
+        if self.status != WorkspaceStatus::Removing
+            || previous.op_kind != MajorOpKind::RemoveWorkspace
+            || previous.deadline_at_ms > now_ms
+        {
+            return None;
+        }
+        ActiveOpLease::successor(
+            Some(previous),
+            format!("workspace:{}:remove-after:{}", self.id, previous.op_fence),
+            MajorOpKind::RemoveWorkspace,
+            holder.to_owned(),
+            now_ms,
+        )
+    }
+
     /// Identify the root checkout and any Agent directories outside it.
     pub fn removal_directory_paths<'a>(
         &self,
@@ -169,6 +222,9 @@ impl Workspace {
             (SandboxStatus::Active, AgentStatus::Stopped | AgentStatus::Failed) => {
                 AdmissionRequest::DeleteAgent(child)
             }
+            // The Removing Workspace owns this Stop even if the child
+            // was already paused by an earlier parent operation.
+            (SandboxStatus::Active, AgentStatus::Paused) => return Some(MajorOpKind::StopAgent),
             (SandboxStatus::Active, status) if status.is_live() => {
                 AdmissionRequest::StopAgent(status)
             }
@@ -247,16 +303,6 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         _at: String,
     ) -> Result<bool, SandboxStoreError> {
         Ok(false)
-    }
-
-    /// Read the agents named by the admitted Workspace removal.
-    async fn workspace_removal_agents(
-        &self,
-        _claimed: &Workspace,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        Err(SandboxStoreError::InvalidTransaction(
-            "Workspace removal victim inventory is unavailable",
-        ))
     }
 
     /// Under the exact removal custody, stage the next child control or return final Agents.

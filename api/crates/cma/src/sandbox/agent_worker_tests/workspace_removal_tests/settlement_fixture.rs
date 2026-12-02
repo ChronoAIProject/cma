@@ -5,24 +5,26 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 
-pub(super) async fn run_next_removal_pass(worker: &WorkspaceWorker, id: &WorkspaceId) {
+pub(super) async fn run_next_removal_pass(
+    worker: &WorkspaceWorker,
+    id: &WorkspaceId,
+) -> Result<(), SandboxStoreError> {
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
-    // The prior pass requeues ordinary work, but its numbered custody can
-    // still be live. A subsequent pass must acquire it using Mongo time.
+    // Ordinary work may requeue before its numbered custody expires.
     tokio::time::timeout(
         ActiveOpLease::LEASE_DURATION + Duration::from_secs(5),
         async {
             loop {
-                if worker.run_one(id, SystemTime::now()).await.unwrap() {
-                    return;
+                if worker.run_one(id, SystemTime::now()).await? {
+                    return Ok(());
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         },
     )
     .await
-    .expect("Workspace removal did not resume after the numbered claim expired");
+    .expect("Workspace removal did not resume after the numbered claim expired")
 }
 
 pub(super) async fn admit_ready_agent(harness: &Harness, key: &str) -> Agent {
@@ -216,8 +218,9 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
 
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let store = &harness.store;
-    let at = rfc3339_at(harness.now);
-    let mut agent = harness.admit("offline-removal", Vec::new()).await;
+    let now = SystemTime::now();
+    let at = rfc3339_at(now);
+    let agent = harness.admit("offline-removal", Vec::new()).await;
     let original = store
         .get_workspace(&harness.workspace.id)
         .await
@@ -229,34 +232,18 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
         .unwrap()
         .unwrap();
     let checkout = tree.path.clone();
-    tree.status = WorktreeStatus::Removed;
     tree.path = format!("{}/.worktrees/substitute", original.path);
     tree.revision += 1;
     store
         .save_worktree(tree.revision - 1, tree.clone())
         .await
         .unwrap();
-    agent.status = AgentStatus::Deleted;
-    agent.deleted_at = Some(at.clone());
-    agent.revision += 1;
-    store
-        .save_agent(agent.revision - 1, agent.clone())
-        .await
-        .unwrap();
 
-    let active = store
-        .get_sandbox(&original.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut paused = active.clone();
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.revision += 1;
-    store
-        .save_sandbox(active.revision, paused.clone())
-        .await
-        .unwrap();
+    let paused = super::cascade_regression_tests::guarded_pause(&harness, now).await;
+    assert_eq!(
+        harness.stored(&agent.id).await.status,
+        AgentStatus::Starting
+    );
     let request_count = harness.backend.requests().await.len();
     let before_events = store.sandbox_events(&paused.id, 0, 100).await.unwrap();
     assert!(matches!(
@@ -286,6 +273,16 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
         .await
         .unwrap();
     assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
+    assert_eq!(
+        store
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Removed
+    );
     let mut expected = vec![
         (original.id.to_string(), original.path.clone()),
         (

@@ -12,6 +12,7 @@ use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 use mongodb::options::{ReadConcern, WriteConcern};
 use std::collections::BTreeMap;
 
+mod child_finality;
 mod effect_target;
 mod removal;
 mod renewal;
@@ -126,6 +127,15 @@ pub(in crate::store) fn parse_removal_children(
             return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
                 "Workspace child Agent lineage is inconsistent".into(),
             )));
+        }
+        if child.status == AgentStatus::Deleted
+            && !child_finality::qualified_child_delete(
+                &row,
+                &child,
+                children.worktrees.get(&child.worktree_id),
+            )
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         children.agents.push(child);
     }

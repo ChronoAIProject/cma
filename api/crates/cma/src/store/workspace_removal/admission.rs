@@ -114,20 +114,10 @@ pub(in crate::store) async fn prepare_removal(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
     let paused_fence = if parent.status == SandboxStatus::Paused {
-        let home_retained = parent
-            .lifecycle
-            .home
-            .as_ref()
-            .is_some_and(|home| home.attachment().is_some());
-        let current_fence = paused_parent_fence(&parent_row);
-        let Some(op_fence) = current_fence.filter(|_| {
-            home_retained
-                && parent.runtime.is_none()
-                && parent.in_flight_operation().is_none()
-                && parent.lifecycle.runtime_provision.is_none()
-                && !parent.retirement_archive_pending()
-                && children.can_settle_offline()
-        }) else {
+        let Some(op_fence) = parent
+            .workspace_offline_pause_fence()
+            .filter(|_| children.can_settle_offline())
+        else {
             if removing {
                 return Ok(PreparedWorkspaceRemoval::complete(workspace));
             }
@@ -197,15 +187,6 @@ pub(in crate::store) async fn prepare_removal(
         .await?;
     }
     Ok(PreparedWorkspaceRemoval::complete(workspace))
-}
-
-fn paused_parent_fence(row: &Document) -> Option<u64> {
-    let fence = match row.get_document("op_lease").ok()?.get("op_fence")? {
-        Bson::Int32(fence) => i64::from(*fence),
-        Bson::Int64(fence) => *fence,
-        _ => return None,
-    };
-    u64::try_from(fence).ok().filter(|fence| *fence > 0)
 }
 
 async fn lock_workspace(

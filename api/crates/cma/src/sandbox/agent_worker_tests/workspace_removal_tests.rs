@@ -11,6 +11,7 @@ use layer3_adapter::wire::v4::{
     RuntimeIdentity, StopAgentPayload, StopAgentRequest, WorkspacePlan,
 };
 
+mod cascade_regression_tests;
 mod settlement_fixture;
 mod settlement_tests;
 
@@ -172,21 +173,7 @@ async fn workspace_worker_settles_in_memory_removal_after_pause() {
         .await
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    let mut paused = harness
-        .store
-        .get_sandbox(&target.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = paused.revision;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, paused.clone())
-        .await
-        .unwrap();
+    let paused = cascade_regression_tests::guarded_pause(&harness, now).await;
 
     let request_count = harness.backend.requests().await.len();
     assert!(workspace_worker(&harness)
@@ -354,6 +341,10 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
 async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owner_stop() {
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("starting", Vec::new()).await;
+    assert_workspace_child_removal(&harness, &agent).await;
+}
+
+async fn assert_workspace_child_removal(harness: &Harness, agent: &Agent) {
     harness
         .store
         .begin_workspace_removal(
@@ -363,7 +354,7 @@ async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owne
         )
         .await
         .unwrap();
-    settlement_fixture::assert_new_child_refused(&harness, &agent).await;
+    settlement_fixture::assert_new_child_refused(harness, agent).await;
     let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
     config.retry_delay = Duration::ZERO;
     let worker = WorkspaceWorker::new(
@@ -381,7 +372,7 @@ async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owne
         harness.stored(&agent.id).await.requested_stop_reason,
         Some(AgentStopReason::Owner)
     );
-    settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
+    settlement_fixture::settle_memory_removal_control(harness, &agent.id).await;
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
     assert!(worker
         .run_one(&harness.workspace.id, SystemTime::now())
@@ -391,7 +382,7 @@ async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owne
         harness.stored(&agent.id).await.status,
         AgentStatus::Deleting
     );
-    settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
+    settlement_fixture::settle_memory_removal_control(harness, &agent.id).await;
     assert!(worker
         .run_one(&harness.workspace.id, SystemTime::now())
         .await

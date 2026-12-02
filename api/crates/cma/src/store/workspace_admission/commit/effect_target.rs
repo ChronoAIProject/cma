@@ -135,7 +135,7 @@ pub(in crate::store) async fn pin_effect_target(
             .map(|agent| agent.id.as_str())
             .collect();
         current.sort_unstable();
-        if observed != current {
+        if observed != current || !children.is_terminal() {
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);
         }

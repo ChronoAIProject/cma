@@ -35,7 +35,6 @@ pub(super) async fn advance(
     at: &str,
 ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
     if lease.op_kind != MajorOpKind::RemoveWorkspace
-        || lease.phase != OpExecPhase::Executing
         || parent.status != SandboxStatus::Active
         || parent.id != workspace.sandbox_id
         || parent.owner != workspace.owner
@@ -99,19 +98,26 @@ async fn advance_in_scope(
 ) -> Result<CascadeProgress, ApplyError> {
     let workspace_fence = crate::store::work_claim_authority::workspace_claim(workspace)
         .map_err(ApplyError::Domain)?;
-    let filter = doc! {"$and": [workspace_fence, {
+    let (phase, phase_guard) = match lease.phase {
+        OpExecPhase::Executing => (
+            "executing",
+            doc! {"$expr": {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}},
+        ),
+        OpExecPhase::FencingRollback => (
+            "fencing_rollback",
+            doc! {"workspace_effect_target": {"$type": "object"}},
+        ),
+    };
+    let filter = doc! {"$and": [workspace_fence, phase_guard, {
         "revision": revision(workspace.revision)?,
         "status": "removing",
         "op_lease.op_kind": "remove_workspace",
         "op_lease.op_id": &lease.op_id,
         "op_lease.op_fence": revision(lease.op_fence)?,
         "op_lease.owner_member": &lease.owner_member,
-        "op_lease.phase": "executing",
+        "op_lease.phase": phase,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": {"$and": [
-            live_workspace_operation_claim(),
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-        ]},
+        "$expr": live_workspace_operation_claim(),
     }]};
     let row = scope
         .find_one(&store.workspaces, filter.clone())
@@ -151,6 +157,10 @@ async fn advance_in_scope(
     }
     if children.is_terminal() {
         return Ok(CascadeProgress::Terminal(children.agents));
+    }
+
+    if lease.phase == OpExecPhase::FencingRollback {
+        return Ok(CascadeProgress::Pending { admitted: false });
     }
 
     let locked_parent = scope
@@ -195,9 +205,7 @@ pub(in crate::store) async fn stage_child_controls(
     let mut admitted = false;
     for child in children {
         let kind = match (parent_status, child.status) {
-            (SandboxStatus::Active, AgentStatus::Stopping | AgentStatus::Paused) => {
-                Some(MajorOpKind::StopAgent)
-            }
+            (SandboxStatus::Active, AgentStatus::Stopping) => Some(MajorOpKind::StopAgent),
             (SandboxStatus::Active, AgentStatus::Deleting) => Some(MajorOpKind::DeleteAgent),
             _ => Workspace::removal_agent_action(parent_status, child.status),
         };

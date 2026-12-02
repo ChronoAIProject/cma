@@ -252,7 +252,11 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             workspace_timestamp_ms(&now)?,
         )?;
         (effect.agents, effect.worktrees) = workspace_victims(&state, &next);
-        if offline && (!offline_parent(parent) || !victims_are_terminal(&state, &next, &effect)) {
+        if offline
+            && (!offline_parent(parent)
+                || (parent.status == SandboxStatus::Retired
+                    && !victims_are_terminal(&state, &next, &effect)))
+        {
             return Err(if parent.status == SandboxStatus::Paused {
                 SandboxStoreError::WorkspaceRemovalSandboxPaused
             } else {

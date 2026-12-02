@@ -19,7 +19,7 @@ use claims::{
 };
 use removal::{
     finish_memory_effect, finish_memory_removal, offline_parent, settle_offline_memory,
-    victims_are_terminal, workspace_victims,
+    victims_are_terminal,
 };
 
 #[async_trait]
@@ -32,26 +32,6 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let now = workspace_clock_ms()?;
         let effect = check_memory_claim(&state, claimed, now)?;
         Ok((effect.lease.clone(), effect.originating_fence))
-    }
-
-    async fn workspace_removal_agents(
-        &self,
-        claimed: &Workspace,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        let state = self.lock();
-        let effect = check_memory_claim(&state, claimed, workspace_clock_ms()?)?;
-        let (agents, worktrees) = workspace_victims(&state, claimed);
-        if effect.lease.op_kind != MajorOpKind::RemoveWorkspace
-            || agents != effect.agents
-            || worktrees != effect.worktrees
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(effect
-            .agents
-            .iter()
-            .map(|id| state.agents[id].clone())
-            .collect())
     }
 
     async fn advance_workspace_removal_children(

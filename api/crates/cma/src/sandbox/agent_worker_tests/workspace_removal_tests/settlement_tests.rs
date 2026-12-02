@@ -402,12 +402,14 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
     assert_eq!(routed.matched_count, 1);
     let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
     config.retry_delay = Duration::ZERO;
-    let worker = WorkspaceWorker::new(
+    let removals = Arc::new(Mutex::new(Vec::new()));
+    let worker = WorkspaceWorker::new_recording_removals(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
             adapter: harness.adapter.clone(),
         },
-        config,
+        config.clone(),
+        removals.clone(),
     );
     let removing = harness
         .store
@@ -435,8 +437,58 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
     );
     fixture.assert_pending(&admitted).await;
 
+    // Expire the Workspace while the child still holds its numbered Stop.
+    // No physical removal target has been recorded at this point.
+    let workspaces = fixture
+        .scoped
+        .database
+        .collection::<mongodb::bson::Document>("workspaces");
+    let workspace_filter = mongodb::bson::doc! {"_id": harness.workspace.id.as_str()};
+    let old = workspaces
+        .find_one(workspace_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let old_lease = old.get_document("op_lease").unwrap();
+    assert!(!old.contains_key("workspace_effect_target"));
+    assert!(removals.lock().unwrap().is_empty());
+    let expiry = workspaces
+        .update_one(
+            workspace_filter.clone(),
+            mongodb::bson::doc! {"$set": {
+                "op_lease.deadline_at_ms": 1_i64,
+                "workspace_operation_claim.deadline_at_ms": 1_i64,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(expiry.matched_count, 1);
+
     fixture.finish_stop(&admitted).await;
-    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id).await;
+    config.holder = "workspace-cascade-replacement".into();
+    let worker = WorkspaceWorker::new_recording_removals(
+        WorkspaceWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+        },
+        config,
+        removals.clone(),
+    );
+    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id)
+        .await
+        .unwrap();
+    let restarted = workspaces
+        .find_one(workspace_filter)
+        .await
+        .unwrap()
+        .unwrap();
+    let renewed = restarted.get_document("op_lease").unwrap();
+    assert_ne!(
+        renewed.get_str("op_id").unwrap(),
+        old_lease.get_str("op_id").unwrap()
+    );
+    assert!(renewed.get_i64("op_fence").unwrap() > old_lease.get_i64("op_fence").unwrap());
+    assert!(removals.lock().unwrap().is_empty());
     assert_eq!(
         fixture.scoped.lease(&fixture.agent.id).await.op_kind,
         MajorOpKind::DeleteAgent
@@ -447,7 +499,11 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
         ScheduleOutcome::Completed
     );
     fixture.assert_settled_once(AgentStatus::Deleted).await;
-    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id).await;
+    refuse_unqualified_child_delete(&fixture, &worker, &removals).await;
+    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id)
+        .await
+        .unwrap();
+    assert_eq!(removals.lock().unwrap().len(), 1);
     let log_after_first = harness
         .store
         .agent_log(&fixture.agent.id, 0, 100)
@@ -466,6 +522,7 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
         .unwrap();
     assert_eq!(repeated.status, WorkspaceStatus::Removed);
     assert!(!worker.run_one(&harness.workspace.id, now).await.unwrap());
+    assert_eq!(removals.lock().unwrap().len(), 1);
     assert_eq!(
         harness
             .store
@@ -476,4 +533,61 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
     );
     fixture.assert_settled_once(AgentStatus::Deleted).await;
     fixture.scoped.database.drop().await.unwrap();
+}
+
+async fn refuse_unqualified_child_delete(
+    fixture: &SettlementFixture,
+    worker: &WorkspaceWorker,
+    removals: &Mutex<Vec<layer3_adapter::wire::v4::RemoveWorkspaceRequest>>,
+) {
+    use mongodb::bson::{doc, Document};
+
+    let harness = &fixture.scoped.harness;
+    let database = &fixture.scoped.database;
+    let agents = database.collection::<Document>("agents");
+    let sandboxes = database.collection::<Document>("sandboxes");
+    let filter = doc! {"_id": fixture.agent.id.as_str()};
+    let parent = doc! {"_id": fixture.agent.sandbox_id.as_str()};
+    let tombstones = |row: Document| row.get("pending_dir_tombstones").cloned();
+    let tombstones_before = tombstones(sandboxes.find_one(parent.clone()).await.unwrap().unwrap());
+    let original = fixture.scoped.row(&fixture.agent.id).await;
+    let receipt = &original["agent_delete_finality"];
+    let settlement = &original["agent_settled_operation"];
+    for mutation in [
+        doc! {"$unset": {"agent_delete_finality": ""}},
+        doc! {"$set": {"agent_settled_operation.operation_id": "wrong-operation"}},
+        doc! {"$set": {"agent_settled_operation.op_fence": 0_i64}},
+        doc! {"$set": {"agent_delete_finality.receipt.slot": "agt_other_incarnation"}},
+    ] {
+        let corrupted = agents.update_one(filter.clone(), mutation).await.unwrap();
+        assert_eq!(corrupted.matched_count, 1);
+        assert_eq!(
+            super::settlement_fixture::run_next_removal_pass(worker, &harness.workspace.id).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        let current = harness
+            .store
+            .get_workspace(&harness.workspace.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.status, WorkspaceStatus::Removing);
+        assert!(current.removed_at.is_none());
+        assert_eq!(
+            tombstones(sandboxes.find_one(parent.clone()).await.unwrap().unwrap()),
+            tombstones_before
+        );
+        assert!(removals.lock().unwrap().is_empty());
+        let restored = agents
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {
+                    "agent_delete_finality": receipt,
+                    "agent_settled_operation": settlement,
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.matched_count, 1);
+    }
 }
