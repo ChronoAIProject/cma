@@ -1,5 +1,9 @@
 //! Serialize a rebuilt publication against its freshly verified parent revisions.
 use super::*;
+use crate::store::sandbox_mongo::{
+    confirm_precommit_abort, is_transaction_write_conflict, start_transaction,
+    transient_retry_delay,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
@@ -22,26 +26,39 @@ pub(in crate::store) async fn startup_custody(
     }
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-    let mut session = store.client.start_session().await.map_err(unavailable)?;
-    super::super::sandbox_mongo::start_transaction(&mut session)
-        .await
-        .map_err(unavailable)?;
-    let result = read_or_renew_startup(store, claim, renew, recovery, &mut session).await;
-    let lease = match result {
-        Ok(Some(lease)) if renew.is_some() => lease,
-        result => {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return result.map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => unavailable(error),
-                GuardedWriteError::Invalid(error) => SandboxStoreError::Corrupt(error),
-            });
+    const ATTEMPTS: usize = 3;
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(transient_retry_delay(attempt)).await;
         }
-    };
-    match commit_transaction(&mut session).await {
-        CommitOutcome::Committed => Ok(Some(lease)),
-        CommitOutcome::Retry(_) => Ok(None),
-        CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        start_transaction(&mut session).await.map_err(unavailable)?;
+        let result = read_or_renew_startup(store, claim, renew, recovery, &mut session).await;
+        let lease = match result {
+            Ok(Some(lease)) if renew.is_some() => lease,
+            Err(GuardedWriteError::Mongo(error)) if is_transaction_write_conflict(&error) => {
+                // The next snapshot must still prove the original startup fence
+                // and receiver epoch before any renewal or runtime dispatch.
+                if confirm_precommit_abort(&mut session).await && attempt + 1 < ATTEMPTS {
+                    continue;
+                }
+                return Err(unavailable(error));
+            }
+            result => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                return result.map_err(|error| match error {
+                    GuardedWriteError::Mongo(error) => unavailable(error),
+                    GuardedWriteError::Invalid(error) => SandboxStoreError::Corrupt(error),
+                });
+            }
+        };
+        return match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(Some(lease)),
+            CommitOutcome::Retry(_) => Ok(None),
+            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+        };
     }
+    unreachable!("the final startup custody attempt returns its result")
 }
 
 async fn read_or_renew_startup(
