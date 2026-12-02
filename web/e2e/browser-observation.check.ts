@@ -23,20 +23,22 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
     scope: 'agent_browser',
     writable: false,
   });
-  await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
-    route.fulfill({
-      json: {
-        agent_id: 'agt_contract',
-        policy_revision: 1,
-        runtime_incarnation: 'ui-proof',
-        revalidate_at: null,
-        files: feature('available'),
-        operation_output: feature('available'),
-        browser: feature('available'),
-        replay: feature('unsupported'),
-        control: feature('unsupported'),
-      },
-    }),
+  await page.route(
+    (url) => url.pathname === '/api/v1/agents/agt_contract/environment',
+    (route) =>
+      route.fulfill({
+        json: {
+          agent_id: 'agt_contract',
+          policy_revision: 1,
+          runtime_incarnation: 'ui-proof',
+          revalidate_at: null,
+          files: feature('available'),
+          operation_output: feature('available'),
+          browser: feature('available'),
+          replay: feature('unsupported'),
+          control: feature('unsupported'),
+        },
+      }),
   );
   let current = 0;
   let sequence = 0;
@@ -75,14 +77,14 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
   await page.getByRole('textbox', { name: 'Message' }).fill('Keep this conversation draft');
-  if (await page.getByRole('button', { name: 'Hide Agent computer' }).isVisible())
-    await page.getByRole('button', { name: 'Back to conversation' }).click();
-  await page.getByRole('button', { name: 'Show Agent computer' }).click();
-  await expect(page.getByRole('tab', { name: 'Browser', exact: true })).toHaveAttribute(
+  const openComputer = page.getByRole('button', { name: 'Show Agent computer' });
+  if (await openComputer.isVisible()) await openComputer.click();
+  await expect(page.getByRole('tab', { name: 'Screen', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  const live = page.getByRole('figure', { name: 'Live browser page' });
+  await expect(live).toBeVisible();
   const image = page.getByAltText('Agent browser page');
   await expect(image).toHaveJSProperty('naturalWidth', 1280);
   await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${images[0]}`);
@@ -110,9 +112,9 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
     await page.screenshot({ path: info.outputPath(`browser-${width}.png`), fullPage: true });
   }
   disconnected = true;
-  await expect(page.getByText('Live', { exact: true })).not.toBeVisible({ timeout: 5000 });
+  await expect(live).not.toBeVisible({ timeout: 5000 });
   await expect(page.getByText('Last frame · Reconnecting…')).toBeVisible();
-  await page.getByRole('button', { name: 'Back to conversation' }).click();
+  await page.getByRole('button', { name: 'Close computer' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'Keep this conversation draft',
   );

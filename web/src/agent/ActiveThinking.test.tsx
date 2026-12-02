@@ -58,10 +58,9 @@ it('gives approval its own card and still announces normal completion', () => {
   rerender(draw(waiting));
   expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
-  const completion = Array.from(container.querySelectorAll('.sr-only[role="status"]')).at(-1);
-  expect(completion).toBeEmptyDOMElement();
+  expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
   rerender(draw(ended));
-  expect(completion).toHaveTextContent('Turn completed.');
+  expect(screen.getByText('Turn completed.')).toHaveClass('sr-only');
   expect(screen.queryByText('Turn ended', { exact: true })).not.toBeInTheDocument();
   rerender(draw({ ...working, activeRunId: '2', latestTurnId: '2' }));
   expect(screen.getByText('Working')).toBeVisible();

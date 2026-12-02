@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCmaClient } from '../api/context';
 import { useAgentResourceReadings, useAgentSandboxCapacity } from '../data/agentDetails/resources';
@@ -155,9 +156,9 @@ export function Resources({
       </div>
       <Presence>
         {notice === undefined ? null : (
-          <p className="resources__status" role="status">
+          <AsyncStatus as="p" className="resources__status" live="polite">
             {notice}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
     </section>
