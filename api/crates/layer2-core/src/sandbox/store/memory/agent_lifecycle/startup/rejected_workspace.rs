@@ -97,7 +97,9 @@ pub(super) fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resource_access::ResourceActor;
     use crate::sandbox::store::StartupWorkFilter;
+    use crate::sandbox::{AgentOrigin, FirstMessageDelivery, FirstMessagePurpose};
 
     #[tokio::test]
     async fn foreign_workspace_settles_startup_without_a_runtime_claim() {
@@ -110,11 +112,8 @@ mod tests {
 
         let store = agent_admission_tests::ready_store(2).await;
         startup_commands::bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
-        let now = SystemTime::now();
         let mut input = agent_admission_tests::admission("foreign-workspace");
-        input.event_at = crate::rfc3339_at(now);
-        use crate::resource_access::ResourceActor;
-        use crate::sandbox::{FirstMessageDelivery, FirstMessagePurpose};
+        input.event_at = crate::now_rfc3339();
         let actor = if onboarding {
             input.origin = AgentOrigin::Lifecycle {
                 operation_id: "fixture-onboarding".into(),
@@ -141,6 +140,7 @@ mod tests {
         first.purpose = onboarding.then_some(FirstMessagePurpose::Task);
         input.first_message = Some(first);
         let result = store.admit_agent(input).await.unwrap();
+        let now = SystemTime::now();
         let agent = &result.creation().agent;
         let (workspace, tree, sandbox, lease, command) = {
             let mut state = store.lock();
