@@ -98,7 +98,7 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
             Duration::from_millis(read_ms),
         );
         let before = mongodb::bson::DateTime::now().timestamp_millis();
-        fixture.run(&candidate).await;
+        let outcome = fixture.run(&candidate).await;
         let after = mongodb::bson::DateTime::now().timestamp_millis();
         let retry = harness.stored(&admitted.id).await;
         let pending = fixture.lease(&admitted.id).await;
@@ -106,7 +106,12 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
             .unwrap()
             .timestamp_millis();
         assert_eq!(retry.status, AgentStatus::Starting);
-        assert_eq!(retry.work.attempts, 1);
+        assert_eq!(
+            retry.work.attempts,
+            1,
+            "delay={read_ms}ms, outcome={outcome:?}, Open calls={}, lease={pending:?}",
+            receiver.count(ReceiverEffect::Open)
+        );
         assert_eq!(pending.op_id, claimed.op_id);
         assert_eq!(pending.originating_fence(), claimed.originating_fence());
         assert_eq!(pending.deadline_at_ms, claimed.deadline_at_ms);
@@ -260,6 +265,7 @@ async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry(
     let connection = RetainedConnectionFixture::from_scope(scope);
     let fixture = &connection.scope;
     let harness = &fixture.harness;
+    harness.backend.record_receiver_observations();
     let (agent, command_id) = pending_startup_command(fixture, "retry-open").await;
     let candidate = fixture.candidate(&agent.id).await;
     let original = fixture.lease(&agent.id).await;

@@ -116,6 +116,7 @@ async fn ledger_hold_reattaches_the_same_retained_conversation() {
     let fixture = RetainedConnectionFixture::from_scope(startup);
     let startup = &fixture.scope;
     let h = &startup.harness;
+    h.backend.record_receiver_observations();
     configure_funding(&startup.database, &h.workspace.owner).await;
     let agent = h
         .admit_with_first_message("attachment-ledger-hold", vec![], Some("synthetic input"))
@@ -243,7 +244,7 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             );
             assert_eq!(
                 retry.get_str("failure_class").unwrap(),
-                "agent_cleanup_receiver_unavailable"
+                layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD
             );
             assert_eq!(
                 retry.get_binary_generic("tail_digest").unwrap(),
