@@ -16,15 +16,7 @@ use mongodb::bson::{DateTime, Document};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 
-#[path = "../binding_authority_api.rs"]
-mod api;
 mod credential_hold;
-#[path = "../binding_authority_fixture.rs"]
-#[allow(dead_code)] // The binding tests also use in-flight mutation helpers.
-mod fixture;
-#[path = "../binding_authority_transport.rs"]
-#[allow(dead_code)] // The binding tests also drive a synthetic replacement boot.
-mod transport;
 
 pub(crate) enum NativeRetirementObservation {
     OriginalPresent,
@@ -60,11 +52,18 @@ impl RecordingRetirementProvider {
     }
 
     pub(crate) fn home_release(&self, debt: &DebtCandidate) -> HomeRelease {
+        Self::home_release_for(self.adapter(), debt)
+    }
+
+    pub(in super::super) fn home_release_for(
+        adapter: Arc<dyn SandboxAdapter>,
+        debt: &DebtCandidate,
+    ) -> HomeRelease {
         let DebtPayload::Home(original) = &debt.payload else {
             panic!("the recording provider requires an exact confirmed home");
         };
         HomeRelease::new(
-            self.adapter(),
+            adapter,
             Arc::new(FixtureHomeAuthority {
                 debt_key: debt.debt_key.clone(),
                 original: HomeReleaseTarget::Confirmed(original.clone()),
