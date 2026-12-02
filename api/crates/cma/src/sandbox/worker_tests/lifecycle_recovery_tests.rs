@@ -23,24 +23,17 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
-    let mut active = harness.drive_active(&created.id, now).await;
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().runtime_version = image();
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
+    let active = harness.drive_active(&created.id, now).await;
+    let binding = active.runtime.as_ref().unwrap();
     let first = prepare_replay_agent(&harness, &active, now, 1).await;
     let second = prepare_replay_agent(&harness, &active, now, 2).await;
     let original = harness
         .backend
-        .snapshot(&RuntimeHandle(
-            active.runtime.as_ref().unwrap().runtime_id.clone(),
-        ))
+        .snapshot(&RuntimeHandle(binding.runtime_id.clone()))
         .await
         .unwrap();
+    assert_eq!(binding.runtime_version, runtime_image());
+    assert_eq!(original.request.image.uri, binding.runtime_version);
     let pause_at = now + Duration::from_secs(1);
     harness
         .store
@@ -209,10 +202,6 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
     );
 }
 
-fn image() -> String {
-    CodexSandboxSpec::default().deployment.image.uri
-}
-
 mod connection_recovery_tests;
 mod creation_revival;
 
@@ -245,8 +234,13 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), registry),
         },
-        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone())
-            .with_home_policy(Some(home_tests::home_policy())),
+        SandboxWorkerConfig::new(
+            "restarted-worker",
+            "test",
+            runtime_image(),
+            harness.policy.clone(),
+        )
+        .with_home_policy(Some(home_tests::home_policy())),
     );
     harness.install_numbered_fixture(&worker);
     worker
@@ -305,7 +299,7 @@ async fn prepare_agent_fixture(
             home_identity: status.home_identity,
             boot_id: status.boot_id,
         },
-        workspace_id: Some(agent.workspace_id.to_string()),
+        workspace_id: None,
     };
     let workspace_operation =
         layer2_core::DeterministicKeyTree::new(agent.workspace_id.as_str(), "fixture-recovery", 1)
@@ -381,6 +375,7 @@ async fn prepare_agent_fixture(
                 payload,
                 MutationProvenance {
                     originating_fence: 2,
+                    workspace_id: Some(agent.workspace_id.to_string()),
                     ..provenance
                 },
             ),
