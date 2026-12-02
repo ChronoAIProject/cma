@@ -2,13 +2,11 @@ use super::*;
 
 use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver};
 
-use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    runtime_image as native_fixture_image, FencedNativeFixture,
+};
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{AgentWorkerStore, MAX_PAGE_SIZE};
-
-fn retained_runtime_image() -> String {
-    format!("registry.example/runtime@sha256:{}", "a".repeat(64))
-}
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -72,7 +70,7 @@ async fn live_skill_pending_install_resumes_before_retained_revival_publishes_ac
 
 async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skill: bool) {
     let mut fixture = FencedNativeFixture::new().await;
-    let image = retained_runtime_image();
+    let image = native_fixture_image();
     let created = fixture.create().await;
     let now = start_time(&created);
     let mut active = fixture

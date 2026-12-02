@@ -4,7 +4,9 @@ use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
 use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
-use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    runtime_image as native_fixture_image, FencedNativeFixture,
+};
 use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
@@ -31,7 +33,7 @@ async fn paused_create_scenario() {
     fixture.runtime_observations().record_credential_requests();
     let created = fixture.create().await;
     let now = start_time(&created);
-    let image = runtime_image();
+    let image = native_fixture_image();
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
         .await;
@@ -363,7 +365,7 @@ async fn paused_workspace_create_scenario() {
     let created = fixture.create().await;
     let now = start_time(&created);
     let active = fixture
-        .drive(&created.id, SandboxStatus::Active, &runtime_image())
+        .drive(&created.id, SandboxStatus::Active, &native_fixture_image())
         .await;
     backend.record_workspace_recovery_requests();
     let paused = fixture.pause(&active).await;
@@ -394,14 +396,14 @@ async fn paused_workspace_create_scenario() {
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: fixture.store.clone(),
-            adapter: fixture.adapter(&runtime_image()),
+            adapter: fixture.adapter(&native_fixture_image()),
         },
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
     assert!(backend.workspace_recovery_requests().is_empty());
     let revived = fixture
-        .drive(&active.id, SandboxStatus::Active, &runtime_image())
+        .drive(&active.id, SandboxStatus::Active, &native_fixture_image())
         .await;
     assert_eq!(revived.status, SandboxStatus::Active);
     let requests = backend.workspace_recovery_requests();

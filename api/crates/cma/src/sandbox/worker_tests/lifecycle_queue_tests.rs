@@ -1,6 +1,8 @@
 use super::*;
 
-use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    runtime_image as native_fixture_image, FencedNativeFixture,
+};
 use crate::store::MongoSandboxStore;
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
@@ -38,7 +40,7 @@ struct QueuedRevive {
 impl QueuedRevive {
     async fn new(text: &str) -> Self {
         let mut fixture = FencedNativeFixture::new().await;
-        let image = runtime_image();
+        let image = native_fixture_image();
         let created = fixture.create().await;
         let active = fixture
             .drive(&created.id, SandboxStatus::Active, &image)
@@ -107,7 +109,11 @@ impl QueuedRevive {
     async fn publish(&self) -> Sandbox {
         let active = self
             .fixture
-            .drive(&self.reviving.id, SandboxStatus::Active, &runtime_image())
+            .drive(
+                &self.reviving.id,
+                SandboxStatus::Active,
+                &native_fixture_image(),
+            )
             .await;
         assert!(active.in_flight_operation().is_none());
         let settled = active.operation_lease().unwrap();
