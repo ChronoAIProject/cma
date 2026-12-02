@@ -184,6 +184,47 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
     client.database(&name).drop().await.unwrap();
 }
 
+async fn seed_runtime_loss_predecessor(
+    store: &MongoSandboxStore,
+    expected_revision: u64,
+    sandbox: &Sandbox,
+) {
+    let lease = sandbox.in_flight_operation().unwrap();
+    let mut fields = sandbox_replacement_fields(sandbox).unwrap();
+    fields.extend(doc! {
+        "op_lease": mongodb::bson::serialize_to_document(lease).unwrap(),
+        "owner_epoch": 1_i64,
+        "rollback_image": sandbox.lifecycle.rollback_image.as_deref(),
+    });
+    // Recovery starts from an already-admitted operation. Write the aggregate
+    // and its numbered custody together so every read sees a valid predecessor.
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": sandbox.id.as_str(), "revision": i64::try_from(expected_revision).unwrap() },
+            doc! { "$set": fields },
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    crate::store::sandbox_usage::save::record_saved(
+        store,
+        &mut session,
+        sandbox,
+        expected_revision,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::sandbox_events::TransactionEventError::Domain(error) => error.to_string(),
+        crate::store::sandbox_events::TransactionEventError::Driver(error) => error.to_string(),
+    })
+    .unwrap();
+    session.commit_transaction().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_authority() {
@@ -226,22 +267,39 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
                 sandbox.begin_pause(BEFORE.into(), None, lease).unwrap();
             }
             "revive" => {
+                let mut binding = sandbox.runtime.take().unwrap();
+                binding.boot_id = Some("a".repeat(32));
                 sandbox.status = SandboxStatus::Paused;
-                sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+                sandbox.lifecycle.suspended_runtime = Some(Box::new(binding.clone()));
                 sandbox.work.settle(BEFORE.into());
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
                 sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into(), lease)
+                    .begin_revive(
+                        SandboxReviveCause::ExplicitRequest,
+                        BEFORE.into(),
+                        lease.clone(),
+                    )
                     .unwrap();
-                sandbox.runtime = Some(RuntimeBinding {
-                    boot_id: None,
-                    runtime_id: "lost-replacement".into(),
-                    runtime_version: "image-v1".into(),
-                    provision_generation: Some(2),
-                    bound_at: BEFORE.into(),
-                });
-                sandbox.lifecycle.runtime_generation_high_water = 2;
+                let generation = sandbox
+                    .reserve_lifecycle_runtime_generation(
+                        2,
+                        &lease.owner_member,
+                        lease.op_fence,
+                        BEFORE.into(),
+                    )
+                    .unwrap();
+                binding.provision_generation = Some(generation);
+                binding.boot_id = Some("b".repeat(32));
+                binding.bound_at = BEFORE.into();
+                sandbox
+                    .bind_lifecycle_runtime(
+                        binding,
+                        &lease.owner_member,
+                        lease.op_fence,
+                        BEFORE.into(),
+                    )
+                    .unwrap();
             }
             "manual_update" => {
                 let lease = sandbox_operation(
@@ -256,31 +314,18 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
             }
             _ => unreachable!(),
         }
-        store.save_sandbox(revision, sandbox.clone()).await.unwrap();
+        seed_runtime_loss_predecessor(&store, revision, &sandbox).await;
         let old = sandbox.in_flight_operation().unwrap();
-        // The generic save persists the aggregate but leaves numbered custody
-        // to admission writers. Seed the same envelope those writers produce.
-        let seeded = store
-            .sandboxes
-            .update_one(
-                doc! { "_id": sandbox.id.as_str(), "revision": i64::try_from(sandbox.revision).unwrap() },
-                doc! { "$set": {
-                    "op_lease": mongodb::bson::serialize_to_document(old).unwrap(),
-                    "owner_epoch": 1_i64,
-                    "rollback_image": sandbox.lifecycle.rollback_image.as_deref(),
-                } },
-            )
-            .await
-            .unwrap();
-        assert_eq!(seeded.matched_count, 1);
         assert_eq!(
             reader.get_sandbox(&sandbox.id).await.unwrap(),
-            Some(sandbox.clone())
+            Some(sandbox.clone()),
+            "{mode}"
         );
         let home = sandbox.retained_home_recovery().unwrap();
         assert_eq!(
             store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
-            SandboxRuntimeLossOutcome::RecoveryScheduled
+            SandboxRuntimeLossOutcome::RecoveryScheduled,
+            "{mode}"
         );
         let next = reader.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         let (expected_status, expected_kind) = if mode == "manual_update" {
