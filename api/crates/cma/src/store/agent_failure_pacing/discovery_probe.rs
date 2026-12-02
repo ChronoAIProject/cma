@@ -213,7 +213,7 @@ pub(super) fn startup_pipeline(
     match filter.startup {
         StartupWorkFilter::All => (),
         StartupWorkFilter::Exclude(ids) => {
-            let mut held = startup_candidate();
+            let mut held = startup_before_deadline();
             held.insert(
                 "sandbox_id",
                 doc! {"$in": ids.iter().map(SandboxId::as_str).collect::<Vec<_>>()},
@@ -221,12 +221,12 @@ pub(super) fn startup_pipeline(
             excluded.push(held);
         }
         StartupWorkFilter::Probe(id) => {
-            first.extend(startup_candidate());
+            first.insert("$and", [startup_before_deadline()]);
             first.insert("sandbox_id", id.as_str());
         }
     }
     if !filter.receiver_holds.is_empty() {
-        let mut held = startup_candidate();
+        let mut held = startup_before_deadline();
         held.insert(
             "_id",
             doc! {"$in": filter.receiver_holds.iter().map(AgentId::as_str).collect::<Vec<_>>()},
@@ -289,11 +289,20 @@ pub(super) fn startup_pipeline(
     stages
 }
 
+fn startup_before_deadline() -> Document {
+    let mut candidate = startup_candidate();
+    candidate.insert(
+        "$expr",
+        doc! {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+    );
+    candidate
+}
+
 fn startup_acquisition_cooldown(
     (id, work): (&AgentId, &layer2_core::sandbox::store::PendingAgentWork),
 ) -> Option<Document> {
     let exact = acquisition_cooldown((id, work))?;
-    Some(doc! {"$and": [startup_candidate(), exact]})
+    Some(doc! {"$and": [startup_before_deadline(), exact]})
 }
 
 #[cfg(test)]

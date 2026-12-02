@@ -223,7 +223,7 @@ pub(super) async fn finish_sealed_retirement(
     id: &SandboxId,
 ) -> Sandbox {
     let routing = DispatchRouting::fixture();
-    let worker = crate::sandbox::restart_retirement_capture_fixture(store.clone(), None).await;
+    let worker = crate::sandbox::sealed_retirement_worker(store.clone()).await;
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &routing)
