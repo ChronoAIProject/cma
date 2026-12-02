@@ -110,7 +110,7 @@
           "owner": "foreign-owner",
           "owner_name": null,
           "name": "Sandbox sbx_route",
-          "status": "rotating",
+          "status": "reviving",
           "profile": {
             "id": "sbp_test",
             "revision": 1
@@ -123,7 +123,7 @@
           "lifecycle": {
             "result": {
               "state": "in_progress",
-              "operation_id": "sandbox-lifecycle-v1:sbx_route:2",
+              "operation_id": "sbx_route:revision:1",
               "started_at": "2026-09-05T00:01:00Z",
               "result_due_at": "2026-09-05T00:02:30Z",
               "continuing": true,
@@ -139,9 +139,9 @@
               "reason": "not_paused"
             },
             "operation": {
-              "purpose": "image_rotation",
-              "phase": "checkpoint_verification",
-              "started_at": "2026-09-05T00:01:00Z"
+              "op_id": "sbx_route:revision:1",
+              "op_kind": "revive_sandbox",
+              "phase": "executing"
             }
           },
           "last_activity_at": "2026-09-05T00:00:00Z",
@@ -178,7 +178,7 @@
           "owner": "foreign-owner",
           "owner_name": null,
           "name": "Sandbox sbx_route",
-          "status": "rotating",
+          "status": "reviving",
           "profile": {
             "id": "sbp_test",
             "revision": 1
@@ -191,7 +191,7 @@
           "lifecycle": {
             "result": {
               "state": "in_progress",
-              "operation_id": "sandbox-lifecycle-v1:sbx_route:2",
+              "operation_id": "sbx_route:revision:1",
               "started_at": "2026-09-05T00:01:00Z",
               "result_due_at": "2026-09-05T00:02:30Z",
               "continuing": true,
@@ -207,9 +207,9 @@
               "reason": "not_paused"
             },
             "operation": {
-              "purpose": "image_rotation",
-              "phase": "checkpoint_verification",
-              "started_at": "2026-09-05T00:01:00Z"
+              "op_id": "sbx_route:revision:1",
+              "op_kind": "revive_sandbox",
+              "phase": "executing"
             }
           },
           "last_activity_at": "2026-09-05T00:00:00Z",
