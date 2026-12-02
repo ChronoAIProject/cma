@@ -25,7 +25,7 @@ use layer2_core::sandbox::{
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::doc;
 use std::collections::BTreeMap;
 
 pub(crate) struct ImageUpdatePublication<'a> {
