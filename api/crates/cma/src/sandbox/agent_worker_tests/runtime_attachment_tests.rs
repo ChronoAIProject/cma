@@ -333,7 +333,8 @@ async fn absent_runtime_leaves_agent_startup_retryable_without_reprovisioning() 
 async fn foreign_parent_is_rejected_before_runtime_adoption() {
     let (harness, ownership, _) =
         Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("foreign-parent", Vec::new()).await;
+    let admitted = harness.admit("foreign-parent", Vec::new()).await;
+    let agent = harness.stored(&admitted.id).await;
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let mut workspace = harness
         .store
