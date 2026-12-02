@@ -19,6 +19,10 @@ const config = readFileSync(
   new URL("../../web/e2e/agent-v2.config.ts", import.meta.url),
   "utf8",
 );
+const usageConfig = readFileSync(
+  new URL("../../web/e2e/usage.config.ts", import.meta.url),
+  "utf8",
+);
 const agentInvocation =
   "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts";
 const usageInvocation = "npx playwright test --config e2e/usage.config.ts";
@@ -99,6 +103,7 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "agent-concrete-models.check.ts",
     "assistant-avatar.check.ts",
     "agent-computer-close-focus.check.ts",
   ])
@@ -130,22 +135,19 @@ function verifyUsageAccessibility(usageConfig) {
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
+  assert.match(matches, /'operations-activity-recorded-time\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
   assert.match(matches, /'binding-holds\.check\.ts'/);
   assert.match(matches, /'account-deletion-scope\.check\.ts'/);
 }
 
 test("Usage shards include the Activity, inventory sort and account deletion accessibility checks", () => {
-  const usageConfig = readFileSync(
-    new URL("../../web/e2e/usage.config.ts", import.meta.url),
-    "utf8",
-  );
   verifyUsageAccessibility(usageConfig);
-  assert.throws(() =>
-    verifyUsageAccessibility(
-      usageConfig.replace("'account-deletion-scope.check.ts',", ""),
-    ),
-  );
+  for (const file of ['account-deletion-scope', 'operations-activity-recorded-time']) {
+    assert.throws(() =>
+      verifyUsageAccessibility(usageConfig.replace(`'${file}.check.ts',`, '')),
+    );
+  }
 });
 
 function verifyRefreshDiscovery(report, registered) {
@@ -294,6 +296,7 @@ test("omitting a test family, retrying or reusing another preview fails the cont
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
     ["'assistant-avatar.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
+    ["'agent-concrete-models.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

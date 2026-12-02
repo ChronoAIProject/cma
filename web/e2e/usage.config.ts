@@ -36,6 +36,7 @@ export default defineConfig({
     'legal-consent-entry.check.ts',
     'usage-runtime-status.check.ts',
     'operations-activity-sandbox-a11y.check.ts',
+    'operations-activity-recorded-time.check.ts',
     'operations-activity-refresh.check.ts',
     'spend-controls.check.ts',
   ],
