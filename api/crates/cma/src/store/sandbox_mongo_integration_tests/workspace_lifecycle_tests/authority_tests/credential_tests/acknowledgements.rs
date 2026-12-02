@@ -75,12 +75,26 @@ async fn lost_result_commit_ack_reconciles_exact_encrypted_material() {
     fixture.use_custody_app(&app).await;
     let original = fixture.issue(1);
     let request = fixture.prepare().await;
+    let owner_grant = request.headers[axum::http::header::AUTHORIZATION].clone();
+    let mint_body: Value = serde_json::from_slice(&request.body).unwrap();
     // Intent has already committed. Only accepted-result storage loses its ACK.
     fixture.commit_failpoint(&app, 100).await;
     let secret = accepted(request);
     let returned = original.await.unwrap().unwrap();
     fixture.clear_failpoint().await;
-    assert_eq!(returned.unwrap().value.expose(), secret);
+    let returned = returned.unwrap();
+    assert_eq!(returned.value.expose(), secret);
+    let stored = fixture
+        .custody
+        .get(&fixture.claim.id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.authority, returned.authority);
+    assert_eq!(stored.owner, returned.owner);
+    assert_eq!(stored.source, returned.source);
+    assert_eq!(stored.github_route, returned.github_route);
+    assert_eq!(stored.value.expose(), secret);
     fixture.takeover().await;
     assert_eq!(
         fixture
@@ -94,6 +108,21 @@ async fn lost_result_commit_ack_reconciles_exact_encrypted_material() {
         secret
     );
     assert_eq!(fixture.peer.count_route("POST", "/api/v1/api-keys"), 1);
+    assert_eq!(
+        fixture.peer.count(),
+        3,
+        "the accepted result never sends DELETE"
+    );
+    let active = late_mint_cleanup::owner_inventory(
+        &mut fixture,
+        &owner_grant,
+        &[json!({"id": stored.authority.provider_key_id, "name": mint_body["name"], "is_active": true})],
+    )
+    .await;
+    let [key] = active.as_slice() else {
+        panic!("the accepted key must still be active");
+    };
+    assert_eq!(key.id, returned.authority.provider_key_id);
     fixture.cleanup().await;
 }
 

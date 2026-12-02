@@ -53,6 +53,12 @@ async fn rejected_late_mint_retries_transient_revoke_at_the_same_fence() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_late_mint_stops_after_two_unavailable_revokes() {
+    verify_late_mint_cleanup(&[(StatusCode::SERVICE_UNAVAILABLE, false); 2], 1, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn rejected_late_mint_keeps_custody_when_refusals_leave_the_key_active() {
     for status in [StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
         verify_late_mint_cleanup(&[(status, false); 2], 1, false).await;
@@ -239,7 +245,7 @@ fn answer_inventory(listing: Exchange, owner_grant: &HeaderValue, active_keys: &
     listing.json(json!(active_keys));
 }
 
-async fn owner_inventory(
+pub(super) async fn owner_inventory(
     f: &mut Fixture,
     owner_grant: &HeaderValue,
     active_keys: &[Value],
