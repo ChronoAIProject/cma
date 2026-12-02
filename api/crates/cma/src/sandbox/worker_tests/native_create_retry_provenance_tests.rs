@@ -419,13 +419,15 @@ async fn native_create_retry_delayed_assignment_keeps_deadline_provenance() {
             tokio::time::advance(cutoff_passed.duration_since(Instant::now())).await;
             tokio::time::resume();
         };
-        let mut retry = std::pin::pin!(fixture.schedule_retry(pending));
-        tokio::select! {
-            biased;
-            () = drive_cutoff => {}
-            _ = &mut retry => panic!("the retry resolved before the test advanced the cutoff"),
-        }
-        let timing = retry.await;
+        let timing = {
+            let mut retry = std::pin::pin!(fixture.schedule_retry(pending));
+            tokio::select! {
+                biased;
+                () = drive_cutoff => {}
+                _ = &mut retry => panic!("the retry resolved before the test advanced the cutoff"),
+            }
+            retry.await
+        };
         assert_eq!(
             fixture.pools.observation.started_reads(),
             if pending { 1 } else { 2 }
