@@ -352,6 +352,17 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     store.create_workspace(sibling.clone()).await.unwrap();
     store.create_worktree(worktree.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
+    store
+        .append_agent_log(
+            &agent.id,
+            NOW.into(),
+            AgentLogKind::Created {
+                workspace_id: removed.id.clone(),
+                worktree_id: worktree.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
     // A materialized Worktree needs its original Open identity for offline purge.
     store
         .agents
@@ -378,6 +389,12 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         store.get_agent(&agent.id).await.unwrap().unwrap().status,
         AgentStatus::Deleted
     );
+    let history = store.agent_log(&agent.id, 0, 10).await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].seq, 1);
+    assert!(matches!(history[0].kind, AgentLogKind::Created { .. }));
+    assert_eq!(history[1].seq, 2);
+    assert!(matches!(history[1].kind, AgentLogKind::Deleted));
     assert_eq!(
         store
             .get_worktree(&worktree.id)
