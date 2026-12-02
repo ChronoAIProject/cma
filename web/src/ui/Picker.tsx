@@ -5,7 +5,6 @@ import {
   Button as SelectButton,
   ListBox,
   ListBoxItem,
-  Popover,
   Select,
   SelectStateContext,
 } from 'react-aria-components/Select';
@@ -20,6 +19,7 @@ import {
 import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
+import { PickerPopup } from './PickerPopup';
 import type { FieldBinding } from './forms/FormField';
 import './Button.css';
 import './Input.css';
@@ -157,13 +157,7 @@ export function Picker<Value extends string>({
         <span className="picker__value">{visibleValue ?? ''}</span>
         <IconChevronDownOutline14 className="picker__caret" />
       </SelectButton>
-      <Popover
-        isNonModal
-        className="picker__popup"
-        aria-label={label}
-        offset={8}
-        containerPadding={8}
-      >
+      <PickerPopup>
         {searchable ? (
           <PickerSearch label={label} options={options}>
             {choices}
@@ -171,7 +165,7 @@ export function Picker<Value extends string>({
         ) : (
           choices
         )}
-      </Popover>
+      </PickerPopup>
     </Select>
   );
 }
@@ -179,21 +173,14 @@ export function Picker<Value extends string>({
 function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
   const select = useContext(SelectStateContext);
   const enterPressed = useRef(false);
-  const pendingOpen = useRef<number | undefined>(undefined);
-  const cancelPendingOpen = () => {
-    if (pendingOpen.current !== undefined) cancelAnimationFrame(pendingOpen.current);
-    pendingOpen.current = undefined;
-  };
 
   return (
     <button
       {...props}
       onBlurCapture={() => {
         enterPressed.current = false;
-        cancelPendingOpen();
       }}
       onKeyDownCapture={(event) => {
-        cancelPendingOpen();
         if (
           !select ||
           event.key !== 'Enter' ||
@@ -213,16 +200,9 @@ function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
         enterPressed.current = false;
         event.preventDefault();
         event.stopPropagation();
-        const trigger = event.currentTarget;
-        // Focus and step changes can queue an ancestor scroll. Let it settle
-        // before the nonmodal popover starts dismissing on scroll.
-        pendingOpen.current = requestAnimationFrame(() => {
-          pendingOpen.current = requestAnimationFrame(() => {
-            pendingOpen.current = undefined;
-            if (!trigger.disabled && trigger.ownerDocument.activeElement === trigger)
-              select?.toggle('first');
-          });
-        });
+        // Finish the opening press before focusing an option so the same key
+        // cannot select it. The popup tracks any subsequent anchor scroll.
+        if (!event.currentTarget.disabled) select?.toggle('first');
       }}
     />
   );
