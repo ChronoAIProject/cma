@@ -120,6 +120,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         MaintenanceRequest::Inactivity(_)
         | MaintenanceRequest::Rotation(_)
         | MaintenanceRequest::FleetRotation(_, _)
+        | MaintenanceRequest::Custom(_)
         | MaintenanceRequest::RetainedTransition { .. } => Some(
             store
                 .sandbox_phases("active")

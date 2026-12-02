@@ -1,5 +1,6 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission,
@@ -48,6 +49,7 @@ fn image(digit: char) -> String {
 }
 
 async fn insert_paused(store: &MongoSandboxStore, id: &str) -> Sandbox {
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let mut value = active_sandbox(id);
     value.lifecycle.home = Some(Box::new(
         crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&value.id),
@@ -119,6 +121,41 @@ fn admission(value: &Sandbox) -> SandboxCustomRuntimeMigrationAdmission {
     }
 }
 
+async fn assert_revive_first_leg(
+    store: &MongoSandboxStore,
+    original: &Sandbox,
+    admitted: &Sandbox,
+    target: &str,
+) -> OperationContext {
+    assert_eq!(admitted.revision, original.revision + 1);
+    assert_eq!(admitted.status, SandboxStatus::Reviving);
+    assert_eq!(admitted.profile, original.profile);
+    assert_eq!(admitted.lifecycle.home, original.lifecycle.home);
+    assert_eq!(
+        admitted.retained_runtime_binding(),
+        original.retained_runtime_binding()
+    );
+    assert!(admitted.runtime.is_none());
+    assert_eq!(admitted.pending_followup_update(), Some(target));
+    assert!(admitted.admitted_runtime_update_target().is_none());
+    let revive = store
+        .read_admitted_sandbox_operation(
+            &original.id,
+            layer2_core::sandbox_shard_id(original.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.in_flight_operation(), Some(&revive.lease));
+    assert_eq!(revive.lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(revive.lease.phase, OpExecPhase::Executing);
+    assert_eq!(
+        revive.lease.op_fence,
+        original.operation_lease().unwrap().op_fence + 1
+    );
+    revive
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_replay() {
@@ -163,10 +200,8 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
         .admit_custom_runtime_migration(request.clone())
         .await
         .unwrap();
-    assert_eq!(admitted.revision, original.revision + 1);
-    assert_eq!(admitted.status, SandboxStatus::Rotating);
-    assert_eq!(admitted.profile, original.profile);
-    assert_eq!(admitted.lifecycle.home, original.lifecycle.home);
+    let target = request.migration.target_image.as_str();
+    let revive = assert_revive_first_leg(&store, &original, &admitted, target).await;
     let row = store
         .sandboxes
         .find_one(doc! {"_id":original.id.as_str()})
@@ -174,6 +209,18 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
         .unwrap()
         .unwrap();
     assert_eq!(row.get_i64("document_schema_version").unwrap(), 5);
+    let intent = row.get_document("op_image_update_intent").unwrap();
+    assert_eq!(
+        intent.get_str("original_image").unwrap(),
+        request.migration.expected_image
+    );
+    assert_eq!(intent.get_str("target_image").unwrap(), target);
+    assert_eq!(intent.get_str("first_leg_id").unwrap(), revive.lease.op_id);
+    assert_eq!(
+        intent.get_i64("first_leg_fence").unwrap(),
+        i64::try_from(revive.lease.originating_fence()).unwrap()
+    );
+    assert!(!row.contains_key("op_image_update_target"));
     // A running old reader/CAS writer cannot overwrite a v5 aggregate.
     let old = store
         .sandboxes
@@ -210,7 +257,7 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
             .unwrap(),
         admitted
     );
-    let mut changed = request;
+    let mut changed = request.clone();
     changed.basis.approved_target = image('c');
     assert!(store.admit_custom_runtime_migration(changed).await.is_err());
     let mut stripped = admitted.clone();
@@ -233,6 +280,53 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
         .await
         .unwrap();
     assert_eq!(floors.count_documents(doc! {}).await.unwrap(), 3);
+
+    let source = original.retained_runtime_binding().unwrap();
+    let runtime = layer3_adapter::RuntimeHandle::new(source.runtime_id.clone());
+    let home = &admitted.retained_home_recovery().unwrap().home_identity;
+    let observation: layer3_adapter::RuntimeStatus = serde_json::from_value(serde_json::json!({
+        "sandbox_id": original.id.as_str(),
+        "generation": revive.runtime_generation,
+        "home_identity": home,
+        "boot_id": "c".repeat(32),
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap();
+    let active = store
+        .publish_original_image_fixture(&revive, &admitted, &runtime, &observation)
+        .await;
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(
+        active.runtime.as_ref().unwrap().runtime_version,
+        source.runtime_version
+    );
+    assert_eq!(active.lifecycle.home, original.lifecycle.home);
+    assert_eq!(active.pending_followup_update(), Some(target));
+    let update = store
+        .admit_image_update_followup_fixture(&active, &revive)
+        .await;
+    let (rotating, update_target) = store
+        .read_image_update_target(&update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotating.status, SandboxStatus::Rotating);
+    assert_eq!(rotating.admitted_runtime_update_target(), Some(target));
+    assert_eq!(rotating.lifecycle.home, original.lifecycle.home);
+    assert_eq!(update_target.target_image, target);
+    assert_eq!(
+        update_target.original.runtime_version,
+        source.runtime_version
+    );
+    assert_ne!(update.lease.op_id, revive.lease.op_id);
+    assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
+    assert_eq!(
+        store.admit_custom_runtime_migration(request).await.unwrap(),
+        rotating
+    );
     store
         .sandboxes
         .delete_one(doc! {"_id":original.id.as_str()})
@@ -317,7 +411,13 @@ async fn custom_migration_mongo_unknown_commit_reconciles_one_admission() {
         .await
         .unwrap();
     let admitted = result.unwrap();
-    assert_eq!(admitted.revision, original.revision + 1);
+    assert_revive_first_leg(
+        &store,
+        &original,
+        &admitted,
+        &request.migration.target_image,
+    )
+    .await;
     store.runtime_migration_enabled = false;
     assert_eq!(
         store.admit_custom_runtime_migration(request).await.unwrap(),
@@ -392,11 +492,8 @@ async fn paused_custom_admission_requires_settled_controls_and_valid_expired_des
         )
         .await
         .unwrap();
+    let target = request.migration.target_image.clone();
     let admitted = store.admit_custom_runtime_migration(request).await.unwrap();
-    assert_eq!(admitted.lifecycle.home, original.lifecycle.home);
-    assert_eq!(
-        admitted.admitted_runtime_update_target(),
-        Some(image('b').as_str())
-    );
+    assert_revive_first_leg(&store, &original, &admitted, &target).await;
     client.database(&name).drop().await.unwrap();
 }
