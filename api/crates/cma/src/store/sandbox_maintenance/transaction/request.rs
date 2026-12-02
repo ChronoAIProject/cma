@@ -140,6 +140,11 @@ impl MongoSandboxStore {
         .map_err(|error| match error {
             BudgetError::Domain(error) => LifecycleError::Domain(error),
             BudgetError::Driver(error) => LifecycleError::Driver(error),
+        })?
+        .map_err(|()| {
+            LifecycleError::Domain(SandboxStoreError::Budget(
+                layer2_core::budget::BudgetError::Unavailable,
+            ))
         })?;
         evidence::fence_agents(self, &agents, session)
             .await
