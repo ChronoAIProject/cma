@@ -1,5 +1,7 @@
 #[path = "composition_tests.rs"]
 mod composition;
+#[path = "../takeover/mongo_tests.rs"]
+mod takeover;
 
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
