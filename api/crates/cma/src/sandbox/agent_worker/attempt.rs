@@ -408,7 +408,7 @@ impl AgentWorker {
         id: &AgentId,
         revision: u64,
     ) -> bool {
-        matches!(self.workspace_wait_retry_observation(id).await, Ok(agent) if agent.is_none_or(|agent| agent.revision > revision))
+        matches!(self.workspace_wait_retry_observation(id).await, Ok(agent) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
     }
 
     async fn workspace_wait_retry_observation(
