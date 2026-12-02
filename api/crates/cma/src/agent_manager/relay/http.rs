@@ -6,7 +6,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use futures_util::StreamExt;
+use futures_util::{future::BoxFuture, StreamExt};
 use relay_diagnostics::{peer_live_forbidden, peer_live_refusal, RelayDiagnostic};
 
 pub(super) use public_access::authorize_public;
@@ -28,7 +28,17 @@ pub(super) async fn route(
     response
 }
 
-async fn route_request(
+fn route_request(
+    relay: Arc<Relay>,
+    request: Request,
+    next: Next,
+    settings: bool,
+) -> BoxFuture<'static, Response> {
+    // Keep relay routing state out of the shared HTTP middleware poll frame.
+    Box::pin(route_request_inner(relay, request, next, settings))
+}
+
+async fn route_request_inner(
     relay: Arc<Relay>,
     mut request: Request,
     next: Next,
@@ -56,9 +66,7 @@ async fn route_request(
             next.run(request).await
         };
     };
-    // With owner routing disabled, a Settings write still needs the owner's
-    // authority: without it the ownership fence refuses every commit. Serve it
-    // under a local owner and never forward it to a peer (#2267).
+    // Settings still needs the local owner's write fence when routing is disabled.
     let local_settings = settings && relay.settings_owner_routing.get().is_none();
     if local_settings && proof.is_some() {
         // An enabled ingress can reach a replica with this rollout still disabled.
@@ -78,7 +86,6 @@ async fn route_request(
         };
         return retain(next.run(request).await, permit);
     }
-    // Route operations whose publication or runtime effects require execution-owner authority.
     if !private
         && proof.is_none()
         && !settings

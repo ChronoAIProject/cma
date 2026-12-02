@@ -130,7 +130,6 @@ mod agent_restart_ready;
 pub use agent_restart_ready::owner_restart_ready;
 mod agent_work_evidence_validation;
 mod agent_work_prepared_open_ready;
-mod agent_work_prepared_pair;
 pub use agent_work_prepared_open_ready::{
     validate_prepared_agent_open_ready, PreparedAgentOpenContext,
 };
@@ -141,7 +140,6 @@ mod agent_worktree_validation;
 mod missing_runtime_stop;
 mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
-pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
     missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
     retiring_sandbox_process_is_absent, validate_agent_work_mutation,

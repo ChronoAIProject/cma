@@ -134,7 +134,9 @@ async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
             assert_eq!(started.elapsed(), OPERATION);
         }
         assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
+        // One binding read each, then one manual-update reread of the
+        // candidate that is not held. The held row is never revisited.
+        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
         assert_eq!(store.keys("pause"), ["sbx_001"]);
         // The interval begins at completion, not at the start of slow I/O.
         tokio::time::advance(Duration::from_secs(29)).await;
@@ -250,7 +252,12 @@ async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconci
         store.inner.save_sandbox(1, row).await.unwrap();
     }
     complete(&reconciler).await;
-    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
+    // Binding rereads skip the terminal rows. The manual-update phase then
+    // rereads each Active maintenance candidate once; retired rows never.
+    assert_eq!(
+        store.keys("get"),
+        ["sbx_001", "sbx_003", "sbx_001", "sbx_003"]
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -75,6 +75,64 @@ pub(crate) use title_worker::{scheduled_title_fixture, start_title_scheduler};
 pub(crate) use unavailable_credentials::UnavailableSandboxCredentials;
 
 #[cfg(test)]
+pub(crate) mod prepared_create_replay_test_support {
+    use super::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
+    use super::worker::fenced_timeout::OperationContext;
+    use super::worker::native_create::PreparedCreateReceipt;
+    use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+    use std::sync::Arc;
+
+    pub(crate) struct ExecutedCreate {
+        pub(crate) database: mongodb::Database,
+        pub(crate) store: Arc<MongoSandboxStore>,
+        pub(crate) custody: Arc<MongoSandboxCredentialStore>,
+        pub(crate) operation: OperationContext,
+        pub(crate) receipt: PreparedCreateReceipt,
+        pub(crate) at: String,
+    }
+
+    impl ExecutedCreate {
+        pub(crate) fn receipt(&self) -> PreparedCreateReceipt {
+            PreparedCreateReceipt {
+                parent: self.receipt.parent.clone(),
+                lineage: self.receipt.lineage.clone(),
+                credential: self.receipt.credential.clone(),
+                resources: self.receipt.resources.clone(),
+            }
+        }
+
+        pub(crate) async fn new() -> Self {
+            let fixture = PreparedTransferFixture::new().await;
+            let receiver = fixture.receiver();
+            let receipt = fixture.execute(receiver.clone()).await.unwrap();
+            assert_eq!(receipt.resources, fixture.result);
+            assert_eq!(
+                receiver.settled.lock().unwrap().as_ref(),
+                Some(&receipt.resources)
+            );
+            let requests = receiver.requests.lock().unwrap();
+            let [request] = requests.as_slice() else {
+                panic!("expected one scoped PrepareAgentResources call");
+            };
+            assert_eq!(request.authority_fence, fixture.operation.lease.op_fence);
+            assert_eq!(request.request.rt_op_id, receipt.resources.receipt.rt_op_id);
+            assert_eq!(
+                request.request.conversation_id,
+                receipt.resources.receipt.conversation_id
+            );
+            Self {
+                database: fixture.database,
+                store: fixture.store,
+                custody: fixture.custody,
+                operation: fixture.operation,
+                receipt,
+                at: fixture.at,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) use reconciliation::SandboxReconciler;
 #[cfg(test)]
 #[cfg(test)]

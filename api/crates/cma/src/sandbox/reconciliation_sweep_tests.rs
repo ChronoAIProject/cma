@@ -89,14 +89,15 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         .filter(|line| line.contains("sandbox maintenance"))
         .collect::<Vec<_>>();
     assert!(sweep.iter().any(|line| line.contains("reason=\"yielded\"")));
+    // Native claim cleanup runs inside the home inventory phase, and the
+    // manual update phase replaced the daily runtime update phase.
     for phase in [
         "authority",
         "bindings",
         "runtime_cleanup",
-        "claim_cleanup",
-        "home_cleanup",
+        "home_inventory",
         "profiles",
-        "runtime_updates",
+        "manual_update",
         "idle_pause",
     ] {
         assert!(

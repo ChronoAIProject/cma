@@ -4,6 +4,8 @@ use reqwest::StatusCode;
 mod fixture;
 
 pub(super) mod mongo {
+    mod default_stack;
+
     use super::fixture::historical_sandbox;
     pub(in crate::startup::recovery) use super::fixture::Fixture;
     use super::*;
