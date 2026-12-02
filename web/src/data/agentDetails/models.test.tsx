@@ -82,3 +82,27 @@ it('clears the catalog on an account change and ignores late replies after unmou
   await act(async () => respond(models));
   expect(hook.result.current).toBe(last);
 });
+
+it('retains confirmed model labels during a busy transition until its catalogue settles', async () => {
+  let finish!: (value: readonly AgentModelOption[]) => void;
+  const readAgentModels = vi
+    .fn<NonNullable<CmaWebClient['readAgentModels']>>()
+    .mockResolvedValueOnce(models)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const client = { readAgentModels };
+  const hook = renderHookWithQueryClient(
+    ({ applying }) => useAgentModels(client, 'agent', 'owner', true, applying),
+    { initialProps: { applying: true } },
+  );
+  await waitFor(() => expect(hook.result.current.models).toEqual(models));
+  hook.rerender({ applying: false });
+  expect(hook.result.current).toMatchObject({ models, loading: true });
+  await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(2));
+  await act(async () => finish([]));
+  await waitFor(() => expect(hook.result.current).toMatchObject({ models: [], loading: false }));
+});

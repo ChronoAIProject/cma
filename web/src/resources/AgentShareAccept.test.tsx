@@ -39,7 +39,14 @@ it('retains a link through OAuth without forwarding its secret and clears it aft
   const accepted = vi.fn();
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(link));
   const client = createClient({ baseUrl: 'https://cma.example', fetch });
-  render(<AgentShareAccept client={client} shareId="share-one" onAccepted={accepted} />);
+  render(
+    <AgentShareAccept
+      client={client}
+      shareId="share-one"
+      owner="fixture-owner"
+      onAccepted={accepted}
+    />,
+  );
   await waitFor(() => expect(accepted).toHaveBeenCalledWith('agent-one'));
   expect(fetch).toHaveBeenCalledOnce();
   expect(String(fetch.mock.calls[0]?.[0])).not.toContain(token);
@@ -56,10 +63,17 @@ it('keeps an uncertain redemption retryable and does not treat a failed attempt 
     .mockResolvedValueOnce(Response.json({ detail: 'Unavailable' }, { status: 503 }))
     .mockImplementation(async () => Response.json(link));
   const client = createClient({ baseUrl: 'https://cma.example', fetch });
-  render(<AgentShareAccept client={client} shareId="share-one" onAccepted={accepted} />);
+  render(
+    <AgentShareAccept
+      client={client}
+      shareId="share-one"
+      owner="fixture-owner"
+      onAccepted={accepted}
+    />,
+  );
   await screen.findByRole('button', { name: 'Try again' });
   expect(accepted).not.toHaveBeenCalled();
-  expect(retainAgentShareToken('share-one')).toBe(token);
+  expect(retainAgentShareToken('share-one', false, 'fixture-owner')).toBe(token);
   await user.click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(accepted).toHaveBeenCalledWith('agent-one'));
   expect(sessionStorage.length).toBe(0);
@@ -71,7 +85,14 @@ it.each([403, 404])('removes a refused or revoked link secret for response %s', 
     baseUrl: 'https://cma.example',
     fetch: async () => Response.json({ detail: 'Access removed' }, { status }),
   });
-  render(<AgentShareAccept client={client} shareId="share-one" onAccepted={accepted} />);
+  render(
+    <AgentShareAccept
+      client={client}
+      shareId="share-one"
+      owner="fixture-owner"
+      onAccepted={accepted}
+    />,
+  );
   expect(await screen.findByRole('alert')).toHaveTextContent('not shared with your account');
   expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   expect(accepted).not.toHaveBeenCalled();

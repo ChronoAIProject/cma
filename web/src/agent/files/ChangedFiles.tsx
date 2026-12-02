@@ -24,7 +24,7 @@ export function ChangedFiles({
   readonly onError: (cause: unknown) => void;
 }) {
   const request = useRef<object | undefined>(undefined);
-  const reads = useAgentFileReads(client, agentId, undefined, true);
+  const reads = useAgentFileReads(client, agentId, undefined);
   const { loading } = useAgentFileReadProgress(reads);
   useLayoutEffect(
     () => () => {

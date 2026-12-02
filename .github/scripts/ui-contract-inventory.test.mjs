@@ -22,6 +22,42 @@ const require = createRequire(
   new URL("../../web/package.json", import.meta.url),
 );
 
+test("session and history contracts register every viewport and theme", () => {
+  const config = "e2e/ui-primitives.config.ts";
+  const registered = browserCoordinates(config);
+  const scenarios = [
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by revocation",
+    ],
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by logout race",
+    ],
+    [
+      "documents-unsaved",
+      "LOCAL unsaved Back restores an older entry without the app history marker",
+    ],
+  ];
+  for (const [spec, title] of scenarios) {
+    for (const width of [390, 1600]) {
+      for (const theme of ["light", "dark"]) {
+        const fullTitle = `${title} at ${width}px in ${theme}`;
+        const key = JSON.stringify([
+          config,
+          "chromium",
+          `e2e/${spec}.check.ts`,
+          fullTitle,
+        ]);
+        assert.ok(
+          registered.has(key),
+          `Missing session or history browser contract: ${fullTitle}`,
+        );
+      }
+    }
+  }
+});
+
 test("migrated entries use the actual primitive in the registered source", () => {
   verifyContractSources(root);
 });

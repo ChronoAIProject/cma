@@ -173,6 +173,7 @@ export function ConsoleContent({
       <AgentSharePage
         key={route.shareId}
         shareId={route.shareId}
+        owner={user.id}
         onScope={setNavigationScope}
         onRefresh={refreshNavigation}
         onNavigate={onNavigate}
