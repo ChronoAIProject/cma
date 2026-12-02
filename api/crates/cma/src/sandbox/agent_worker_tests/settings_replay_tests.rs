@@ -130,6 +130,7 @@ async fn test_client() -> Client {
 }
 
 pub(super) async fn exercise_lost_open_reply() {
+    use super::skill_material_tests::runtime_skill;
     use crate::store::startup_open::RESOLVED_SKILLS;
     use layer2_core::sandbox::SandboxEventKind;
     use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
