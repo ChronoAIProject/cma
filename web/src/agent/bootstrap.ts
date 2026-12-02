@@ -23,11 +23,9 @@ export function bootstrapInputAllowed(
     agent.worktree.workspaceId === agent.workspace.id &&
     agent.worktree.sandboxId === parent.id &&
     parent.status === 'provisioning' &&
-    parent.lifecycle !== undefined &&
-    (operation === undefined ||
-      (operation.phase === 'executing' &&
-        (operation.opKind === 'claim_prepared_sandbox' ||
-          operation.opKind === 'provision_sandbox')))
+    operation !== undefined &&
+    operation.phase === 'executing' &&
+    (operation.opKind === 'claim_prepared_sandbox' || operation.opKind === 'provision_sandbox')
   );
 }
 
