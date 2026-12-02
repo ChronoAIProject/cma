@@ -78,8 +78,7 @@ impl Fixture {
         row.profile.content.service_scopes = row.credential.reaches.clone();
         row.work = SandboxWorkState::settled(at(-1));
         if !enabled {
-            // Exercise the retained ordinary work row without an admitted
-            // numbered operation or a retired work-step discriminator.
+            // Exercise retained ordinary custody without an admitted numbered operation.
             row.hydrate_operation_lease(None);
         }
         if origin.is_some() {
@@ -164,11 +163,16 @@ impl Fixture {
                 .unwrap();
             row.revision += 1;
             row.updated_at = claimed_at;
-            store
-                .sandboxes
-                .insert_one(crate::store::sandboxes::sandbox_document(&row, 0).unwrap())
-                .await
-                .unwrap();
+            let mut document = crate::store::sandboxes::sandbox_document(&row, 0).unwrap();
+            // Keep the historical mint discriminator in the stored fixture for
+            // the migration reader. The current domain type omits this field.
+            document
+                .get_document_mut("record")
+                .unwrap()
+                .get_document_mut("work")
+                .unwrap()
+                .insert("step", doc! {"kind": "mint_initial_credential"});
+            store.sandboxes.insert_one(document).await.unwrap();
             assert_eq!(
                 store.get_sandbox(&sandbox_id).await.unwrap(),
                 Some(row.clone())
