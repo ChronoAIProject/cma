@@ -325,6 +325,10 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
     use layer2_core::sandbox::binding::{BindingState, BindingStore as _};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::{
+        AgentControlStore, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
+    };
+    use mongodb::bson::Bson;
     let (client, name) = database("workspace_paused_cascade").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let mut parent = sandbox("sbx_paused_cascade");
@@ -497,6 +501,126 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .await
         .unwrap();
     assert_eq!(update.matched_count, 1);
+
+    let original_unopened = store
+        .agents
+        .find_one(unopened_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let original_unopened_history = store.agent_log(&unopened.id, 0, 10).await.unwrap();
+    let workspace_filter = doc! {"_id": removed.id.as_str()};
+    let original_workspace = store
+        .workspaces
+        .find_one(workspace_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let removing_workspace = store.workspaces.find_one_and_update(
+        workspace_filter.clone(),
+        doc! {"$set": {"status": "removing", "record.status": "removing", "work_pending": true}},
+    )
+    .return_document(mongodb::options::ReturnDocument::After)
+    .await.unwrap().unwrap();
+    let current = store.get_agent(&unopened.id).await.unwrap().unwrap();
+    let standalone = store
+        .schedule_agent_delete(AgentDeleteRequest {
+            target: AgentControlTarget::from(&current),
+            requested_at: at.clone(),
+        })
+        .await;
+    assert_eq!(standalone, Err(AgentControlStoreError::Conflict));
+    assert_eq!(
+        store
+            .workspaces
+            .find_one(workspace_filter.clone())
+            .await
+            .unwrap(),
+        Some(removing_workspace)
+    );
+    assert_eq!(
+        store
+            .agents
+            .find_one(unopened_filter.clone())
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&original_unopened)
+    );
+    assert_eq!(
+        store.agent_log(&unopened.id, 0, 10).await.unwrap(),
+        original_unopened_history
+    );
+    assert!(backend.requests().await.is_empty());
+    store
+        .workspaces
+        .replace_one(workspace_filter.clone(), original_workspace.clone())
+        .await
+        .unwrap();
+
+    for (field, value) in [
+        (
+            "runtime_attachment",
+            Bson::Document(doc! {"generation": 1_i64}),
+        ),
+        ("agent_startup_claim_revision", Bson::Int64(1)),
+        ("startup_receiver_epoch", Bson::Int64(1)),
+    ] {
+        let witness = Document::from_iter([(field.to_owned(), value)]);
+        let contradictory = store
+            .agents
+            .find_one_and_update(unopened_filter.clone(), doc! {"$set": witness})
+            .return_document(mongodb::options::ReturnDocument::After)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            store
+                .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
+                .await,
+            Err(SandboxStoreError::Conflict),
+            "unexpected cascade result with {field}"
+        );
+        assert_eq!(
+            store
+                .agents
+                .find_one(unopened_filter.clone())
+                .await
+                .unwrap(),
+            Some(contradictory)
+        );
+        assert_eq!(
+            store.agent_log(&unopened.id, 0, 10).await.unwrap(),
+            original_unopened_history
+        );
+        assert_eq!(
+            store
+                .get_worktree(&unopened_tree.id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&unopened_tree)
+        );
+        assert_eq!(
+            store
+                .workspaces
+                .find_one(workspace_filter.clone())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&original_workspace)
+        );
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+            events_before
+        );
+        assert!(backend.requests().await.is_empty());
+        store
+            .agents
+            .replace_one(unopened_filter.clone(), original_unopened.clone())
+            .await
+            .unwrap();
+    }
 
     let receipt = store
         .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
