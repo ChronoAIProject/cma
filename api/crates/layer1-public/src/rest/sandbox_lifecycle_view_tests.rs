@@ -169,6 +169,8 @@ async fn sandbox_list_and_detail_project_busy_lifecycle_and_refuse_competing_pau
     value
         .begin_image_rotation(target, NOW.into(), lease)
         .unwrap();
+    // Seed the first stored revision with the admitted operation intact.
+    value.revision = 1;
     value.validate().unwrap();
     fixture.store.create_sandbox(value.clone()).await.unwrap();
     for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/sbx_capturing"] {
