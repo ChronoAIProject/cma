@@ -33,8 +33,14 @@ impl AdmittedColdWorkspace {
         let document = row
             .get_document(COLD_WORKSPACE)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        mongodb::bson::deserialize_from_document(document.clone())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        let seed: Self = mongodb::bson::deserialize_from_document(document.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if seed.id.as_str().trim().is_empty() {
+            return Err(SandboxStoreError::Corrupt(
+                "cold create Workspace pin has a blank ID".into(),
+            ));
+        }
+        Ok(seed)
     }
 }
 

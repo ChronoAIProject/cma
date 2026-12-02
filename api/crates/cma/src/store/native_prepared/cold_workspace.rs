@@ -138,9 +138,10 @@ impl MongoSandboxStore {
             },
         )
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        // Retain the numbered fence for the next Workspace operation.
         let result = self
             .workspaces
-            .update_one(filter, doc! {"$set": fields, "$unset": {"op_lease": ""}})
+            .update_one(filter, doc! {"$set": fields})
             .session(session)
             .await
             .map_err(ApplyError::Driver)?;
