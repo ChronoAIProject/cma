@@ -105,14 +105,24 @@ pub(in crate::store) async fn pin_effect_target(
     start_transaction(&mut tx).await.map_err(unavailable)?;
     let locked = store
         .sandboxes
-        .update_one(
+        .find_one_and_update(
             parent_filter,
             doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
         )
         .session(&mut tx)
         .await
         .map_err(unavailable)?;
-    if locked.matched_count != 1 {
+    let Some(locked) = locked else {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    };
+    let current = crate::store::sandboxes::read_sandbox(&locked)?;
+    if crate::store::work_publication::workspace::effect_parent_status(claimed, &current)?
+        != parent_status
+        || current.credential.key_generation != parent.credential.key_generation
+        || current.operation_lease() != parent.operation_lease()
+        || effect_runtime_target(lease, &current)? != target
+    {
         let _ = tx.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }

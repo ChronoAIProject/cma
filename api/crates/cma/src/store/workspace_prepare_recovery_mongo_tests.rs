@@ -459,6 +459,10 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
     assert_ne!(successor.op_id, original.op_id);
     assert_eq!(remove().await.unwrap(), first);
     assert_eq!(read_lease().await, successor);
+    assert_eq!(
+        store.workspace_operation(&creating).await,
+        Err(SandboxStoreError::Conflict)
+    );
     let removing = claim().await;
     let (removal_lease, originating_fence) = store.workspace_operation(&removing).await.unwrap();
     assert_eq!(removal_lease.op_kind, MajorOpKind::RemoveWorkspace);
@@ -878,12 +882,60 @@ async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
             .unwrap();
         let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         let (lease, _) = store.workspace_operation(&claimed).await.unwrap();
+        let read_target = || async {
+            store
+                .workspaces
+                .find_one(doc! {"_id": target.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap()
+                .get("workspace_effect_target")
+                .cloned()
+        };
+        let mut changed_runtime = parent.clone();
+        changed_runtime.runtime.as_mut().unwrap().runtime_id = "different-runtime".into();
+        let mut changed_boot = parent.clone();
+        changed_boot.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+        let mut changed_generation = parent.clone();
+        changed_generation
+            .runtime
+            .as_mut()
+            .unwrap()
+            .provision_generation = Some(2);
+        changed_generation.lifecycle.runtime_generation_high_water = 2;
+        let mut changed_home = parent.clone();
+        changed_home
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .receipt
+            .as_mut()
+            .unwrap()
+            .storage_generation = "different-storage-generation".into();
+        let alternatives = [
+            changed_runtime,
+            changed_boot,
+            changed_generation,
+            changed_home,
+        ];
+        for other in &alternatives {
+            assert_eq!(
+                store
+                    .pin_workspace_effect_target(&claimed, &lease, other, &[])
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert!(read_target().await.is_none());
+        }
         if timely {
             store
                 .pin_workspace_effect_target(&claimed, &lease, &parent, &[])
                 .await
                 .unwrap();
         }
+        let original_pin = read_target().await;
+        assert_eq!(original_pin.is_some(), timely);
         store
             .workspaces
             .update_one(
@@ -906,6 +958,15 @@ async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
             .await
             .unwrap();
         let (recovery, _) = store.workspace_operation(&claimed).await.unwrap();
+        for other in &alternatives {
+            assert_eq!(
+                store
+                    .pin_workspace_effect_target(&claimed, &recovery, other, &[])
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(read_target().await, original_pin);
+        }
         let result = store
             .pin_workspace_effect_target(&claimed, &recovery, &parent, &[])
             .await;
