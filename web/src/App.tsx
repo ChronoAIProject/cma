@@ -16,7 +16,8 @@ import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
 import './AppError.css';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
 import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
@@ -42,23 +43,38 @@ import { ServiceBody } from './services/ServiceBody';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
+import { createQueryClient } from './data/queryClient';
+import { QueryIdentityReady, useQueryIdentityReady } from './data/queryIdentity';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 
 export function App() {
-  const browserRouter = useAppRouter();
-  const { state: identity, signOut } = useAuth();
+  const { state: identity } = useAuth();
+  const [queryClient] = useState(createQueryClient);
   const identityScope =
     identity.status === 'authenticated'
-      ? JSON.stringify([identity.user.id, [...identity.user.capabilities].sort()])
+      ? JSON.stringify([
+          identity.user.id,
+          identity.user.visitor,
+          [...identity.user.capabilities].sort(),
+        ])
       : identity.status;
-  const lastIdentityScope = useRef(identityScope);
-  const [authEpoch, setAuthEpoch] = useState(0);
-  useEffect(() => {
-    if (lastIdentityScope.current === identityScope) return;
-    lastIdentityScope.current = identityScope;
-    setAuthEpoch((value) => value + 1);
-  }, [identityScope]);
+  const [scope, setScope] = useState({ identity: identityScope, epoch: 0 });
+  if (scope.identity !== identityScope)
+    setScope({ identity: identityScope, epoch: scope.epoch + 1 });
+  const queryIdentityReady = useQueryIdentityReady(queryClient, scope.epoch);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <QueryIdentityReady value={queryIdentityReady}>
+        <AppContent authEpoch={scope.epoch} />
+      </QueryIdentityReady>
+    </QueryClientProvider>
+  );
+}
+
+function AppContent({ authEpoch }: { readonly authEpoch: number }) {
+  const browserRouter = useAppRouter();
+  const { state: identity, signOut } = useAuth();
   const usageOwner = useReportOwner(
     identity.status === 'authenticated' ? identity.user.id : undefined,
     identity.status === 'authenticated' ? identity.user.capabilities : [],
