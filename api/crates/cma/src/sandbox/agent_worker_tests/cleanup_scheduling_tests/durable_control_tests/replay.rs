@@ -331,8 +331,17 @@ async fn mongo_stop_seals_pending_skill_as_failed() {
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    let pending = operations
-        .install_skill(
+    let authority = fixture
+        .coordinator
+        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
+            agent_id: ready.id.clone(),
+            sandbox_id: ready.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let pending = authority
+        .run(operations.install_skill(
             &caller,
             &ready.id,
             SkillRef {
@@ -340,8 +349,9 @@ async fn mongo_stop_seals_pending_skill_as_failed() {
                 id: SkillId::new("research"),
                 version: Some("7.0".into()),
             },
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(harness.stored(&ready.id).await, pending);
     assert_eq!(pending.work.live_skills.len(), 1);
