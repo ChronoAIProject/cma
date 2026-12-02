@@ -424,9 +424,14 @@ async fn verify_retired_victim(
                 store.sandboxes.delete_one(parent_filter).await.unwrap();
                 assert_eq!(remove().await, Ok(removed));
                 assert_eq!(read_row(&store.workspaces, &workspace_filter).await, after);
+                // The event reader uses the parent row for its sequence high-water mark.
                 assert_eq!(
-                    store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
-                    events
+                    store
+                        .sandbox_events
+                        .count_documents(event_filter.clone())
+                        .await
+                        .unwrap(),
+                    1
                 );
                 assert_eq!(read_row(&store.sandbox_events, &event_filter).await, event);
                 let filter = doc! {"_id": "agt_removed_corrupt"};
