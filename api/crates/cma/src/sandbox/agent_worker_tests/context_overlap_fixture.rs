@@ -176,12 +176,8 @@ pub(super) async fn exercise_startup_write_readback() {
             .await
             .unwrap(),
     );
-    let writer = AgentStartupWrites::new(
-        client.clone(),
-        agents.clone(),
-        custody.clone(),
-        ownership.clone(),
-    );
+    let writer =
+        AgentStartupWrites::new(client.clone(), agents.clone(), custody.clone(), ownership);
     let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
     let placement = WorkScope {
         member_instance_id: "fixture-member",
@@ -202,11 +198,16 @@ pub(super) async fn exercise_startup_write_readback() {
     let fault_rows = fault_client
         .database(fixture.database.name())
         .collection::<Document>("agents");
+    let fault_ownership = Arc::new(
+        MongoAgentOwnership::open(&fault_client, fixture.database.name())
+            .await
+            .unwrap(),
+    );
     let fault_writer = AgentStartupWrites::new(
         fault_client.clone(),
         fault_rows.clone(),
         custody.clone(),
-        ownership,
+        fault_ownership,
     );
     let admin = client.database("admin");
     authority
@@ -249,7 +250,11 @@ pub(super) async fn exercise_startup_write_readback() {
                 .pin_fixture_startup_open(&claim, &payload)
                 .await
                 .unwrap();
-            admin
+            fault_writer
+                .pin_fixture_startup_open(&claim, &payload)
+                .await
+                .unwrap();
+            let armed = admin
                 .run_command(doc! {
                     "configureFailPoint": "failCommand", "mode": "alwaysOn",
                     "data": {"failCommands": ["commitTransaction"], "appName": &app,
@@ -258,13 +263,25 @@ pub(super) async fn exercise_startup_write_readback() {
                 })
                 .await
                 .unwrap();
+            let count = armed
+                .get_i64("count")
+                .or_else(|_| armed.get_i32("count").map(i64::from))
+                .expect("failpoint match count");
             let replay = fault_writer
                 .pin_fixture_startup_open(&claim, &payload)
+                .await;
+            let entered = admin
+                .run_command(doc! {
+                    "waitForFailPoint": "failCommand",
+                    "timesEntered": count + 1,
+                    "maxTimeMS": 3_000,
+                })
                 .await;
             admin
                 .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
                 .await
                 .unwrap();
+            entered.expect("the identical replay commit must reach MongoDB");
             assert!(
                 matches!(replay, Err(SandboxStoreError::Unavailable(_))),
                 "{replay:?}"
