@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
 mod page;
+mod retired_agent;
 
 pub(in crate::store) struct TransactionScope<'session> {
     session: &'session mut ClientSession,
@@ -274,56 +275,6 @@ impl<'session> TransactionScope<'session> {
         store
             .stage_scoped_agent_control(self.session, candidate, member_instance_id, now)
             .await
-    }
-
-    pub(in crate::store) async fn publish_legacy_retirement(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        row: &Document,
-        retirement: super::conversation::RetirementPublication<'_>,
-    ) -> Result<(u64, u64), crate::store::sandbox_transactions::ApplyError> {
-        crate::store::native_retirement_action::publish_legacy_agent_retirement(
-            store,
-            self.session,
-            row,
-            retirement,
-        )
-        .await
-    }
-
-    /// Settle commands and publish the Sandbox event using the child writer's fence and cursor.
-    pub(in crate::store) async fn settle_retired_agent(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        target: crate::store::agent_commands::records::CommandSettlementTarget<'_>,
-        cutoff: crate::store::agent_commands::records::CommandCutoff<'_>,
-    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
-        use crate::store::agent_commands::{records::Interrupted, ApplyError as CommandError};
-        use crate::store::sandbox_transactions::ApplyError;
-        use layer2_core::sandbox::SandboxEventKind;
-
-        let agent = target.previous_agent;
-        let at = cutoff.at;
-        store
-            .settle_unfinished(self.session, target, cutoff, Interrupted)
-            .await
-            .map_err(|error| match error {
-                CommandError::Driver(error) => ApplyError::Driver(error),
-                CommandError::Domain(error) => {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-                }
-            })?;
-        crate::store::sandbox_events::append_in_transaction(
-            store,
-            self.session,
-            &agent.sandbox_id,
-            at.into(),
-            SandboxEventKind::AgentDeleted {
-                agent_id: agent.id.clone(),
-            },
-        )
-        .await?;
-        Ok(())
     }
 
     /// Release consumes the scope. The caller may commit/abort and do normal
