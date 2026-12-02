@@ -16,9 +16,7 @@ use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{
-    SandboxLifecycleAgentMutation, SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS,
-};
+use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
     Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery,
     SandboxStatus,
@@ -260,18 +258,9 @@ impl MongoSandboxStore {
         };
         require_dispatch(&row, field, Some(publication.dispatch))?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let rows = scope
-            .find_page(
-                &self.agents,
-                doc! {"sandbox_id": id, "status": "paused"},
-                doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32 + 1,
-            )
-            .await
-            .map_err(ApplyError::Driver)?;
-        if rows.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
-            return Err(conflict());
-        }
+        let rows = self
+            .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
+            .await?;
         let agents = rows
             .iter()
             .map(read_agent)
