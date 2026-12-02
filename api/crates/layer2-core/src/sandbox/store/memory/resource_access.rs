@@ -156,11 +156,13 @@ pub(super) fn snapshot(
     state: &super::super::State,
     target: &ResourceTarget,
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+    use super::agent_lifecycle::startup::observation;
+
     let absent = ResourceAccessStoreError::NotFound;
     let corrupt = ResourceAccessStoreError::Corrupt;
     let agent = match target {
         ResourceTarget::Agent { agent_id } => {
-            Some(state.agents.get(agent_id).cloned().ok_or(absent.clone())?)
+            Some(observation::get_agent(state, agent_id).ok_or(absent.clone())?)
         }
         _ => None,
     };

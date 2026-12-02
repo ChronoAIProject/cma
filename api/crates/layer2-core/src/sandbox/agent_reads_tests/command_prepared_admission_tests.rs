@@ -113,6 +113,70 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
 }
 
 #[tokio::test]
+async fn authorization_reads_the_admitted_start_agent_lease() {
+    use crate::sandbox::store::{AgentAdmission, AgentAdmissionStore};
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    let parent = sandbox("sandbox", "owner");
+    let workspace = workspace("workspace", "sandbox", "owner");
+    let sample = agent(
+        "agent",
+        "worktree",
+        "workspace",
+        "sandbox",
+        "owner",
+        AgentStatus::Starting,
+    );
+    let agent_id = AgentId::generate();
+    store.create_sandbox(parent).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let created = store
+        .admit_agent(AgentAdmission {
+            binding: None,
+            created_by: None,
+            owner: workspace.owner,
+            workspace_id: workspace.id,
+            agent_id: agent_id.clone(),
+            worktree_id: WorktreeId::generate(),
+            profile: sample.profile,
+            capabilities: sample.capabilities,
+            title: None,
+            first_message: None,
+            origin: AgentOrigin::Manual,
+            creation_key: "start-agent-authorization".into(),
+            event_at: NOW.into(),
+        })
+        .await
+        .unwrap();
+
+    assert!(created.creation().agent.operation_lease().is_none());
+    let lease = store.startup_lease_for_test(&agent_id).unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    let observed = store.get_agent(&agent_id).await.unwrap().unwrap();
+    assert_eq!(observed.operation_lease(), Some(&lease));
+
+    let access = ResourceAccessService::new(store.clone(), Arc::new(Authority::new()));
+    let authorized = access
+        .authorize(
+            &context("owner"),
+            Some("selected-credential"),
+            &ResourceTarget::Agent {
+                agent_id: agent_id.clone(),
+            },
+            ResourceCapability::Interact,
+            AccessPurpose::Mutation {
+                started_at: SystemTime::now(),
+            },
+        )
+        .await
+        .unwrap();
+    let authorized_agent = authorized.snapshot.lineage.agent.unwrap();
+    assert_eq!(authorized_agent.operation_lease(), Some(&lease));
+    assert_eq!(authorized_agent, observed);
+    assert_eq!(store.startup_lease_for_test(&agent_id), Some(lease));
+}
+
+#[tokio::test]
 async fn prepared_starting_revision_race_and_ready_publication_admit_once() {
     for progress in [Progress::Agent, Progress::PreparedReady] {
         let (store, authority, agent) = fixture().await;
