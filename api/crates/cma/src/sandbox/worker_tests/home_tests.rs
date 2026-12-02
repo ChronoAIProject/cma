@@ -204,7 +204,7 @@ pub(super) fn worker_with_image(
     holder: &str,
     runtime_image: String,
 ) -> Arc<SandboxWorker> {
-    SandboxWorker::new(
+    let worker = SandboxWorker::new(
         SandboxWorkerDependencies {
             store: harness.store.clone(),
             adapter,
@@ -218,7 +218,9 @@ pub(super) fn worker_with_image(
         },
         SandboxWorkerConfig::new(holder, "test", runtime_image, harness.policy.clone())
             .with_home_policy(Some(home_policy())),
-    )
+    );
+    harness.install_numbered_fixture(&worker);
+    worker
 }
 
 #[tokio::test]
