@@ -158,6 +158,9 @@ impl OutboxDebtStore {
                     result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
                 }
             }
+            if custody::unlinked_supplement(&self.rows, row, &result).await? {
+                result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
+            }
         }
         Ok(result)
     }

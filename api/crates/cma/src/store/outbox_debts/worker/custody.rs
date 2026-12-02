@@ -19,6 +19,9 @@ use mongodb::{ClientSession, Database};
 /// Both join the exact effect predicate, so absence stays absent on history.
 pub(super) const LINEAGE_FIELDS: [&str; 2] = [CREDENTIAL_ISSUANCE_AUTHORITY, SUPPLEMENT];
 
+/// Parent counter each custody settlement increments as its write fence.
+const PARENT_FENCE: &str = "retirement_custody_fence";
+
 /// Every credential settlement takes the transactional path. Its local custody
 /// is finalized when the row carries sealed lineage or its parent's exact
 /// retirement seal authorizes it, as an inherited row without lineage is.
@@ -113,7 +116,24 @@ async fn stage(
     let debt = candidate(&row)?;
     let authority = decode_sealed_credential_authority(&row)?;
     let lineage = LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
-    if lineage || sealed_by_parent(session, database, &debt).await? {
+    let parents = database.collection::<Document>("sandboxes");
+    let parent = parents
+        .find_one(parent_filter(&debt))
+        .session(&mut *session)
+        .await?;
+    if lineage || sealed(parent.as_ref(), &debt) {
+        if parent.is_none() {
+            return Err(WriterError::Superseded);
+        }
+        // A real parent write conflicts with any concurrent seal replay,
+        // supplemental admission or purge. A snapshot read alone permits skew.
+        let fenced = parents
+            .update_one(parent_filter(&debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
+            .session(&mut *session)
+            .await?;
+        if fenced.matched_count != 1 {
+            return Err(WriterError::Superseded);
+        }
         finalize_retired_credential_custody(session, database, &debt, authority.as_ref()).await?;
     }
     let changed = rows
@@ -123,20 +143,35 @@ async fn stage(
     Ok(changed.matched_count == 1)
 }
 
+fn parent_filter(debt: &DebtCandidate) -> Document {
+    doc! {"_id": &debt.sandbox_id, "owner": debt.owner_id.as_str()}
+}
+
 /// Whether the owning Sandbox's exact retirement seal names this debt. A
 /// parent without a seal never qualifies another lifecycle's credential debt.
-async fn sealed_by_parent(
-    session: &mut ClientSession,
-    database: &Database,
+fn sealed(parent: Option<&Document>, debt: &DebtCandidate) -> bool {
+    parent.is_some_and(|parent| {
+        Seal::read_snapshot(parent)
+            .is_ok_and(|(_, _, seal)| seal.authorizes_credential_debt(parent, debt))
+    })
+}
+
+/// A supplemental debt is payable only while its parent's original seal names
+/// its exact key. Discovery and the exact claimed row both check this before
+/// any provider request.
+pub(super) async fn unlinked_supplement(
+    rows: &mongodb::Collection<Document>,
+    row: &Document,
     debt: &DebtCandidate,
 ) -> Result<bool, WriterError> {
-    let parent = database
+    if !row.contains_key(SUPPLEMENT) {
+        return Ok(false);
+    }
+    let parent = rows
+        .client()
+        .database(&rows.namespace().db)
         .collection::<Document>("sandboxes")
-        .find_one(doc! {"_id": &debt.sandbox_id, "owner": debt.owner_id.as_str()})
-        .session(&mut *session)
+        .find_one(parent_filter(debt))
         .await?;
-    Ok(parent.is_some_and(|parent| {
-        Seal::read_snapshot(&parent)
-            .is_ok_and(|(_, _, seal)| seal.authorizes_credential_debt(&parent, debt))
-    }))
+    Ok(!sealed(parent.as_ref(), debt))
 }
