@@ -62,40 +62,41 @@ async fn large_history_is_erased_in_bounded_batches_without_transaction() {
     }
     assert_eq!(removed, 10_000);
     assert_eq!(count(&db, "agent_log").await, 0);
-    let commands = commands.lock().unwrap();
-    assert!(commands
-        .iter()
-        .any(|command| command.get_str("delete").ok() == Some("agent_log")));
-    for command in commands.iter() {
-        // Parent and debt custody have their own bounded transactions.
-        let custody_command = ["find", "getMore", "update", "delete"]
-            .into_iter()
-            .filter_map(|key| command.get_str(key).ok())
-            .chain(command.get_str("collection").ok())
-            .any(|name| matches!(name, "sandboxes" | "outbox_debts"));
-        if !custody_command
-            && !command.contains_key("commitTransaction")
-            && !command.contains_key("abortTransaction")
-        {
-            assert!(!command.contains_key("startTransaction"), "{command:?}");
-            assert!(!command.contains_key("autocommit"), "{command:?}");
-        }
-        if let Ok(deletes) = command.get_array("deletes") {
-            for deletion in deletes {
-                let query = deletion.as_document().unwrap().get_document("q").unwrap();
-                assert!(
-                    query
-                        .get_document("_id")
-                        .unwrap()
-                        .get_array("$in")
-                        .unwrap()
-                        .len()
-                        <= 500
-                );
+    {
+        let commands = commands.lock().unwrap();
+        assert!(commands
+            .iter()
+            .any(|command| command.get_str("delete").ok() == Some("agent_log")));
+        for command in commands.iter() {
+            // Parent and debt custody have their own bounded transactions.
+            let custody_command = ["find", "getMore", "update", "delete"]
+                .into_iter()
+                .filter_map(|key| command.get_str(key).ok())
+                .chain(command.get_str("collection").ok())
+                .any(|name| matches!(name, "sandboxes" | "outbox_debts"));
+            if !custody_command
+                && !command.contains_key("commitTransaction")
+                && !command.contains_key("abortTransaction")
+            {
+                assert!(!command.contains_key("startTransaction"), "{command:?}");
+                assert!(!command.contains_key("autocommit"), "{command:?}");
+            }
+            if let Ok(deletes) = command.get_array("deletes") {
+                for deletion in deletes {
+                    let query = deletion.as_document().unwrap().get_document("q").unwrap();
+                    assert!(
+                        query
+                            .get_document("_id")
+                            .unwrap()
+                            .get_array("$in")
+                            .unwrap()
+                            .len()
+                            <= 500
+                    );
+                }
             }
         }
     }
-    drop(commands);
     db.drop().await.unwrap();
 }
 
