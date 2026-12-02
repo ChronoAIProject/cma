@@ -351,9 +351,9 @@ impl MongoSandboxStore {
 
         let kind = |attachment| {
             if rollback {
-                RetainedAgentPublication::UpdateRollback(attachment)
+                RetainedAgentPublication::UpdateRollback(attachment, &ctx.lease.op_id)
             } else {
-                RetainedAgentPublication::UpdateTarget(attachment)
+                RetainedAgentPublication::UpdateTarget(attachment, &ctx.lease.op_id)
             }
         };
         let mut legacy = Vec::new();
