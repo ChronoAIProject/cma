@@ -67,6 +67,23 @@ function fixture() {
   return { client, connected, report };
 }
 
+it('cancels an in-flight readiness read when the wizard closes', async () => {
+  const { client, report } = fixture();
+  const ready = vi.fn();
+  let resolve!: (result: ConnectionReport) => void;
+  vi.mocked(client.check).mockReturnValueOnce(new Promise((complete) => (resolve = complete)));
+  const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  const signal = vi.mocked(client.check).mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve({ ...report(), ready: true }));
+  await poll();
+  expect(ready).not.toHaveBeenCalled();
+  expect(client.check).toHaveBeenCalledOnce();
+});
+
 it.each([false, true])(
   'cancels a hosted start acknowledged after manual GitHub repair (recovery=%s)',
   async (recovery) => {

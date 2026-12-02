@@ -9,6 +9,7 @@ import {
   type TriggerPreview,
 } from '@cma/client';
 import { useAuth } from '../auth/context';
+import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
 import {
   checkCredentialRecoveryOwner,
   CredentialAccountError,
@@ -136,6 +137,7 @@ function Entry({
   const allowed =
     state.status === 'authenticated' && state.user.capabilities.includes('launch_triggers');
   const attempted = useRef(new Set<string>());
+  const readClient = useIsolatedReadClient();
   const submission = useRef<AbortController | undefined>(undefined);
   const busy =
     signingInBusy ||
@@ -248,21 +250,23 @@ function Entry({
     [allowed, client, onNavigate, owner, storageFailure],
   );
   useEffect(() => {
-    const controller = new AbortController();
-    void client.requests.preview(route.publicId, { signal: controller.signal }).then(
+    const request = startCancellableRead(readClient, (signal) =>
+      client.requests.preview(route.publicId, { signal }),
+    );
+    void request.result.then(
       (value) => {
-        if (!controller.signal.aborted) setPreview(value);
+        if (!request.cancelled) setPreview(value);
       },
       (cause: unknown) => {
-        if (controller.signal.aborted) return;
+        if (request.cancelled) return;
         setPreviewMissing(
           cause instanceof ApiError && cause.status === 404 && cause.code === 'trigger_not_found',
         );
         setError(refusalSentence(cause));
       },
     );
-    return () => controller.abort();
-  }, [client, route.publicId, revision]);
+    return request.cancel;
+  }, [client, route.publicId, revision, readClient]);
   useEffect(() => {
     if (
       preview?.availability !== 'published' ||

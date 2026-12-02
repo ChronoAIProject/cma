@@ -1,10 +1,8 @@
 import type { ConnectionReport } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import {
-  invalidatePreparedReadOnVisibility,
-  startConnectionRead,
-} from '../data/connections/transientRead';
+import { invalidatePreparedReadOnVisibility } from '../data/connections/transientRead';
+import { startCancellableRead } from '../data/cancellableRead';
 import { createQueryClient } from '../data/queryClient';
 
 export const PREPARED_SEND_WINDOW_MS = 1000;
@@ -30,7 +28,7 @@ export function createPreparedConnectionHandoff(observation: AgentConnectionObse
 interface Preparation {
   readonly agentId: string;
   readonly owner: string;
-  readonly request: ReturnType<typeof startConnectionRead<AgentConnectionObservation>>;
+  readonly request: ReturnType<typeof startCancellableRead<AgentConnectionObservation>>;
   readonly result: Promise<AgentConnectionObservation>;
   readonly reusable: () => boolean;
   readonly stopWatching: () => void;
@@ -60,7 +58,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
   const previous = preparations.get(context);
   previous?.request.cancel();
   previous?.stopWatching();
-  const request = startConnectionRead(preparationClient, (signal) =>
+  const request = startCancellableRead(preparationClient, (signal) =>
     check(context, agentId, owner, signal, true),
   );
   let reusable = !document.hidden;

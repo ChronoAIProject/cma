@@ -4,6 +4,7 @@ import {
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
+import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
 import {
   connectionClient,
   connectionUrl,
@@ -71,6 +72,7 @@ function ConnectionSequence({
   client = connectionClient,
 }: WizardProps & { readonly onRetry: () => void; readonly onRecoverySelected: () => void }) {
   const key = JSON.stringify(target);
+  const readClient = useIsolatedReadClient();
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
     () => new ConnectionIntentRecovery(`${key}:${forceSubscription}`, recoveryEnabled),
@@ -219,12 +221,13 @@ function ConnectionSequence({
     completed.current = false;
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
-    const controller = new AbortController();
+    let stopped = false;
+    let request: ReturnType<typeof startCancellableRead<ConnectionReport>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
     const poll = async () => {
-      if (controller.signal.aborted || completed.current) return;
+      if (stopped || completed.current) return;
       if (recovery.current !== null) {
         timer = setTimeout(() => void poll(), POLL_MS);
         return;
@@ -232,8 +235,11 @@ function ConnectionSequence({
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        const result = await client.check(target, active, controller.signal);
-        if (controller.signal.aborted || cancelled.current) return;
+        request = startCancellableRead(readClient, (signal) =>
+          client.check(target, active, signal),
+        );
+        const result = await request.result;
+        if (stopped || cancelled.current) return;
         if (recovery.current !== null) {
           timer = setTimeout(() => void poll(), POLL_MS);
           return;
@@ -344,7 +350,7 @@ function ConnectionSequence({
         if (attempt.current !== undefined && (popup.current === null || popup.current.closed))
           setBlocked(true);
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (stopped) return;
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         setError(
@@ -353,14 +359,14 @@ function ConnectionSequence({
             : 'The connection could not be verified. Please try again.',
         );
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
+      if (!stopped) timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
     };
     void poll();
     return () => {
       live.current = false;
       generation.current += 1;
-      controller.abort();
+      stopped = true;
+      request?.cancel();
       recovery.current?.abort();
       recovery.current = null;
       recoveryPopup.current?.close();
@@ -372,7 +378,7 @@ function ConnectionSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery]);
+  }, [key, client, readClient, forceSubscription, expectedOwner, repositoryRecovery]);
 
   const connect = () => {
     if (busy || report === undefined) return;
