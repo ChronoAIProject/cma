@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../resources/useAuthorizedRead';
-import { agentDraftKey, clearOwnerDrafts } from './draftStorage';
+import { clearOwnerDrafts } from './draftStorage';
+import { hasLegacyAgentDraft } from '../state/legacyDrafts';
 import { retainAgentDraftOwner } from './draftIdentity';
 
 export function useDraftAccess(
@@ -26,7 +27,7 @@ export function useDraftAccess(
     if (!prior.current.personal.has(agentId)) {
       try {
         // A persisted personal draft retains the prior scope across reloads.
-        if (sessionStorage.getItem(agentDraftKey(owner, agentId)) === null) return;
+        if (!hasLegacyAgentDraft(owner, agentId)) return;
       } catch {
         return;
       }
