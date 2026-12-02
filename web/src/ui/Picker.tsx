@@ -1,17 +1,12 @@
 import { Autocomplete } from 'react-aria-components/Autocomplete';
 import { Input as SearchInput } from 'react-aria-components/Input';
 import { TextField } from 'react-aria-components/TextField';
-import {
-  Button as SelectButton,
-  ListBox,
-  ListBoxItem,
-  Popover,
-  Select,
-} from 'react-aria-components/Select';
+import { Button as SelectButton, ListBox, ListBoxItem, Select } from 'react-aria-components/Select';
 import { useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
+import { PickerPopup } from './PickerPopup';
 import type { FieldBinding } from './forms/FormField';
 import './Button.css';
 import './Input.css';
@@ -149,13 +144,7 @@ export function Picker<Value extends string>({
         <span className="picker__value">{visibleValue ?? ''}</span>
         <IconChevronDownOutline14 className="picker__caret" />
       </SelectButton>
-      <Popover
-        isNonModal
-        className="picker__popup"
-        aria-label={label}
-        offset={8}
-        containerPadding={8}
-      >
+      <PickerPopup>
         {searchable ? (
           <PickerSearch label={label} options={options}>
             {choices}
@@ -163,7 +152,7 @@ export function Picker<Value extends string>({
         ) : (
           choices
         )}
-      </Popover>
+      </PickerPopup>
     </Select>
   );
 }
