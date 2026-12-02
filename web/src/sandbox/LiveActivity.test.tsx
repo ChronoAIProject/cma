@@ -100,6 +100,17 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
   ).toBe('Remove agent files: completed');
 });
 
+it('renders the canonical provisioning status and omits retired status labels', () => {
+  expect(
+    activityEntry(event(1, { type: 'status_changed', to: 'provisioning' }), 'sandbox')?.message,
+  ).toBe('Sandbox: Starting');
+  for (const status of ['installing', 'credential_rotating']) {
+    expect(
+      activityEntry(event(1, { type: 'status_changed', to: status }), 'sandbox'),
+    ).toBeUndefined();
+  }
+});
+
 it('distinguishes a scheduled provisioning retry from a terminal Sandbox failure', () => {
   const events = [
     event(1, {
