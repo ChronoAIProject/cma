@@ -106,19 +106,14 @@ impl DurableAgentConnectionLossHandler {
             let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
                 return;
             };
-            // Numbered records retain the last allocated fence after settlement.
-            // Historical records stored the first unused fence instead.
-            let current_fence = match current.operation_fence() {
-                0 => current.work.next_fence.checked_sub(1),
-                fence => Some(fence),
-            };
-            let matches_fence = current_fence.is_some_and(|fence| {
-                fence >= attachment.authority_fence
-                    && next_fence.is_none_or(|expected| fence.checked_add(1) == Some(expected))
-            });
             if candidate.conversation_id != attachment.conversation_id
                 || candidate.runtime_generation != attachment.runtime_generation
-                || !matches_fence
+                || !loss_fence_matches(
+                    current.operation_fence(),
+                    current.work.next_fence,
+                    attachment.authority_fence,
+                    next_fence,
+                )
             {
                 return;
             }
@@ -291,4 +286,67 @@ fn same_attachment(entry: &RegistryEntry, attachment: &LiveAgentAttachmentIdenti
         && entry.runtime_generation == attachment.runtime_generation
         && entry.authority_fence == attachment.authority_fence
         && entry.nonce == attachment.nonce
+}
+
+fn loss_fence_matches(
+    operation_fence: u64,
+    work_next_fence: u64,
+    attachment_fence: u64,
+    expected_next_fence: Option<u64>,
+) -> bool {
+    // Numbered operations store the last allocated fence. Capacity recovery and
+    // historical work allocate attachment fences from the first unused work fence.
+    let numbered_fence = Some(operation_fence).filter(|fence| *fence != 0);
+    let allocated_fence = numbered_fence.max(work_next_fence.checked_sub(1));
+    allocated_fence.is_some_and(|fence| {
+        fence >= attachment_fence
+            && expected_next_fence.is_none_or(|expected| fence.checked_add(1) == Some(expected))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loss_fence_matches;
+
+    #[test]
+    fn loss_checks_use_the_highest_allocated_attachment_fence() {
+        // Historical work only, fresh numbered Open, and mixed custody in both orders.
+        for (operation_fence, work_next_fence, attachment_fence) in
+            [(0, 3, 2), (2, 1, 2), (4, 3, 4), (1, 3, 2)]
+        {
+            let next = attachment_fence + 1;
+            assert!(loss_fence_matches(
+                operation_fence,
+                work_next_fence,
+                attachment_fence,
+                None
+            ));
+            assert!(loss_fence_matches(
+                operation_fence,
+                work_next_fence,
+                attachment_fence,
+                Some(next)
+            ));
+            assert!(!loss_fence_matches(
+                operation_fence,
+                work_next_fence,
+                next,
+                None
+            ));
+            assert!(!loss_fence_matches(
+                operation_fence,
+                work_next_fence,
+                attachment_fence - 1,
+                Some(attachment_fence)
+            ));
+            assert!(!loss_fence_matches(
+                operation_fence,
+                work_next_fence,
+                attachment_fence,
+                Some(next + 1)
+            ));
+        }
+        assert!(!loss_fence_matches(0, 0, 0, None));
+        assert!(!loss_fence_matches(u64::MAX, 1, u64::MAX, Some(u64::MAX)));
+    }
 }
