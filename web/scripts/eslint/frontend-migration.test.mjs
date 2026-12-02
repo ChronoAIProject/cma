@@ -6,13 +6,49 @@ import { ESLint } from 'eslint';
 import { expect, test } from 'vitest';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
-const eslint = new ESLint({ cwd });
+const eslint = new ESLint({
+  cwd,
+  overrideConfig: {
+    // These text probes check syntax and rule placement. The disk fixtures exercise type analysis.
+    files: [
+      'src/bots/BotDetail.tsx',
+      'src/bots/model.ts',
+      'src/connections/ConnectionWizard.tsx',
+      'src/data/bots.ts',
+      'src/documents/DocumentTitle.tsx',
+      'src/operator/PlatformSettings.tsx',
+    ],
+    languageOptions: { parserOptions: { projectService: false } },
+  },
+});
 
 async function expectDiagnostics(filePath, source, ruleIds) {
   const [result] = await eslint.lintText(source, { filePath });
   expect(result.fatalErrorCount).toBe(0);
   expect(result.warningCount).toBe(0);
   expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(ruleIds);
+}
+
+async function withTypedFixtures(layer, verify) {
+  const directory = await mkdtemp(join(cwd, `src/${layer}/lint-probe-`));
+  try {
+    // Keep the production typed rules and give the parser only the fixture project.
+    await writeFile(
+      join(directory, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+      }),
+    );
+    await verify(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 test('enforces alt text in directories that opt in to the accessibility rules', async () => {
@@ -27,16 +63,54 @@ test('enforces alt text in directories that opt in to the accessibility rules', 
   await expectDiagnostics('src/usage/metrics/UsageReceiptPanel.tsx', image, []);
 });
 
-test('checks query-key dependencies in the data layer', { timeout: 20_000 }, async () => {
-  const query = `
-      import { useQuery } from '@tanstack/react-query';
-      export function useRecord(id: string) {
-        return useQuery({ queryKey: ['record'], queryFn: async () => id });
+test(
+  'checks query-key dependencies and return values in the data layer',
+  { timeout: 20_000 },
+  async () => {
+    await withTypedFixtures('data', async (directory) => {
+      const query = (options) =>
+        `import { useQuery } from '@tanstack/react-query';
+       export function useRecord(id: string) {
+         return useQuery(${options});
+       }`;
+      const probes = [
+        [
+          'missing-key',
+          "{ queryKey: ['record'], queryFn: async () => id }",
+          ['@tanstack/query/exhaustive-deps'],
+        ],
+        ['complete-key', "{ queryKey: ['record', id], queryFn: async () => id }", []],
+        [
+          'void-return',
+          '{ queryKey: [id], queryFn: async () => {} }',
+          ['@tanstack/query/no-void-query-fn'],
+        ],
+        [
+          'undefined-return',
+          '{ queryKey: [id], queryFn: async () => undefined }',
+          ['@tanstack/query/no-void-query-fn'],
+        ],
+        ['value-return', '{ queryKey: [id], queryFn: async () => ({ count: 4 }) }', []],
+      ];
+      const expected = new Map();
+      for (const [name, options, ruleIds] of probes) {
+        const filePath = join(directory, `${name}.ts`);
+        await writeFile(filePath, query(options));
+        expected.set(filePath, ruleIds);
       }
-    `;
-  await expectDiagnostics('src/data/bots.ts', query, ['@tanstack/query/exhaustive-deps']);
-  await expectDiagnostics('src/data/bots.ts', query.replace("['record']", "['record', id]"), []);
-});
+      const results = await eslint.lintFiles([...expected.keys()]);
+      expect(results).toHaveLength(expected.size);
+      for (const result of results) {
+        expect(result.fatalErrorCount).toBe(0);
+        expect(result.warningCount).toBe(0);
+        expect(
+          result.messages.map(({ ruleId }) => ruleId),
+          result.filePath,
+        ).toEqual(expected.get(result.filePath));
+      }
+    });
+  },
+);
 
 test.each([
   ['react-aria-components', 'Button'],
@@ -88,30 +162,6 @@ test('allows each component and state library at its implementation boundary', a
   );
 });
 
-test('typed query analysis rejects void and undefined returns on disk', async () => {
-  const directory = await mkdtemp(join(cwd, 'src/data/query-lint-'));
-  try {
-    const filePath = join(directory, 'example.ts');
-    const source = (body) =>
-      `import { useQuery } from '@tanstack/react-query';
-       export function useExample() {
-         return useQuery({ queryKey: ['example'], queryFn: async () => ${body} });
-       }`;
-    for (const [body, expected] of [
-      ['{ console.debug("read"); }', ['@tanstack/query/no-void-query-fn']],
-      ['undefined', ['@tanstack/query/no-void-query-fn']],
-      ['({ count: 4 })', []],
-    ]) {
-      await writeFile(filePath, source(body));
-      const [result] = await new ESLint({ cwd }).lintFiles([filePath]);
-      expect(result.fatalErrorCount).toBe(0);
-      expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(expected);
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 test.each([
   ['react-aria-components', 'src/ui/example.ts'],
   ['@react-aria/live-announcer', 'src/ui/example.ts'],
@@ -145,8 +195,20 @@ test('permits only the named Query provider at the application root', async () =
   );
 });
 
+test('rejects typed local focus recovery in a completed directory', async () => {
+  await withTypedFixtures('documents', async (directory) => {
+    const filePath = join(directory, 'focus.ts');
+    await writeFile(filePath, 'export const show = (button: HTMLButtonElement) => button.focus();');
+    const [result] = await eslint.lintFiles([filePath]);
+    expect(result.fatalErrorCount).toBe(0);
+    expect(result.warningCount).toBe(0);
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
+      'ui-contracts/no-local-focus-recovery',
+    ]);
+  });
+});
+
 test.each([
-  ['no-local-focus-recovery', 'export const show = (button: HTMLButtonElement) => button.focus();'],
   ['no-local-status-role', 'export const Status = () => <p role="status">Ready</p>;'],
   ['no-local-abort-controller', 'export const cancel = () => new AbortController();'],
   [
