@@ -16,6 +16,7 @@ use mongodb::bson::{DateTime, Document};
 use serde_json::{json, Value};
 
 mod credential_hold;
+mod inspection;
 
 pub(crate) enum NativeRetirementObservation {
     OriginalPresent,

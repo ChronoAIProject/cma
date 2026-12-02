@@ -1,4 +1,4 @@
-use super::{Arc, DebtCandidate, Document, KeyIssuer, SecretValue, SubjectId, KEY};
+use super::{Arc, DebtCandidate, Document, KeyIssuer, SecretValue, SubjectId};
 use crate::outbox::credential::{
     CredentialFailure, ExactKeyDisposition, ExactKeyReceipt, ExactKeyRetirement,
 };
@@ -18,7 +18,7 @@ impl OwnerTokenSource for Grant {
     }
 }
 
-pub(super) struct Provider(pub(super) Arc<KeyIssuer>);
+pub(super) struct Provider(pub(super) Arc<KeyIssuer>, pub(super) &'static str);
 
 #[async_trait::async_trait]
 impl ExactKeyRetirement for Provider {
@@ -32,7 +32,7 @@ impl ExactKeyRetirement for Provider {
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<ExactKeyReceipt, CredentialFailure> {
         assert_eq!(provider_identity, self.0.provider_identity());
-        assert_eq!(key_id, KEY);
+        assert_eq!(key_id, self.1);
         assert!(effect_key.is_some() && current());
         self.0
             .revoke(key_id, grant.expose())
