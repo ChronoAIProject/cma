@@ -23,16 +23,17 @@ test('enforces alt text in directories that opt in to the accessibility rules', 
     image.replace('<img', '<img alt="Example"'),
     [],
   );
-  await expectDiagnostics('src/bots/BotDetail.tsx', image, []);
+  // Use an untyped control so this opt-in check does not start the TypeScript project service.
+  await expectDiagnostics('src/usage/metrics/UsageReceiptPanel.tsx', image, []);
 });
 
-test('checks query-key dependencies in the data layer', async () => {
+test('checks query-key dependencies in the data layer', { timeout: 20_000 }, async () => {
   const query = `
-    import { useQuery } from '@tanstack/react-query';
-    export function useRecord(id: string) {
-      return useQuery({ queryKey: ['record'], queryFn: async () => id });
-    }
-  `;
+      import { useQuery } from '@tanstack/react-query';
+      export function useRecord(id: string) {
+        return useQuery({ queryKey: ['record'], queryFn: async () => id });
+      }
+    `;
   await expectDiagnostics('src/data/bots.ts', query, ['@tanstack/query/exhaustive-deps']);
   await expectDiagnostics('src/data/bots.ts', query.replace("['record']", "['record', id]"), []);
 });

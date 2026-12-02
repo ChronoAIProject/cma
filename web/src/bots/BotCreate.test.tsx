@@ -30,6 +30,12 @@ function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavi
 
 type BotCreateNavigate = ComponentProps<typeof BotCreate>['onNavigate'];
 
+function reloadWarns() {
+  const event = new Event('beforeunload', { cancelable: true });
+  fireEvent(window, event);
+  return event.defaultPrevented;
+}
+
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
@@ -80,15 +86,10 @@ it('guards dirty Consumer edits when navigating or reloading without persisting 
       navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
     />,
   );
-  const unload = () => {
-    const event = new Event('beforeunload', { cancelable: true });
-    fireEvent(window, event);
-    return event.defaultPrevented;
-  };
-  expect(unload()).toBe(false);
+  expect(reloadWarns()).toBe(false);
 
   await user.type(screen.getByLabelText('Consumer name'), 'Unsaved name');
-  expect(unload()).toBe(true);
+  expect(reloadWarns()).toBe(true);
   await user.click(screen.getByRole('link', { name: 'Consumers' }));
   expect(navigate).not.toHaveBeenCalled();
   const prompt = () => within(screen.getByRole('dialog', { name: 'Leave without saving?' }));
@@ -109,12 +110,26 @@ it('requires all choices and preserves the exact inline create request after an 
     .mockResolvedValue({ ...bot, state: 'creating' });
   const navigate = vi.fn();
   const client = botClient({ create });
-  const view = render(<Form client={client} navigate={navigate} />);
+  const navigateFromForm: BotCreateNavigate = (route) =>
+    requestNavigation({ url: routePath(route), state: null }, () => navigate(route));
+  const view = render(<Form client={client} navigate={navigateFromForm} />);
   const user = await fill();
   await user.click(screen.getByRole('button', { name: 'Create consumer' }));
   await screen.findByRole('button', { name: 'Recover creation' });
+  expect(reloadWarns()).toBe(true);
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  const prompt = () =>
+    within(screen.getByRole('dialog', { name: 'Leave with creation unconfirmed?' }));
+  expect(navigate).not.toHaveBeenCalled();
+  await user.click(prompt().getByRole('button', { name: 'Stay' }));
+  expect(screen.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  await user.click(prompt().getByRole('button', { name: 'Leave' }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'bots' });
+
   view.unmount();
-  render(<Form client={client} navigate={navigate} />);
+  render(<Form client={client} navigate={navigateFromForm} />);
+  expect(reloadWarns()).toBe(true);
   expect(create).toHaveBeenCalledTimes(1);
   expect(
     screen.getByText('https://github.com/example/project', { selector: 'dd' }),
@@ -140,7 +155,8 @@ it('requires all choices and preserves the exact inline create request after an 
     groups: 'deny',
   });
   expect(create.mock.calls[0]?.[0].reply.ack_after_ms).toBe(1001);
-  expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
+  expect(navigate).toHaveBeenNthCalledWith(2, { kind: 'bot', botId: bot.bot_id });
+  expect(reloadWarns()).toBe(false);
   expect(sessionStorage.length).toBe(0);
 });
 
