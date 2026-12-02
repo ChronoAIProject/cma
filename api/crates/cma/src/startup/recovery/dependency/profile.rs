@@ -1,8 +1,10 @@
 //! MongoDB profiler evidence for startup and retained reconciliation tests.
 use super::*;
 use futures_util::TryStreamExt as _;
-use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::bson::{Bson, DateTime};
+
+mod authority_log;
+pub(in crate::startup::recovery) use authority_log::{mark_inventory, AuthorityLog};
 
 pub(in crate::startup::recovery) const APP: &str = "e1-startup";
 const HISTORY: &[&str] = &[
@@ -159,153 +161,47 @@ fn number(value: Option<&Bson>) -> i64 {
     }
 }
 
-// Scoped recovery reads 32 candidates plus one row to detect a continuation.
-const AUTHORITY_PAGE_LIMIT: i64 = 33;
-const AUTHORITY_CONTROL_APP: &str = "e1-authority-profile-control";
-
-fn authority_page_filter() -> Document {
-    // The one serving member in this fixture owns every Sandbox bucket.
-    let buckets = (0..SHARD_BUCKET_COUNT).map(i32::from).collect::<Vec<_>>();
-    doc! {
-        "shard_id": {"$in": buckets},
-        "retained_sandbox_quarantine": {"$exists": false},
-    }
-}
-
-pub(in crate::startup::recovery) async fn check_authority_profile_control(
-    db: &Database,
-    runtime_uri: &str,
-) {
-    let before_control = clock(db).await;
-    let mut options = mongodb::options::ClientOptions::parse(runtime_uri)
-        .await
-        .unwrap();
-    options.app_name = Some(AUTHORITY_CONTROL_APP.to_owned());
-    let control = mongodb::Client::with_options(options)
-        .unwrap()
-        .database(db.name());
-    let mut cursor = control
-        .collection::<Document>("sandboxes")
-        .find(authority_page_filter())
-        .sort(doc! {"_id": 1})
-        .limit(AUTHORITY_PAGE_LIMIT)
-        .await
-        .unwrap();
-    assert!(cursor.advance().await.unwrap());
-    assert!(
-        authority_read(db, AUTHORITY_CONTROL_APP, doc! {"$gte": before_control}).await,
-        "the profiler must record the scoped authority control"
-    );
-}
-
-pub(in crate::startup::recovery) async fn inventory_release_boundary(db: &Database) -> DateTime {
-    let released_at = clock(db).await;
-    // Let the profiler clock advance before the provider can return inventory.
-    while clock(db).await <= released_at {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
-    released_at
-}
-
-pub(in crate::startup::recovery) async fn assert_authority_held(
-    db: &Database,
-    launched: DateTime,
-    released_at: DateTime,
-) {
-    assert!(
-        !authority_read(db, APP, doc! {"$gte": launched, "$lte": released_at}).await,
-        "reconciliation must wait for provider inventory"
-    );
-}
-
-pub(in crate::startup::recovery) async fn authority_read_after(
-    db: &Database,
-    released_at: DateTime,
-) -> bool {
-    authority_read(db, APP, doc! {"$gt": released_at}).await
-}
-
-async fn authority_read(db: &Database, app_name: &str, interval: Document) -> bool {
-    let filter = authority_page_filter();
-    let rows: Vec<Document> = db
-        .collection::<Document>("system.profile")
-        .find(doc! {"appName": app_name, "ts": interval, "command.find": "sandboxes"})
-        .await
-        .unwrap()
-        .try_collect()
-        .await
-        .unwrap();
-    rows.iter().any(|entry| is_authority_page(entry, &filter))
-}
-
-fn is_authority_page(entry: &Document, expected: &Document) -> bool {
-    let Ok(command) = entry.get_document("command") else {
-        return false;
-    };
-    let Ok(filter) = command.get_document("filter") else {
-        return false;
-    };
-    let cursor_fields = match filter.get("_id") {
-        None => 0,
-        Some(Bson::Document(cursor))
-            if cursor.len() == 1 && cursor.get_str("$gt").is_ok_and(|id| !id.is_empty()) =>
-        {
-            1
-        }
-        _ => return false,
-    };
-    command.get_str("find").ok() == Some("sandboxes")
-        && command.get_document("sort").ok() == Some(&doc! {"_id": 1})
-        && number(command.get("limit")) == AUTHORITY_PAGE_LIMIT
-        && filter.len() == expected.len() + cursor_fields
-        && expected
-            .iter()
-            .all(|(key, value)| filter.get(key) == Some(value))
-        && (1..=AUTHORITY_PAGE_LIMIT).contains(&number(entry.get("nreturned")))
-        && !entry.contains_key("errCode")
-        && !entry.contains_key("exception")
-}
-
 #[test]
 fn authority_witness_requires_a_successful_scoped_reconciliation_page() {
-    let expected = authority_page_filter();
-    let mut command = doc! {
-        "find": "sandboxes", "filter": &expected, "sort": {"_id": 1}, "limit": AUTHORITY_PAGE_LIMIT,
-    };
-    let profile = |command: &Document, returned: i32| {
-        doc! {"command": command, "nreturned": returned}
-    };
-    assert!(is_authority_page(&profile(&command, 33), &expected));
+    use authority_log::successful_page;
+    use serde_json::json;
 
-    let filter = command.get_document_mut("filter").unwrap();
-    filter.insert("_id", doc! {"$gt": "sbx_fixture_00031"});
-    assert!(is_authority_page(&profile(&command, 3), &expected));
-    assert!(!is_authority_page(&profile(&command, 0), &expected));
+    let buckets = (0..layer2_core::SHARD_BUCKET_COUNT).collect::<Vec<_>>();
+    let mut entry = json!({
+        "command": {
+            "find": "sandboxes", "sort": {"_id": 1}, "limit": 33,
+            "filter": {
+                "shard_id": {"$in": buckets},
+                "retained_sandbox_quarantine": {"$exists": false}
+            }
+        },
+        "nreturned": 33
+    });
+    assert!(successful_page(&entry));
+    entry["command"]["filter"]["_id"] = json!({"$gt":"sbx_fixture_00031"});
+    entry["nreturned"] = json!(3);
+    assert!(successful_page(&entry));
 
-    let mut failed = profile(&command, 1);
-    failed.insert("errCode", 50);
-    assert!(!is_authority_page(&failed, &expected));
-
-    let mut other = command.clone();
-    other
-        .get_document_mut("filter")
-        .unwrap()
-        .insert("owner", "fixture-owner");
-    assert!(!is_authority_page(&profile(&other, 1), &expected));
-
-    let mut partial = command.clone();
-    partial
-        .get_document_mut("filter")
-        .unwrap()
-        .insert("shard_id", doc! {"$in": [0, 1]});
-    assert!(!is_authority_page(&profile(&partial, 1), &expected));
-
-    let mut global = command;
-    global
-        .get_document_mut("filter")
+    let mut empty = entry.clone();
+    empty["nreturned"] = json!(0);
+    assert!(!successful_page(&empty));
+    let mut failed = entry.clone();
+    failed["errCode"] = json!(50);
+    assert!(!successful_page(&failed));
+    let mut unrelated = entry.clone();
+    unrelated["command"]["filter"]["owner"] = json!("fixture-owner");
+    assert!(!successful_page(&unrelated));
+    let mut partial = entry.clone();
+    partial["command"]["filter"]["shard_id"]["$in"] = json!([0, 1]);
+    assert!(!successful_page(&partial));
+    let mut narrowed = entry.clone();
+    narrowed["command"]["filter"]["shard_id"]["$lt"] = json!(2);
+    assert!(!successful_page(&narrowed));
+    entry["command"]["filter"]
+        .as_object_mut()
         .unwrap()
         .remove("shard_id");
-    assert!(!is_authority_page(&profile(&global, 1), &expected));
+    assert!(!successful_page(&entry));
 }
 
 #[test]
