@@ -1,4 +1,5 @@
 use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     apply_retained_reopen, RetainedReopenAccepted, RetainedReopenPath, RetainedReopenReceipt,
@@ -21,8 +22,13 @@ use crate::store::{
     sandboxes::{read_sandbox, sandbox_replacement_fields},
 };
 
+mod receipt;
+pub(super) use receipt::{
+    admitted_fence, numbered_fence, read_receipt, validate_receipt, ADMITTED_FENCE_FIELD,
+};
+
 const OPERATION_PREFIX: &str = "retained-reopen:";
-const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
+pub(super) const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
 
 pub(super) enum Applied {
     Replay(RetainedReopenAccepted),
@@ -31,78 +37,6 @@ pub(super) enum Applied {
         event: SandboxEvent,
         repeat: bool,
     },
-}
-
-pub(super) fn read_receipt(
-    row: &Document,
-) -> Result<Option<RetainedReopenReceipt>, SandboxStoreError> {
-    let parent = read_sandbox(row)?;
-    let Some(value) = row.get(FIELD) else {
-        return Ok(None);
-    };
-    let receipt: RetainedReopenReceipt = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| SandboxStoreError::Corrupt("retained reopening receipt is invalid".into()))?;
-    validate_receipt(&receipt, &parent)?;
-    Ok(Some(receipt))
-}
-
-pub(super) fn validate_receipt(
-    receipt: &RetainedReopenReceipt,
-    parent: &Sandbox,
-) -> Result<(), SandboxStoreError> {
-    if receipt.version != 1
-        || receipt.sandbox_id != parent.id
-        || receipt.owner != parent.owner
-        || receipt.expected_revision.checked_add(1) != Some(receipt.accepted.revision)
-        || receipt.accepted.revision > parent.revision
-        || [
-            &receipt.key_sha256,
-            &receipt.snapshot_sha256,
-            &receipt.result_sha256,
-        ]
-        .iter()
-        .any(|hash| {
-            hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        || layer2_core::seconds_from_rfc3339(&receipt.accepted.accepted_at).is_none()
-        || !receipt_has_operation_authority(receipt, parent)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "retained reopening receipt authority is invalid".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn receipt_has_operation_authority(receipt: &RetainedReopenReceipt, parent: &Sandbox) -> bool {
-    let Some(suffix) = receipt.accepted.operation_id.strip_prefix(OPERATION_PREFIX) else {
-        // Historical receipts predate numbered operation custody.
-        return true;
-    };
-    let Some(fence) = suffix
-        .rsplit_once(':')
-        .and_then(|(_, fence)| fence.parse::<u64>().ok())
-        .filter(|fence| *fence > 0)
-    else {
-        return false;
-    };
-    receipt.accepted.operation_id
-        == operation_id(
-            parent,
-            receipt.expected_revision,
-            &receipt.key_sha256,
-            fence,
-        )
-        && parent.operation_lease().is_some_and(|lease| {
-            if lease.op_id == receipt.accepted.operation_id {
-                lease.op_kind == MajorOpKind::ReviveSandbox && lease.originating_fence() == fence
-            } else {
-                receipt.accepted.revision < parent.revision && lease.originating_fence() > fence
-            }
-        })
 }
 
 pub(super) async fn apply_scoped(
@@ -148,10 +82,26 @@ pub(super) async fn apply_scoped(
         )
         .await?;
     let previous = &current.retained.sandbox;
-    let lease = propose_lease(store, previous, request).await?;
+    let session = scope.release();
+    let mut clock = store
+        .sandboxes
+        .aggregate([
+            doc! { "$match": { "_id": id.as_str() } },
+            doc! { "$project": { "now_ms": { "$toLong": "$$NOW" } } },
+        ])
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let now_ms = clock
+        .stream(&mut *session)
+        .try_next()
+        .await
+        .map_err(ApplyError::Driver)?
+        .and_then(|row| row.get_i64("now_ms").ok())
+        .ok_or_else(|| domain("retained reopening server time unavailable"))?;
+    let lease = propose_lease(store, previous, request, now_ms)?;
     let (next, receipt, event) =
         apply_retained_reopen(&current, request, lease.clone()).map_err(ApplyError::Domain)?;
-    let session = scope.release();
     for agent in &current.retained.agents {
         crate::store::agent_capacity_recovery::source::fence_agent(
             store,
@@ -191,6 +141,7 @@ pub(super) async fn apply_scoped(
             FIELD,
             record_bson(&receipt).map_err(|_| domain("recovery receipt cannot be encoded"))?,
         );
+        fields.insert(ADMITTED_FENCE_FIELD, number(lease.originating_fence())?);
         predicate.insert(FIELD, doc! { "$exists": false });
         None
     };
@@ -236,16 +187,12 @@ pub(super) async fn apply_scoped(
     })
 }
 
-async fn propose_lease(
+fn propose_lease(
     store: &MongoSandboxStore,
     previous: &Sandbox,
     request: &RetainedReopenRequest,
+    now_ms: i64,
 ) -> Result<ActiveOpLease, ApplyError> {
-    let now = store
-        .sandbox_phases("failed")
-        .server_time_ms()
-        .await
-        .map_err(ApplyError::Domain)?;
     let shard = sandbox_shard_id(previous.id.as_str());
     let member = store
         .sandbox_admission_routing()
@@ -267,7 +214,7 @@ async fn propose_lease(
         operation_id(previous, previous.revision, &request.key_sha256, fence),
         MajorOpKind::ReviveSandbox,
         member,
-        now,
+        now_ms,
     )
     .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
 }
@@ -405,6 +352,8 @@ pub(super) async fn reconcile(
         .ok_or_else(|| unavailable("recovery receipt is unresolved"))?;
     let parent = read_sandbox(&row)?;
     let bytes = serde_json::to_vec(&parent).map_err(unavailable)?;
+    let fence =
+        numbered_fence(receipt).ok_or_else(|| unavailable("recovery receipt is unresolved"))?;
     let receipt_matches = if repeat {
         history::matches_event_receipt(
             store,
@@ -414,12 +363,12 @@ pub(super) async fn reconcile(
         )
         .await?
     } else {
-        read_receipt(&row)?.as_ref() == Some(receipt)
+        admitted_fence(&row)? == Some(fence) && read_receipt(&row)?.as_ref() == Some(receipt)
     };
     let event_seq = number(event.seq).map_err(ApplyError::domain)?;
     if !receipt_matches
         || row.get_i64(EVENT_SEQ_FIELD).ok() != Some(event_seq)
-        || !receipt_has_operation_authority(receipt, &parent)
+        || validate_receipt(receipt, &parent, Some(fence)).is_err()
         || format!("{:x}", Sha256::digest(bytes)) != receipt.result_sha256
         || reconcile_event_with_snapshot_session(store, event, &mut session)
             .await?
@@ -443,53 +392,4 @@ fn require_one(count: u64) -> Result<(), ApplyError> {
 }
 
 #[cfg(test)]
-#[test]
-fn idle_reopen_receipt_keeps_the_original_fence_after_takeover() {
-    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
-    use layer2_core::sandbox::{RetainedReopenProof, TypedFailure};
-
-    let mut parent = active_sandbox("sbx_idle_reopen_fixture");
-    parent.revision = 2;
-    let key = "a".repeat(64);
-    let lease = ActiveOpLease::successor(
-        None,
-        operation_id(&parent, 1, &key, 1),
-        MajorOpKind::ReviveSandbox,
-        "fixture-member".into(),
-        1_000,
-    )
-    .unwrap();
-    let takeover = lease.take_over("fixture-successor".into(), 7_000).unwrap();
-    let mut receipt = RetainedReopenReceipt {
-        version: 1,
-        owner: parent.owner.clone(),
-        sandbox_id: parent.id.clone(),
-        expected_revision: 1,
-        key_sha256: key,
-        snapshot_sha256: "b".repeat(64),
-        result_sha256: "c".repeat(64),
-        original_failure: TypedFailure {
-            class: "runtime_lost".into(),
-            detail: "fixture".into(),
-        },
-        proof: RetainedReopenProof {
-            expected_runtime: parent.runtime.clone().unwrap(),
-            observed_boot: "d".repeat(32),
-            home_identity: "e".repeat(64),
-            provider_plan: serde_json::Value::Null,
-            provider_plan_sha256: "f".repeat(64),
-            histories: Vec::new(),
-        },
-        accepted: RetainedReopenAccepted {
-            operation_id: lease.op_id,
-            revision: 2,
-            accepted_at: "2026-09-05T00:30:00Z".into(),
-        },
-    };
-    assert!(validate_receipt(&receipt, &parent).is_err());
-    parent.hydrate_operation_lease(Some(takeover.clone()));
-    validate_receipt(&receipt, &parent).unwrap();
-    receipt.accepted.operation_id =
-        operation_id(&parent, 1, &receipt.key_sha256, takeover.op_fence);
-    assert!(validate_receipt(&receipt, &parent).is_err());
-}
+mod tests;
