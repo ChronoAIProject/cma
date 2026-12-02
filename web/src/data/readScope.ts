@@ -8,7 +8,7 @@ import {
 import { useContext, useEffect, useSyncExternalStore } from 'react';
 import { useAuthenticatedSubject } from '../auth/context';
 import { UsageReportOwnerContext } from '../usage/metrics/reportOwner';
-import { QueryIdentityReady } from './queryIdentity';
+import { QueryIdentity, runQueryRead } from './queryIdentity';
 
 const sources = new WeakMap<object, number>();
 let nextSource = 0;
@@ -27,13 +27,20 @@ function sourceKey(source: object) {
 export function useReadScope(domain: 'operator' | 'usage', source: object) {
   const subject = useAuthenticatedSubject();
   const owner = useContext(UsageReportOwnerContext);
-  return [owner.principal ?? subject ?? null, domain, owner.cacheKey, sourceKey(source)] as const;
+  const { epoch } = useContext(QueryIdentity);
+  return [
+    owner.principal ?? subject ?? null,
+    domain,
+    epoch,
+    owner.cacheKey,
+    sourceKey(source),
+  ] as const;
 }
 
 export function useReadVisible(active = true) {
   const focused = useSyncExternalStore(subscribeToFocus, isFocused);
-  const ready = useContext(QueryIdentityReady);
-  return active && focused && ready;
+  const authority = useContext(QueryIdentity);
+  return active && focused && authority.ready;
 }
 
 export function useCancelInactiveQuery(queryKey: readonly unknown[], enabled: boolean) {
@@ -57,20 +64,21 @@ export function useDomainQuery<Value>(
   } = {},
 ) {
   const scope = useReadScope(domain, source);
-  const ready = useContext(QueryIdentityReady);
+  const authority = useContext(QueryIdentity);
   const queryKey = [...scope, ...key];
-  const enabled = ready && options.enabled !== false;
+  const enabled = authority.ready && options.enabled !== false;
   const query = useQuery({
     ...options,
     queryKey,
-    queryFn: ({ signal }) => read(signal),
+    queryFn: ({ signal }) => runQueryRead(authority, signal, read),
     enabled,
   });
   useCancelInactiveQuery(queryKey, enabled);
   return {
     ...query,
-    data: ready ? query.data : undefined,
-    error: ready ? query.error : null,
+    data: authority.ready ? query.data : undefined,
+    error: authority.ready ? query.error : null,
     queryKey,
+    authority,
   };
 }

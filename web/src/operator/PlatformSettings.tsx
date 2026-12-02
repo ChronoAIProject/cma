@@ -1,11 +1,12 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
+import { QueryIdentity } from '../data/queryIdentity';
 import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../data/usage';
@@ -33,7 +34,7 @@ export function PlatformSettings({
   readonly canReadAudit?: boolean;
 }) {
   const read = usePlatformSettings(client);
-  const stored = read.error === null ? read.data : undefined;
+  const stored = read.error === null ? read.editorBasis : undefined;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -107,6 +108,7 @@ function SettingsEditor({
   readonly initial: StoredPlatformSettings;
   readonly canReadAudit: boolean;
 }) {
+  const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
   const [draft, setDraft] = useState<Settings>(initial.settings);
   const [base, setBase] = useState<Settings>(initial.settings);
@@ -144,6 +146,7 @@ function SettingsEditor({
   const reread = async () => {
     try {
       const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setCurrent(latest);
       setAvailability(latest);
     } catch (error) {
@@ -151,7 +154,7 @@ function SettingsEditor({
     }
   };
   const refresh = async () => {
-    if (submitting.current) return;
+    if (!authority.canRead() || submitting.current) return;
     // Uncertain writes still require review even when the visible draft is clean.
     const retainDraft = needsReview === 'write' || JSON.stringify(draft) !== JSON.stringify(base);
     submitting.current = true;
@@ -160,6 +163,7 @@ function SettingsEditor({
     setFailure(undefined);
     try {
       const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setAvailability(latest);
       if (retainDraft) {
         setCurrent(latest);
@@ -183,7 +187,14 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
+    if (
+      !authority.canRead() ||
+      submitting.current ||
+      needsReview ||
+      spendSaveBlocked ||
+      hasNumericErrors
+    )
+      return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
@@ -200,6 +211,10 @@ function SettingsEditor({
         expected_revision: revision,
         settings: draft,
       });
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       setDraft(stored.settings);
       setBase(stored.settings);
       setRevision(stored.revision);
@@ -209,6 +224,10 @@ function SettingsEditor({
       setSaved(true);
       usageSettingsChanged();
     } catch (error) {
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       const problem = operatorFailure(error);
       setFailure(problem);
       if (problem.code === 'model_budget_writes_unavailable') setAvailability({});
@@ -266,6 +285,7 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  if (!authority.ready) return null;
   return (
     <form
       ref={formRef}

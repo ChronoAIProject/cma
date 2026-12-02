@@ -4,9 +4,20 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { asOf, metricsClient, reportFixture } from './testFixtures';
-import { prefetchUsageReport, useUsageReport } from '../../data/usageReport';
+import { prefetchUsageReport as prefetch, useUsageReport } from '../../data/usageReport';
 import { liveEntries } from '../../data/reportCache';
-import { useReportOwner } from './reportOwner';
+import { anonymousReportOwner, useReportOwner } from './reportOwner';
+
+const prefetchUsageReport = (
+  api: Parameters<typeof prefetch>[0],
+  selection: Parameters<typeof prefetch>[1],
+  admin: boolean,
+) =>
+  prefetch(api, selection, admin, anonymousReportOwner, {
+    epoch: 0,
+    ready: true,
+    canRead: () => true,
+  });
 
 afterEach(() => {
   vi.useRealTimers();

@@ -2,9 +2,21 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import { anonymousReportOwner } from './reportOwner';
 import { defaultSelection } from './model';
 import { asOf, metricsClient, reportFixture } from './testFixtures';
-import { prefetchUsageReport, useUsageReport } from '../../data/usageReport';
+import { prefetchUsageReport as prefetch, useUsageReport } from '../../data/usageReport';
+
+const prefetchUsageReport = (
+  api: Parameters<typeof prefetch>[0],
+  selection: Parameters<typeof prefetch>[1],
+  admin: boolean,
+) =>
+  prefetch(api, selection, admin, anonymousReportOwner, {
+    epoch: 0,
+    ready: true,
+    canRead: () => true,
+  });
 
 afterEach(() => vi.useRealTimers());
 it('polls a pending report and resumes that report after the popup is hidden', async () => {

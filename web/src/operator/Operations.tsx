@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
 import { focusLostToDocument } from '../ui/focus';
@@ -14,6 +14,7 @@ import { Activity } from './Activity';
 import { EffectiveConfig } from './EffectiveConfig';
 import { operatorViews } from './capabilities';
 import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
+import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
 import { prefetchUsageReport } from '../data/usageReport';
 import {
   anonymousReportOwner,
@@ -35,6 +36,7 @@ export function Operations({
   readonly principal?: UsageReportOwner;
   readonly bindingDiagnostics?: boolean;
 }) {
+  const authority = useContext(QueryIdentity);
   const available = operatorViews.filter((view) => capabilities.includes(view.capability));
   const [selected, setSelected] = useOperationsTab();
   const selectedView = available.find((view) => view.id === selected) ?? available[0];
@@ -47,7 +49,8 @@ export function Operations({
   const prefetchDefault = hasSandboxes && selectedView?.id !== 'sandboxes';
   const prefetchRelease = useRef<(() => void) | undefined>(undefined);
   const warmDefault = () => {
-    if (prefetchDefault) retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal);
+    if (prefetchDefault)
+      retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal, authority);
   };
   useDocumentTitle('Operations');
   useRevealHorizontalItem({
@@ -60,7 +63,8 @@ export function Operations({
   useEffect(() => {
     // The visible dashboard owns its selected report. Keeping a second default
     // owner here would continue polling it after the user changes filters.
-    if (prefetchDefault) retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal);
+    if (prefetchDefault)
+      retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal, authority);
     return () => {
       const release = prefetchRelease.current;
       prefetchRelease.current = undefined;
@@ -68,7 +72,7 @@ export function Operations({
       // releasing the prefetch owner; leaving Operations still cancels it.
       queueMicrotask(() => release?.());
     };
-  }, [client.adminUsageMetrics, prefetchDefault, principal]);
+  }, [authority, client.adminUsageMetrics, prefetchDefault, principal]);
   useLayoutEffect(() => {
     const focused = focusedConfigurationControl.current;
     if (!focused || focused.isConnected) return;
@@ -170,11 +174,14 @@ export function Operations({
           ) : null}
           {selectedView.id === 'settings' ? (
             <PlatformSettings
+              key={principal.cacheKey}
               client={client}
               canReadAudit={capabilities.includes('read_activity_log')}
             />
           ) : null}
-          {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
+          {selectedView.id === 'warm_pools' ? (
+            <WarmPools key={principal.cacheKey} client={client} />
+          ) : null}
           {selectedView.id === 'activity' ? (
             <Activity
               key={principal.cacheKey}
@@ -195,8 +202,9 @@ function retainDefaultReport(
   owner: RefObject<(() => void) | undefined>,
   api: MetricsClient,
   principal: UsageReportOwner,
+  authority: QueryAuthority,
 ) {
-  const release = prefetchUsageReport(api, defaultSelection, true, principal);
+  const release = prefetchUsageReport(api, defaultSelection, true, principal, authority);
   // Replace ownership without cancelling a request adopted by the dashboard.
   owner.current?.();
   owner.current = release;

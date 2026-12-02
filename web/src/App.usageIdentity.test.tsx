@@ -21,7 +21,7 @@ const alice = (): AuthState => ({
   user: { id: 'realm:alice', handle: 'Alice', capabilities: ['use_own_sandboxes'], visitor: false },
 });
 
-it.each(['account', 'sign-in epoch', 'capability'])(
+it.each(['account', 'sign-in epoch', 'capability', 'outage'])(
   'never paints old usage children after an actual App %s transition on the same client',
   async (transition) => {
     window.history.replaceState(null, '', '/usage');
@@ -76,6 +76,12 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     if (transition === 'account') identity = { ...next, user: { ...next.user, id: 'realm:bob' } };
     else if (transition === 'capability')
       identity = { ...next, user: { ...next.user, capabilities: [] } };
+    else if (transition === 'outage')
+      identity = {
+        status: 'error',
+        reason: 'service_unavailable',
+        message: 'Identity unavailable',
+      };
     else identity = { status: 'anonymous' };
     metrics.create.mockRejectedValue(
       new ApiError(transition === 'capability' ? 403 : 503, 'Refused'),
@@ -91,6 +97,17 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     await act(async () =>
       resolveLate({ ...reportFixture(), scope: { principal: 'realm:alice', admin: false } }),
     );
+    if (transition === 'outage') {
+      expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Private Alice Sandbox' }),
+      ).not.toBeInTheDocument();
+      expect(metrics.sandboxes).toHaveBeenCalledTimes(1);
+      identity = alice();
+      fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
+      await screen.findByRole('button', { name: 'Private Alice Sandbox' });
+      return;
+    }
     await screen.findByText(
       transition === 'capability' ? 'Usage access unavailable' : 'Retrying usage automatically…',
     );

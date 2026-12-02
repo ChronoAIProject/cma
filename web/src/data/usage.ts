@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
 import type { Metric, MetricsClient } from '../usage/metrics/model';
 import { usageRequest } from '../usage/metrics/request';
-import { QueryIdentityReady } from './queryIdentity';
+import { QueryIdentity, runQueryRead } from './queryIdentity';
 import { retryUsageRead } from './retry';
 import { useCancelInactiveQuery, useDomainQuery, useReadScope, useReadVisible } from './readScope';
 
@@ -62,24 +62,28 @@ export function useOwnerAllocations(
   active: boolean,
 ) {
   const scope = useReadScope('usage', api);
-  const ready = useContext(QueryIdentityReady);
+  const authority = useContext(QueryIdentity);
   const cache = useQueryClient();
   const queryKey = [...scope, 'owner-allocations', reportId, metric];
   const query = useInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
-      const page = await usageRequest(api, signal, (signal) =>
-        api.ownerAllocations(reportId, { metric, limit: 200, cursor: pageParam, signal }),
+      const page = await runQueryRead(authority, signal, (signal) =>
+        usageRequest(api, signal, (signal) =>
+          api.ownerAllocations(reportId, { metric, limit: 200, cursor: pageParam, signal }),
+        ),
       );
       const previous =
         pageParam === undefined
           ? undefined
           : cache.getQueryData<{
               pages: (typeof page)[];
+              pageParams: (string | undefined)[];
             }>(queryKey);
-      const seen = new Set(
-        previous?.pages.flatMap((part) => part.items.map((item) => item.subject)),
-      );
+      // An existing cursor is being revalidated, so only compare preceding pages.
+      const existing = previous?.pageParams.indexOf(pageParam) ?? -1;
+      const preceding = existing === -1 ? previous?.pages : previous?.pages.slice(0, existing);
+      const seen = new Set(preceding?.flatMap((part) => part.items.map((item) => item.subject)));
       if (
         (page.next && page.next === pageParam) ||
         page.items.some((item) => seen.has(item.subject))
@@ -89,22 +93,22 @@ export function useOwnerAllocations(
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next ?? undefined,
-    enabled: active && ready,
+    enabled: active && authority.ready,
     retry: false,
     staleTime: Infinity,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  useCancelInactiveQuery(queryKey, active && ready);
-  const error = query.error === null ? undefined : metricsFailure(query.error);
-  const data = ready && !invalidatesUsageReport(error) ? query.data : undefined;
+  useCancelInactiveQuery(queryKey, active && authority.ready);
+  const error = !authority.ready || query.error === null ? undefined : metricsFailure(query.error);
+  const data = authority.ready && !invalidatesUsageReport(error) ? query.data : undefined;
   const pages = data?.pages ?? [];
   const end = pages.at(-1);
   const loadMore = () => {
     if (
       !active ||
-      !ready ||
+      !authority.canRead() ||
       query.isFetching ||
       invalidatesUsageReport(error) ||
       (error?.retryAt ?? 0) > Date.now()
@@ -128,7 +132,7 @@ export function useReceiptDownload(
   key: readonly unknown[],
   read: (signal: AbortSignal) => Promise<UsageReceiptView | undefined> | undefined,
 ) {
-  const ready = useContext(QueryIdentityReady);
+  const authority = useContext(QueryIdentity);
   const query = useDomainQuery(
     'usage',
     read,
@@ -139,9 +143,9 @@ export function useReceiptDownload(
   return {
     pending: query.isFetching,
     fetch: async () => {
-      if (!ready || query.isFetching) return undefined;
+      if (!authority.canRead() || query.isFetching) return undefined;
       const result = await query.refetch({ throwOnError: true });
-      return result.isSuccess ? result.data : undefined;
+      return authority.canRead() && result.isSuccess ? result.data : undefined;
     },
   };
 }
