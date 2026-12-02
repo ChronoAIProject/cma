@@ -18,7 +18,8 @@ export function useDocumentQuery<Value>(
   const owner = session.subject ?? viewer ?? observer;
   const source = resourceScopeId(client);
   const lifetime = resourceScopeId(session.signal);
-  const generation = JSON.stringify([owner, session.epoch, source, lifetime, enabled]);
+  const scopeKey = JSON.stringify([owner, session.epoch, source]);
+  const generation = JSON.stringify([scopeKey, lifetime, enabled]);
   const observerScope = [owner, session.epoch, 'documents', source, lifetime, observer];
   const key = [...observerScope, enabled && read !== undefined, ...scope];
   const hash = hashKey(key);
@@ -70,6 +71,7 @@ export function useDocumentQuery<Value>(
     error: enabled && read ? current?.error : undefined,
     pending: !enabled || !read || current?.status === 'pending' || current === undefined,
     enabled,
+    scopeKey,
     generation,
     cancel: () => void queryClient.cancelQueries({ queryKey: observerScope }),
   };

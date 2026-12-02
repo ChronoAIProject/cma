@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { useDocumentDetail } from '../data/documents/query';
 import {
@@ -11,7 +11,6 @@ import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { SkeletonRows } from '../ui/Skeleton';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { focusTarget } from '../ui/focus';
@@ -30,9 +29,10 @@ import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
 import { ownsSavedDocument } from './savedExport';
 import { savedDocumentExportEnabled } from './savedExportFeature';
 import { useSavedDocumentExport } from './useSavedDocumentExport';
-const RichDocumentEditor = lazy(() => import('./RichDocumentEditor'));
+import { DocumentEditorCanvas } from './DocumentEditorCanvas';
 interface Loaded {
   readonly generation: string;
+  readonly scopeKey: string;
   readonly document: DocumentView;
   readonly markdown: string;
   readonly baseSourceRevision: number;
@@ -56,8 +56,10 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
   const detail = useDocumentDetail(client, id, viewer, shareToken, revision, !revoked);
+  // Keep editor state through a read pause only within the same authority scope.
+  const editorSnapshot = loadedSnapshot?.scopeKey === detail.scopeKey ? loadedSnapshot : undefined;
   const loaded =
-    detail.enabled && loadedSnapshot?.generation === detail.generation ? loadedSnapshot : undefined;
+    detail.enabled && editorSnapshot?.generation === detail.generation ? editorSnapshot : undefined;
   const pageRoot = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
@@ -135,6 +137,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       const retained = document.access === 'owner' ? documentDraft(viewer, id) : undefined;
       setLoaded({
         generation: detailGeneration,
+        scopeKey: detail.scopeKey,
         document,
         markdown: source.markdown,
         baseSourceRevision: retained?.sourceRevision ?? document.source_revision,
@@ -199,6 +202,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           focusTarget(titleInput.current, { preventScroll: true });
         setLoaded({
           generation: detailGeneration,
+          scopeKey: detail.scopeKey,
           document,
           markdown: retained.body.markdown,
           baseSourceRevision: document.source_revision,
@@ -432,29 +436,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           className="document-workspace__body document-page__body"
           data-comments={commentsOpen || undefined}
         >
-          <div className="document-workspace__canvas document-page__canvas">
-            {loaded ? (
-              <Suspense
-                fallback={
-                  <div className="document-editor__paper">
-                    <SkeletonRows rows={6} label="Opening editor" />
-                  </div>
-                }
-              >
-                <RichDocumentEditor
-                  key={`${id}:${revision}`}
-                  source={markdown}
-                  editable={canChange}
-                  onChange={setMarkdown}
-                  onSave={() => void save()}
-                />
-              </Suspense>
-            ) : (
-              <div className="document-editor__paper">
-                <SkeletonRows rows={6} label="Loading document" />
-              </div>
-            )}
-          </div>
+          <DocumentEditorCanvas
+            key={revision}
+            source={markdown}
+            retained={editorSnapshot !== undefined}
+            ready={loaded !== undefined}
+            editable={canChange}
+            onChange={setMarkdown}
+            onSave={() => void save()}
+          />
           {loaded ? (
             <DocumentComments
               client={client}

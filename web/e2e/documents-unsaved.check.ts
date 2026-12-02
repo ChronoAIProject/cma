@@ -298,7 +298,26 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   await metrics.route(page);
   await titleOf(page).fill('Usage draft');
   const editor = await editorOf(page).elementHandle();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  if (!editor) throw new Error('Expected an opened document editor.');
+  let releaseRenewal!: () => void;
+  const renewal = new Promise<void>((resolve) => {
+    releaseRenewal = resolve;
+  });
+  await page.route(
+    '**/auth/session',
+    async (route) => {
+      await renewal;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(editorOf(page)).toHaveCount(0);
+    await expect.poll(() => editor.evaluate((node) => node.isConnected)).toBe(true);
+  } finally {
+    releaseRenewal();
+  }
   await expect(titleOf(page)).toHaveValue('Usage draft');
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();

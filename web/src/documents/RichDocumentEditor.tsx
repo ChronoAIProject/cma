@@ -40,11 +40,13 @@ function uploadImage(file: File, editor: Editor, failure: (message: string) => v
 }
 export default function RichDocumentEditor({
   source,
+  hidden = false,
   editable,
   onChange,
   onSave,
 }: {
   readonly source: string;
+  readonly hidden?: boolean;
   readonly editable: boolean;
   readonly onChange: (markdown: string) => void;
   readonly onSave: () => void;
@@ -210,7 +212,12 @@ export default function RichDocumentEditor({
     }
   };
   return (
-    <div className="document-editor" data-reading={!editable || undefined}>
+    <div
+      className="document-editor"
+      data-reading={!editable || undefined}
+      hidden={hidden}
+      inert={hidden}
+    >
       <div
         className="document-editor__toolbar"
         role="toolbar"
@@ -371,68 +378,72 @@ export default function RichDocumentEditor({
           <EditorContent editor={editor} />
         </div>
       </div>
-      <Modal
-        open={imageOpen}
-        getReturnFocus={() => insertTrigger.current}
-        title="Insert image"
-        onClose={() => setImageOpen(false)}
-        footer={
-          <>
-            <Button onClick={() => upload.current?.click()}>Upload image</Button>
-            <Button
-              variant="primary"
-              disabled={!imageSrc}
-              onClick={() => {
-                if (
-                  imageSrc &&
-                  editable &&
-                  editor?.commands.setImage({ src: imageSrc, alt: imageAlt })
-                )
-                  setImageOpen(false);
-              }}
-            >
-              Insert image
-            </Button>
-          </>
-        }
-      >
-        <div className="document-field">
-          <label htmlFor={imageUrlId}>Image URL</label>
-          <Input
-            id={imageUrlId}
-            value={imageUrl}
-            onChange={(event) => setImageUrl(event.target.value)}
-            placeholder="https://…"
-            data-initial-focus="true"
-            aria-invalid={invalidImageUrl || undefined}
-            aria-describedby={invalidImageUrl ? `${imageUrlId}-error` : undefined}
+      {!hidden && (
+        <Modal
+          open={imageOpen}
+          getReturnFocus={() => insertTrigger.current}
+          title="Insert image"
+          onClose={() => setImageOpen(false)}
+          footer={
+            <>
+              <Button onClick={() => upload.current?.click()}>Upload image</Button>
+              <Button
+                variant="primary"
+                disabled={!imageSrc}
+                onClick={() => {
+                  if (
+                    imageSrc &&
+                    editable &&
+                    editor?.commands.setImage({ src: imageSrc, alt: imageAlt })
+                  )
+                    setImageOpen(false);
+                }}
+              >
+                Insert image
+              </Button>
+            </>
+          }
+        >
+          <div className="document-field">
+            <label htmlFor={imageUrlId}>Image URL</label>
+            <Input
+              id={imageUrlId}
+              value={imageUrl}
+              onChange={(event) => setImageUrl(event.target.value)}
+              placeholder="https://…"
+              data-initial-focus="true"
+              aria-invalid={invalidImageUrl || undefined}
+              aria-describedby={invalidImageUrl ? `${imageUrlId}-error` : undefined}
+            />
+            {invalidImageUrl && (
+              <span id={`${imageUrlId}-error`} className="field__error" role="alert">
+                Enter a full HTTP or HTTPS URL, or a supported PNG, JPEG, GIF or WebP data URL.
+              </span>
+            )}
+          </div>
+          <label className="document-field">
+            Description
+            <Input value={imageAlt} onChange={(event) => setImageAlt(event.target.value)} />
+          </label>
+          <p>
+            PNG, JPEG, GIF or WebP up to 600 KiB can also be pasted or dropped into the document.
+          </p>
+          <input
+            ref={upload}
+            type="file"
+            hidden
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file && editor) {
+                uploadImage(file, editor, setError);
+                setImageOpen(false);
+              }
+              event.target.value = '';
+            }}
           />
-          {invalidImageUrl && (
-            <span id={`${imageUrlId}-error`} className="field__error" role="alert">
-              Enter a full HTTP or HTTPS URL, or a supported PNG, JPEG, GIF or WebP data URL.
-            </span>
-          )}
-        </div>
-        <label className="document-field">
-          Description
-          <Input value={imageAlt} onChange={(event) => setImageAlt(event.target.value)} />
-        </label>
-        <p>PNG, JPEG, GIF or WebP up to 600 KiB can also be pasted or dropped into the document.</p>
-        <input
-          ref={upload}
-          type="file"
-          hidden
-          accept="image/png,image/jpeg,image/gif,image/webp"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file && editor) {
-              uploadImage(file, editor, setError);
-              setImageOpen(false);
-            }
-            event.target.value = '';
-          }}
-        />
-      </Modal>
+        </Modal>
+      )}
     </div>
   );
 }
