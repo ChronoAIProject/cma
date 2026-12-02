@@ -15,3 +15,5 @@ mod reopen_refusal;
 pub(in crate::sandbox) mod support;
 mod tombstones;
 mod unpublished_recovery;
+
+pub(in crate::sandbox) use conversations::DispatchedRetainedReopen;

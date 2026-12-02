@@ -14,7 +14,7 @@ use super::super::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
 };
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use super::super::sandboxes::read_sandbox;
 use super::evidence::{
     fence_live_agents, live_activities_with_sources, open_session, scoped::CapturedActivities,
     LogValidation,
@@ -32,7 +32,7 @@ pub(super) use request::MaintenanceRequest;
 pub(super) use scoped::apply;
 pub(in crate::store) use scoped::MaintenancePlan;
 use scoped::NumberedAdmission;
-pub(super) use scoped::{apply_with_sources, attempt};
+pub(super) use scoped::{apply_with_clock, apply_with_sources, attempt};
 
 pub(super) struct MaintenanceReceipt {
     pub(super) sandbox: Sandbox,
@@ -64,6 +64,7 @@ pub(in crate::store) struct MaintenancePreparation<'a> {
     request: &'a MaintenanceRequest,
     sources: Option<&'a CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
+    admitted_at_ms: Option<i64>,
 }
 
 impl MaintenancePreparation<'_> {
@@ -78,6 +79,7 @@ impl MaintenancePreparation<'_> {
             session,
             self.sources,
             self.failure_policy,
+            self.admitted_at_ms,
         )
         .await
     }
@@ -89,6 +91,7 @@ async fn prepare(
     session: &mut ClientSession,
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
+    admitted_at_ms: Option<i64>,
 ) -> Result<MaintenancePlan, ApplyError> {
     let document = store
         .sandboxes
@@ -153,7 +156,7 @@ async fn prepare(
         )
         .await?;
     }
-    let admission = Admission::observe(store, &document, &current, request).await;
+    let admission = Admission::observe(store, &document, &current, request, admitted_at_ms);
     let issue = |kind| {
         admission
             .as_ref()
@@ -412,14 +415,13 @@ async fn prepare(
         "last_seq": signed(last_seq, "sandbox maintenance event sequence")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
     };
-    if matches!(
-        request,
-        MaintenanceRequest::RetainedTransition { .. }
-            | MaintenanceRequest::RetainedTransitionAbort { .. }
-    ) {
-        revision_filter =
-            crate::store::work_claim_authority::without_ledger_maintenance(revision_filter);
+    if !matches!(request, MaintenanceRequest::RetainedTransitionAbort { .. }) {
+        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+            "unguarded maintenance publication",
+        )));
     }
+    revision_filter =
+        crate::store::work_claim_authority::without_ledger_maintenance(revision_filter);
     if desktop_activity_fence == 0 {
         revision_filter.insert(
             "$or",
@@ -442,29 +444,27 @@ async fn prepare(
             .await
             .map_err(ApplyError::Driver)?;
     }
-    let mut fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
-    if matches!(request, MaintenanceRequest::RetainedTransitionAbort { .. }) {
-        // Dispatch records its permit on this row before touching the runtime.
-        revision_filter.extend(doc! {
-            "status": current.status.as_str(),
-            "op_lease": document.get("op_lease").cloned().ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
-            "owner_epoch": document.get("owner_epoch").cloned().unwrap_or(Bson::Null),
-            "op_runtime_transition_permit": { "$exists": false },
-            "op_revive_dispatch": { "$exists": false },
-        });
-        fields.insert("pending_followup_update", Bson::Null);
-    }
-    let advanced = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(revision_filter),
-            crate::store::work_lease_update::replacement(fields),
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if advanced.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    match request::publish_retained_abort(
+        store,
+        session,
+        &current,
+        &document,
+        &sandbox,
+        revision_filter,
+    )
+    .await?
+    {
+        TransitionOutcome::Applied => {}
+        TransitionOutcome::StaleFence => {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        }
+        TransitionOutcome::Superseded => {
+            return Ok(MaintenancePlan::refused(
+                current,
+                Refusal::EvidenceUnavailable,
+            ));
+        }
     }
     crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, expected_revision)
         .await?;

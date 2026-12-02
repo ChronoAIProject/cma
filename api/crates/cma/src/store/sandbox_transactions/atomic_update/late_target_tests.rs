@@ -71,6 +71,14 @@ impl MongoSandboxStore {
         let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
         let (sandbox, ctx) = store.seed_active_image_update_fixture(&image).await;
         let original = sandbox.runtime.as_ref().unwrap().clone();
+        let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let persisted = reader.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        assert_eq!(persisted.status, SandboxStatus::Rotating);
+        assert_eq!(persisted.in_flight_operation(), Some(&ctx.lease));
+        assert_eq!(
+            persisted.lifecycle.rollback_image.as_deref(),
+            Some(original.runtime_version.as_str())
+        );
         let (rotating, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
         assert!(store
             .read_settled_image_update(&sandbox)
