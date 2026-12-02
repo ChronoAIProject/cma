@@ -1,13 +1,15 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
+import { QueryIdentity } from '../data/queryIdentity';
+import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
-import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
+import { usageSettingsChanged } from '../data/usage';
 import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
@@ -31,10 +33,9 @@ export function PlatformSettings({
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
 }) {
-  const [state, setState] = useState<{ stored?: StoredPlatformSettings; error?: OperatorFailure }>(
-    {},
-  );
-  const [reload, setReload] = useState(0);
+  const read = usePlatformSettings(client);
+  const stored = read.error === null ? read.editorBasis : undefined;
+  const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const { itemRef } = useFocusRecovery({
@@ -42,18 +43,6 @@ export function PlatformSettings({
     keys: ['retry'],
     fallbackRef: heading,
   });
-  useEffect(() => {
-    const controller = new AbortController();
-    client.admin.readSettings({ signal: controller.signal }).then(
-      (stored) => {
-        if (!controller.signal.aborted) setState({ stored });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setState({ error: operatorFailure(error) });
-      },
-    );
-    return () => controller.abort();
-  }, [client, reload]);
   return (
     <section
       ref={rootRef}
@@ -64,10 +53,10 @@ export function PlatformSettings({
       <h2 ref={heading} tabIndex={-1}>
         Platform settings
       </h2>
-      <FailureNotice failure={state.error} />
-      {state.stored === undefined ? (
+      <FailureNotice failure={failure} />
+      {stored === undefined ? (
         <>
-          {state.error === undefined ? (
+          {failure === undefined ? (
             <div className="operator-skeleton" role="status" aria-label="Loading settings">
               <span />
               <span />
@@ -77,17 +66,14 @@ export function PlatformSettings({
             <Button
               icon={<IconRefreshOutline16 />}
               ref={itemRef('retry')}
-              onClick={() => {
-                setState({});
-                setReload((value) => value + 1);
-              }}
+              onClick={() => void read.refetch()}
             >
               Retry settings
             </Button>
           )}
         </>
       ) : (
-        <SettingsEditor client={client} initial={state.stored} canReadAudit={canReadAudit} />
+        <SettingsEditor client={client} initial={stored} canReadAudit={canReadAudit} />
       )}
     </section>
   );
@@ -122,6 +108,8 @@ function SettingsEditor({
   readonly initial: StoredPlatformSettings;
   readonly canReadAudit: boolean;
 }) {
+  const authority = useContext(QueryIdentity);
+  const reads = useOperatorReadActions(client);
   const [draft, setDraft] = useState<Settings>(initial.settings);
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
@@ -157,7 +145,8 @@ function SettingsEditor({
   };
   const reread = async () => {
     try {
-      const latest = await client.admin.readSettings();
+      const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setCurrent(latest);
       setAvailability(latest);
     } catch (error) {
@@ -165,7 +154,7 @@ function SettingsEditor({
     }
   };
   const refresh = async () => {
-    if (submitting.current) return;
+    if (!authority.canRead() || submitting.current) return;
     // Uncertain writes still require review even when the visible draft is clean.
     const retainDraft = needsReview === 'write' || JSON.stringify(draft) !== JSON.stringify(base);
     submitting.current = true;
@@ -173,7 +162,8 @@ function SettingsEditor({
     setBusy(true);
     setFailure(undefined);
     try {
-      const latest = await client.admin.readSettings();
+      const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setAvailability(latest);
       if (retainDraft) {
         setCurrent(latest);
@@ -197,7 +187,14 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
+    if (
+      !authority.canRead() ||
+      submitting.current ||
+      needsReview ||
+      spendSaveBlocked ||
+      hasNumericErrors
+    )
+      return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
@@ -214,6 +211,10 @@ function SettingsEditor({
         expected_revision: revision,
         settings: draft,
       });
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       setDraft(stored.settings);
       setBase(stored.settings);
       setRevision(stored.revision);
@@ -223,6 +224,10 @@ function SettingsEditor({
       setSaved(true);
       usageSettingsChanged();
     } catch (error) {
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       const problem = operatorFailure(error);
       setFailure(problem);
       if (problem.code === 'model_budget_writes_unavailable') setAvailability({});
@@ -280,6 +285,7 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  if (!authority.ready) return null;
   return (
     <form
       ref={formRef}

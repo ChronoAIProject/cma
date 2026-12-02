@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from '../EventGateway';
 import { ManagedConnectionFields } from './ManagedConnectionFields';

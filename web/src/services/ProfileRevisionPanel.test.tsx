@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient } from '../test/query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -51,7 +52,7 @@ function setup({
       />
     </RelayCapabilitiesProvider>
   );
-  const rendered = render(panel());
+  const rendered = renderWithQueryClient(panel());
   fireEvent.click(button('Show configuration and partition check'));
   const writes = () =>
     fetch.mock.calls.filter(([, init]) => init?.method === 'PUT' || init?.method === 'POST');

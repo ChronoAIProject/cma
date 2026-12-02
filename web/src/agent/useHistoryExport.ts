@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { raceWithAbortSignal } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { downloadAgentHistory } from './historyExport';
 import { readRetainedHistory, type RetainedHistory } from './readRetainedHistory';
 
@@ -11,6 +11,7 @@ export function useHistoryExport(
   authority?: object,
 ) {
   const active = useRef<AbortController | undefined>(undefined);
+  const readDetail = useAgentDetailRequest('', viewerId);
   const scope = useMemo(
     () => ({ client, viewerId, enabled, authority }),
     [client, viewerId, enabled, authority],
@@ -42,10 +43,13 @@ export function useHistoryExport(
     const timeout = window.setTimeout(() => operation.abort(), 120_000);
     setResult({ scope, pending: true });
     try {
-      const source = await raceWithAbortSignal<Blob | RetainedHistory>(operation.signal, () =>
-        retained
-          ? readRetainedHistory(client, agentId, operation.signal, format)
-          : client.exportAgentHistory(agentId, { signal: operation.signal }),
+      const source = await readDetail<Blob | RetainedHistory>(
+        'history-export',
+        operation.signal,
+        (signal) =>
+          retained
+            ? readRetainedHistory(client, agentId, signal, format)
+            : client.exportAgentHistory(agentId, { signal }),
       );
       if (operation.signal.aborted || current.current !== scope) return;
       downloadAgentHistory(agentId, source);

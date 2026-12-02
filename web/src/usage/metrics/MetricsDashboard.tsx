@@ -1,8 +1,16 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
-import { useWarmUsageRanges } from './warmRanges';
+import { useWarmUsageRanges } from '../../data/warmUsageRanges';
 import { formatUsageDateTime, UsageOverviewHeader } from './UsageOverviewHeader';
 import { Picker } from '../../ui/Picker';
 import { MetricCharts } from './MetricCharts';
@@ -13,8 +21,9 @@ import { MetricSummary } from './MetricSummary';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
-import { useUsageReport, useUsageVisible } from './useReport';
-import { clearReportOwner, reportKey } from './reportCache';
+import { QueryIdentity } from '../../data/queryIdentity';
+import { useUsageReport, useUsageVisible } from '../../data/usageReport';
+import { clearReportOwner, reportKey } from '../../data/reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
@@ -22,7 +31,7 @@ import {
 } from './reportOwner';
 import type { MetricsFailure } from './failure';
 import type { Group, Metric, MetricsClient, Selection } from './model';
-import { allocationSelection } from './selection';
+import { allocationSelection } from '../../state/usageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
 
@@ -68,6 +77,7 @@ function MetricsDashboardContent({
     () => (measured ? selection : allocationSelection(selection)),
     [measured, selection],
   );
+  const authority = useContext(QueryIdentity);
   const visible = useUsageVisible(active);
   const state = useUsageReport(
     api,
@@ -143,19 +153,23 @@ function MetricsDashboardContent({
   const initialCharts = initial?.charts;
   const onFailure = useCallback(
     (failure: MetricsFailure) => {
+      if (!authority.canRead()) return;
       if (failure.signInRequired) {
         clearReportOwner(api, principal.cacheKey, failure);
       } else if (reportId) {
         setBlocked({ report: reportId, failure });
       }
     },
-    [api, principal.cacheKey, reportId],
+    [api, authority, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
   // A replacement snapshot in the same selection can update an open detail in place.
   const detailScope = reportKey(effectiveSelection, admin, principal.cacheKey);
   const report = !failure ? displayedReport : undefined;
-  if (detail && (detail.api !== api || detail.scope !== detailScope || !report)) {
+  if (
+    detail &&
+    (detail.api !== api || detail.scope !== detailScope || (authority.ready && !report))
+  ) {
     setDetail(undefined);
   }
   const currentFailure = state.error ?? failure;
