@@ -73,15 +73,17 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
       />
     </CmaClientProvider>,
   );
+  await actor.click(await screen.findByRole('button', { name: 'Environments' }));
+  expect(screen.getByRole('treeitem', { name: /Atlas/ })).toBeInTheDocument();
   await actor.click(await screen.findByRole('button', { name: 'More actions' }));
   await actor.click(screen.getByRole('menuitem', { name: 'Delete Sandbox' }));
   await actor.click(
     await screen.findByRole('checkbox', { name: 'I understand this Sandbox will be deleted.' }),
   );
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
-  expect(screen.getByText('Submitting delete request.')).toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getByRole('treeitem', { name: /Atlas/ })).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('dialog')).getByText('Submitting delete request.'),
+  ).toBeInTheDocument();
   await act(async () => accept());
   expect(screen.queryByRole('treeitem', { name: /Atlas/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
