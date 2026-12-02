@@ -106,6 +106,67 @@ async fn startup_retry_pages_exclude_future_rows_within_the_same_second() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_hold_keeps_expired_operations_visible_for_rollback() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, StartupWorkFilter};
+    use mongodb::bson::{doc, DateTime, Document};
+    use std::collections::BTreeSet;
+    use std::time::SystemTime;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let fixture = Fixture::new(mongodb::Client::with_uri_str(&uri).await.unwrap()).await;
+    let agent = fixture.admit("held-startup", None).await;
+    let scope = WorkScope {
+        member_instance_id: &fixture.coordinator.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let held_parents = BTreeSet::from([agent.sandbox_id.clone()]);
+    let holds = BTreeSet::new();
+    let exclude = AgentWorkDiscovery::new(&holds, StartupWorkFilter::Exclude(&held_parents));
+    let probe = AgentWorkDiscovery::new(&holds, StartupWorkFilter::Probe(&agent.sandbox_id));
+    let store = fixture.store();
+    let before = store
+        .due_in(&scope, SystemTime::now(), None, 1, exclude)
+        .await
+        .unwrap();
+    assert!(before.candidates.is_empty());
+    let directed = store
+        .due_in(&scope, SystemTime::now(), None, 1, probe)
+        .await
+        .unwrap();
+    assert_eq!(directed.candidates.len(), 1);
+    assert_eq!(directed.candidates[0].id, agent.id);
+
+    let expired = DateTime::now().timestamp_millis() - 1;
+    let updated = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease.deadline_at_ms": expired}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+    let after = store
+        .due_in(&scope, SystemTime::now(), None, 1, exclude)
+        .await
+        .unwrap();
+    assert_eq!(after.candidates.len(), 1);
+    assert_eq!(after.candidates[0].id, agent.id);
+    let directed = store
+        .due_in(&scope, SystemTime::now(), None, 1, probe)
+        .await
+        .unwrap();
+    assert!(directed.candidates.is_empty());
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_failed_startup_settles_exact_custody_atomically() {
     for prompt in [
         StartupPrompt::Api,
