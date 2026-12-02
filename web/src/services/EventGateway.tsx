@@ -92,6 +92,9 @@ function EventGatewayBody({
     evidence.beginRefresh();
     channels.refresh();
   };
+  const requestRefresh = () => {
+    if (!channels.busy) refresh();
+  };
   const stale = channels.busy || Boolean(channels.error);
   const rows =
     channels.value?.items ??
@@ -177,15 +180,15 @@ function EventGatewayBody({
         <button
           type="button"
           className="navigation-filters__toggle"
-          disabled={channels.busy}
-          onClick={refresh}
+          aria-disabled={channels.busy}
+          onClick={requestRefresh}
           aria-label="Refresh channels"
           title="Refresh channels"
         >
           <IconRefreshOutline16 />
         </button>
       </div>
-      <PageStatus error={welcomeError ? undefined : channels.error} retry={refresh} />
+      <PageStatus error={welcomeError ? undefined : channels.error} retry={requestRefresh} />
       {channels.value && items.length === 0 ? (
         <p className="gateway-sidebar__empty">No channels yet.</p>
       ) : null}
@@ -311,7 +314,7 @@ function EventGatewayBody({
       ))}
       {welcomeError ? (
         <div className="gateway-empty">
-          <PageStatus busy={channels.busy} error={welcomeError} retry={refresh} />
+          <PageStatus busy={channels.busy} error={welcomeError} retry={requestRefresh} />
         </div>
       ) : welcome ? (
         <GatewayWelcome

@@ -25,6 +25,7 @@ import { useInitialFileListing } from './useInitialFileListing';
 import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
+
 export function FileExplorer({
   client,
   agentId,
@@ -309,21 +310,19 @@ export function FileExplorer({
   };
   const createFile = () => {
     if (blocked || !create) return;
-    const issue = fileNameIssue(name);
-    if (issue) {
-      setError(issue);
-      return;
-    }
+    if (fileNameIssue(name)) return;
     const path = (directory ? `${directory}/` : '') + name;
     const folder = create === 'directory';
     void run(async (signal) => {
       await client.write(agentId, { path, content_base64: '', directory: folder }, { signal });
       if (signal.aborted) return;
-      clearCreation();
       await load(directory, signal);
       if (signal.aborted) return;
       if (!folder)
         await openFile({ path, name, kind: 'file', hidden: name.startsWith('.'), size_bytes: 0 });
+      if (signal.aborted) return;
+      // Keep the form mounted until the toolbar can take focus again.
+      clearCreation();
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };

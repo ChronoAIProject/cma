@@ -313,7 +313,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['continue-on-error'] = true },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env']['SELECTOR_RESULT'] = 'success' },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env'].delete('GH_TOKEN') },
-  ->(d) { d['ci-rust']['jobs']['result']['needs'].delete('mongo') },
+  *KnownFailureCIContract.mutations,
+  ->(d) { d['ci-rust']['jobs']['tests']['steps'].pop },
   ->(d) { d['ci-rust']['jobs']['tests']['strategy']['matrix']['shard'] = [1, 2] },
   ->(d) { d['ci-rust']['jobs']['mongo']['name'] = 'Optional Mongo' },
   ->(d) { d['ci-rust']['jobs']['mongo']['if'] = 'success()' },
@@ -375,6 +376,8 @@ sdk_dependencies = "Install the Web SDK's locked dependencies"
  ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
  ->(d) { d['ci']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
 restore_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic home restore evidence regressions' }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].delete_at(restore_index) }
