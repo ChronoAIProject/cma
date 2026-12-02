@@ -384,5 +384,15 @@ pub(super) async fn exercise(failure: Failure) {
     assert_eq!(fixture.open_calls(), 1);
     assert!(fixture.wake.is_empty());
     assert!(fixture.harness.backend.prompt_acceptances().is_empty());
-    fixture.database.drop().await.unwrap();
+    if matches!(failure, Failure::UnknownCommit) {
+        // A failed commit can leave the server transaction open. End the
+        // traced session after readback so the database drop cannot reuse it.
+        crate::store::transaction_terminal::kill_session(&outside, &commits[0].0)
+            .await
+            .unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(10), database.drop())
+        .await
+        .expect("drop the numbered publication fixture")
+        .unwrap();
 }
