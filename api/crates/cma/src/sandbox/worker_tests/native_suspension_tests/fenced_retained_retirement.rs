@@ -61,7 +61,9 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         request_sha256: "a".repeat(64),
         completed_at: rfc3339_at(now),
     });
-    store.create_agent(agent.clone()).await.unwrap();
+    store
+        .insert_retained_history_fixture(&mut agent, &rfc3339_at(now))
+        .await;
     let stop = stop::admit(&store, &active, &agent, &native).await;
 
     let pause = store.admit_updated_sandbox_pause_fixture(&active).await;

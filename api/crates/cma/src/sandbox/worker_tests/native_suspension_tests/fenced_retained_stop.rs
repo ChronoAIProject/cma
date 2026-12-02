@@ -43,28 +43,6 @@ pub(super) async fn admit(
     };
     store.create_workspace(workspace.clone()).await.unwrap();
     store.create_worktree(worktree.clone()).await.unwrap();
-    store
-        .append_agent_log(
-            &agent.id,
-            rfc3339_at(at),
-            AgentLogKind::Created {
-                workspace_id: workspace.id,
-                worktree_id: worktree.id,
-            },
-        )
-        .await
-        .unwrap();
-    store
-        .append_agent_log(
-            &agent.id,
-            rfc3339_at(at),
-            AgentLogKind::ConversationOpened {
-                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                runtime_generation: agent.conversation.runtime_generation.unwrap(),
-            },
-        )
-        .await
-        .unwrap();
     let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
     let stopping = store
         .schedule_agent_stop(AgentStopRequest {
