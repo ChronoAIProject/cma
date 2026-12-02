@@ -14,7 +14,7 @@ import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
 import type { FieldBinding } from './forms/FormField';
 import './Button.css';
 import './Input.css';
-import './Menu.css';
+import './OverlayMotion.css';
 import './Picker.css';
 
 export interface PickerOption<Value extends string> {
@@ -80,24 +80,18 @@ export function Picker<Value extends string>({
     disabledBehavior: 'selection' as const,
   };
   const choices = (
-    <ListBox autoFocus={searchable ? false : undefined} shouldFocusWrap items={options}>
+    <ListBox
+      className="picker__list"
+      autoFocus={searchable ? false : undefined}
+      shouldFocusWrap
+      items={options}
+    >
       {(option) => (
         <ListBoxItem
           id={option.value}
           data-id={option.value}
           textValue={option.label}
-          className="menu__item"
-          style={({ isFocusVisible }) =>
-            // Autocomplete keeps DOM focus in the search field during arrow navigation.
-            searchable && isFocusVisible
-              ? {
-                  outline: 'none',
-                  color: 'var(--dsw-alias-label-primary)',
-                  background: 'var(--dsw-alias-interactive-bg-hover)',
-                  boxShadow: 'var(--focus-ring)',
-                }
-              : undefined
-          }
+          className="picker__option"
           render={(domProps) => (
             <div
               {...(domProps as ComponentPropsWithRef<'div'>)}
@@ -107,7 +101,7 @@ export function Picker<Value extends string>({
         >
           {({ isSelected }) => (
             <>
-              <span className="menu__itemlabel">
+              <span className="picker__option-label">
                 {option.unavailable === undefined ? (
                   option.label
                 ) : (
@@ -116,7 +110,7 @@ export function Picker<Value extends string>({
                   </span>
                 )}
               </span>
-              {isSelected && <IconCheckOutline16 className="menu__check" />}
+              {isSelected && <IconCheckOutline16 className="picker__check" />}
             </>
           )}
         </ListBoxItem>
@@ -127,9 +121,7 @@ export function Picker<Value extends string>({
   return (
     <Select
       aria-label={label}
-      className={['menu-root', filter ? 'picker--filter' : 'picker', placement]
-        .filter(Boolean)
-        .join(' ')}
+      className={[filter ? 'picker--filter' : 'picker', placement].filter(Boolean).join(' ')}
       isDisabled={disabled}
       isInvalid={invalidField}
       validationBehavior="aria"
@@ -156,7 +148,13 @@ export function Picker<Value extends string>({
         <span className="picker__value">{visibleValue ?? ''}</span>
         <IconChevronDownOutline14 className="picker__caret" />
       </SelectButton>
-      <Popover className="menu menu--portal" aria-label={label} offset={4} containerPadding={8}>
+      <Popover
+        isNonModal
+        className="picker__popup"
+        aria-label={label}
+        offset={4}
+        containerPadding={8}
+      >
         {searchable ? (
           <PickerSearch label={label} options={options}>
             {choices}

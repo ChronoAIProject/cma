@@ -2,6 +2,75 @@ import { expect, test } from '@playwright/test';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const examples = page.locator('#Picker');
+      for (const searchable of [false, true]) {
+        const trigger = examples.getByRole('button', {
+          name: searchable ? /^Find a sort order/ : /^Sort order/,
+        });
+        const list = page.getByRole('listbox');
+        const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
+        const open = async () => {
+          await trigger.scrollIntoViewIfNeeded();
+          await trigger.press('Enter');
+          await expect(list).toBeVisible();
+          if (searchable) await expect(search).toBeFocused();
+          else await expect(list.getByRole('option', { selected: true })).toBeFocused();
+        };
+
+        // Record the actual neighbours of this trigger in the catalogue's tab order.
+        for (const key of ['Tab', 'Shift+Tab']) {
+          await trigger.focus();
+          await page.keyboard.press(key);
+          const neighbour = await page.locator(':focus').elementHandle();
+          expect(neighbour).toBeTruthy();
+          await open();
+          await page.keyboard.press(key);
+          await expect(list).toBeHidden();
+          expect(await neighbour?.evaluate((node) => node === document.activeElement)).toBe(true);
+        }
+
+        await open();
+        const popup = page.locator('.picker__popup');
+        await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(popup).toHaveCSS('border-top-width', '1px');
+        await expect(popup).toHaveCSS('padding-top', '4px');
+        const disabled = list.getByRole('option', { name: /Priority/ });
+        await expect(disabled).toHaveAttribute('aria-disabled', 'true');
+        await expect(disabled).toHaveText('Priority No priorities assigned');
+        await expect(disabled).toHaveCSS('padding-left', '10px');
+        await expect(disabled).toHaveCSS('min-height', '40px');
+        if (searchable) {
+          await search.fill('Name');
+          await page.keyboard.press('ArrowDown');
+          const highlighted = list.getByRole('option', { name: 'Name', exact: true });
+          await expect(highlighted).toHaveAttribute('data-focus-visible', 'true');
+          await expect(highlighted).not.toHaveCSS('box-shadow', 'none');
+        }
+        await page.keyboard.press('Escape');
+        await expect(list).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        await open();
+        const next = searchable ? 'Recent' : 'Name';
+        await list.getByRole('option', { name: next, exact: true }).click();
+        await expect(list).toBeHidden();
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toHaveText(next);
+
+        await open();
+        const outside = page
+          .locator('#Button')
+          .getByRole('button', { name: 'Primary', exact: true });
+        await outside.click();
+        await expect(list).toBeHidden();
+        await expect(outside).toBeFocused();
+      }
+    });
+
     test(`catalogue at ${String(width)}px in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.setViewportSize({ width, height: 900 });

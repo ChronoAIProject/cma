@@ -119,6 +119,7 @@ export function TabPanel({
 }) {
   return (
     <AriaTabPanel
+      key={id}
       id={id}
       className={className}
       shouldForceMount={keepMounted}

@@ -1,9 +1,9 @@
 @media (prefers-reduced-motion: no-preference) {
-  :is(.react-aria-ModalOverlay, .menu-popover)[data-entering] {
+  :is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-entering] {
     animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
   }
 
-  :is(.react-aria-ModalOverlay, .menu-popover)[data-exiting]:not([data-unopened]) {
+  :is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-exiting]:not([data-unopened]) {
     animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
     pointer-events: none;
   }

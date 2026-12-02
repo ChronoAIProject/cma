@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { connectionIntentStorageKey } from '../state/connections';
 import { ConnectionWizard } from './ConnectionWizard';
 import type { ConnectionClient, ConnectionReport, ConnectionTarget } from './client';
 
@@ -158,8 +159,12 @@ it.each(['owner', 'intent_id', 'hosted_url'] as const)(
 it('saves the return route only on explicit fallback navigation and preserves the intent', async () => {
   const { client } = fixture();
   await start(client);
-  const recoveryKey = `cma.connection-recovery.v1.${JSON.stringify(target)}:false`;
+  const recoveryKey = connectionIntentStorageKey(
+    'original-owner',
+    `${JSON.stringify(target)}:false`,
+  );
   const original = sessionStorage.getItem(recoveryKey);
+  expect(original).not.toBeNull();
   expect(sessionStorage.getItem('cma.connection-same-tab.v1')).toBeNull();
   const link = fallback()!;
   link.addEventListener('click', (event) => event.preventDefault());
