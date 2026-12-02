@@ -1,8 +1,12 @@
 use super::*;
-use crate::sandbox::custom_runtime::test_support::{custom, image, pause, request};
+use crate::sandbox::custom_runtime::test_support::{
+    admit, custom, finish, image, pause, provision, request,
+};
 use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_test_support::NOW;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 use crate::sandbox::store::*;
-use crate::sandbox::{Sandbox, SandboxEventKind, SandboxStatus};
+use crate::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use crate::{Authorization, Caller, Capability};
 use std::sync::{Arc, Mutex};
 
@@ -113,6 +117,82 @@ fn authority_bundle_refuses_duplicate_ids_keys_sources_and_target_substitution()
         .targets
         .push(duplicate_mapping.targets[0].clone());
     assert!(duplicate_mapping.validate().is_err());
+}
+
+#[test]
+fn paused_custom_migration_restarts_and_replays_after_settled_rollback() {
+    let mut original = custom();
+    pause(&mut original);
+    let mut first = admission(&entry(&original));
+    first.basis.admitted_at = NOW.into();
+    let SandboxMaintenanceApplication::Persist { sandbox, .. } =
+        apply_custom_runtime_migration(&original, &[], &first, |kind| {
+            Ok(successor(&original, kind))
+        })
+        .unwrap()
+    else {
+        panic!("expected initial numbered admission");
+    };
+    let mut rolled_back = *sandbox;
+    provision(&mut rolled_back, 'a');
+    finish(&mut rolled_back);
+    admit(&mut rolled_back, 'b');
+    let update = rolled_back.in_flight_operation().unwrap().clone();
+    rolled_back
+        .park_failed_runtime_update(
+            TypedFailure {
+                class: "runtime_update_failed".into(),
+                detail: "fixture failure".into(),
+            },
+            &update,
+            NOW.into(),
+        )
+        .unwrap();
+    rolled_back.lifecycle.suspended_runtime = rolled_back.runtime.take().map(Box::new);
+    rolled_back
+        .transition(SandboxStatus::Paused, NOW.into(), None)
+        .unwrap();
+    rolled_back.validate().unwrap();
+
+    let mut restart = admission(&entry(&rolled_back));
+    restart.migration = first.migration.clone();
+    restart.basis.authority_id = "restart-fixture".into();
+    restart.restart_failed = true;
+    let SandboxMaintenanceApplication::Persist { sandbox, .. } =
+        apply_custom_runtime_migration(&rolled_back, &[], &restart, |kind| {
+            Ok(successor(&rolled_back, kind))
+        })
+        .unwrap()
+    else {
+        panic!("expected a fresh numbered restart");
+    };
+    assert_eq!(sandbox.status, SandboxStatus::Reviving);
+    let lease = sandbox.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.op_fence, update.op_fence + 1);
+    assert_eq!(sandbox.lifecycle.home, original.lifecycle.home);
+    assert_eq!(
+        sandbox.retained_runtime_binding(),
+        rolled_back.retained_runtime_binding()
+    );
+    assert_eq!(
+        sandbox.pending_followup_update(),
+        Some(first.migration.target_image.as_str())
+    );
+    let reject_issue = |_| panic!("replaying a durable admission must issue no new lease");
+    for exact in [&first, &restart] {
+        assert!(matches!(
+            apply_custom_runtime_migration(&sandbox, &[], exact, reject_issue),
+            Ok(SandboxMaintenanceApplication::Complete(
+                SandboxMaintenanceOutcome::AlreadyScheduled
+            ))
+        ));
+    }
+    restart.basis.policy_id = "another-policy".into();
+    assert!(matches!(
+        apply_custom_runtime_migration(&sandbox, &[], &restart, reject_issue),
+        Err(SandboxStoreError::Conflict)
+    ));
 }
 
 #[tokio::test]
