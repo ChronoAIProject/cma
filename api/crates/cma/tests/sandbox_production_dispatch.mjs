@@ -9,7 +9,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
 // Run this against a stamped CMA executable and two releases of the same
-// disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
+// disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>
+// [create-pause|paused-update]. The default exercises explicit Revive and active Update.
 // The fixture's OAuth provider must authorize a disposable owner and return
 // renewable credentials when CMA exchanges the authorization code.
 const trace = 'cma_sandbox_dispatch';
@@ -192,9 +193,11 @@ async function sendLoopback(base, publicOrigin, path, {method, headers, body} = 
   return {status: response.statusCode, headers: response.headers, body: await text(response)};
 }
 
-async function run(fixture) {
+async function run(fixture, scenario = 'active-update') {
   const {binary, sha, initial_environment: initial, updated_environment: updated,
     create_body: createBody, target_version: target} = fixture;
+  assert(['active-update', 'create-pause', 'paused-update'].includes(scenario),
+    'unknown production dispatch scenario');
   assert(/^[a-f0-9]{40}$/.test(sha));
   fixtureEnvironment(initial, updated);
   const stamp = JSON.parse(execFileSync(binary, ['--print-build-info'], {
@@ -278,29 +281,34 @@ async function run(fixture) {
     await request(sandboxPath + '/pause', 202, 'POST');
     await status('paused');
     operations.push(await witness('PauseSandbox'));
-    await request(sandboxPath + '/revive', 202, 'POST');
-    await status('active');
-    operations.push(await witness('ReviveSandbox'));
+    if (scenario !== 'create-pause') {
+      const updateWhilePaused = scenario === 'paused-update';
+      if (!updateWhilePaused) {
+        await request(sandboxPath + '/revive', 202, 'POST');
+        await status('active');
+        operations.push(await witness('ReviveSandbox'));
+      }
 
-    await stop(serving);
-    assertDispatchHealthy(output);
-    assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
-    serving = start(binary, updated, output);
-    await ready();
-    const selected = (await status('active')).sandbox.runtime_update;
-    assert.equal(selected?.latest_version, target, 'qualified image target changed');
-    assert.equal(selected?.current_version, originalImage,
-      'Revive changed the original image');
-    assert(selected?.can_update === true && selected?.current_version !== target,
-      'fixture must select a different qualified image');
-    await request(sandboxPath + '/runtime-update', 202, 'POST', {target_version: target});
-    await until(() => request(sandboxPath, 200), detail => {
-      assert.notEqual(detail.sandbox.runtime_update?.state, 'failed');
-      return detail.sandbox.status === 'active'
-        && detail.sandbox.runtime_update?.state === 'up_to_date'
-        && detail.sandbox.runtime_update?.current_version === target;
-    }, 'Image Update');
-    operations.push(await witness('UpdateSandboxImage'));
+      await stop(serving);
+      assertDispatchHealthy(output);
+      assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
+      serving = start(binary, updated, output);
+      await ready();
+      const selected = (await status(updateWhilePaused ? 'paused' : 'active')).sandbox.runtime_update;
+      assert.equal(selected?.latest_version, target, 'qualified image target changed');
+      assert.equal(selected?.current_version, originalImage, 'retained image changed before Update');
+      assert(selected?.can_update === true && selected?.current_version !== target,
+        'fixture must select a different qualified image');
+      await request(sandboxPath + '/runtime-update', 202, 'POST', {target_version: target});
+      if (updateWhilePaused) operations.push(await witness('ReviveSandbox'));
+      await until(() => request(sandboxPath, 200), detail => {
+        assert.notEqual(detail.sandbox.runtime_update?.state, 'failed');
+        return detail.sandbox.status === 'active'
+          && detail.sandbox.runtime_update?.state === 'up_to_date'
+          && detail.sandbox.runtime_update?.current_version === target;
+      }, 'Image Update');
+      operations.push(await witness('UpdateSandboxImage'));
+    }
   } finally {
     try {
       if (sandboxPath && !serving?.exited) await request(sandboxPath, 202, 'DELETE');
@@ -310,7 +318,7 @@ async function run(fixture) {
       assertDispatchHealthy(output);
     }
   }
-  assert.equal(serving.code, 0, 'updated CMA generation failed to shut down cleanly');
+  assert.equal(serving.code, 0, 'final CMA generation failed to shut down cleanly');
   assert.deepEqual(matchAdmission(output.admissions, sandboxHash), admission);
   for (const operation of operations) {
     assert.deepEqual(matchOperation(output.rows, operation.kind, sandboxHash), operation);
@@ -318,7 +326,7 @@ async function run(fixture) {
   assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
   assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
     'successive requests did not advance the Sandbox fence');
-  console.log(JSON.stringify({candidate: sha, replicated: true, admission, operations}));
+  console.log(JSON.stringify({candidate: sha, replicated: true, scenario, admission, operations}));
 }
 
 async function testWitness() {
@@ -441,6 +449,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (config === '--self-test') {
     await testWitness();
   } else {
-    await run(JSON.parse(readFileSync(config, 'utf8')));
+    await run(JSON.parse(readFileSync(config, 'utf8')), process.argv[3]);
   }
 }
