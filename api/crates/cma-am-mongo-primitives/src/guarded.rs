@@ -11,6 +11,7 @@ const FENCE_PATH: &str = "op_lease.op_fence";
 const FENCE_EXPRESSION: &str = "$op_lease.op_fence";
 const GENERATION: &str = "runtime_generation";
 const STATUS: &str = "status";
+const REVISION: &str = "revision";
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,17 +120,21 @@ fn validate_mutation(mutation: &Document, protected: &[&str]) -> Result<(), Guar
 }
 
 fn stored_fence(document: &Document) -> Result<Option<i64>, GuardedWriteError> {
-    let fence = match document.get(LEASE) {
-        None | Some(Bson::Null) => return Ok(None),
-        Some(Bson::Document(lease)) => match lease.get(FENCE) {
-            Some(Bson::Int32(value)) => i64::from(*value),
-            Some(Bson::Int64(value)) => *value,
-            _ => return Err(GuardedWriteError::Invalid("invalid stored op_fence".into())),
-        },
-        _ => return Err(GuardedWriteError::Invalid("invalid stored op_lease".into())),
+    match document.get(LEASE) {
+        None | Some(Bson::Null) => Ok(None),
+        Some(Bson::Document(lease)) => lease_fence(lease).map(Some),
+        _ => Err(GuardedWriteError::Invalid("invalid stored op_lease".into())),
+    }
+}
+
+fn lease_fence(lease: &Document) -> Result<i64, GuardedWriteError> {
+    let fence = match lease.get(FENCE) {
+        Some(Bson::Int32(value)) => i64::from(*value),
+        Some(Bson::Int64(value)) => *value,
+        _ => return Err(GuardedWriteError::Invalid("invalid stored op_fence".into())),
     };
     crate::unsigned(fence, FENCE).map_err(GuardedWriteError::Invalid)?;
-    Ok(Some(fence))
+    Ok(fence)
 }
 
 async fn read_lifecycle(
@@ -335,6 +340,50 @@ pub async fn side_write_with_generation(
     validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
     let mut filter = doc! { "_id": id, GENERATION: generation };
     filter.extend(nonterminal());
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+/// Attach metadata to a terminal publication under its exact revision and
+/// retained operation lease. A mismatched row supersedes the side write.
+pub async fn side_write_on_terminal(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_status: &str,
+    expected_revision: u64,
+    expected_lease: &Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    if !TERMINAL_STATUSES.contains(&expected_status) {
+        return Err(GuardedWriteError::Invalid(
+            "expected a terminal status".into(),
+        ));
+    }
+    let fence = lease_fence(expected_lease)?;
+    let revision =
+        crate::signed(expected_revision, REVISION).map_err(GuardedWriteError::Invalid)?;
+    validate_mutation(
+        &mutation,
+        &[
+            STATUS,
+            REVISION,
+            LEASE,
+            "record.status",
+            "record.revision",
+            "record.op_lease",
+        ],
+    )?;
+    let filter = doc! {
+        "_id": id,
+        FENCE_PATH: fence,
+        "$expr": { "$and": [
+            { "$eq": ["$status", { "$literal": expected_status }] },
+            { "$in": [{ "$type": "$revision" }, ["int", "long"]] },
+            { "$eq": ["$revision", revision] },
+            { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] },
+            { "$eq": ["$op_lease", { "$literal": expected_lease }] },
+        ] },
+    };
     apply_side_write(coll, session, filter, mutation).await
 }
 
