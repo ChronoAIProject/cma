@@ -157,7 +157,7 @@ pub(in crate::store) async fn finish_claim(
     } else if status == AgentStatus::Deleting && (paused || undispatched) {
         let result = async {
             let finality = if paused {
-                paused_finality(store, &mut scope, &snapshot).await?
+                paused_finality(store, &mut scope, &snapshot, false).await?
             } else {
                 ChildDeleteFinality::Undispatched
             };
@@ -423,6 +423,7 @@ pub(in crate::store) async fn paused_finality<'a>(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
     snapshot: &'a ControlSnapshot,
+    workspace_control: bool,
 ) -> Result<ChildDeleteFinality<'a>, SandboxStoreError> {
     let sandbox = scope
         .find_projected(
@@ -478,7 +479,7 @@ pub(in crate::store) async fn paused_finality<'a>(
         });
     if materialization_key.is_none()
         && !no_open_record(&snapshot.row, &snapshot.agent)
-        && !super::delete::never_claimed_manual_start(snapshot)
+        && !(workspace_control && super::delete::never_claimed_manual_start(snapshot))
     {
         return Err(SandboxStoreError::Conflict);
     }

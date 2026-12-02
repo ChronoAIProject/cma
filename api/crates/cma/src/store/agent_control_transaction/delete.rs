@@ -453,6 +453,13 @@ pub(super) fn never_claimed_manual_start(snapshot: &ControlSnapshot) -> bool {
         && agent.conversation.operation.is_none()
         && agent.conversation.queued_messages.is_empty()
         && agent.ready_at.is_none()
+        && [
+            "runtime_attachment",
+            "agent_startup_claim_revision",
+            "startup_receiver_epoch",
+        ]
+        .into_iter()
+        .all(|field| !snapshot.row.contains_key(field))
         && super::undispatched::empty_effect_journal(&snapshot.row, agent)
 }
 

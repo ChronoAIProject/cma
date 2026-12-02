@@ -176,7 +176,7 @@ pub(super) async fn qualify_offline_delete<'a>(
     {
         return Err(conflict());
     }
-    delete::paused_finality(store, scope, snapshot)
+    delete::paused_finality(store, scope, snapshot, workspace_control)
         .await
         .map_err(|error| offline_error(error, workspace_control))
 }
