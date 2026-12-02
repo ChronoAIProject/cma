@@ -1,15 +1,18 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError, TargetedControlBinding,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentStatus, SandboxStatus,
+};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
 
 use super::super::{lane_records, records, worker_apply, ApplyError};
-use super::apply::{binding, validate_cancel_receipt};
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
@@ -205,33 +208,30 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         let mut control = records::read(&control_row)?;
-        let selected = binding(&control_row)?.ok_or(CommandLedgerError::Corrupt)?;
-        validate_cancel_receipt(&control_row, &control, &selected)?;
-        let cancel = control_row
-            .get_document("turn_cancel")
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        let generation = cancel
-            .get_i64("runtime_generation")
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        if selected.turn_sequence != turn_sequence
+        let (selected, cancel) =
+            super::read_turn_cancel(&control_row, &control)?.ok_or(CommandLedgerError::Corrupt)?;
+        if selected.agent_created_at != previous.created_at
+            || selected.turn_sequence != turn_sequence
             || cutoff.agent_id != previous.id
             || cutoff.seq <= previous.conversation.last_seq
             || previous.conversation.active_turn != Some(turn_sequence)
-            || previous.conversation.runtime_generation != u64::try_from(generation).ok()
+            || previous.conversation.runtime_generation != Some(cancel.runtime_generation)
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         let proof = doc! {
-            "op_id": cancel.get_str("op_key").map_err(|_| CommandLedgerError::Corrupt)?,
+            "op_id": cancel.operation_key,
             "op_fence": signed(publication.agent_fence, "Agent fence").map_err(|_| CommandLedgerError::Invalid)?,
             "event_cursor": signed(cutoff.seq, "turn cutoff").map_err(|_| CommandLedgerError::Invalid)?,
-            "runtime_generation": generation,
+            "runtime_generation": signed(cancel.runtime_generation, "cancel generation").map_err(|_| CommandLedgerError::Corrupt)?,
             "turn_sequence": signed(turn_sequence, "turn sequence").map_err(|_| CommandLedgerError::Invalid)?,
             "at": &cutoff.appended_at,
         };
-        if control.status == AgentResponseStatus::Completed {
-            return if control_row.get_document("turn_cancel_outcome").ok() == Some(&proof) {
-                Ok(())
+        if let Some(saved) = control_row.get("turn_cancel_outcome") {
+            return if control.status == AgentResponseStatus::Completed
+                && saved.as_document() == Some(&proof)
+            {
+                verify_retained_cutoff(self, &control, &selected, &proof, Some(tx)).await
             } else {
                 Err(CommandLedgerError::Conflict.into())
             };
@@ -252,8 +252,13 @@ impl MongoSandboxStore {
             || current.conversation.runtime_generation != previous.conversation.runtime_generation
             || current.conversation.last_seq < cutoff.seq
             || current.conversation.active_turn.is_some()
-            || control.status.is_terminal()
         {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        // The former reconciler could complete the control on transport
+        // delivery alone. Recover only that shape, using the same cutoff and
+        // authority checks as a control that is still in progress.
+        if control.status.is_terminal() && !can_recover_premature_success(&control, cutoff.seq) {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         require_interrupt_event(self, &agent_row, cutoff, tx).await?;
@@ -309,18 +314,117 @@ impl MongoSandboxStore {
     }
 }
 
+fn can_recover_premature_success(
+    control: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    cutoff: u64,
+) -> bool {
+    control.status == AgentResponseStatus::Completed
+        && control.work.dispatch.is_some()
+        && control
+            .work
+            .observation
+            .as_ref()
+            .is_some_and(|observation| {
+                observation.event_cursor < cutoff
+                    && matches!(
+                        observation.delivery,
+                        AgentOperationDelivery::WriteConfirmed
+                            | AgentOperationDelivery::ExecutionObserved
+                    )
+            })
+}
+
+pub(super) async fn verify_retained_cutoff(
+    store: &MongoSandboxStore,
+    control: &AdmittedAgentCommand,
+    binding: &TargetedControlBinding,
+    outcome: &Document,
+    session: Option<&mut ClientSession>,
+) -> Result<(), ApplyError> {
+    let mut snapshot_session;
+    let snapshot = session.is_none();
+    let session = match session {
+        Some(session) => session,
+        None => {
+            snapshot_session = store.client.start_session().snapshot(true).await?;
+            &mut snapshot_session
+        }
+    };
+    let agent_id = &control.receipt.envelope.agent_id;
+    let source_row = store
+        .agent_commands
+        .find_one(doc! {"_id": binding.response_command_id.as_str()})
+        .session(&mut *session)
+        .await?
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let source = records::read(&source_row)?;
+    binding.validate_response(control, &source)?;
+    if source_row.get_str("status").ok() != Some(records::INTERRUPTED)
+        || source_row.get_document("interruption").ok() != Some(outcome)
+        || source.work.dispatch.as_ref().is_none_or(|dispatch| {
+            i64::try_from(dispatch.runtime_generation).ok()
+                != outcome.get_i64("runtime_generation").ok()
+        })
+    {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
+    let agent = store
+        .agents
+        .find_one(doc! {"_id": agent_id.as_str()})
+        .session(&mut *session)
+        .await?
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let current =
+        crate::store::agents::read_agent(&agent).map_err(|_| CommandLedgerError::Corrupt)?;
+    let cutoff = AgentLogEntry {
+        agent_id: agent_id.clone(),
+        seq: outcome
+            .get_i64("event_cursor")
+            .ok()
+            .and_then(|seq| u64::try_from(seq).ok())
+            .ok_or(CommandLedgerError::Corrupt)?,
+        appended_at: outcome
+            .get_str("at")
+            .map_err(|_| CommandLedgerError::Corrupt)?
+            .into(),
+        kind: AgentLogKind::TurnInterrupted {
+            turn_sequence: binding.turn_sequence,
+        },
+    };
+    if current.created_at != binding.agent_created_at || cutoff.seq > current.conversation.last_seq
+    {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
+    check_interrupt_event(store, &agent, &cutoff, session, snapshot)
+        .await
+        .map_err(|error| match error {
+            ApplyError::Domain(_) => CommandLedgerError::Corrupt.into(),
+            error => error,
+        })
+}
+
 async fn require_interrupt_event(
     store: &MongoSandboxStore,
     agent: &Document,
     cutoff: &AgentLogEntry,
     tx: &mut ClientSession,
 ) -> Result<(), ApplyError> {
+    check_interrupt_event(store, agent, cutoff, tx, false).await
+}
+
+async fn check_interrupt_event(
+    store: &MongoSandboxStore,
+    agent: &Document,
+    cutoff: &AgentLogEntry,
+    tx: &mut ClientSession,
+    snapshot: bool,
+) -> Result<(), ApplyError> {
     use crate::store::agent_log_segments::{read_format, read_head, visit_range, LogRange};
     let segmented = read_format(agent)
         .map_err(|_| CommandLedgerError::Corrupt)?
         .is_some();
     let matches = if segmented {
-        let head = read_head(store, agent, tx, false)
+        let head = read_head(store, agent, tx, snapshot)
             .await
             .map_err(log_error)?;
         let mut found = false;
@@ -333,7 +437,7 @@ async fn require_interrupt_event(
                 limit: 1,
             },
             tx,
-            false,
+            snapshot,
             |entry| {
                 found = &entry == cutoff;
                 Ok(())

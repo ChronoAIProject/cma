@@ -1,6 +1,5 @@
 use super::*;
 use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::wire::v4::{
@@ -368,6 +367,7 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
                     .update_one(
                         doc! {"_id": sandbox.id.as_str()},
                         doc! {"$set": {
+                            "runtime_generation": changed,
                             "record.runtime.provision_generation": changed,
                             "record.lifecycle.runtime_generation_high_water": changed,
                         }},
