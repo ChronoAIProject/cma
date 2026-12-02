@@ -20,7 +20,9 @@ it('keeps the selected scope visible and disables repeated retry while the exist
   );
   expect(screen.getByRole('heading', { name: 'Shared' })).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('Your organizations didn’t load');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
   expect(reload).toHaveBeenCalledOnce();
   rerender(
     <AccessStatusPanel
@@ -29,7 +31,10 @@ it('keeps the selected scope visible and disables repeated retry while the exist
       onClose={close}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry).toHaveFocus();
+  fireEvent.click(retry);
+  expect(reload).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Back to your current view' }));
   expect(close).toHaveBeenCalledOnce();
 });
