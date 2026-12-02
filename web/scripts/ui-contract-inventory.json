@@ -556,21 +556,6 @@
       ]
     },
     {
-      "id": "settings-validation-focus",
-      "source": "src/operator/PlatformSettings.tsx",
-      "entry": "SettingsEditor",
-      "rule": "no-local-focus-recovery",
-      "issue": 5182,
-      "reason": "An explicit validation request focuses the invalid field.",
-      "removeWhen": "Remove when FormField owns submit-time field focus.",
-      "sites": [
-        {
-          "symbol": "focus",
-          "count": 1
-        }
-      ]
-    },
-    {
       "id": "navigation-view-focus",
       "source": "src/shell/ManagerNavigation.tsx",
       "entry": "ViewerNavigation",

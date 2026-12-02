@@ -1,5 +1,43 @@
 import { expect, test } from '@playwright/test';
 
+test('shared collection examples respond to keyboard and pointer input', async ({ page }) => {
+  await page.goto('/_dev/components');
+
+  const reviewers = page.locator('#ComboBox');
+  const search = reviewers.getByRole('combobox', { name: 'Find a reviewer' });
+  await search.fill('neither');
+  await expect(reviewers.getByRole('status')).toHaveText('No reviewers match');
+  await search.fill('a');
+  await expect(reviewers.getByRole('option', { name: 'Sam (unavailable)' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(search).toHaveValue('Alex');
+  await expect(reviewers.getByRole('listbox')).toBeHidden();
+
+  const command = page.locator('#CommandListBox').getByRole('option', { name: '/review' });
+  await command.click();
+  await expect(command).toHaveAttribute('aria-selected', 'true');
+
+  const manualTabs = page.locator('#TabList');
+  const activity = manualTabs.getByRole('tab', { name: 'Activity' });
+  await manualTabs.getByRole('tab', { name: 'Overview' }).press('ArrowRight');
+  await expect(activity).toBeFocused();
+  await expect(activity).toHaveAttribute('aria-selected', 'false');
+  await activity.press('Enter');
+  await expect(manualTabs.getByRole('tabpanel')).toHaveText('Recent workspace activity');
+
+  const tree = page.locator('#TreeGroup').getByRole('tree', { name: 'Documents' });
+  const workspace = tree.getByRole('group', { name: 'Workspace' });
+  await workspace.getByRole('treeitem', { name: 'Draft' }).press('ArrowDown');
+  await expect(workspace.getByRole('treeitem', { name: 'Review' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Sharing details' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Only people with access can open this item.');
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {

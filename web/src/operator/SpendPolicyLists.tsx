@@ -16,6 +16,11 @@ type Props = {
   readonly onChange: ChangeSpendBudget;
 };
 
+// The form copies its values, so compare row content to retain focus keys.
+function sameSpendRow(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 function useListRowFocus(keys: readonly string[], canAdd: boolean) {
   const containerRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -51,8 +56,10 @@ export function OwnerOverridesEditor({
   errors,
   onChange,
 }: Omit<Props, 'requestWritesAvailable'>) {
-  const list = useEditableList(budget.owners, (owners, edit: Parameters<ChangeSpendBudget>[1]) =>
-    onChange({ ...budget, owners }, edit),
+  const list = useEditableList(
+    budget.owners,
+    (owners, edit: Parameters<ChangeSpendBudget>[1]) => onChange({ ...budget, owners }, edit),
+    sameSpendRow,
   );
   const canAdd = !disabled && budget.owners.length < 1024;
   const { containerRef, addButtonRef, itemRef, focusAfterAdd } = useListRowFocus(list.keys, canAdd);
@@ -116,8 +123,11 @@ export function RequestModelsEditor({
 }: Props) {
   const models = budget.request_models ?? emptyModels;
   const requestDisabled = disabled || !requestWritesAvailable;
-  const list = useEditableList(models, (request_models, edit: Parameters<ChangeSpendBudget>[1]) =>
-    onChange({ ...budget, request_models }, edit),
+  const list = useEditableList(
+    models,
+    (request_models, edit: Parameters<ChangeSpendBudget>[1]) =>
+      onChange({ ...budget, request_models }, edit),
+    sameSpendRow,
   );
   const canAdd = !requestDisabled && models.length < 64;
   const { containerRef, addButtonRef, itemRef, focusAfterAdd } = useListRowFocus(list.keys, canAdd);
