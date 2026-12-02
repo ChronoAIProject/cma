@@ -13,16 +13,14 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
     () => ({ subject, viewer, epoch, agentId, sessionSignal, ready }),
     [subject, viewer, epoch, agentId, sessionSignal, ready],
   );
-  const lifetime = useRef<{ scope: typeof scope; controller: AbortController } | undefined>(
-    undefined,
-  );
+  const lifetime = useRef<{ scope: typeof scope; cancel: Set<() => void> } | undefined>(undefined);
   const serial = useRef(0);
   useLayoutEffect(() => {
-    const current = new AbortController();
-    lifetime.current = { scope, controller: current };
+    const current = { scope, cancel: new Set<() => void>() };
+    lifetime.current = current;
     return () => {
-      current.abort();
       lifetime.current = undefined;
+      for (const cancel of current.cancel) cancel();
     };
   }, [scope]);
 
@@ -37,11 +35,8 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
       const current = lifetime.current;
       if (current?.scope !== scope)
         throw new DOMException('Agent read is no longer active.', 'AbortError');
-      const inputs = [current.controller.signal];
-      if (signal) inputs.push(signal);
-      if (scope.sessionSignal) inputs.push(scope.sessionSignal);
-      const request = AbortSignal.any(inputs);
-      request.throwIfAborted();
+      signal?.throwIfAborted();
+      scope.sessionSignal?.throwIfAborted();
       const queryKey = [
         scope.subject ?? scope.viewer ?? observer,
         scope.epoch,
@@ -51,12 +46,17 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
         observer,
         ++serial.current,
       ];
+      const cancel = () => queryClient.removeQueries({ queryKey, exact: true });
+      current.cancel.add(cancel);
       let response: { value: Value } | undefined;
       try {
         await queryClient.fetchQuery({
           queryKey,
           queryFn: async ({ signal: querySignal }) => {
-            const active = AbortSignal.any([request, querySignal]);
+            const inputs = [querySignal];
+            if (signal) inputs.push(signal);
+            if (scope.sessionSignal) inputs.push(scope.sessionSignal);
+            const active = AbortSignal.any(inputs);
             response = { value: await raceWithAbortSignal(active, () => read(active)) };
             // Explicit reads can return a download or a browser control token.
             return true;
@@ -65,11 +65,15 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
           networkMode: 'always',
           retry: false,
         });
-        request.throwIfAborted();
+        signal?.throwIfAborted();
+        scope.sessionSignal?.throwIfAborted();
+        if (lifetime.current !== current)
+          throw new DOMException('Agent read is no longer active.', 'AbortError');
         if (!response) throw new Error('Agent read completed without a response.');
         return response.value;
       } finally {
-        queryClient.removeQueries({ queryKey, exact: true });
+        current.cancel.delete(cancel);
+        cancel();
       }
     },
     [observer, queryClient, scope],

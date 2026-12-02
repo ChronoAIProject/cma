@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, ProtocolError, type RetainedOutput, type RetainedOutputPage } from '@cma/client';
+import { isCancelledError } from '@tanstack/react-query';
 import type { CmaWebClient } from '../../api/client';
-import { useAgentDetailRequest } from '../agentDetails/request';
 import { useResourceAuthority } from '../resourceQuery';
+import { useTransientRead } from '../transientRead';
 
 export interface RetainedOutputAccess {
   readonly client: CmaWebClient;
@@ -59,12 +60,12 @@ export function useRetainedOutputRead(
   turn: string | undefined,
 ) {
   const { client, agentId, viewerId, authority } = access ?? {};
-  const requestPage = useAgentDetailRequest(agentId ?? '', viewerId);
-  const { enabled: ready, session, subject } = useResourceAuthority();
+  const start = useTransientRead();
+  const { enabled: ready, subject } = useResourceAuthority();
   const enabled = ready && (subject === undefined || subject === viewerId);
   const scope = useMemo(
-    () => ({ client, agentId, viewerId, authority, turn, requestPage, enabled }),
-    [client, agentId, viewerId, authority, turn, requestPage, enabled],
+    () => ({ client, agentId, viewerId, authority, turn, start, enabled }),
+    [client, agentId, viewerId, authority, turn, start, enabled],
   );
   const [revision, setRevision] = useState(0);
   const retry = useMemo(() => () => setRevision((value) => value + 1), []);
@@ -73,34 +74,29 @@ export function useRetainedOutputRead(
   useEffect(() => {
     const read = client?.readRetainedOutput;
     if (!read || !agentId || !viewerId || !turn || !enabled) return;
-    const request = new AbortController();
-    const scopeSignal = session ? AbortSignal.any([request.signal, session]) : request.signal;
     let current =
       saved.current?.scope === scope ? saved.current.value : { content: '', loading: true };
     // A verified completed immutable prefix never needs another content read.
     if (current.output && !current.next && !current.error) return;
     const publish = () => {
-      if (scopeSignal.aborted) return;
       saved.current = { scope, value: current };
       setState(saved.current);
     };
     current = { ...current, loading: true, error: undefined };
     publish();
-    void (async () => {
+    const request = start(viewerId, async (signal) => {
       try {
         for (let pages = 0; pages < 33; pages += 1) {
           const cursor = current.next;
-          const page = await requestPage('retained-output', scopeSignal, (signal) =>
-            read(agentId, { availability: { available: true }, cursor, signal }),
-          );
-          if (scopeSignal.aborted) return;
+          const page = await read(agentId, { availability: { available: true }, cursor, signal });
+          signal.throwIfAborted();
           current = append(current, page, agentId, turn);
           publish();
           if (!current.next) return;
         }
         throw new ProtocolError('Retained output exceeded its page bound');
       } catch (error) {
-        if (scopeSignal.aborted) return;
+        signal.throwIfAborted();
         if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
           current = { content: '', loading: false };
         } else {
@@ -112,9 +108,16 @@ export function useRetainedOutputRead(
         }
         publish();
       }
-    })();
-    return () => request.abort();
-  }, [client, agentId, viewerId, scope, turn, revision, enabled, requestPage, session]);
+    });
+    // Cancellation and authority changes leave the last verified prefix available to this scope.
+    void request.result.catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        // TanStack rejects removed queries independently of the reader.
+        if (!isCancelledError(error)) console.warn('Retained output read did not settle.');
+      }
+    });
+    return request.cancel;
+  }, [client, agentId, viewerId, scope, turn, revision, enabled, start]);
   const value = state?.scope === scope ? state.value : undefined;
   return { value, retry };
 }
