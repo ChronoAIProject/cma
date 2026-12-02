@@ -49,7 +49,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "web/src/connections/ConnectionWizard.tsx", "symbol": "recoveryEnabled"},
-      "read_sites": [{"path": "web/src/connections/ConnectionWizard.tsx", "symbol": "recoveryEnabled"}, {"path": "web/src/connections/sameTabReturn.ts", "symbol": "readSameTabReturn"}],
+      "read_sites": [{"path": "web/src/connections/ConnectionWizard.tsx", "symbol": "recoveryEnabled"}, {"path": "web/src/state/connectionReturn.ts", "symbol": "readSameTabReturn"}],
       "owner_role": "web",
       "lifecycle": "build",
       "supported_environments": ["development", "staging", "production"],
