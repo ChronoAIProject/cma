@@ -161,6 +161,10 @@ async fn exercise(occupancy: Occupancy) {
                 agent.origin = AgentOrigin::Lifecycle {
                     operation_id: INLINE_ORIGIN.into(),
                 };
+                agent.creation_key = format!(
+                    "lifecycle:{}",
+                    layer2_core::profiles::content_digest(&agent.origin).unwrap()
+                );
                 agent.event_at = layer2_core::now_rfc3339();
                 let agent_id = agent.agent_id.clone();
                 store.admit_agent(agent).await.unwrap();
@@ -201,6 +205,10 @@ async fn exercise(occupancy: Occupancy) {
         }
     };
 
+    assert_eq!(
+        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+    );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let home = fixture_home(&ctx.sandbox_id);
     let attachment = home.attachment().unwrap();
@@ -212,10 +220,6 @@ async fn exercise(occupancy: Occupancy) {
             .save_cold_create_progress(&ctx, revision, &parent)
             .await
             .unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
-    );
-    assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
         cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
     );
     let adapter = Arc::new(
