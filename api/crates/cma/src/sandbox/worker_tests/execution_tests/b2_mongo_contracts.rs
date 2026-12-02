@@ -126,7 +126,12 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
         assert!(matches!(
             harness
                 .worker
-                .execute_prepared_create(&store, &provider.controller, &custody, &ctx)
+                .execute_prepared_create_in_fixture_scope(
+                    &store,
+                    &provider.controller,
+                    &custody,
+                    &ctx
+                )
                 .await,
             Err(PhaseBError::Fatal)
         ));
