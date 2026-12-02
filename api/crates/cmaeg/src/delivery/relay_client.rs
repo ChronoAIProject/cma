@@ -57,7 +57,6 @@ pub struct RelayClient {
     pub(super) native_lark_sticker_replies: bool,
     pub(super) native_lark_effects: bool,
     pub(super) native_split_text_refs: bool,
-    pub(super) telegram_media_edits: bool,
     pub(super) discord_media_edits: bool,
     pub native_media_receipts: Option<Arc<crate::native_media::store::Store>>,
     pub(super) native_lark_controls: bool,
@@ -92,9 +91,6 @@ pub struct RelayClient {
     discord_card_edits: bool,
     consumer_interactions: bool,
     telegram_effects: bool,
-    telegram_media_effects: bool,
-    telegram_media_controls: bool,
-    pub(super) telegram_media_control_edits: bool,
     pub native_lark: crate::native_lark::Client,
     pub native_lark_receipts: Option<Arc<crate::native_lark::receipts::Store>>,
     pub whatsapp: crate::whatsapp::Client,
@@ -118,19 +114,6 @@ impl RelayClient {
         self.consumer_interactions
     }
 
-    /// Issue edits only after every reader understands retained media snapshots and claims.
-    pub fn with_telegram_media_control_edits(mut self, enabled: bool) -> Self {
-        self.telegram_media_control_edits = enabled;
-        self
-    }
-    /// Enable new media cards only after every reader understands the media marker.
-    pub fn with_telegram_media_controls(mut self, enabled: bool) -> Self {
-        self.telegram_media_controls = enabled;
-        self
-    }
-    pub(super) fn telegram_media_controls_enabled(&self) -> bool {
-        self.telegram_media_controls
-    }
     pub fn with_telegram_effects(mut self, enabled: bool) -> Self {
         self.telegram_effects = enabled;
         self
@@ -138,14 +121,7 @@ impl RelayClient {
     pub(super) fn telegram_effects_enabled(&self) -> bool {
         self.telegram_effects
     }
-    /// New media scopes require compatible readers; retained effects stay usable.
-    pub fn with_telegram_media_effects(mut self, enabled: bool) -> Self {
-        self.telegram_media_effects = enabled;
-        self
-    }
-    pub(super) fn telegram_media_effects_enabled(&self) -> bool {
-        self.telegram_media_effects
-    }
+
     /// Issue enriched text references only after every gateway reader supports them.
     /// Retained references remain editable when issuance is disabled again.
     pub fn with_text_edits(mut self, enabled: bool) -> Self {
@@ -215,7 +191,6 @@ impl RelayClient {
             native_lark_sticker_replies: false,
             native_lark_effects: false,
             native_split_text_refs: false,
-            telegram_media_edits: false,
             discord_media_edits: false,
             native_media_receipts: None,
             native_lark_controls: false,
@@ -250,9 +225,6 @@ impl RelayClient {
             discord_card_edits: false,
             consumer_interactions: false,
             telegram_effects: false,
-            telegram_media_effects: false,
-            telegram_media_controls: false,
-            telegram_media_control_edits: false,
             interactions: None,
             native_lark: crate::native_lark::Client::production()?,
             native_lark_receipts: None,

@@ -20,7 +20,7 @@ pub(super) fn check_write(
                 topic_creation: true,
                 ..
             }
-        ) && !flags.telegram_topic_creation
+        ) && !flags.telegram_topics_ready
             && !current.is_some_and(|old| retains_creation_opt_in(old, source))
     }) {
         return Err(ValidationError::new(
@@ -35,7 +35,7 @@ pub(super) fn check_write(
                 topic_lifecycle: true,
                 ..
             }
-        ) && !flags.telegram_topic_lifecycle
+        ) && !flags.telegram_topics_ready
             && !current.is_some_and(|old| retains_topic_opt_in(old, source))
     }) {
         return Err(ValidationError::new(
@@ -50,12 +50,12 @@ pub(super) fn check_write(
                 message_events: true,
                 ..
             }
-        ) && !flags.telegram_message_events
+        ) && !flags.telegram_durable_admission
             && !current.is_some_and(|old| retains_opt_in(old, source))
     }) {
         return Err(ValidationError::new(
             format!("/sources/{index}/message_events"),
-            "native_telegram_message_events_writes_disabled",
+            "native_telegram_message_events_require_durable_admission",
         ));
     }
     Ok(())
@@ -210,28 +210,13 @@ pub(super) fn initialize(
     if !opted(definition) || current.is_some_and(|old| opted(old) && old.routing.is_some()) {
         return Ok(());
     }
-    let topics = definition.sources.iter().any(|s| {
+    let enables_topics = definition.sources.iter().any(|source| {
         matches!(
-            s,
+            source,
             Source::Telegram {
                 topic_lifecycle: true,
                 ..
-            }
-        )
-    });
-    let events = definition.sources.iter().any(|s| {
-        matches!(
-            s,
-            Source::Telegram {
-                message_events: true,
-                ..
-            }
-        )
-    });
-    let creation = definition.sources.iter().any(|s| {
-        matches!(
-            s,
-            Source::Telegram {
+            } | Source::Telegram {
                 topic_creation: true,
                 ..
             }
@@ -244,14 +229,16 @@ pub(super) fn initialize(
             "Telegram relay member joins require enabled authoring and durable admission",
         )));
     }
-    if (creation && !state.native_telegram_topic_creation_enabled)
-        || (events && !state.native_telegram_message_events_writes_enabled)
-        || (topics && !state.native_telegram_topic_lifecycle_enabled)
-        || !state.native_telegram_durable_admission_enabled
-    {
+    if !state.native_telegram_durable_admission_enabled {
         return Err(ManagementError::Invalid(ValidationError::new(
             "/sources",
-            "Telegram message events or topic management require enabled authoring and durable admission",
+            "Telegram message events or topic management require durable admission",
+        )));
+    }
+    if enables_topics && !state.native_telegram_topics_ready {
+        return Err(ManagementError::Invalid(ValidationError::new(
+            "/sources",
+            "Telegram topic management requires persistent fence storage",
         )));
     }
     if definition
@@ -280,7 +267,7 @@ pub(super) fn initialize(
 mod tests {
     use super::*;
     #[test]
-    fn telegram_message_events_write_gate_retains_exact_opt_in_and_allows_opt_out() {
+    fn telegram_message_events_without_durable_admission_can_only_retain_or_remove_opt_in() {
         let mut value = crate::channels::routing_fixture::routed();
         value["sources"][0]["message_events"] = true.into();
         let original = crate::channels::routing_fixture::definition(value);
@@ -300,7 +287,7 @@ mod tests {
             .is_none());
     }
     #[test]
-    fn telegram_channel_posts_are_explicit_require_message_events_and_share_authoring_gate() {
+    fn telegram_channel_posts_are_explicit_and_require_durable_message_events() {
         let mut value = crate::channels::routing_fixture::routed();
         value["sources"][0]["channel_posts"] = true.into();
         let definition = crate::channels::routing_fixture::definition(value.clone());

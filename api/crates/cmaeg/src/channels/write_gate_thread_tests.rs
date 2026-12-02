@@ -132,10 +132,7 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
     next.secrets.telegram_bot_token = Some(cmaeg_core::channel::Secret::new("77:fixture"));
     next.secrets.telegram_webhook_secret =
         Some(cmaeg_core::channel::Secret::new("fixture-webhook"));
-    let flags = WriteFlags {
-        telegram_message_events: true,
-        ..Default::default()
-    };
+    let flags = WriteFlags::default();
     assert_eq!(
         check(None, &next, flags).unwrap_err(),
         ValidationError::new(
@@ -147,7 +144,7 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
         None,
         &next,
         WriteFlags {
-            telegram_topic_lifecycle: true,
+            telegram_topics_ready: true,
             ..flags
         },
     )
@@ -178,11 +175,20 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
     *topic_lifecycle = true;
     *message_events = true;
     let flags = WriteFlags {
-        telegram_topic_lifecycle: true,
+        telegram_topics_ready: true,
         ..Default::default()
     };
     assert_eq!(
         check(Some(&prior), &next, flags).unwrap_err().pointer,
         "/sources/0/message_events"
     );
+    check(
+        Some(&prior),
+        &next,
+        WriteFlags {
+            telegram_durable_admission: true,
+            ..flags
+        },
+    )
+    .unwrap();
 }

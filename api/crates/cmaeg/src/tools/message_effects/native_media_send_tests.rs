@@ -19,7 +19,6 @@ async fn enable(app: &mut App, telegram: bool) -> HttpServer {
     app.state.native_media_edits = Some(Arc::new(crate::native_media::Client::new(
         previous.telegram.clone(),
         previous.discord.clone(),
-        telegram,
         !telegram,
     )));
     app.media_effects = true;

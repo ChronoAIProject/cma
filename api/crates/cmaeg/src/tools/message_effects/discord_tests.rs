@@ -144,8 +144,7 @@ impl App {
             native_discord_media_card_replacements_enabled: false,
             native_discord_media_card_sets_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
+
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -234,14 +233,12 @@ impl App {
             transport = transport
                 .with_telegram((*media.telegram).clone())
                 .with_telegram_effects(true)
-                .with_telegram_media_effects(true)
                 .with_interactions(Arc::new(crate::interactions::InteractionStore::new(
                     RecordClient::new(&self.backend.base_url, "cma-service").unwrap(),
                     self.state.keys.clone(),
                     self.state.providers.clone(),
                 )))
                 .with_native_media_edits(
-                    media.telegram_issuance,
                     media.discord_issuance,
                     Arc::new(crate::native_media::store::Store::new(
                         self.state.resolver.record_client(),
