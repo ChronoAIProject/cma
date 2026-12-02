@@ -60,6 +60,31 @@ test("session and history contracts register every viewport and theme", () => {
   }
 });
 
+test("requires auxiliary Agent prompt support through a completed browser case", () => {
+  const config = "e2e/ui-primitives.config.ts";
+  const file = "e2e/migration/s2b-10d.check.ts";
+  const title =
+    "checks prompt support once per menu opening and discards a closed menu read";
+  const key = JSON.stringify([config, "chromium", file, title]);
+  assert.ok(browserCoordinates(config).has(key), "Missing auxiliary Agent contract");
+  const { report, status } = browserReport(config, false);
+  assert.equal(status, 0);
+  const suite = report.suites.find((suite) => `e2e/${suite.file}` === file);
+  const spec = suite.specs.find((spec) => spec.title === title);
+  const run = spec.tests.find((test) => test.projectName === "chromium");
+  verifyBrowserReport(report, { root, config });
+  for (const suite of report.suites)
+    for (const spec of suite.specs)
+      for (const test of spec.tests) test.results = [{ status: "passed" }];
+  verifyBrowserReport(report, { root, config, run: true });
+  run.results = [{ status: "skipped" }];
+  assert.throws(() => verifyBrowserReport(report, { root, config, run: true }), /Contract failed/);
+  run.expectedStatus = "skipped";
+  assert.throws(() => verifyBrowserReport(report, { root, config }), /Disabled contract case/);
+  suite.specs.splice(suite.specs.indexOf(spec), 1);
+  assert.throws(() => verifyBrowserReport(report, { root, config }), /Missing contract case/);
+});
+
 test("migrated entries use the actual primitive in the registered source", () => {
   verifyContractSources(root);
 });
