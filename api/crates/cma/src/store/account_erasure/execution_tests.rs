@@ -62,9 +62,24 @@ async fn large_history_is_erased_in_bounded_batches_without_transaction() {
     }
     assert_eq!(removed, 10_000);
     assert_eq!(count(&db, "agent_log").await, 0);
-    for command in commands.lock().unwrap().iter() {
-        assert!(!command.contains_key("startTransaction"));
-        assert!(!command.contains_key("autocommit"));
+    let commands = commands.lock().unwrap();
+    assert!(commands
+        .iter()
+        .any(|command| command.get_str("delete").ok() == Some("agent_log")));
+    for command in commands.iter() {
+        // Parent and debt custody have their own bounded transactions.
+        let custody_command = ["find", "getMore", "update", "delete"]
+            .into_iter()
+            .filter_map(|key| command.get_str(key).ok())
+            .chain(command.get_str("collection").ok())
+            .any(|name| matches!(name, "sandboxes" | "outbox_debts"));
+        if !custody_command
+            && !command.contains_key("commitTransaction")
+            && !command.contains_key("abortTransaction")
+        {
+            assert!(!command.contains_key("startTransaction"), "{command:?}");
+            assert!(!command.contains_key("autocommit"), "{command:?}");
+        }
         if let Ok(deletes) = command.get_array("deletes") {
             for deletion in deletes {
                 let query = deletion.as_document().unwrap().get_document("q").unwrap();
@@ -80,6 +95,7 @@ async fn large_history_is_erased_in_bounded_batches_without_transaction() {
             }
         }
     }
+    drop(commands);
     db.drop().await.unwrap();
 }
 
@@ -111,14 +127,18 @@ async fn rerun_is_idempotent_and_counts_accumulate() {
 async fn sandbox_requires_retirement_and_expired_lease() {
     let db = database().await;
     sandbox(&db, "a", "sbx_a").await;
+    let inventory = ErasureInventory {
+        sandboxes: vec!["sbx_a".into()],
+        ..Default::default()
+    };
     db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"status":"active","record.status":"active","retired_at":null,"purge_after":null},"$unset":{"record.retired_at":"","record.purge_after":""}}).await.unwrap();
-    let batch = once(&db, &SubjectId::new("a"), &ErasureInventory::default(), NOW)
+    let batch = once(&db, &SubjectId::new("a"), &inventory, NOW)
         .await
         .unwrap();
     assert!(batch.waiting && batch.has_more);
     assert_eq!(count(&db, "sandboxes").await, 1);
-    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"status":"retired","record.status":"retired","retired_at":NOW,"purge_after":NOW,"record.retired_at":NOW,"record.purge_after":NOW,"record.work.lease":{"holder":"other","fence":1_i64,"expires_at":"2026-11-14T00:05:00Z"},"work_lease_expires_at":"2026-11-14T00:05:00Z"}}).await.unwrap();
-    let batch = once(&db, &SubjectId::new("a"), &ErasureInventory::default(), NOW)
+    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"status":"retired","record.status":"retired","retired_at":NOW,"purge_after":NOW,"record.retired_at":NOW,"record.purge_after":NOW,"work_pending":true,"record.work.next_fence":2_i64,"record.work.lease":{"holder":"other","fence":1_i64,"expires_at":"2026-11-14T00:05:00Z"},"work_lease_expires_at":"2026-11-14T00:05:00Z"}}).await.unwrap();
+    let batch = once(&db, &SubjectId::new("a"), &inventory, NOW)
         .await
         .unwrap();
     assert!(batch.waiting && batch.has_more);

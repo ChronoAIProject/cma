@@ -80,6 +80,7 @@ async fn referenced_profiles_survive_anonymized_and_unreferenced_profiles_are_re
     let store = crate::store::MongoSandboxStore::open(&seed.client, &seed.database)
         .await
         .unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let mut sandbox = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
         "sbx_profile_visitor",
     );
