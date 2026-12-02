@@ -1,10 +1,10 @@
 //! The explicit manifest registry is also the migrator's reader floor.
 use super::{
-    activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
-    agent_log_segments, agent_log_source_keys, agent_owner_index, binding_indexes,
-    collection_indexes, command_cohort_index, command_review_index, legacy_answer_proofs,
-    measured_batches, measured_custody, measured_index, opening_index, runtime_switches,
-    sandbox_usage_capture, turn_policy_index, usage_projections, Result,
+    activity_audit_index, activity_channel_index, activity_indexes, activity_page_index,
+    agent_log_active_proofs, agent_log_segments, agent_log_source_keys, agent_owner_index,
+    binding_indexes, collection_indexes, command_cohort_index, command_review_index,
+    legacy_answer_proofs, measured_batches, measured_custody, measured_index, opening_index,
+    runtime_switches, sandbox_usage_capture, turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -15,6 +15,7 @@ pub(super) enum Step {
     Activity,
     ActivityPage,
     ActivityAudit,
+    ActivityChannel,
     LedgerCollection,
     AgentOpening,
     AgentOwnerPage,
@@ -36,7 +37,7 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 21] = [
+    pub(super) const ALL: [Self; 22] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
         Self::MeasuredIndex,
@@ -47,6 +48,7 @@ impl Step {
         Self::Activity,
         Self::ActivityPage,
         Self::ActivityAudit,
+        Self::ActivityChannel,
         Self::LedgerCollection,
         Self::AgentOpening,
         Self::AgentOwnerPage,
@@ -80,6 +82,7 @@ impl Step {
             Self::Activity => activity_indexes::ID,
             Self::ActivityPage => activity_page_index::ID,
             Self::ActivityAudit => activity_audit_index::ID,
+            Self::ActivityChannel => activity_channel_index::ID,
             Self::LedgerCollection => collection_indexes::ID,
             Self::AgentOpening => opening_index::ID,
             Self::AgentOwnerPage => agent_owner_index::ID,
@@ -105,6 +108,7 @@ impl Step {
             Self::Activity => activity_indexes::checksum(),
             Self::ActivityPage => activity_page_index::checksum(),
             Self::ActivityAudit => activity_audit_index::checksum(),
+            Self::ActivityChannel => activity_channel_index::checksum(),
             Self::LedgerCollection => collection_indexes::checksum(),
             Self::AgentOpening => opening_index::checksum(),
             Self::AgentOwnerPage => agent_owner_index::checksum(),
@@ -132,7 +136,7 @@ impl Step {
             Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
             Self::BindingIndexes => 11,
             Self::Activity => 2,
-            Self::ActivityPage | Self::ActivityAudit => 1,
+            Self::ActivityPage | Self::ActivityAudit | Self::ActivityChannel => 1,
             Self::LedgerCollection => 5,
             Self::AgentOpening
             | Self::AgentOwnerPage
@@ -157,7 +161,9 @@ impl Step {
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
-            Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
+            Self::Activity | Self::ActivityPage | Self::ActivityAudit | Self::ActivityChannel => {
+                &["activity"]
+            }
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,
             Self::AgentOpening => &opening_index::COLLECTIONS,
             Self::CommandCohort | Self::CommandReview => &["agent_commands"],
@@ -174,6 +180,7 @@ impl Step {
             Self::Activity
             | Self::ActivityPage
             | Self::ActivityAudit
+            | Self::ActivityChannel
             | Self::LedgerCollection
             | Self::AgentOpening
             | Self::AgentOwnerPage
@@ -228,6 +235,11 @@ impl Step {
                 .map(|index| ("activity", index))
                 .collect()),
             Self::ActivityAudit => Ok(activity_audit_index::inspect(database)
+                .await?
+                .into_iter()
+                .map(|index| ("activity", index))
+                .collect()),
+            Self::ActivityChannel => Ok(activity_channel_index::inspect(database)
                 .await?
                 .into_iter()
                 .map(|index| ("activity", index))
@@ -291,6 +303,9 @@ impl Step {
             }
             Self::ActivityAudit if collection == "activity" => {
                 activity_audit_index::create(database, index).await
+            }
+            Self::ActivityChannel if collection == "activity" => {
+                activity_channel_index::create(database, index).await
             }
             Self::LedgerCollection => collection_indexes::create(database, collection, index).await,
             Self::AgentOpening => opening_index::create(database, collection, index).await,

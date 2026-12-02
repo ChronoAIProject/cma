@@ -1,6 +1,7 @@
 //! Reviewed query definitions; adding a query never changes the operation engine.
 use super::super::{
-    activity_audit_index, activity_page_index, agent_owner_index, steps::Step, Result,
+    activity_audit_index, activity_channel_index, activity_page_index, agent_owner_index,
+    steps::Step, Result,
 };
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
@@ -98,7 +99,13 @@ pub(super) fn all() -> Vec<Query> {
     audit.qualification = "audit-first predicate over retained Activity records";
     audit.index = activity_audit_index::index();
     audit.step = Some(Step::ActivityAudit);
-    let mut queries = vec![activity(), audit];
+    let mut channel = activity();
+    channel.name = "activity-channel-first-page";
+    channel.filter = doc! {activity_channel_index::FIELD: "cli"};
+    channel.qualification = "first page for an explicit Activity channel";
+    channel.index = activity_channel_index::index();
+    channel.step = Some(Step::ActivityChannel);
+    let mut queries = vec![activity(), audit, channel];
     queries.extend(super::candidates::usage());
     queries.push(agents_owner());
     queries.extend(super::candidates::claims());
@@ -137,6 +144,9 @@ mod tests {
     #[test]
     fn catalog_is_explicit_and_each_index_has_a_complete_manifest() {
         assert_eq!(select("activity-first-page").unwrap().len(), 1);
+        let channel = one("activity-channel-first-page").unwrap();
+        assert_eq!(channel.migration().unwrap(), Step::ActivityChannel);
+        assert_eq!(channel.filter, doc! {activity_channel_index::FIELD: "cli"});
         for invalid in [
             "",
             "activity",

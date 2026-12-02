@@ -165,14 +165,33 @@ impl Serialize for ActivityDetail {
 
 impl<'de> Deserialize<'de> for ActivityDetail {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = BTreeMap::<String, String>::deserialize(deserializer)?;
-        Ok(Self::from_stored(raw))
+        let mut raw = BTreeMap::<String, Option<String>>::deserialize(deserializer)?;
+        // The history filter groups legacy null channels with missing channels.
+        if raw.get(DetailKey::ActivityChannel.as_str()) == Some(&None) {
+            raw.remove(DetailKey::ActivityChannel.as_str());
+        }
+        let mut entries = Vec::with_capacity(raw.len());
+        for (key, value) in raw {
+            let value = value.ok_or_else(|| serde::de::Error::custom("null activity detail"))?;
+            entries.push((key, value));
+        }
+        Ok(Self::from_stored(entries))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_legacy_null_channel_decodes_as_missing() {
+        let detail: ActivityDetail =
+            serde_json::from_str(r#"{"activity_channel":null,"http_status":"200"}"#).unwrap();
+        assert_eq!(detail.get(DetailKey::ActivityChannel), None);
+        assert_eq!(detail.get(DetailKey::HttpStatus), Some("200"));
+        assert!(serde_json::from_str::<ActivityDetail>(r#"{"http_status":null}"#).is_err());
+        assert!(serde_json::from_str::<ActivityDetail>(r#"{"activity_channel":42}"#).is_err());
+    }
 
     #[test]
     fn unknown_keys_are_dropped_and_values_are_bounded() {

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod agent_lifecycle;
+mod channel_time;
 mod recorded_time;
 
 const SETTINGS_PATH: &str = "/api/v1/admin/settings";
@@ -39,7 +40,9 @@ async fn fixture_identity(mut request: Request, next: Next) -> Response {
         (Some("cma_session=browser-fixture"), None) => {
             (ActivityChannel::Web, Credential::WebSession)
         }
-        (None, Some("Bearer api-fixture")) => (ActivityChannel::Api, Credential::DirectBearer),
+        (None, Some("Bearer api-fixture" | "Bearer member-fixture")) => {
+            (ActivityChannel::Api, Credential::DirectBearer)
+        }
         _ => return StatusCode::UNAUTHORIZED.into_response(),
     };
     let subject = SubjectId::new(ACTOR);
@@ -54,11 +57,19 @@ async fn fixture_identity(mut request: Request, next: Next) -> Response {
     request
         .extensions_mut()
         .insert(AuthenticatedSubject(subject.clone()));
-    let authorization = Authorization::new([
-        Capability::ConfigurePlatform,
-        Capability::ReadActivityLog,
-        Capability::UseOwnSandboxes,
-    ]);
+    let authorization = if request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .is_some_and(|value| value == "Bearer member-fixture")
+    {
+        Authorization::new([Capability::UseOwnSandboxes])
+    } else {
+        Authorization::new([
+            Capability::ConfigurePlatform,
+            Capability::ReadActivityLog,
+            Capability::UseOwnSandboxes,
+        ])
+    };
     request.extensions_mut().insert(authorization.clone());
     request
         .extensions_mut()
