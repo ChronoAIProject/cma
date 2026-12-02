@@ -222,7 +222,7 @@ pub(super) async fn exercise_retained_output_replay() {
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let mut fixture = Fixture::new(client.clone()).await;
+    let mut fixture = Fixture::new(client).await;
     let admitted = fixture.harness.admit("admitted-replay", Vec::new()).await;
     assert_eq!(
         fixture.run_startup(&admitted.id).await,
@@ -252,7 +252,7 @@ pub(super) async fn exercise_retained_output_replay() {
         updates: std::sync::OnceLock::new(),
     });
     fixture.harness.adapter = adapter.clone();
-    install_mongo_worker(&mut fixture, client).await;
+    install_mongo_worker(&mut fixture);
     assert_eq!(fixture.reconcile_connections().await, 1);
     assert!(fixture.harness.registry.resolve(&target).is_some());
 
