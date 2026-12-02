@@ -1,5 +1,5 @@
-import { focusManager } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { isPageFocused, subscribeToPageFocus } from './pageFocus';
 
 export function useDesktopClock() {
   const [now, setNow] = useState(Date.now);
@@ -7,12 +7,12 @@ export function useDesktopClock() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       clearTimeout(timer);
-      if (!focusManager.isFocused()) return;
+      if (!isPageFocused()) return;
       const current = Date.now();
       setNow(current);
       timer = setTimeout(refresh, 60_000 - (current % 60_000));
     };
-    const unsubscribe = focusManager.subscribe(refresh);
+    const unsubscribe = subscribeToPageFocus(refresh);
     refresh();
     return () => {
       unsubscribe();
