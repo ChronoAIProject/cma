@@ -137,17 +137,7 @@ impl MongoSandboxStore {
         until: &str,
     ) -> Result<(), SandboxStoreError> {
         let until_date = timestamp(until)?;
-        let mut fence = filter(claim)?;
-        fence.insert("lease_until", doc! {"$regex":CANONICAL_TIME});
-        // An exact token is necessary but insufficient: a paused worker must
-        // not revive an expired claim before the next worker has taken over.
-        fence.insert(
-            "$expr",
-            doc! {"$and":[
-                {"$gt":[stored_timestamp("lease_until"),"$$NOW"]},
-                {"$gt":[until_date,"$$NOW"]},
-            ]},
-        );
+        let fence = live_claim_filter(claim, doc! {"$gt":[until_date,"$$NOW"]})?;
         let result = self
             .native_prepared
             .update_one(fence, doc! {"$max":{"lease_until":until}})
@@ -183,6 +173,7 @@ impl MongoSandboxStore {
         at: &str,
         check_after: &str,
     ) -> Result<(), SandboxStoreError> {
+        let captured_at = timestamp(at)?;
         if next.id != claim.record.id
             || next.plan != claim.record.plan
             || next.created_at != claim.record.created_at
@@ -190,7 +181,6 @@ impl MongoSandboxStore {
             || !allowed(claim.record.state, next.state)
             || at < claim.record.updated_at.as_str()
             || check_after < at
-            || layer2_core::seconds_from_rfc3339(at).is_none()
             || layer2_core::seconds_from_rfc3339(check_after).is_none()
         {
             return Err(SandboxStoreError::Conflict);
@@ -211,14 +201,10 @@ impl MongoSandboxStore {
         value.insert("lease_token", claim.token()?);
         value.insert("lease_until", at);
         value.insert("check_after", check_after);
-        let mut fence = filter(claim)?;
-        fence.insert("lease_until", doc! {"$gt":at,"$regex":CANONICAL_TIME});
-        // The captured timestamp cannot authorize completion after real expiry,
-        // even if no successor has replaced the original token yet.
-        fence.insert(
-            "$expr",
-            doc! {"$gt":[stored_timestamp("lease_until"),"$$NOW"]},
-        );
+        let fence = live_claim_filter(
+            claim,
+            doc! {"$gt":[stored_timestamp("lease_until"),captured_at]},
+        )?;
         let result = self
             .native_prepared
             .replace_one(fence, value)
@@ -242,11 +228,29 @@ fn allowed(old: WarmSandboxState, next: WarmSandboxState) -> bool {
             | (Retiring, Retiring | Retired)
     )
 }
-fn filter(claim: &NativePreparedClaim) -> Result<mongodb::bson::Document, SandboxStoreError> {
-    Ok(
-        doc! {"_id":claim.record.id.as_str(),"kind":"reservation","lease_token":claim.token()?,
-        "revision":signed(claim.record.revision,"native prepared revision").map_err(SandboxStoreError::Corrupt)?},
-    )
+fn live_claim_filter(
+    claim: &NativePreparedClaim,
+    time_guard: Document,
+) -> Result<Document, SandboxStoreError> {
+    let revision = signed(claim.record.revision, "native prepared revision")
+        .map_err(SandboxStoreError::Corrupt)?;
+    // Query equality can match an array containing the expected value. Check
+    // exact scalar custody and expiry together at the mutation boundary.
+    Ok(doc! {
+        "_id": claim.record.id.as_str(),
+        "kind": "reservation",
+        "lease_until": {"$regex":CANONICAL_TIME},
+        "$expr": {"$and":[
+            {"$eq":[{"$type":"$lease_token"},"object"]},
+            {"$eq":[{"$type":"$lease_token.originating_fence"},"long"]},
+            {"$eq":[{"$type":"$lease_token.fence"},"long"]},
+            {"$eq":["$lease_token",{"$literal":claim.token()?}]},
+            {"$eq":[{"$type":"$revision"},"long"]},
+            {"$eq":["$revision",revision]},
+            {"$gt":[stored_timestamp("lease_until"),"$$NOW"]},
+            time_guard,
+        ]},
+    })
 }
 
 fn eligible_claim_token() -> Document {

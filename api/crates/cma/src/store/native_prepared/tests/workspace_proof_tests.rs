@@ -417,3 +417,82 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_work_mutations_require_scalar_custody_and_allow_takeover() {
+    use mongodb::bson::Bson;
+
+    let (client, name, store) = database().await;
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store
+        .reconcile_native_prepared_target(Some(&plan()), 1, NOW)
+        .await
+        .unwrap();
+    let until = work_lease_deadline();
+    let original = store
+        .claim_native_prepared_work(NOW, &until)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = doc! {"_id":original.record.id.as_str()};
+    let read = || peer.native_prepared.find_one(id.clone());
+    let valid = read().await.unwrap().unwrap();
+    let token = valid.get_document("lease_token").unwrap();
+    let mut wrong_fence_type = token.clone();
+    wrong_fence_type.insert("fence", i32::try_from(original.claim_fence()).unwrap());
+    for (field, value) in [
+        (
+            "lease_token",
+            Bson::Array(vec![Bson::Document(token.clone())]),
+        ),
+        ("lease_token", Bson::Document(wrong_fence_type)),
+        ("revision", Bson::Array(vec![valid["revision"].clone()])),
+        (
+            "revision",
+            Bson::Int32(i32::try_from(original.record.revision).unwrap()),
+        ),
+    ] {
+        let mut malformed = valid.clone();
+        malformed.insert(field, value);
+        peer.native_prepared
+            .replace_one(id.clone(), &malformed)
+            .await
+            .unwrap();
+        for result in [
+            store.renew_native_prepared_work(&original, &until).await,
+            store
+                .finish_native_prepared_work(&original, original.record.clone(), NOW, LATER)
+                .await,
+        ] {
+            assert_eq!(result, Err(SandboxStoreError::Conflict), "{field}");
+        }
+        assert_eq!(read().await.unwrap().unwrap(), malformed);
+    }
+    let mut expired = valid;
+    expired.insert("lease_until", NOW);
+    peer.native_prepared.replace_one(id, expired).await.unwrap();
+    let next = peer
+        .claim_native_prepared_work(NOW, &until)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.record.id, original.record.id);
+    assert_eq!(next.operation_id(), original.operation_id());
+    assert_eq!(next.originating_fence(), original.originating_fence());
+    assert_eq!(next.claim_fence(), original.claim_fence() + 1);
+    assert_eq!(
+        store.renew_native_prepared_work(&original, &until).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    peer.renew_native_prepared_work(&next, &until)
+        .await
+        .unwrap();
+    peer.finish_native_prepared_work(&next, next.record.clone(), NOW, LATER)
+        .await
+        .unwrap();
+    let persisted = records(&store).await;
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(persisted[0].payload.revision, original.record.revision + 1);
+    client.database(&name).drop().await.unwrap();
+}
