@@ -386,10 +386,6 @@ mod archive_mongo_tests;
 
 /// Seal local routing and return only channels attached to the retired
 /// bindings. Public Trigger profiles do not prove concrete route ownership.
-#[allow(
-    dead_code,
-    reason = "Consumed by the paired Sandbox retirement transaction"
-)]
 pub(in crate::store) async fn disable_owned_triggers(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
