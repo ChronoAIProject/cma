@@ -204,6 +204,11 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     let child = workspace(&parent, "wks_repaired", "repaired");
     insert(&store, &child).await;
     peer.create_sandbox(parent.clone()).await.unwrap();
+    let pinned = peer.sandboxes.update_one(
+        doc! {"_id": parent.id.as_str()},
+        doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
+    ).await.unwrap();
+    assert_eq!(pinned.matched_count, 1);
     assert_eq!(
         store.defer_orphaned_workspace(&child).await,
         Ok(OrphanDeferral::ParentPresent)

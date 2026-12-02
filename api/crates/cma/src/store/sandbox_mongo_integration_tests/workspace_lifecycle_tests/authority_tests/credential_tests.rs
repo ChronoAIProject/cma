@@ -94,72 +94,87 @@ impl Fixture {
         }
         row.profile.digest = layer2_core::profiles::content_digest(&row.profile.content).unwrap();
         let sandbox_id = row.id.clone();
-        let (claim, operation) =
-            if enabled {
-                store.install_sandbox_admission_routing_fixture().unwrap();
-                let name = SandboxAdmissionName::Exact(row.name.clone());
-                let admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
-                let SandboxAdmissionResult::Created(mut parent) =
-                    store.admit_sandbox(admission).await.unwrap()
-                else {
-                    panic!("fixture must admit a fresh managed Sandbox");
-                };
-                let operation = store
-                    .read_admitted_sandbox_operation(
-                        &sandbox_id,
-                        layer2_core::sandbox_shard_id(sandbox_id.as_str()),
-                    )
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(operation.lease.op_kind, MajorOpKind::ProvisionSandbox);
-                assert_eq!(parent.operation_lease(), Some(&operation.lease));
-                assert_eq!(
-                    operation.lease.originating_fence(),
-                    operation.lease.op_fence
-                );
-                assert_create_mint_guard(&client, &store, &parent, &operation).await;
-
-                if let Some(origin) = origin {
-                    use crate::store::work_schema::floor;
-                    use layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine;
-
-                    // Represent the retained image-origin rows after real create admission,
-                    // preserving its operation and initial managed mint guard.
-                    parent.lifecycle.runtime_image_origin = Some(origin);
-                    let fields =
-                        crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
-                    let mut session = client.start_session().await.unwrap();
-                    session.start_transaction().await.unwrap();
-                    if origin == ManagedMachine {
-                        floor::retain_managed_machine_origin(&store, &mut session)
-                            .await
-                            .unwrap();
-                    } else {
-                        floor::retain_runtime_image_origin(&store, &mut session)
-                            .await
-                            .unwrap();
-                    }
-                    let updated = Kind::Sandbox.rows(&store).update_one(
-                    doc! {"_id": sandbox_id.as_str(), "op_lease.op_id": &operation.lease.op_id,
-                        "op_lease.op_fence": i64::try_from(operation.lease.op_fence).unwrap()},
-                    doc! {"$set": fields},
-                ).session(&mut session).await.unwrap();
-                    assert_eq!(updated.matched_count, 1);
-                    session.commit_transaction().await.unwrap();
-                }
-                let claim = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
-                assert_eq!(claim, parent);
-                (claim, Some(operation))
-            } else {
-                store.create_sandbox(row).await.unwrap();
-                let claim = store
-                    .claim_sandbox_work(&sandbox_id, "original", at(0), at(15))
-                    .await
-                    .unwrap()
-                    .unwrap();
-                (claim, None)
+        let (claim, operation) = if enabled {
+            store.install_sandbox_admission_routing_fixture().unwrap();
+            crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles(&store).await;
+            let name = SandboxAdmissionName::Exact(row.name.clone());
+            let admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
+            let SandboxAdmissionResult::Created(mut parent) =
+                store.admit_sandbox(admission).await.unwrap()
+            else {
+                panic!("fixture must admit a fresh managed Sandbox");
             };
+            let operation = store
+                .read_admitted_sandbox_operation(
+                    &sandbox_id,
+                    layer2_core::sandbox_shard_id(sandbox_id.as_str()),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(operation.lease.op_kind, MajorOpKind::ProvisionSandbox);
+            assert_eq!(parent.operation_lease(), Some(&operation.lease));
+            assert_eq!(
+                operation.lease.originating_fence(),
+                operation.lease.op_fence
+            );
+            assert_create_mint_guard(&client, &store, &parent, &operation).await;
+
+            if let Some(origin) = origin {
+                use crate::store::work_schema::floor;
+                use layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine;
+
+                // Represent the retained image-origin rows after real create admission,
+                // preserving its operation and initial managed mint guard.
+                parent.lifecycle.runtime_image_origin = Some(origin);
+                let fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+                let mut session = client.start_session().await.unwrap();
+                session.start_transaction().await.unwrap();
+                if origin == ManagedMachine {
+                    floor::retain_managed_machine_origin(&store, &mut session)
+                        .await
+                        .unwrap();
+                } else {
+                    floor::retain_runtime_image_origin(&store, &mut session)
+                        .await
+                        .unwrap();
+                }
+                let updated = Kind::Sandbox
+                    .rows(&store)
+                    .update_one(
+                        doc! {"_id": sandbox_id.as_str(), "op_lease.op_id": &operation.lease.op_id,
+                        "op_lease.op_fence": i64::try_from(operation.lease.op_fence).unwrap()},
+                        doc! {"$set": fields},
+                    )
+                    .session(&mut session)
+                    .await
+                    .unwrap();
+                assert_eq!(updated.matched_count, 1);
+                session.commit_transaction().await.unwrap();
+            }
+            let claim = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+            assert_eq!(claim, parent);
+            (claim, Some(operation))
+        } else {
+            // These cases begin with already-retained ordinary custody.
+            // New provisioning no longer admits an ordinary work claim.
+            let claimed_at = at(0);
+            row.work
+                .claim("original".into(), &claimed_at, at(15))
+                .unwrap();
+            row.revision += 1;
+            row.updated_at = claimed_at;
+            store
+                .sandboxes
+                .insert_one(crate::store::sandboxes::sandbox_document(&row, 0).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                store.get_sandbox(&sandbox_id).await.unwrap(),
+                Some(row.clone())
+            );
+            (row, None)
+        };
         assert_eq!(claim.status, SandboxStatus::Provisioning);
         let custody = Arc::new(
             MongoSandboxCredentialStore::open(&client, &name, "work-contract", &key)

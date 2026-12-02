@@ -19,6 +19,9 @@ pub(super) async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: S
     if store.sandbox_admission_routing().is_none() {
         store.install_sandbox_admission_routing_fixture().unwrap();
     }
+    if row.profile.content.workspace_profiles.is_empty() {
+        seed_fixture_default_profiles(store).await;
+    }
     let request = provisioning_admission(row);
     let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
     else {
@@ -26,6 +29,30 @@ pub(super) async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: S
     };
     assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent
+}
+
+pub(super) async fn seed_fixture_default_profiles(store: &MongoSandboxStore) {
+    let profiles = MongoProfileStore::open(&store.client, &store.sandboxes.namespace().db)
+        .await
+        .unwrap();
+    profiles
+        .seed_default_profiles(
+            &crate::store::DefaultProfileSpec {
+                cpu_millis: 1_000,
+                memory_mib: 2_048,
+                agent_model: "fixture-model".into(),
+                agent_effort: ThinkingEffort::High,
+            },
+            layer2_core::profiles::ProfileCapacityBounds {
+                min_cpu_millis: 100,
+                max_cpu_millis: 8_000,
+                min_memory_mib: 128,
+                max_memory_mib: 16_384,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
 }
 
 pub(super) async fn publish_fixture_workspace_profile(

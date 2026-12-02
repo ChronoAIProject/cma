@@ -70,17 +70,22 @@ async fn restore_cleanup_accepts_renewed_snapshot_but_refuses_expired_claim() {
     let mut retained = provisioning_sandbox(Kind::Sandbox.id());
     retained.hydrate_operation_lease(None);
     retained.work = SandboxWorkState::settled(at(-1));
-    store.create_sandbox(retained).await.unwrap();
-    let claimed = store
-        .claim_sandbox_work(
-            &SandboxId(Kind::Sandbox.id().into()),
-            "original",
-            at(0),
-            at(5),
-        )
-        .await
-        .unwrap()
+    retained.work.authority_protocol =
+        Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
+    let claimed_at = at(0);
+    retained
+        .work
+        .claim("original".into(), &claimed_at, at(5))
         .unwrap();
+    retained.updated_at = claimed_at;
+    retained.revision += 1;
+    store
+        .sandboxes
+        .insert_one(crate::store::sandboxes::sandbox_document(&retained, 0).unwrap())
+        .await
+        .unwrap();
+    let claimed = store.get_sandbox(&retained.id).await.unwrap().unwrap();
+    assert_eq!(claimed, retained);
     let original = ClaimedWork::Sandbox(Box::new(claimed.clone()));
     WorkAuthority::new(original.clone(), tokio::time::Instant::now())
         .run(
