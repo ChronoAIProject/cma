@@ -23,7 +23,7 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
     let control = ScopedControl::new(&ready);
     let mut due = SystemTime::now();
     let mut claim = control.claim(&store, due).await;
-    let tail = store
+    let mut tail = store
         .agent_log_entry(&ready.id, original_head)
         .await
         .unwrap()
@@ -31,7 +31,8 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
     let original_operation = claim.4.op_id.clone();
     let original_fence = claim.4.originating_fence();
 
-    // Run past the old Stop reserve. Retry observations must leave history intact.
+    // The first capacity failure consumes one reserve entry. Exact repeated
+    // retries must preserve the original history and the retained marker.
     for attempt in 0..70 {
         let (current, _, _, _, lease) = &claim;
         assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
@@ -87,7 +88,25 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         let saved = store.get_agent(&ready.id).await.unwrap().unwrap();
         assert_eq!(saved.status, AgentStatus::Stopping);
         assert_eq!(saved.work.attempts, attempt + 1);
-        assert_eq!(saved.conversation, current.conversation);
+        let mut expected_conversation = current.conversation.clone();
+        if attempt == 0 {
+            expected_conversation.last_seq += 1;
+            tail = store
+                .agent_log_entry(&ready.id, expected_conversation.last_seq)
+                .await
+                .unwrap()
+                .unwrap();
+            let AgentLogKind::LifecycleCapacityExhausted { failure } = &tail.kind else {
+                panic!("expected one typed capacity marker")
+            };
+            assert_eq!(
+                failure.class,
+                layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE
+            );
+            assert_eq!(tail.agent_id, ready.id);
+            assert_eq!(tail.seq, original_head + 1);
+        }
+        assert_eq!(saved.conversation, expected_conversation);
         assert_eq!(saved.work.receipts, current.work.receipts);
         assert_eq!(saved.work.cleanup_debt, current.work.cleanup_debt);
         assert_eq!(saved.operation_lease(), Some(lease));
@@ -116,7 +135,7 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
             );
             assert_eq!(
                 retry.get_i64("tail_seq").unwrap(),
-                i64::try_from(original_head).unwrap()
+                i64::try_from(original_head + 1).unwrap()
             );
             let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
             assert_eq!(retry.get("tail_digest"), Some(&Bson::Binary(digest)));
@@ -150,7 +169,9 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
     let stopped = reopened.get_agent(&ready.id).await.unwrap().unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.conversation, ready.conversation);
+    let mut expected_conversation = ready.conversation.clone();
+    expected_conversation.last_seq += 1;
+    assert_eq!(stopped.conversation, expected_conversation);
     let receipt = reopened
         .read_owner_stop_acknowledgement(&stopped)
         .await
@@ -165,10 +186,12 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         fingerprint(&reopened, &ready.id, original_head).await,
         original_history
     );
-    assert!(reopened
-        .agent_log(&ready.id, original_head, 200)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        reopened
+            .agent_log(&ready.id, original_head, 200)
+            .await
+            .unwrap(),
+        vec![tail]
+    );
     client.database(&name).drop().await.unwrap();
 }
