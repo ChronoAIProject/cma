@@ -149,7 +149,11 @@ async fn bound_runtime_with_conflicting_sandbox_identity_is_not_adopted_or_recla
     let harness = &fixture.harness;
     let (mut active, now) = fixture.active_snapshot().await;
     let mut spec = sandbox_spec(&active, "test").unwrap();
-    spec.sandbox_id = "sbx_other".into();
+    let other_id = SandboxId("sbx_other".into());
+    spec.sandbox_id = other_id.to_string();
+    spec.home_volume = Some(Box::new(
+        fixture.homes.retained_home(&other_id).attachment().unwrap(),
+    ));
     let other = harness.adapter.provision(&spec).await.unwrap();
     active.runtime.as_mut().unwrap().runtime_id = other.0.clone();
     fixture.seed(&active).await;
