@@ -1,0 +1,67 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { needsNavigationConfirmation, releaseNavigationGuard } from '../routing/navigationGuard';
+import { clearPersistedOnSignOut } from '../state/persisted';
+import { draft } from './fixtures';
+import { useWizardForm } from './wizardForm';
+import { blankContent } from './model';
+
+afterEach(() => {
+  releaseNavigationGuard();
+  clearPersistedOnSignOut();
+});
+
+it('restores unsaved edits for the same owner and revision and protects them from navigation', async () => {
+  const first = renderHook(() => useWizardForm('fixture-owner', draft, {}, 0));
+  act(() => {
+    first.result.current.form.setValue('content.presentation.title', 'Restored title', {
+      shouldDirty: true,
+    });
+  });
+  expect(needsNavigationConfirmation({ url: '/elsewhere', state: null })).toBe(true);
+  first.unmount();
+  const second = renderHook(() => useWizardForm('fixture-owner', draft, {}, 0));
+  await waitFor(() =>
+    expect(second.result.current.content.presentation.title).toBe('Restored title'),
+  );
+  expect(needsNavigationConfirmation({ url: '/elsewhere', state: null })).toBe(true);
+  second.unmount();
+  const third = renderHook(() => useWizardForm('different-owner', draft, {}, 0));
+  expect(third.result.current.content.presentation.title).toBe(draft.draft.presentation.title);
+});
+
+it('clears submitted drafts and stores the next edit against the saved revision', async () => {
+  const first = renderHook(() => useWizardForm('fixture-owner', draft, {}, 0));
+  const updated = { ...draft, draft_version: draft.draft_version + 1 };
+  act(() => first.result.current.resetSaved(updated));
+  act(() =>
+    first.result.current.form.setValue('content.presentation.title', 'Later edit', {
+      shouldDirty: true,
+    }),
+  );
+  first.unmount();
+  const second = renderHook(() => useWizardForm('fixture-owner', updated, {}, 0));
+  await waitFor(() => expect(second.result.current.content.presentation.title).toBe('Later edit'));
+});
+
+it('validates the content step independently and reports all fields in the second quick message', () => {
+  const { result } = renderHook(() => useWizardForm('fixture-owner', undefined, {}, 0));
+  const content = blankContent();
+  act(() =>
+    result.current.form.setValue('content', {
+      ...content,
+      presentation: { ...content.presentation, title: 'Example' },
+      quick_messages: [
+        { name: 'First', description: 'Description', text: 'Text' },
+        { name: 'First', description: '', text: '' },
+      ],
+    }),
+  );
+  act(() => expect(result.current.validateCurrentStep(0)).toBe(true));
+  act(() => expect(result.current.validateCurrentStep(2)).toBe(false));
+  expect(result.current.errors).toMatchObject({
+    'quick_messages.1.name': 'Give each quick message a different name.',
+    'quick_messages.1.description': 'Each quick message needs a description within 2,000 bytes.',
+    'quick_messages.1.text': 'Each quick message needs message text within 32,768 bytes.',
+  });
+});
