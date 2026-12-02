@@ -148,9 +148,6 @@ impl ResponsesV2State {
         self
     }
 
-    /// Enables the single-read retained-context path only for an explicit
-    /// rollout. The legacy path remains the default until its security and
-    /// latency evidence is accepted.
     pub fn new(
         agent_page_origin: crate::agent_page::AgentPageOrigin,
         commands: Arc<AgentCommandService>,

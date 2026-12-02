@@ -35,8 +35,6 @@ impl FeatureFlags {
     pub(crate) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        // Deployed configurations may still carry this validation-only key.
-        flag(lookup, "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED")?;
         let tail = rollout_tail::read(lookup)?;
         let flags = Self {
             session_guidance_v4: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED")?,

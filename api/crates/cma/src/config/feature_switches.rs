@@ -7,6 +7,9 @@ const MAX_PART_BYTES: usize = 4 * 1024;
 const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
 const RETIRED_DIAGNOSTICS: &str = "CHRONO_BINDING_DIAGNOSTICS_ENABLED";
 
+// Retired entries participate in bundle conflict checks by name only.
+const DISCARDED_BUNDLE_MEMBERS: &[&str] = &["CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED"];
+
 const STRING_SETTINGS: &[&str] = &[
     "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
     "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES",
@@ -82,7 +85,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_BOUNDED_INACTIVITY_LEGACY_LOG_ENABLED",
     "CHRONO_CMAEG_BINDING_PREPARATION_ENABLED",
     "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
-    "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
     "CHRONO_COMMAND_CANCEL_WAKE_ENABLED",
     "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED",
     "CHRONO_DOCUMENT_DELETION_ENABLED",
@@ -195,8 +197,8 @@ pub(super) fn with_bundle(
         .map(|(key, value)| (key, (value, BUNDLE.to_owned())))
         .collect();
 
-    let mut retired_diagnostics_present = false;
-    for source in numbered_parts(names, &mut retired_diagnostics_present)?.into_values() {
+    let mut discarded_standalone = BTreeMap::new();
+    for source in numbered_parts(names, &mut discarded_standalone)?.into_values() {
         let Some(raw) = lookup(&source)? else {
             continue;
         };
@@ -213,7 +215,7 @@ pub(super) fn with_bundle(
         }
         // A discarded entry participates in duplicate checks without reading its value.
         let standalone = if value.is_none() {
-            retired_diagnostics_present
+            discarded_standalone.get(key) == Some(&true)
         } else {
             lookup(key)?.is_some()
         };
@@ -227,7 +229,7 @@ pub(super) fn with_bundle(
     // Deployed bundles can carry the old key across an upgrade.
     bundled.remove(RETIRED_IMAGE_MANAGER_SWITCH);
     Ok(move |key: &str| {
-        if key == RETIRED_DIAGNOSTICS {
+        if discarded_bundle_key(key) {
             return Ok(None);
         }
         Ok(lookup(key)?.or_else(|| match bundled.get(key) {
@@ -237,14 +239,18 @@ pub(super) fn with_bundle(
     })
 }
 
+fn discarded_bundle_key(key: &str) -> bool {
+    key == RETIRED_DIAGNOSTICS || DISCARDED_BUNDLE_MEMBERS.contains(&key)
+}
+
 fn numbered_parts(
     names: impl IntoIterator<Item = String>,
-    retired_diagnostics_present: &mut bool,
+    discarded_standalone: &mut BTreeMap<String, bool>,
 ) -> Result<BTreeMap<u64, String>, String> {
     let mut parts = BTreeMap::new();
     for name in names {
-        if name == RETIRED_DIAGNOSTICS {
-            *retired_diagnostics_present = true;
+        if discarded_bundle_key(&name) {
+            discarded_standalone.insert(name.clone(), true);
         }
         let Some(suffix) = name.strip_prefix(PART_PREFIX) else {
             continue;
@@ -285,7 +291,7 @@ fn parse(
                     format!("{source} entry {index} must use a JSON string value for {name}")
                 })
                 .map(|(value, next)| (Some(value), next))?
-        } else if name == RETIRED_DIAGNOSTICS
+        } else if discarded_bundle_key(name)
             || SUPPORTED.contains(&name)
             || name == RETIRED_IMAGE_MANAGER_SWITCH
         {
@@ -293,7 +299,7 @@ fn parse(
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));
             let value = value.trim();
-            if name == RETIRED_DIAGNOSTICS {
+            if discarded_bundle_key(name) {
                 (None, next)
             } else if matches!(value, "true" | "false") {
                 (Some(value.to_owned()), next)
