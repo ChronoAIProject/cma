@@ -14,7 +14,7 @@ use layer2_core::sandbox::{
     InMemorySandboxStore, Sandbox, SandboxStoreError, TypedFailure, Workspace, WorkspaceOrigin,
     WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
-use layer2_core::{rfc3339_at, DeterministicKeyTree, SandboxId, WorkspaceId};
+use layer2_core::{rfc3339_at, DeterministicKeyTree, SandboxId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -112,10 +112,7 @@ impl NumberedCreateFixture {
                     .content
                     .workspace_name()
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                let key = ctx
-                    .keys()
-                    .supervisor_operation_key(&format!("profile-workspace-{index}"));
-                let id = WorkspaceId(format!("wks_{key}"));
+                let id = ctx.keys().bootstrap_workspace_id(index);
                 let mut lease = ActiveOpLease::successor(
                     None,
                     format!("workspace:{id}:create"),
@@ -272,9 +269,8 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
             .profiles
             .get(&parent, 0)
             .ok_or(SandboxStoreError::Conflict)?;
-        let key = claim.keys().supervisor_operation_key("default-workspace");
         let workspace = ColdWorkspaceSeed {
-            id: WorkspaceId(format!("wks_{key}")),
+            id: claim.keys().bootstrap_workspace_id(0),
             profile,
         };
         let persistence = FixtureTimeout {
