@@ -47,6 +47,12 @@ export type AppRoute =
 
 const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
 
+export type BotRoute = Extract<AppRoute, { kind: 'bots' | 'bot_new' | 'bot' }>;
+
+export function isBotRoute(route: AppRoute): route is BotRoute {
+  return route.kind === 'bots' || route.kind === 'bot_new' || route.kind === 'bot';
+}
+
 function isProfileKind(value: string): value is ProfileKind {
   return (PROFILE_KINDS as readonly string[]).includes(value);
 }

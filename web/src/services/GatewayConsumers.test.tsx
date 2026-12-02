@@ -165,15 +165,15 @@ it('announces a repeated read failure only when the retry settles', async () => 
   render(<GatewayConsumers viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
   const channel = () =>
     within(document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="assertive"]')!);
-  await screen.findByText(message);
-  const original = await channel().findByRole('img', { name: message });
+  const original = await channel().findByText(message, { exact: true });
   const retry = screen.getByRole('button', { name: 'Try again' });
   await userEvent.click(retry);
   expect(retry).toHaveFocus();
-  expect(channel().getByRole('img', { name: message })).toBe(original);
+  expect(channel().getByText(message, { exact: true })).toBe(original);
   await act(async () => rejectRetry(new Error(message)));
-  await waitFor(() => expect(channel().getByRole('img', { name: message })).not.toBe(original));
+  await waitFor(() => expect(channel().getAllByText(message, { exact: true })).toHaveLength(2));
   expect(retry).toHaveFocus();
   await userEvent.keyboard('{Enter}');
-  expect(await screen.findByText('No consumers yet.')).toBeVisible();
+  const consumers = within(screen.getByRole('region', { name: 'Consumers' }));
+  expect(await consumers.findByText('No consumers yet.')).toBeVisible();
 });

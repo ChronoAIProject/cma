@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { Header, MenuItem, MenuSection, Separator, Text } from 'react-aria-components';
+import { Header, MenuItem, MenuSection, Separator, Text } from 'react-aria-components/Menu';
 import { IconCheckOutline16 } from './icons';
 import type { MenuEntry, MenuItem as MenuItemProps } from './Menu';
 

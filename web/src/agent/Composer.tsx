@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -223,7 +224,7 @@ export function Composer({
     // History can finish after the owner has already focused a computer tab.
     // Initial readiness must not take keyboard input away from that control.
     if (usable && (!document.activeElement || document.activeElement === document.body))
-      inputRef.current?.focus({ preventScroll: true });
+      focusTarget(inputRef.current, { preventScroll: true });
   }, [usable]);
 
   const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;

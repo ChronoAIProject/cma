@@ -1,10 +1,12 @@
+import { browserStorage, tabStorage } from './persisted';
+
 const consentRecoveryKey = 'cma:legal-consent-recovery';
 const silentAttemptKey = 'cma.auth.silent-attempt';
 
 export function recordSilentSignInAttempt(onlyIfAbsent: boolean): boolean {
   try {
-    if (onlyIfAbsent && sessionStorage.getItem(silentAttemptKey) !== null) return false;
-    sessionStorage.setItem(silentAttemptKey, '1');
+    if (onlyIfAbsent && tabStorage().getItem(silentAttemptKey) !== null) return false;
+    tabStorage().setItem(silentAttemptKey, '1');
     return true;
   } catch {
     console.warn('Could not record the tab’s silent sign-in attempt.');
@@ -14,7 +16,7 @@ export function recordSilentSignInAttempt(onlyIfAbsent: boolean): boolean {
 
 export function clearSilentSignInAttempt(): void {
   try {
-    sessionStorage.removeItem(silentAttemptKey);
+    tabStorage().removeItem(silentAttemptKey);
   } catch {
     console.warn('Could not clear the tab’s silent sign-in attempt.');
   }
@@ -32,7 +34,7 @@ export function matchesRecoveredConsent(
 ): boolean {
   if (owner === undefined) return false;
   try {
-    return sessionStorage.getItem(consentRecoveryKey) === versionPair(owner, advertised, accepted);
+    return tabStorage().getItem(consentRecoveryKey) === versionPair(owner, advertised, accepted);
   } catch {
     console.warn('Could not read the tab’s terms recovery state.');
     return false;
@@ -41,7 +43,7 @@ export function matchesRecoveredConsent(
 
 export function rememberRecoveredConsent(owner: string, advertised: string, accepted: string) {
   try {
-    sessionStorage.setItem(consentRecoveryKey, versionPair(owner, advertised, accepted));
+    tabStorage().setItem(consentRecoveryKey, versionPair(owner, advertised, accepted));
   } catch {
     console.warn('Could not save the tab’s terms recovery state.');
   }
@@ -53,8 +55,8 @@ const CONFIRMED_SIGN_OUT_KEY = 'cma.auth.confirmed-sign-out';
 /** A confirmed sign-out on the standalone page must clear this tab on return. */
 export function consumeConfirmedSignOut(): boolean {
   try {
-    if (sessionStorage.getItem(CONFIRMED_SIGN_OUT_KEY) !== '1') return false;
-    sessionStorage.removeItem(CONFIRMED_SIGN_OUT_KEY);
+    if (tabStorage().getItem(CONFIRMED_SIGN_OUT_KEY) !== '1') return false;
+    tabStorage().removeItem(CONFIRMED_SIGN_OUT_KEY);
     return true;
   } catch {
     return false;
@@ -70,7 +72,7 @@ export function isSignOutNotice(value: unknown): value is string {
 
 export function readSignOutNotice(): string | null {
   try {
-    const notice = window.localStorage.getItem(SIGN_OUT_NOTICE_KEY);
+    const notice = browserStorage().getItem(SIGN_OUT_NOTICE_KEY);
     return isSignOutNotice(notice) ? notice : null;
   } catch {
     return null;
@@ -88,7 +90,7 @@ export function openSignOutChannel(): BroadcastChannel | undefined {
 export function publishSignOutNotice(): void {
   const notice = crypto.randomUUID();
   try {
-    window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, notice);
+    browserStorage().setItem(SIGN_OUT_NOTICE_KEY, notice);
   } catch {
     // Live delivery is independent of persistent storage.
   }
