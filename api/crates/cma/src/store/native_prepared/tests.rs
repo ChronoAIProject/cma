@@ -9,6 +9,7 @@ use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
 };
 
+mod adopted_workspace_removal;
 mod adoption_tests;
 mod agent_replay_tests;
 mod claim_race_tests;
@@ -366,7 +367,7 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     let record = ready(old);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
@@ -374,6 +375,15 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
         .await
         .unwrap();
     record
+}
+
+fn ready_receiver_token(record: &Record) -> mongodb::bson::Document {
+    doc! {
+        "holder": "fixture-prepared-worker",
+        "operation_id": format!("native-preparation:{}", record.payload.id),
+        "originating_fence": 1_i64,
+        "fence": 8_i64,
+    }
 }
 
 async fn admission(
