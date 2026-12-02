@@ -1,6 +1,18 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
+
+async function openPickerWithKeyboard(page: Page, button: Locator, name: string) {
+  // Focusing an offscreen picker can scroll its ancestor and dismiss the popup.
+  // Bring the button into view before sending the key that opens it.
+  await button.scrollIntoViewIfNeeded();
+  await button.focus();
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name, exact: true });
+  await expect(options).toBeVisible();
+  return options;
+}
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -41,8 +53,8 @@ for (const width of [390, 1600]) {
       const reasoning = page.getByRole('button', { name: 'Reasoning effort', exact: true });
       const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
       await expect(permissions).toHaveText('Guarded');
-      await reasoning.press('Enter');
-      const choices = page.getByRole('listbox', { name: 'Reasoning effort' }).getByRole('option');
+      const reasoningOptions = await openPickerWithKeyboard(page, reasoning, 'Reasoning effort');
+      const choices = reasoningOptions.getByRole('option');
       await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
       await choices.last().press('Enter');
       await expect(reasoning).toBeFocused();
@@ -91,8 +103,10 @@ for (const width of [390, 1600]) {
       for (let index = 0; index < 4; index += 1) await back.press('Enter');
       await expect(reasoning).toHaveText('Very high');
       await expect(permissions).toHaveText('Guarded');
-      await permissions.press('Enter');
-      await page.getByRole('option', { name: 'Autonomous', exact: true }).press('Enter');
+      const permissionOptions = await openPickerWithKeyboard(page, permissions, 'Permission level');
+      await permissionOptions
+        .getByRole('option', { name: 'Autonomous', exact: true })
+        .press('Enter');
       await expect(permissions).toBeFocused();
       await expect(permissions).toHaveText('Autonomous');
       for (let index = 0; index < 4; index += 1) await next.press('Enter');
