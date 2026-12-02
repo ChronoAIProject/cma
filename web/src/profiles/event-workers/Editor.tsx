@@ -39,6 +39,9 @@ interface EditorProps {
   readonly onNavigate: (route: AppRoute) => void;
 }
 
+const changedRevision =
+  'The saved revision changed. Reload the saved profile before submitting another revision.';
+
 export function EventWorkerEditor(props: EditorProps) {
   return <WorkerEditor key={JSON.stringify([props.viewerId, props.profileId])} {...props} />;
 }
@@ -67,20 +70,14 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     () => pending.current?.body,
   );
   const snapshot = read.data;
+  const [observed, setObserved] = useState<{
+    snapshot: NonNullable<typeof snapshot>;
+    reload: number;
+  }>();
   const [applied, setApplied] = useState<typeof snapshot>();
   const loading =
     profileId !== 'new' && (read.fetching || (snapshot === undefined && read.error === null));
   const [error, setError] = useState<string | undefined>(recovery.error);
-  if (snapshot && snapshot !== applied) {
-    setApplied(snapshot);
-    setRecord(snapshot.record);
-    setConflict(false);
-    setError(
-      snapshot.missingSources
-        ? 'Some source profiles are unavailable. The saved worker configuration is retained; select available sources to save a new revision.'
-        : undefined,
-    );
-  }
   const form = useForm<WorkerDraft, unknown, EventWorkerProfileInput>({
     defaultValues: workerDraft(recovery.intent?.body),
     values: applied?.draft,
@@ -114,6 +111,24 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     send: (value: EventWorkerProfileRecord, { signal }) =>
       client.retire(value.id, value.revision, { signal }),
   });
+  const busy = command.isPending || retireCommand.isPending;
+  if (snapshot && snapshot !== observed?.snapshot) {
+    const background = observed?.reload === reload;
+    setObserved({ snapshot, reload });
+    // The draft and its write revision stay paired until a requested reload succeeds.
+    if (record && background && (isDirty || revisionConflict || uncertain || busy)) {
+      if (snapshot.record.revision !== record.revision) setConflict(true);
+    } else {
+      setApplied(snapshot);
+      setRecord(snapshot.record);
+      setConflict(false);
+      setError(
+        snapshot.missingSources
+          ? 'Some source profiles are unavailable. The saved worker configuration is retained; select available sources to save a new revision.'
+          : undefined,
+      );
+    }
+  }
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -130,15 +145,17 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     setError(undefined);
     setReload((n) => n + 1);
   }
-  const visibleError = read.error === null ? error : problem(read.error);
-  const busy = command.isPending || retireCommand.isPending;
+  const visibleError =
+    read.error === null
+      ? (error ?? (revisionConflict ? changedRevision : undefined))
+      : problem(read.error);
 
   async function save(body?: EventWorkerProfileInput) {
     if (
       activeRequest.current ||
       loading ||
       recovery.error ||
-      revisionConflict ||
+      (revisionConflict && pending.current === undefined) ||
       record?.retired_at != null
     )
       return;
@@ -191,9 +208,6 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
             intent.expectedRevision !== undefined
           ) {
             setConflict(true);
-            setError(
-              'The saved revision changed. Reload the saved profile before submitting another revision.',
-            );
             return;
           }
         } else {
@@ -247,8 +261,10 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
       {visibleError === undefined ? null : (
         <div role="alert">
           <p>{visibleError}</p>
-          {revisionConflict ? (
-            <Button onClick={nextRead}>Reload saved profile</Button>
+          {revisionConflict && !uncertain ? (
+            <Button onClick={nextRead} disabled={loading || busy}>
+              Reload saved profile
+            </Button>
           ) : profileId !== 'new' && record === undefined ? (
             <Button onClick={nextRead}>Try again</Button>
           ) : null}
@@ -374,7 +390,12 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
               <Button
                 type="submit"
                 variant="primary"
-                disabled={busy || loading || recovery.error !== undefined || revisionConflict}
+                disabled={
+                  busy ||
+                  loading ||
+                  recovery.error !== undefined ||
+                  (revisionConflict && !uncertain)
+                }
               >
                 {busy
                   ? 'Saving…'
