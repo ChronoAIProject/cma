@@ -16,10 +16,12 @@ export function Tabs<Key extends string>({
   selected,
   onSelect,
   className,
+  activation,
   children,
 }: {
   readonly selected: Key | null;
   readonly onSelect: (key: Key) => void;
+  readonly activation?: 'automatic' | 'manual';
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -28,6 +30,7 @@ export function Tabs<Key extends string>({
       className={className}
       style={className === undefined ? { display: 'contents' } : undefined}
       selectedKey={selected ?? undefined}
+      keyboardActivation={activation}
       onSelectionChange={(key) => onSelect(key as Key)}
     >
       {children}
@@ -57,6 +60,7 @@ interface TabProps {
   readonly onFocus?: (element: HTMLElement) => void;
   readonly onHover?: () => void;
   readonly reveal?: boolean;
+  readonly isDisabled?: boolean;
 }
 
 // The collection uses the same selection state as the React Aria tab list and
@@ -64,15 +68,15 @@ interface TabProps {
 export const Tab = createLeafComponent<unknown, TabProps, HTMLButtonElement>(
   'item',
   function Tab(
-    { children, onFocus, onHover, reveal }: TabProps,
+    { children, onFocus, onHover, reveal, isDisabled }: TabProps,
     forwardedRef: ForwardedRef<HTMLButtonElement>,
     item: { readonly key: Key },
   ) {
     const ref = useObjectRef(forwardedRef);
     const state = useContext(TabListStateContext);
     if (state === null) throw new Error('Tab requires Tabs.');
-    const { tabProps, isSelected } = useTab({ key: item.key }, state, ref);
-    const { hoverProps } = useHover({ onHoverStart: onHover });
+    const { tabProps, isSelected } = useTab({ key: item.key, isDisabled }, state, ref);
+    const { hoverProps } = useHover({ onHoverStart: onHover, isDisabled });
     useLayoutEffect(() => {
       const button = ref.current;
       const list = button?.parentElement;
@@ -84,6 +88,7 @@ export const Tab = createLeafComponent<unknown, TabProps, HTMLButtonElement>(
         {...hoverProps}
         ref={ref}
         type="button"
+        disabled={isDisabled}
         onFocus={(event) => {
           tabProps.onFocus?.(event);
           onFocus?.(event.currentTarget);
