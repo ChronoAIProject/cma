@@ -430,8 +430,8 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
         AgentStartupPublication::Superseded,
     );
     assert_eq!(
-        store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(creation.agent)
+        store.get_agent(&creation.agent.id).await.unwrap().as_ref(),
+        Some(&creation.agent)
     );
     assert_eq!(
         store.get_worktree(&changed_tree.id).await.unwrap(),
