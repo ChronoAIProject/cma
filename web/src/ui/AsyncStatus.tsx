@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ComponentPropsWithoutRef } from 'react';
+import { useEffect, useRef, type ComponentPropsWithoutRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
 interface AsyncStatusProps {
@@ -21,15 +21,13 @@ export function AsyncStatus(props: AsyncStatusProps | StatusRegionProps) {
     // A persistent region lets assistive technology observe updates to rich or named content.
     return <Element {...region} role="status" aria-live={live} />;
   }
-  // Each message gets its own reference so a deferred announcement cannot
-  // accidentally read a later result.
+  // A new settled revision can repeat the same text.
   return (
     <StatusMessage key={JSON.stringify([props.kind, props.message, props.revision])} {...props} />
   );
 }
 
 function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
-  const id = useId();
   const source = useRef<HTMLElement>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -42,13 +40,13 @@ function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncSta
       ) {
         return;
       }
-      announce({ 'aria-labelledby': id }, kind === 'error' ? 'assertive' : 'polite');
+      // The announcement can outlive the visible status during a transition.
+      announce(message, kind === 'error' ? 'assertive' : 'polite');
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [id, kind]);
+  }, [kind, message]);
   return (
     <Element
-      id={id}
       className={className}
       ref={(element) => {
         source.current = element;
