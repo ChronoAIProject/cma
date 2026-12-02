@@ -6,7 +6,8 @@ use crate::agent_manager::takeover::{
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::binding::ProvidedCredential;
-use layer2_core::sandbox::{SandboxCredentialSource, SandboxStatus, SandboxStore};
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::{SandboxCredentialSource, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
