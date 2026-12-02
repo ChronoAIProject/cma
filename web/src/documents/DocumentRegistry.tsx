@@ -8,6 +8,7 @@ import {
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { DocumentGallery } from './DocumentGallery';
 import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
@@ -305,55 +306,17 @@ export function DocumentRegistry({
           {error}
         </Alert>
       ) : null}
-      <div className="document-gallery" aria-busy={loading}>
-        {items.map((document) => (
-          <div className="document-gallery__item" key={document.id}>
-            <a
-              className="document-card"
-              href={`/artifacts/${document.id}`}
-              onClick={(event) => {
-                if (
-                  event.button ||
-                  event.ctrlKey ||
-                  event.metaKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                openDocument(document.id);
-              }}
-            >
-              <div className="document-card__preview" aria-hidden="true">
-                <IconListPenOutline16 size={24} />
-                <span>{document.title}</span>
-              </div>
-              <div className="document-card__info">
-                <strong>{document.title}</strong>
-                <small>
-                  {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
-                  {new Date(document.updated_at).toLocaleDateString()}
-                </small>
-              </div>
-            </a>
-            {quota.snapshot?.state === 'ready' &&
-            quota.snapshot.deletion_available &&
-            document.access === 'owner' &&
-            document.owner_subject === viewer ? (
-              <Button
-                size="sm"
-                aria-label={`Delete ${document.title}`}
-                onClick={() => {
-                  deleted.current = false;
-                  setDeleting(document);
-                }}
-              >
-                Delete
-              </Button>
-            ) : null}
-          </div>
-        ))}
-      </div>
+      <DocumentGallery
+        items={items}
+        loading={loading}
+        viewer={viewer}
+        deletionAvailable={quota.snapshot?.state === 'ready' && quota.snapshot.deletion_available}
+        onOpen={openDocument}
+        onDelete={(document) => {
+          deleted.current = false;
+          setDeleting(document);
+        }}
+      />
       {loading ? (
         <SkeletonRows label="Loading artifacts" />
       ) : items.length === 0 && !error ? (
