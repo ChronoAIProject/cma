@@ -20,8 +20,18 @@ use crate::store::{
 };
 use crate::worker_supervision::Workers;
 use axum::http::{header, Method};
-use layer2_core::{resource_access::ResourceOwner, sandbox::Sandbox, SubjectId};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use layer2_core::{
+    resource_access::ResourceOwner, sandbox::Sandbox, CompensationDebtKind, SubjectId,
+};
+use mongodb::bson::{doc, DateTime, Document};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::sync::{watch, Notify};
 
 pub(super) const MINT_DIGEST: &str =
@@ -41,12 +51,24 @@ pub(super) fn fixture_issuer(peer: &Peer) -> Arc<KeyIssuer> {
     ))
 }
 
-struct Grants(SubjectId);
+struct Grants {
+    owner: SubjectId,
+    attempted: AtomicBool,
+    authorized: watch::Receiver<bool>,
+}
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for Grants {
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
-        assert_eq!(owner, &self.0);
+        assert_eq!(owner, &self.owner);
+        if !self.attempted.swap(true, Ordering::AcqRel) {
+            return Ok(None);
+        }
+        self.authorized
+            .clone()
+            .wait_for(|authorized| *authorized)
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(Some(SecretValue::new(GRANT.into())))
     }
 }
@@ -106,17 +128,29 @@ pub(super) async fn replay(
     )
     .unwrap();
     let (shutdown, signal) = watch::channel(false);
+    let (authorize, authorized) = watch::channel(false);
+    let wake = Arc::new(Notify::new());
     let retirement_wake = Arc::new(Notify::new());
+    let debts = database.collection::<Document>("outbox_debts");
+    let filter = doc! {
+        "sandbox_id": sandbox.id.as_str(),
+        "kind": CompensationDebtKind::CredentialRevoke.as_str(),
+    };
+    let original = debts.find_one(filter.clone()).await.unwrap().unwrap();
     let worker = OutboxWorker::spawn(
         OutboxDependencies {
             store: store.outbox_debts(),
             routing: DispatchRouting::fixture(),
-            wake: Arc::new(Notify::new()),
+            wake: wake.clone(),
             retirement_wake: retirement_wake.clone(),
             activity: Workers::new().get("outbox"),
             credentials: Some(CredentialEffects {
                 issuer,
-                grants: Arc::new(Grants(sandbox.owner.clone())),
+                grants: Arc::new(Grants {
+                    owner: sandbox.owner.clone(),
+                    attempted: AtomicBool::new(false),
+                    authorized,
+                }),
                 exact_keys: None,
             }),
             channels: Some(ChannelEffects {
@@ -130,6 +164,41 @@ pub(super) async fn replay(
         },
         signal,
     );
+    let retry = tokio::time::timeout(BOUND, async {
+        let filter = doc! {
+            "_id": original.get_str("_id").unwrap(),
+            "status": "pending",
+            "last_error": "reauthorization_required",
+        };
+        loop {
+            if let Some(row) = debts.find_one(filter.clone()).await.unwrap() {
+                break row;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("missing owner authority must durably defer the original credential debt");
+    for field in ["_id", "op_id", "op_fence", "payload"] {
+        assert_eq!(retry.get(field), original.get(field), "debt field {field}");
+    }
+    assert_eq!(retry.get_i64("attempts").unwrap(), 1);
+    let due = retry.get_i64("next_attempt_at_ms").unwrap();
+    assert!(due > original.get_i64("next_attempt_at_ms").unwrap());
+    let mint_path = format!("/api/v1/api-key-issuances/{ORIGINAL_MINT}/retirement");
+    assert_eq!(peer.count_route("GET", &mint_path), 0);
+    // Restore the owner's grant without changing the stored retry deadline.
+    authorize.send(true).unwrap();
+    let remaining = due
+        .saturating_sub(DateTime::now().timestamp_millis())
+        .max(0);
+    tokio::time::timeout(
+        BOUND,
+        tokio::time::sleep(Duration::from_millis(remaining.try_into().unwrap())),
+    )
+    .await
+    .expect("the first credential retry must become due within the fixture bound");
+    wake.notify_one();
     prove_remote_effects(peer, sandbox, channel).await;
     tokio::time::timeout(BOUND, async {
         loop {
@@ -147,6 +216,9 @@ pub(super) async fn replay(
     })
     .await
     .expect("the successor must settle each original debt");
+    let credential = debts.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(credential.get_str("status").unwrap(), "settled");
+    assert_eq!(credential.get_i64("attempts").unwrap(), 2);
     shutdown.send(true).unwrap();
     tokio::time::timeout(BOUND, worker)
         .await
