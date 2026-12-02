@@ -6,6 +6,13 @@ impl ControlPlaneComposition {
         stores: Arc<MongoStores>,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let (runtime_switch_routes, runtime_switch_refresh) =
+            crate::runtime_policy::Refresh::compose(
+                stores.runtime_switch_database(),
+                config.runtime_policy(),
+                config.runtime_switch_writes,
+            )
+            .await?;
         let creation_outcomes = creation_outcomes::open(config, &stores).await?;
         let (deletions, standing) = account_deletion::compose(config, &stores).await?;
         let activity = ActivityService::new(stores.activity.clone());
@@ -170,7 +177,7 @@ impl ControlPlaneComposition {
             hierarchy,
             Arc::clone(&operations),
         )
-        .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
+        .with_runtime_policy(config.runtime_policy())
         .with_runtime_updates(runtime.updates)
         .with_retained_recovery(runtime.recovery)
         .with_retained_reopening(runtime.reopen)
@@ -255,7 +262,7 @@ impl ControlPlaneComposition {
         })?;
         let (trigger_routes, launch_scheduler) = trigger.into_parts();
         let context = AgentContextService::new(
-            sandbox_service,
+            sandbox_service.clone(),
             workspace_service,
             projections.agents(),
             stores.sandbox_profiles.clone(),
@@ -284,6 +291,7 @@ impl ControlPlaneComposition {
             adapters.model_funding.clone(),
         )?
         .with_cancel_wake(cancel_wake.clone())
+        .with_idle_discovery_pacing(stores.sandbox_model.agent_command_admitted.clone())
         .with_turn_terminal_wake(stores.sandbox_model.agent_turn_terminal.clone());
         let (sandbox_control_scheduler, sandbox_control_service) = access::sandbox_control(
             &stores,
@@ -333,7 +341,14 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let accounts = routes::accounts(config, &stores, deletions, standing, projections.reads());
+        let accounts = routes::accounts(
+            config,
+            &stores,
+            deletions,
+            standing,
+            projections.reads(),
+            sandbox_service,
+        );
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)
             .merge(accounts)
@@ -374,7 +389,8 @@ impl ControlPlaneComposition {
             .merge(responses_v2)
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
-            .merge(layer1_public::rest::admin::router(admin));
+            .merge(layer1_public::rest::admin::router(admin))
+            .merge(runtime_switch_routes);
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
         let resource_routes = suggestion_control::routes(
@@ -444,6 +460,7 @@ impl ControlPlaneComposition {
         Ok(Self {
             creation_outcomes,
             activity_worker,
+            runtime_switch_refresh,
             workers,
             document_reclaimer,
             worker_observations: runtime::worker_observations(config, &stores),

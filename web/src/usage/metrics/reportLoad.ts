@@ -465,6 +465,7 @@ export function startReportLoad(
       entry.controller = undefined;
       liveEntries.delete(entry);
       entry.refreshing = false;
+      entry.settledCount += 1;
       release();
       notify(entry);
     });

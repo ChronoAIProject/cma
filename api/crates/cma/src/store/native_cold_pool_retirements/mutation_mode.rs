@@ -63,28 +63,63 @@ impl MongoColdPoolRetirements {
         let Some(scope) = scope else {
             return Ok(MutationMode::Discovery {});
         };
-        let scope = bson::serialize_to_bson(scope).map_err(|_| malformed())?;
+        let Some(row) = self.linear_authority(scope).await? else {
+            return Ok(MutationMode::Discovery {});
+        };
+        Ok(authority(&row)
+            .map(|authority| authority.mode)
+            .unwrap_or(MutationMode::Discovery {}))
+    }
+
+    pub(super) async fn linear_authority(
+        &self,
+        scope: &HomeVolumeScope,
+    ) -> Result<Option<Document>, StoreError> {
+        let id = authority_id(scope)?;
         // The primary must see revocation acknowledged before this read, even
         // when another replica's worker is resuming the retirement.
-        let row = self
-            .rows
-            .find_one(doc! {"_id": {"mutation_scope": scope}})
+        self.rows
+            .find_one(doc! {"_id": id, "journal_deployment": &self.deployment})
             .read_concern(ReadConcern::linearizable())
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
             .max_time(Duration::from_secs(2))
             .await
-            .map_err(|_| unavailable("read cold pool mutation authority"))?;
-        let Some(row) = row else {
-            return Ok(MutationMode::Discovery {});
-        };
-        let mode = row
-            .get_document("authorization")
-            .ok()
-            .filter(|_| matches!(row.get_i64("document_schema_version"), Ok(VERSION)))
-            .and_then(|value| bson::deserialize_from_document(value.clone()).ok());
-        if mode.is_none() {
-            tracing::warn!("invalid cold pool mutation authority, running discovery only");
-        }
-        Ok(mode.unwrap_or(MutationMode::Discovery {}))
+            .map_err(|_| unavailable("read cold pool mutation authority"))
     }
+}
+
+pub(super) fn authority_id(scope: &HomeVolumeScope) -> Result<Document, StoreError> {
+    scope.validate().map_err(|_| malformed())?;
+    Ok(doc! {"mutation_scope":bson::serialize_to_bson(scope).map_err(|_| malformed())?})
+}
+
+pub(super) struct Authority<'a> {
+    pub epoch: i64,
+    pub principal: &'a str,
+    pub mode: MutationMode,
+}
+
+pub(super) fn authority(row: &Document) -> Option<Authority<'_>> {
+    let epoch = row
+        .get_i64("authorization_epoch")
+        .ok()
+        .filter(|epoch| *epoch > 0)?;
+    let principal = row
+        .get_str("collector_principal")
+        .ok()
+        .filter(|principal| {
+            !principal.is_empty()
+                && principal.len() <= 512
+                && !principal.chars().any(char::is_control)
+        })?;
+    if row.get_i64("document_schema_version").ok() != Some(VERSION) {
+        return None;
+    }
+    let mode =
+        bson::deserialize_from_document(row.get_document("authorization").ok()?.clone()).ok()?;
+    Some(Authority {
+        epoch,
+        principal,
+        mode,
+    })
 }

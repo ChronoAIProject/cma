@@ -58,7 +58,7 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     drop(response);
 }
 
-struct Authority(SubjectId);
+pub(super) struct Authority(pub(super) SubjectId);
 pub(super) fn context(owner: &SubjectId) -> CallerContext {
     CallerContext {
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -106,6 +106,16 @@ impl OrganizationAuthority for Authority {
 }
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        caller: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(caller, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         caller: &CallerContext,
@@ -188,7 +198,8 @@ where
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         commands,
         services.reads(),
-    );
+    )
+    .with_control_receipt_lookup(true);
     if let Some(bindings) = bindings {
         responses = responses.with_bindings(bindings);
     }

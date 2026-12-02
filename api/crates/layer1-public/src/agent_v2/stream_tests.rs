@@ -485,6 +485,9 @@ mod lag;
 #[path = "stream_wake_tests.rs"]
 mod wake;
 
+#[path = "stream_wake_probe.rs"]
+pub(super) mod probe;
+
 #[path = "stream_observation_tests.rs"]
 mod observation_tests;
 #[path = "stream_standing_tests.rs"]

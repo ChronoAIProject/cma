@@ -100,6 +100,20 @@ is the Agent id). The first-party conversation surface uses the same public
 interfaces available to other clients. There is no terminal plane, separate
 Chat model, billing, sponsorship or repository-contribution workflow.
 
+With an OpenAI SDK configured for CMA's `/api/v2`, use `responses.create` with
+`stream: true` or the `responses.stream` helper to send text to an existing
+Agent. Use `responses.retrieve` for the durable result and
+`conversations.retrieve` and `conversations.items.list` for conversation history.
+
+For a response you can read, `responses.cancel` returns HTTP 422 with
+`response_cancel_unsupported`. To cancel an active turn, discover the CMA
+control at `GET /api/v2`. Read its target turn sequence and Agent revision,
+then submit `{"type":"cancel"}` as the control command with those values and an
+`Idempotency-Key`. Retry with the same key and body if the reply is lost.
+HTTP 202 acknowledges the control. Read the response or replay its events to
+confirm the outcome. An interrupted turn reports `incomplete` with reason
+`interrupted`.
+
 The general public MCP interface remains unsupported. A separate, authenticated
 runtime capability exposes only `agent_key_scope_revision` to request owner
 consent; Agents must wait for CMA's confirmed credential update before retrying

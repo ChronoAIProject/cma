@@ -17,13 +17,7 @@ impl OwnershipCoordinator {
     where
         F: Future<Output = Result<(), OwnershipError>>,
     {
-        if let Some(error) = authority.settlement_error() {
-            return Err(error);
-        }
         let mut state = within(until, async { Ok(authority.cleanup.lock().await) }).await?;
-        if let Some(error) = authority.settlement_error() {
-            return Err(error);
-        }
         if let Some(settlement) = state.settlement {
             return Ok(settlement);
         }
@@ -36,7 +30,7 @@ impl OwnershipCoordinator {
         }
         // A receiver that always times out must not starve the independent
         // newer-owner proof. This opportunity survives a dropped attempt.
-        if state.observe_next || self.is_draining() {
+        if state.observe_next || self.is_draining() || authority.settlement_error().is_some() {
             state.observe_next = false;
             let observation_until = until.min(Instant::now() + STAGE_BUDGET);
             match within(observation_until, async {
@@ -58,11 +52,12 @@ impl OwnershipCoordinator {
             }
         }
         state.observe_next = true;
-        let result = stage(until, revoke).await;
+        stage(until, revoke)
+            .await
+            .map_err(|error| authority.retain_settlement_error(error))?;
         if let Some(error) = authority.settlement_error() {
             return Err(error);
         }
-        result?;
         let release_until = until.min(Instant::now() + STAGE_BUDGET);
         within(release_until, async {
             authority.join_renewal_until(release_until).await?;
@@ -95,7 +90,7 @@ impl OwnershipCoordinator {
             ),
         )
         .await;
-        authority.settlement_error().map_or(result, Err)
+        result.map_err(|error| authority.retain_settlement_error(error))
     }
 
     pub async fn retirement_background(
@@ -119,30 +114,14 @@ impl OwnershipCoordinator {
             ),
         )
         .await;
-        if let Some(error) = authority.settlement_error() {
-            return Err(error);
-        }
-        match result {
+        match result.map_err(|error| authority.retain_settlement_error(error)) {
             Ok(settlement) => {
                 attempt.confirmed();
-                tracing::info!(parent: None,
-                    stage = "receiver_housekeeping",
-                    outcome = match settlement {
-                        Settlement::Released => "released",
-                        Settlement::Superseded { .. } => "superseded",
-                    },
-                    epoch = authority.token.epoch,
-                    "Ownership cleanup completed"
-                );
+                authority.log_ownership_cleanup_completed(settlement);
                 Ok(Some(settlement))
             }
-            Err(OwnershipError::Unavailable(_)) => {
-                tracing::debug!(parent: None,
-                    stage = "receiver_housekeeping",
-                    outcome = "pending",
-                    epoch = authority.token.epoch,
-                    "Ownership cleanup remains pending"
-                );
+            Err(error @ OwnershipError::Unavailable(_)) => {
+                authority.log_retirement_pending(&error);
                 Ok(None)
             }
             Err(error) => Err(error),

@@ -1,6 +1,7 @@
 import { Children, createContext, useContext, type ReactNode } from 'react';
 import { Skeleton } from './Skeleton';
 import { Button } from './Button';
+import { revealHorizontalItem } from './revealHorizontalItem';
 import './Table.css';
 
 /** One column's header. `end` aligns a count or the actions to the right edge. */
@@ -60,8 +61,26 @@ export function Table({
       aria-label={label}
       // The box scrolls sideways on a narrow screen; a keyboard must reach it.
       tabIndex={0}
+      onFocus={(event) => {
+        const { currentTarget, target } = event;
+        // Native focus scrolling can leave a control partly clipped. Ignore
+        // the region itself and focus events from portalled row dialogs.
+        if (
+          target instanceof HTMLElement &&
+          target !== currentTarget &&
+          currentTarget.contains(target)
+        ) {
+          // The shared focus ring extends 4px beyond the control's box.
+          revealHorizontalItem(currentTarget, target, 4);
+        }
+      }}
     >
-      <table className="table__grid" aria-label={label} aria-busy={loading || undefined}>
+      <table
+        className="table__grid"
+        role="table"
+        aria-label={label}
+        aria-busy={loading || undefined}
+      >
         <thead>
           <tr>
             {columns.map((column) => (
@@ -93,7 +112,7 @@ export function Table({
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           <SpanContext.Provider value={span}>
             {placeholder ? (
               Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (

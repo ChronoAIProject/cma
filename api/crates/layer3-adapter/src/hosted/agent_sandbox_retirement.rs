@@ -9,17 +9,23 @@ impl AgentSandboxBackend {
         receiver: &crate::receiver_failure::RetirementReceiver,
     ) -> Result<bool> {
         if receiver.pod.is_uid_only() {
-            return self
+            let response = self
                 .transport
-                .probe_unreachable_receiver(
+                .probe_retirement_receiver(
                     handle,
                     request,
                     home,
                     &receiver.owner,
                     Some(&receiver.pod.uid),
                 )
-                .await
-                .map(|observed| observed.as_ref() == Some(&receiver.pod));
+                .await?;
+            return match response {
+                crate::RetirementReceiverProbe::Unreachable(pod) if pod == receiver.pod => Ok(true),
+                crate::RetirementReceiverProbe::Reachable(pod) if pod == receiver.pod => Ok(false),
+                _ => Err(AdapterError::Unavailable(
+                    "retirement receiver proof is unavailable".into(),
+                )),
+            };
         }
         let binding = self
             .client

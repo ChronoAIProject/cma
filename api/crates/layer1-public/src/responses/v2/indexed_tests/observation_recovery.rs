@@ -8,6 +8,59 @@ use layer2_core::sandbox::{
 mod support;
 use support::{append_turn_commit, setup_live};
 
+#[path = "shared_indexed_replay.rs"]
+mod shared_indexed_replay;
+
+#[tokio::test]
+async fn shared_queued_frame_recaptures_when_dispatch_binds_before_release() {
+    let mut completed = beginning();
+    completed.extend([
+        message("answer from the bound turn"),
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Ready,
+        },
+    ]);
+    let (_fixture, _, facts, custody, router) = setup_live(completed, None).await;
+    // The first command batch supplies the queued record for page preparation.
+    // The next batch reads the dispatch, just before that page is released.
+    facts.read_queued_once.store(true, Ordering::SeqCst);
+    let response = observation_scope(
+        custody,
+        router.oneshot(request(
+            Method::POST,
+            "/api/v2/responses",
+            "owner-a",
+            Some("bind-before-release"),
+            Some(json!({
+                "conversation": "agt_indexed",
+                "input": "Hello",
+                "stream": true
+            })),
+        )),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(4),
+        axum::body::to_bytes(response.into_body(), 256 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let frames = events(&bytes);
+    assert_eq!(frames[0]["type"], "response.created");
+    assert_eq!(frames[1]["type"], "response.in_progress");
+    for (sequence, frame) in frames.iter().enumerate() {
+        assert_eq!(frame["sequence_number"], sequence);
+        assert_ne!(frame["type"], "error");
+    }
+    assert_eq!(frames.last().unwrap()["type"], "response.completed");
+    assert!(String::from_utf8_lossy(&bytes).contains("answer from the bound turn"));
+}
+
 #[tokio::test]
 async fn stream_pages_recovers_multi_revision_advances_and_non_output_revisions() {
     for (label, commits, expected_terminal, expected_text) in [

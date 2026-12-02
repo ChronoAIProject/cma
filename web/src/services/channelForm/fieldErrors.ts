@@ -1,5 +1,6 @@
 const labels: Record<string, string> = {
   name: 'Channel name',
+  slug: 'Provider',
   issuer: 'NyxID issuer',
   key_id: 'Signing key ID',
   bot_id: 'Bot ID',
@@ -23,7 +24,12 @@ const ruleWhenLabels: Record<string, string> = {
 function routingRuleLabel(path: string): string | undefined {
   if (path === '/routing/rules') return 'Routing rules';
   if (path === '/routing/max_targets') return 'Maximum consumers per event';
-  if (path === '/routing/default_targets') return 'Default consumer IDs';
+  const defaultTargets = /^\/routing\/default_targets(?:\/(\d+))?$/.exec(path);
+  if (defaultTargets) {
+    return defaultTargets[1] !== undefined
+      ? `Default consumer IDs ${Number(defaultTargets[1]) + 1}`
+      : 'Default consumer IDs';
+  }
   const id = /^\/routing\/rules\/(\d+)\/id$/.exec(path);
   if (id) return `Rule ${Number(id[1]) + 1} ID`;
   const targets = /^\/routing\/rules\/(\d+)\/targets(?:\/(\d+))?$/.exec(path);

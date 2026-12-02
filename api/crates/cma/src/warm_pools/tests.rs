@@ -67,6 +67,7 @@ pub(crate) fn target() -> PoolTarget {
         binding: None,
         target_replicas: 3,
         applied_revision: 0,
+        operator_resize: None,
         error: None,
         reconciliation_failure: None,
         lease: Some("lease".into()),
@@ -483,6 +484,7 @@ mod image_contract_tests;
 
 #[path = "resize_tests.rs"]
 mod resize;
+pub(super) use resize::PoolBackend;
 
 #[path = "retirement_tests.rs"]
 mod retirement_tests;
@@ -492,3 +494,6 @@ pub(crate) mod startup_tests;
 
 #[path = "runtime_pointer_tests.rs"]
 pub(crate) mod runtime_pointer;
+
+#[path = "reconcile_tests.rs"]
+mod reconcile_tests;

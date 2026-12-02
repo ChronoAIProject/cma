@@ -76,7 +76,7 @@ async fn snapshot_mode(
         } else {
             state
                 .reads
-                .read_response_stream_page(authorization, turn, key, Some(binding), |_| {
+                .read_response_stream_page(authorization, turn, key, false, Some(binding), |_| {
                     Box::pin(async {
                         Err(layer2_core::sandbox::AgentReadError::Unavailable(
                             "source format changed; reconnect at the same durable cursor".into(),
@@ -193,6 +193,18 @@ pub(super) async fn open(
     known_bound: Option<bool>,
     mut failures: ObservationFailures,
 ) -> Response {
+    let shared = state.reads.shared_observation_enabled()
+        && layer2_core::sandbox::agent_observation::observation_agent().is_some();
+    if shared
+        && known_bound == Some(true)
+        && matches!(
+            state.reads.output_is_indexed(&authorization).await,
+            Ok(true)
+        )
+    {
+        return super::stream_pages::open(state, authorization, receipt, after, failures, true)
+            .await;
+    }
     if let Err(failure) =
         review::check_with_preflight(&state, &authorization, &receipt, known_bound != Some(false))
             .await
@@ -203,14 +215,12 @@ pub(super) async fn open(
     // output. Avoid probing the output format and scanning the Agent log just
     // to construct their response.created frame; snapshot_mode still reads
     // the current Agent and applies the final authority fence.
-    if known_bound == Some(false)
-        || (state.reads.shared_observation_enabled()
-            && layer2_core::sandbox::agent_observation::observation_agent().is_some())
-    {
+    if known_bound == Some(false) || shared {
         // The response may bind after admission. Start with the metadata-only
         // header path, then let stream_pages select indexed or legacy output
         // from the first bound observation instead of freezing legacy routing.
-        return super::stream_pages::open(state, authorization, receipt, after, failures).await;
+        return super::stream_pages::open(state, authorization, receipt, after, failures, false)
+            .await;
     }
     let next = after.map_or(0, |after| after.saturating_add(1));
     let read_deadline = authorization.read_deadline();
@@ -229,7 +239,8 @@ pub(super) async fn open(
         }
     };
     if state.paged_events || indexed {
-        return super::stream_pages::open(state, authorization, receipt, after, failures).await;
+        return super::stream_pages::open(state, authorization, receipt, after, failures, false)
+            .await;
     }
     let initial = match legacy_refresh(&state, &authorization, &receipt, next, &mut failures).await
     {

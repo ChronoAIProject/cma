@@ -115,7 +115,8 @@ impl AgentRestartControl for AgentRestartService {
             .map_err(store_error)?
             .ok_or(AgentServiceError::NotFound)?;
         let has_stopped_turn = agent.stop_reason == Some(AgentStopReason::Owner)
-            && agent.conversation.active_turn.is_some();
+            && (agent.conversation.active_turn.is_some()
+                || agent.owner_restart_first_message_turn().is_some());
         let classify_unsupported = |error| {
             if has_stopped_turn && error == AgentServiceError::RestartRuntimeUnsupported {
                 AgentServiceError::RestartTurnUnsettled
@@ -124,7 +125,7 @@ impl AgentRestartControl for AgentRestartService {
             }
         };
         agent
-            .plan_owner_restart(&worktree, request.requested_at.clone())
+            .validate_owner_restart_preflight(&worktree, request.requested_at.clone())
             .map_err(|_| AgentServiceError::ControlConflict)?;
         request.observed_process = Some(
             self.observation

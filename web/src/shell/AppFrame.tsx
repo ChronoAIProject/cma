@@ -46,7 +46,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
-  readonly mainContentId?: string;
+  readonly mainContent?: { readonly id: string; readonly path?: string };
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -78,7 +78,7 @@ interface AppFrameProps {
 export function AppFrame({
   sidebar,
   center,
-  mainContentId,
+  mainContent,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -99,14 +99,15 @@ export function AppFrame({
   const sidebarOpener = useRef<HTMLButtonElement>(null);
   const [viewport, setViewport] = useState(0);
   /*
-   * Whether the tracks have been resolved at a measured width. Until then they
-   * are a placeholder solve for a zero-wide box, and easing out of it grew the
-   * centre in from nothing on every mount: its controls slid for the whole
-   * transition, so a press that landed early could release over another
-   * element and never become a click. The first measured layout is drawn as
-   * it is; only later width changes animate.
+   * The last measured frame width whose tracks have been resolved without
+   * easing. Before the first measurement they are a placeholder solve for a
+   * zero-wide box, and on a live viewport resize (such as desktop to mobile)
+   * easing fixed pixel tracks left the centre shifted and clipped past the
+   * narrower frame for the entire transition. Each measured width is drawn as
+   * it is; only user-driven sidebar/details changes at a steady width animate.
    */
-  const [settled, setSettled] = useState(false);
+  const [settledViewport, setSettledViewport] = useState(0);
+  const settled = viewport > 0 && settledViewport === viewport;
   const [taskSidebarChoice, setTaskSidebarChoice] = useState<boolean>();
   const [sidebarWidth, setSidebarWidth] = useState(taskLayout ? SIDEBAR_MIN : SIDEBAR_DEFAULT);
   const [detailsWidth, setDetailsWidth] = useState(DETAILS_MIN);
@@ -135,20 +136,38 @@ export function AppFrame({
     if (element === null) {
       return;
     }
-    const measure = () => {
+    let currentWidth = 0;
+    const measure = (sync = false) => {
       const width = element.getBoundingClientRect().width;
-      if (width > 0) {
-        setViewport(width);
+      if (width > 0 && width !== currentWidth) {
+        currentWidth = width;
+        if (sync) {
+          flushSync(() => {
+            setViewport(width);
+          });
+        } else {
+          setViewport(width);
+        }
       }
     };
     let frame: number | null = null;
+    const cancelScheduledMeasure = () => {
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
     const scheduleMeasure = () => {
       // Coalesced to one measurement per frame: a resize drag fires this far
       // faster than anything can be laid out in response.
       frame ??= requestAnimationFrame(() => {
         frame = null;
-        measure();
+        measure(true);
       });
+    };
+    const measureNow = () => {
+      cancelScheduledMeasure();
+      measure(true);
     };
     const measureOnForeground = () => {
       if (document.visibilityState !== 'visible') {
@@ -161,24 +180,24 @@ export function AppFrame({
        * Foregrounding is rare and needs the repaired layout immediately, so
        * bypass the frame throttle for this lifecycle edge.
        */
-      measure();
+      measureNow();
     };
     const observer = new ResizeObserver(scheduleMeasure);
     // ResizeObserver normally reports once after observe(), but a direct-load
     // frame must not depend on that delivery to give its center a width.
     measure();
     observer.observe(element);
-    window.addEventListener('resize', scheduleMeasure);
+    // Viewport resizes already fire at paint cadence; measuring immediately
+    // avoids a stale desktop-width frame clipped inside a narrowed viewport.
+    window.addEventListener('resize', measureNow);
     window.addEventListener('focus', measureOnForeground);
     document.addEventListener('visibilitychange', measureOnForeground);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('resize', measureNow);
       window.removeEventListener('focus', measureOnForeground);
       document.removeEventListener('visibilitychange', measureOnForeground);
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
+      cancelScheduledMeasure();
     };
   }, []);
 
@@ -190,7 +209,7 @@ export function AppFrame({
     // Resolve the measured tracks while transitions are still off, so turning
     // them on leaves nothing earlier for the columns to ease from.
     element.getBoundingClientRect();
-    setSettled(true);
+    setSettledViewport(viewport);
   }, [settled, viewport]);
 
   const narrow =
@@ -300,14 +319,25 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
+  // Give each destination a fresh link so native accessibility clients release the old URL.
   const skipLink =
-    mainContentId && !detailsModal ? (
+    mainContent && !detailsModal ? (
       <a
+        key={mainContent.path}
         className="frame__skip-link sr-only"
-        href={`#${mainContentId}`}
+        href={`${mainContent.path ?? ''}#${mainContent.id}`}
         onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
           const main = frameRef.current?.querySelector<HTMLElement>(
-            `#${CSS.escape(mainContentId)}`,
+            `#${CSS.escape(mainContent.id)}`,
           );
           if (!main) return;
           event.preventDefault();
@@ -362,7 +392,7 @@ export function AppFrame({
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
-          <div className="frame__topbar">
+          <header className="frame__topbar">
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
@@ -376,7 +406,7 @@ export function AppFrame({
               </button>
             )}
             <span className="frame__title">{phoneTitle}</span>
-          </div>
+          </header>
         ) : null}
         {center}
       </div>

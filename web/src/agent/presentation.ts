@@ -1,3 +1,4 @@
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
@@ -69,7 +70,7 @@ export function usePresentedRetainedInputs(
   }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, session, v2]);
 
   const retained = v2?.pending();
-  const inputCoolingDown = useInputCooldown(retained?.inputRetryAt);
+  const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);
   return {
     readSuggestionRequest: () => v2?.journal.read() ?? legacy?.journal.legacySuggestion.read(),
     pendingMessage:
@@ -82,21 +83,6 @@ export function usePresentedRetainedInputs(
     checkingInputReceipt,
     inputCoolingDown,
   };
-}
-
-function useInputCooldown(retryAt: number | undefined) {
-  const [elapsed, setElapsed] = useState<number>();
-  useEffect(() => {
-    if (retryAt === undefined || retryAt === elapsed) return;
-    const wake = () => {
-      const remaining = retryAt - Date.now();
-      if (remaining <= 0) setElapsed(retryAt);
-      else timer = setTimeout(wake, remaining);
-    };
-    let timer = setTimeout(wake, Math.max(0, retryAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [retryAt, elapsed]);
-  return retryAt !== undefined && retryAt !== elapsed;
 }
 
 function pendingInputKey(session: AgentV2Session | undefined) {
@@ -115,17 +101,20 @@ export function agentDisplayTitle(
   const metadata = agent.runtimeMetadata;
   const setupPreview =
     metadata?.descriptionSource === 'prompt_preview' && metadata.descriptionIsSetupPreview === true;
+  const ownerTitle = agent.ownerTitle?.trim();
+  if (ownerTitle) return ownerTitle;
   const configured = boundedTitle(agent.title);
-  return (
-    agent.ownerTitle?.trim() ||
+  const title =
     (configured !== agent.id && configured !== `Agent ${agent.id}` && configured) ||
     (!setupPreview &&
       boundedTitle(
         metadata?.description,
         metadata?.descriptionSource === 'prompt_preview' ? 48 : 64,
       )) ||
-    'Untitled task'
-  );
+    'Untitled task';
+  return title === 'Untitled agent' || title === agent.id || title === `Agent ${agent.id}`
+    ? 'Untitled task'
+    : title;
 }
 
 function boundedTitle(value: string | undefined, limit = 64): string | undefined {

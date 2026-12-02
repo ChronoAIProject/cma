@@ -134,7 +134,7 @@ async fn lifecycle_queue_ambiguous_write_waits_for_execution_evidence() {
             &agent.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             LATEST.into(),
         )
         .await

@@ -1,12 +1,12 @@
 import { useId } from 'react';
 import { Button } from '../../ui/Button';
-import { Choice, Section, StringList, TextField, Toggle } from './Fields';
+import { ConsumerTargetsField } from './ConsumerTargetsField';
+import { Section, StringList, TextField, Toggle } from './Fields';
 import { object, optional, records, strings, type Fields } from './model';
 import {
   activityKinds,
   channelConsumers,
   effectiveMaxTargets,
-  formatConsumerOption,
   isActivityKind,
   maxRuleIdLength,
   maxRoutingRules,
@@ -14,7 +14,6 @@ import {
   routingRulesValidation,
   ruleIdPattern,
   type ActivityKind,
-  type ChannelConsumerOption,
   type RuleValidation,
 } from './routingValidation';
 import { useServerFieldError } from './ValidationPath';
@@ -63,8 +62,7 @@ function ActivityKindsField({
           key={kind}
           label={activityKindLabels[kind]}
           value={selected.has(kind)}
-          invalid={Boolean(error)}
-          describedBy={error ? errorId : undefined}
+          groupErrorId={error ? errorId : undefined}
           onChange={(checked) => {
             if (checked) onChange(selected.has(kind) ? [...raw] : [...raw, kind]);
             else onChange(raw.filter((item) => item !== kind));
@@ -88,92 +86,6 @@ function ActivityKindsField({
           </Button>
         </div>
       ))}
-    </Section>
-  );
-}
-
-function RuleTargetsField({
-  ruleIndex,
-  value,
-  consumers,
-  maxTargets,
-  validation,
-  onChange,
-}: {
-  ruleIndex: number;
-  value: unknown;
-  consumers: readonly ChannelConsumerOption[];
-  maxTargets: number;
-  validation: RuleValidation;
-  onChange: (next: string[]) => void;
-}) {
-  const path = `/routing/rules/${ruleIndex}/targets`;
-  const label = `Rule ${ruleIndex + 1} target IDs`;
-  const errorId = useId();
-  const serverError = useServerFieldError(path);
-  const sectionError = validation.targets ?? serverError;
-  const targets = Array.isArray(value)
-    ? value.map((item) => (typeof item === 'string' ? item : String(item)))
-    : [];
-  const used = new Set(targets);
-  const nextUnused = consumers.find((consumer) => !used.has(consumer.id));
-  return (
-    <Section title={label} path={path}>
-      {sectionError ? (
-        <p id={errorId} className="channel-field-error">
-          {sectionError}
-        </p>
-      ) : null}
-      {targets.map((item, targetIndex) => {
-        const otherSelected = new Set(targets.filter((_, i) => i !== targetIndex));
-        const options: { value: string; label: string; unavailable?: string }[] = consumers.map(
-          (consumer) => ({
-            value: consumer.id,
-            label: formatConsumerOption(consumer),
-            unavailable: otherSelected.has(consumer.id) ? 'Already targeted' : undefined,
-          }),
-        );
-        if (item && !options.some((option) => option.value === item)) {
-          options.push({ value: item, label: item, unavailable: 'Not attached' });
-        }
-        const overflowRow = targets.length > maxTargets && targetIndex >= maxTargets;
-        const sectionInvalidRow = Boolean(serverError) && targetIndex === 0;
-        const showSectionError = Boolean(sectionError) && (overflowRow || sectionInvalidRow);
-        return (
-          <div className="channel-form-row" key={targetIndex}>
-            <Choice
-              path={`${path}/${targetIndex}`}
-              label={`${label} ${targetIndex + 1}`}
-              value={item}
-              options={options}
-              validationMessage={validation.targetItems[targetIndex]}
-              invalid={showSectionError}
-              describedBy={showSectionError ? errorId : undefined}
-              onChange={(next) =>
-                onChange(targets.map((current, i) => (i === targetIndex ? next : current)))
-              }
-            />
-            <Button
-              onClick={() => onChange(targets.filter((_, i) => i !== targetIndex))}
-              aria-label={`Remove ${label} ${targetIndex + 1}`}
-            >
-              Remove
-            </Button>
-          </div>
-        );
-      })}
-      <Button
-        aria-describedby={sectionError ? errorId : undefined}
-        disabled={targets.length >= maxTargets || !nextUnused}
-        onClick={() => {
-          if (nextUnused) onChange([...targets, nextUnused.id]);
-        }}
-      >
-        Add {label}
-      </Button>
-      {!nextUnused && targets.length > 0 && targets.length < maxTargets ? (
-        <p className="channel-field-hint">All channel consumers are already targeted.</p>
-      ) : null}
     </Section>
   );
 }
@@ -244,12 +156,13 @@ export function RoutingRulesSection({
                 onChange={(v) => updateRule(index, { ...rule, when: { ...when, [key]: v } })}
               />
             ))}
-            <RuleTargetsField
-              ruleIndex={index}
+            <ConsumerTargetsField
+              path={`/routing/rules/${index}/targets`}
+              label={`Rule ${index + 1} target IDs`}
               value={rule.targets}
               consumers={consumers}
               maxTargets={maxTargets}
-              validation={ruleErrors}
+              validation={{ error: ruleErrors.targets, itemErrors: ruleErrors.targetItems }}
               onChange={(targets) => updateRule(index, { ...rule, targets })}
             />
             <div className="service-actions">

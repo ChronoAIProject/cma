@@ -1,11 +1,19 @@
 use super::ConfigError;
-use std::{env, fs};
+use crate::effective_config::{conditional, masked, native};
+use cma_effective_config::{Origin, Protected, Setting};
+use std::fs;
 
 /// Accept Kubernetes Secret environment injection, retaining optional file
 /// configuration for existing operators. Refuse ambiguous sources at startup.
-pub(crate) fn read(name: &'static str, file_name: &'static str) -> Result<String, ConfigError> {
-    let direct = env::var_os(name);
-    let file = env::var_os(file_name);
+pub(crate) fn read(
+    setting: &'static Setting<Protected>,
+    file_setting: &'static Setting<Protected>,
+) -> Result<String, ConfigError> {
+    let name = setting.descriptor().name();
+    let file_name = file_setting.descriptor().name();
+    let direct = native(setting);
+    let file = native(file_setting);
+    let via_file = file.is_some();
     let content = match (direct, file) {
         (Some(_), Some(_)) => {
             return Err(ConfigError::InvalidManagement {
@@ -33,6 +41,13 @@ pub(crate) fn read(name: &'static str, file_name: &'static str) -> Result<String
         return Err(ConfigError::InvalidManagement {
             detail: format!("{name} must contain one non-empty line"),
         });
+    }
+    if via_file {
+        masked(setting, Origin::SecretFile);
+        masked(file_setting, Origin::SecretFile);
+    } else {
+        masked(setting, Origin::Env);
+        conditional(file_setting);
     }
     Ok(value)
 }

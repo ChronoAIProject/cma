@@ -20,7 +20,11 @@ import { hasChannelAddress } from './channelTypes';
 import { useChannelRecords } from './useChannelRecords';
 import { duplicateChannelLabels } from './channelLabels';
 import { RelayCapabilitiesProvider } from './RelayCapabilities';
-import { readNewChannelDraft, setNewChannelDraftOpen } from './channelForm/newChannelDraft';
+import {
+  clearNewChannelDraft,
+  readNewChannelDraft,
+  setNewChannelDraftOpen,
+} from './channelForm/newChannelDraft';
 import { RecoverChannelCreation } from './channelForm/RecoverChannelCreation';
 import './EventGateway.css';
 
@@ -80,12 +84,16 @@ function EventGatewayBody({
     }
   }, [active, creating, restoreRevision, createOrigin, contentId]);
   const [createStarted, setCreateStarted] = useState(recovered !== undefined);
+  const [createPending, setCreatePending] = useState(false);
   const [created, setCreated] = useState<Channel>();
   const [deleted, setDeleted] = useState<readonly string[]>([]);
   const evidence = useChannelRecords(channels.value, created);
   const refresh = () => {
     evidence.beginRefresh();
     channels.refresh();
+  };
+  const requestRefresh = () => {
+    if (!channels.busy) refresh();
   };
   const stale = channels.busy || Boolean(channels.error);
   const rows =
@@ -131,6 +139,17 @@ function EventGatewayBody({
     setCreating(false);
     setNewChannelDraftOpen(session.subject, false);
   };
+  const cancelCreate = () => {
+    setRestoreRevision((value) => value + 1);
+    setCreating(false);
+    if (createPending || recovered?.record) {
+      setNewChannelDraftOpen(session.subject, false);
+      return;
+    }
+    setCreateStarted(false);
+    setRecovered(undefined);
+    clearNewChannelDraft(session.subject);
+  };
   const finishCreate = (channel?: Channel) => {
     if (channel) {
       setCreated(channel);
@@ -138,6 +157,7 @@ function EventGatewayBody({
     }
     setCreating(false);
     setCreateStarted(false);
+    setCreatePending(false);
     setRecovered(undefined);
     refresh();
   };
@@ -160,15 +180,15 @@ function EventGatewayBody({
         <button
           type="button"
           className="navigation-filters__toggle"
-          disabled={channels.busy}
-          onClick={refresh}
+          aria-disabled={channels.busy}
+          onClick={requestRefresh}
           aria-label="Refresh channels"
           title="Refresh channels"
         >
           <IconRefreshOutline16 />
         </button>
       </div>
-      <PageStatus error={welcomeError ? undefined : channels.error} retry={refresh} />
+      <PageStatus error={welcomeError ? undefined : channels.error} retry={requestRefresh} />
       {channels.value && items.length === 0 ? (
         <p className="gateway-sidebar__empty">No channels yet.</p>
       ) : null}
@@ -254,11 +274,12 @@ function EventGatewayBody({
               ownerSubject={session.subject}
               recoverDraft
               initialDraft={recovered}
+              onPendingChange={setCreatePending}
               denied={denied}
               onDone={finishCreate}
             />
           )}
-          <Button onClick={exitCreate}>Cancel</Button>
+          <Button onClick={cancelCreate}>Cancel</Button>
         </section>
       ) : null}
       {workspaces.map((channel) => (
@@ -293,7 +314,7 @@ function EventGatewayBody({
       ))}
       {welcomeError ? (
         <div className="gateway-empty">
-          <PageStatus busy={channels.busy} error={welcomeError} retry={refresh} />
+          <PageStatus busy={channels.busy} error={welcomeError} retry={requestRefresh} />
         </div>
       ) : welcome ? (
         <GatewayWelcome

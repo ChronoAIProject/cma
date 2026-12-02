@@ -8,12 +8,16 @@ use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};
 use std::time::{Duration, SystemTime};
 
+#[path = "onboarding_first_message_tests/admission_race.rs"]
+mod admission_race;
 #[path = "onboarding_first_message_tests/fixture.rs"]
 mod fixture;
 #[path = "onboarding_first_message_tests/legacy.rs"]
 mod legacy;
 #[path = "onboarding_first_message_tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "onboarding_first_message_tests/owner_lifecycle_stop.rs"]
+mod owner_lifecycle_stop;
 use fixture::{owner_context, Fixture};
 
 #[tokio::test]

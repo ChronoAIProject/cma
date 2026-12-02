@@ -12,7 +12,11 @@ const RUNTIME_UNAVAILABLE_CODES = new Set([
 export type FileBlockReason = 'denied' | 'runtime_unavailable' | 'read_only';
 
 function isDeniedFileError(error: AgentFileError): boolean {
-  return [401, 403].includes(error.status) || error.code === 'resource_not_found';
+  return (
+    (error.status === 403 && error.code !== 'file_rename_permission') ||
+    error.status === 401 ||
+    error.code === 'resource_not_found'
+  );
 }
 
 export function isAccessDeniedError(cause: unknown): cause is AgentFileError {
@@ -77,6 +81,8 @@ export function useFileAccessState({
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
   const runtimeUnavailableRef = useRef(false);
   const [error, setErrorState] = useState<string>();
+  // A preview read does not bring the directory listing up to date.
+  const [renameRefreshPath, setRenameRefreshPath] = useState<string>();
   // A later successful listing of the failed folder clears its alert (#2268).
   const listingFailure = useRef<string | undefined>(undefined);
   const setError = useCallback((message?: string) => {
@@ -91,15 +97,16 @@ export function useFileAccessState({
     (path: string) => {
       const wasUnavailable = runtimeUnavailableRef.current;
       markRuntimeReady();
+      setRenameRefreshPath((pending) => (pending === path ? undefined : pending));
       if (listingFailure.current === path || wasUnavailable) setError(undefined);
     },
     [markRuntimeReady, setError],
   );
-  const failure = useCallback(
-    (cause: unknown, download = false) => {
-      setError(fileAccessErrorMessage(cause));
+  const handleAccessFailure = useCallback(
+    (cause: unknown, download: boolean) => {
       if (isAccessDeniedError(cause)) {
         setDenied(true);
+        setRenameRefreshPath(undefined);
         markRuntimeReady();
         onDenied(cause, download);
       } else if (isRuntimeUnavailableError(cause)) {
@@ -108,19 +115,32 @@ export function useFileAccessState({
         onRuntimeUnavailable();
       }
     },
-    [markRuntimeReady, onDenied, onRuntimeUnavailable, setError],
+    [markRuntimeReady, onDenied, onRuntimeUnavailable],
+  );
+  const failure = useCallback(
+    (cause: unknown, download = false) => {
+      setError(fileAccessErrorMessage(cause));
+      handleAccessFailure(cause, download);
+    },
+    [handleAccessFailure, setError],
   );
   const markListingFailure = useCallback(
-    (path: string, cause: unknown) => {
+    (path: string, cause: unknown, afterRename = false) => {
+      if (afterRename && !isAccessDeniedError(cause)) {
+        setRenameRefreshPath(path);
+        handleAccessFailure(cause, false);
+        return;
+      }
       failure(cause);
       listingFailure.current = path;
     },
-    [failure],
+    [failure, handleAccessFailure],
   );
   const blockReason = fileBlockReason({ denied, runtimeUnavailable, readOnly });
   return {
     denied,
     error,
+    renameRefreshPath,
     blockReason,
     blocked: blockReason !== undefined,
     setError,

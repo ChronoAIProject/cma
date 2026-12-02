@@ -1,9 +1,9 @@
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import type { MenuEntry } from '../ui/Menu';
-import { PERMISSION_CHOICES } from './permissionModes';
+import { effort, permission } from '../vocabulary/agentSettings';
 
 type Effort = AgentSettingsView['reasoning_effort'];
-type Permission = AgentSettingsView['permission_mode'];
+const PROVIDER_DEFAULT = 'Provider default';
 
 /**
  * Every effort level the settings contract accepts, in order.
@@ -11,21 +11,10 @@ type Permission = AgentSettingsView['permission_mode'];
  * The model catalog reports no narrower set per model, so these are the
  * slider's stops for every model.
  */
-export const EFFORT_STOPS: readonly { readonly value: Effort; readonly label: string }[] = [
-  { value: 'minimal', label: 'Minimal' },
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'x_high', label: 'Very high' },
-];
-
-export function effortLabel(effort: Effort): string {
-  return EFFORT_STOPS.find((stop) => stop.value === effort)?.label ?? effort;
-}
-
-export function permissionLabel(permission: Permission): string {
-  return PERMISSION_CHOICES.find((choice) => choice.value === permission)?.label ?? permission;
-}
+const efforts = ['minimal', 'low', 'medium', 'high', 'x_high'] as const satisfies readonly Effort[];
+export const EFFORT_STOPS = efforts.map((value) => ({ value, label: effort.label(value) }));
+export const effortLabel = effort.label;
+export const permissionLabel = permission.label;
 
 function modelNames(models: readonly AgentModelOption[]): Map<string, string> {
   const names = models.map((model) => ({
@@ -46,7 +35,7 @@ function modelNames(models: readonly AgentModelOption[]): Map<string, string> {
 
 /** The catalog's name for a model, disambiguated with its ID when needed. */
 export function modelLabel(models: readonly AgentModelOption[], model: string): string {
-  return modelNames(models).get(model) ?? model;
+  return model === '' ? PROVIDER_DEFAULT : (modelNames(models).get(model) ?? model);
 }
 
 /**
@@ -61,9 +50,12 @@ export function modelEntries(models: readonly AgentModelOption[], current: strin
       : [
           {
             id: current,
-            label: current,
+            label: current === '' ? PROVIDER_DEFAULT : current,
             disabled: true,
-            reason: 'Current model is not in the available catalog.',
+            reason:
+              current === ''
+                ? 'The runtime chooses the model.'
+                : 'Current model is not in the available catalog.',
           },
         ]),
     ...models.map((model) => ({

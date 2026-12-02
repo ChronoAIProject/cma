@@ -466,7 +466,7 @@ async fn writer_caller_reserved_command_naturally_adopts_then_publishes_and_sett
             &ready.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("natural answer"),
+            &chunk("natural answer"),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -476,7 +476,7 @@ async fn writer_caller_reserved_command_naturally_adopts_then_publishes_and_sett
             &ready.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

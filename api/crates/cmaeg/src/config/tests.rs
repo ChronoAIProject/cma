@@ -2,10 +2,11 @@ use super::*;
 
 #[test]
 fn duration_defaults_are_positive() {
+    use cma_effective_config::{ReadPhase, Scope, Setting};
+    static MISSING: Setting<std::time::Duration> =
+        Setting::duration("__missing_cmaeg_key__", Scope::Serve, ReadPhase::Startup);
     assert_eq!(
-        positive_duration("__missing_cmaeg_key__", 2_000)
-            .unwrap()
-            .as_millis(),
+        positive_duration(&MISSING, 2_000).unwrap().as_millis(),
         2_000
     );
 }

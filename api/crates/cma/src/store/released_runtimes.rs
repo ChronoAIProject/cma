@@ -143,6 +143,13 @@ impl MongoReleasedRuntimes {
     pub(crate) async fn observation(
         &self,
     ) -> Result<(ReleasedLaneRecord, Option<ReleasedLaneRecord>), SandboxStoreError> {
+        let [agent, machine] = self.observe_lanes().await?;
+        Ok((agent.ok_or(SandboxStoreError::NotFound)?, machine))
+    }
+
+    pub(super) async fn observe_lanes(
+        &self,
+    ) -> Result<[Option<ReleasedLaneRecord>; 2], SandboxStoreError> {
         let mut session = self
             .database
             .client()
@@ -167,8 +174,7 @@ impl MongoReleasedRuntimes {
                 .transpose()?
                 .map(|document| document.record);
         }
-        let [agent, machine] = lanes;
-        Ok((agent.ok_or(SandboxStoreError::NotFound)?, machine))
+        Ok(lanes)
     }
 
     pub(super) async fn has_served_image(

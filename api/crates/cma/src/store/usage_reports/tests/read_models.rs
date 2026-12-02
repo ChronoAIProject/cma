@@ -25,7 +25,9 @@ async fn retained_sandbox_quarantine_preserves_usage_and_healthy_metadata() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].state.sandbox_id, first.sandbox_id);
     assert!(rows[0].sandbox.is_none());
+    assert!(rows[0].sandbox_quarantined);
     assert_eq!(rows[1].sandbox.as_ref(), Some(&healthy));
+    assert!(!rows[1].sandbox_quarantined);
     drop(session);
     store.db.drop().await.unwrap();
 }

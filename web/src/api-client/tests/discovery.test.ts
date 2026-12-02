@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Cma } from '../client.js';
 import { resolveConfig, type ResponseMetadata } from '../config.js';
 import { readConformance, toConformance } from '../discovery.js';
-import { ProtocolError } from '../errors.js';
+import { ApiError, ProtocolError } from '../errors.js';
 import { transport } from './resource-fixtures.js';
 
 /** @vitest-environment node */
@@ -121,5 +121,18 @@ describe('anonymous deployment discovery', () => {
       test.answer(malformed);
       await expect(test.client.readOpenApi()).rejects.toBeInstanceOf(ProtocolError);
     }
+  });
+
+  it('preserves a named discovery outage and its retry interval', async () => {
+    const reply = Response.json(
+      { status: 503, code: 'service_unavailable', title: 'Service unavailable' },
+      { status: 503, headers: { 'content-type': 'application/problem+json', 'retry-after': '2' } },
+    );
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(reply);
+    const client = new Cma({ baseUrl: 'https://contract.example', fetch });
+    const error: unknown = await client.readOpenApi().catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 503, code: 'service_unavailable', retryAfterMs: 2000 });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::Notify;
 
 struct ReplayProgressDirectory(PathBuf);
 
@@ -54,15 +55,18 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
     let fixture = ReplayFixture::open(true, true).await;
     let (admitted, command) = oneshot::channel();
     let admitted = Arc::new(Mutex::new(Some(admitted)));
+    let replay_resumed = Arc::new(Notify::new());
+    let replay_resumed_by_request = replay_resumed.clone();
     let submitter = fixture.submitter.clone();
     let reader = fixture.reader.clone();
     let agent = fixture.agent.clone();
     let app = Router::new().fallback(move |mut incoming: Request<Body>| {
-        let (submitter, reader, agent, admitted) = (
+        let (submitter, reader, agent, admitted, replay_resumed) = (
             submitter.clone(),
             reader.clone(),
             agent.clone(),
             admitted.clone(),
+            replay_resumed_by_request.clone(),
         );
         async move {
             let method = incoming.method().clone();
@@ -88,20 +92,20 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
                         .send((id, dispatched))
                         .unwrap();
                     ready.await.unwrap();
-                    let (parts, body) = response.into_parts();
-                    // Close the POST stream after its first two durable frames.
-                    let cut = body
-                        .into_data_stream()
-                        .take(2)
-                        .enumerate()
-                        .map(|(index, bytes)| {
-                            let bytes = bytes.unwrap();
-                            assert_eq!(frame(&bytes).unwrap().0, index as u64);
-                            Ok::<_, std::convert::Infallible>(bytes)
-                        });
-                    Response::from_parts(parts, Body::from_stream(cut))
+                    cut_stream(response, 0, 1)
                 }
-                Method::GET => reader.oneshot(incoming).await.unwrap(),
+                Method::GET => {
+                    let first_replay = incoming.uri().query() == Some("starting_after=1");
+                    let response = reader.oneshot(incoming).await.unwrap();
+                    assert_eq!(response.status(), StatusCode::OK);
+                    if first_replay {
+                        // Deliver the first text delta at cursor 4, then close the stream.
+                        cut_stream(response, 2, 4)
+                    } else {
+                        replay_resumed.notify_one();
+                        response
+                    }
+                }
                 _ => panic!("unexpected SDK method {method}"),
             };
             response.headers_mut().insert("x-request-id", request_id);
@@ -171,6 +175,8 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
         );
         let active = writer.get_agent(&before.id).await.unwrap().unwrap();
         assert_eq!(active.conversation.active_turn, Some(turn));
+        // The second GET reaches the server while the Mongo turn is still active.
+        replay_resumed.notified().await;
     } else {
         append(
             &recorder,
@@ -199,10 +205,24 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
     fixture
         .assert_settled(&writer, &before, "part A part B")
         .await;
-    eprintln!("Web SDK cursor-1 replay passed with incremental text {writer_on}");
+    eprintln!("Web SDK repeated replay passed with incremental text {writer_on}");
     server.abort();
     let _ = server.await;
     fixture.client.database(&fixture.name).drop().await.unwrap();
+}
+
+fn cut_stream(response: Response, first: u64, last: u64) -> Response {
+    let (parts, body) = response.into_parts();
+    let prefix = body
+        .into_data_stream()
+        .take((last - first + 1) as usize)
+        .enumerate()
+        .map(move |(index, bytes)| {
+            let bytes = bytes.unwrap();
+            assert_eq!(frame(&bytes).unwrap().0, first + index as u64);
+            Ok::<_, std::convert::Infallible>(bytes)
+        });
+    Response::from_parts(parts, Body::from_stream(prefix))
 }
 
 async fn next_observation(lines: &mut tokio::io::Lines<BufReader<ChildStdout>>) -> String {

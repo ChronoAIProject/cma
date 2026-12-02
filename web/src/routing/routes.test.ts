@@ -36,6 +36,7 @@ const ROUTES: readonly AppRoute[] = [
   { kind: 'launch', launchId: 'lch_123' },
   { kind: 'operations' },
   { kind: 'usage' },
+  { kind: 'account_deletion' },
 ];
 
 describe('application routes', () => {
@@ -102,6 +103,43 @@ describe('application routes', () => {
     expect(window.location.pathname).toBe('/operations');
     expect(result.current.route).toEqual({ kind: 'operations' });
   });
+
+  it('replaces only the Personal inventory entry and preserves its URL and history metadata', () => {
+    window.history.replaceState({ other: 'kept' }, '', '/agents?example=1#inventory');
+    const { result, unmount } = renderHook(() => useAppRouter());
+    const length = window.history.length;
+    const position = window.history.state.cmaNavigation;
+    act(() => result.current.navigate({ kind: 'inventory', status: 'paused' }, { replace: true }));
+    expect(result.current.route).toEqual({ kind: 'inventory', status: 'paused' });
+    expect(window.history.length).toBe(length);
+    expect(window.location.search + window.location.hash).toBe('?example=1#inventory');
+    expect(window.history.state).toMatchObject({
+      other: 'kept',
+      cmaNavigation: position,
+      inventoryStatus: 'paused',
+    });
+    act(() => result.current.navigate({ kind: 'inventory' }));
+    expect(result.current.route).toEqual({ kind: 'inventory' });
+    expect(window.history.state.inventoryStatus).toBeNull();
+    unmount();
+  });
+
+  it.each([
+    { path: '/agents', status: 'unsupported', route: { kind: 'inventory' } },
+    { path: '/shared/agents', status: 'paused', route: { kind: 'inventory', shared: true } },
+    {
+      path: '/organizations/example/agents',
+      status: 'paused',
+      route: { kind: 'inventory', organization: 'example' },
+    },
+  ])(
+    'ignores inventory history state outside the Personal status contract for $path',
+    ({ path, status, route }) => {
+      window.history.replaceState({ inventoryStatus: status }, '', path);
+      const { result } = renderHook(() => useAppRouter());
+      expect(result.current.route).toEqual(route);
+    },
+  );
 
   it('rewrites the retired Developer address to Docs without a history entry', () => {
     window.history.replaceState(null, '', '/agent-manager');

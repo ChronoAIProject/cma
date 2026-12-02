@@ -1,5 +1,12 @@
 use super::*;
-use std::{collections::BTreeMap, time::Instant};
+use mongodb::{
+    error::{ErrorKind, WriteFailure},
+    event::{cmap::CmapEvent, sdam::SdamEvent},
+};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Stats {
@@ -67,8 +74,10 @@ impl Meter {
                 .map(|v| v.parse().unwrap())
                 .unwrap_or(100),
         );
+        let started = Instant::now();
         if observe_commands {
             let meter = self.clone();
+            let app = app.to_owned();
             options.command_event_handler =
                 Some(EventHandler::callback(move |event| match event {
                     CommandEvent::Started(event) => {
@@ -122,14 +131,13 @@ impl Meter {
                     CommandEvent::Failed(event) => {
                         meter.pending.lock().unwrap().remove(&event.request_id);
                         meter.stats.lock().unwrap().failed += 1;
-                        eprintln!(
-                            "LIST_DRIVER_FAILURE command={} duration={:?} error={:?}",
-                            event.command_name,
+                        log_failure(
+                            "LIST_DRIVER_FAILURE",
+                            &app,
+                            started,
+                            &event.command_name,
                             event.duration,
-                            match event.failure.kind.as_ref() {
-                                mongodb::error::ErrorKind::Command(e) => Some(e.code),
-                                _ => None,
-                            }
+                            &event.failure.kind,
                         );
                     }
                     _ => {}
@@ -137,9 +145,30 @@ impl Meter {
         } else {
             crate::store::mongo_latency::observe(&mut options);
         }
+        let heartbeat_app = app.to_owned();
+        options.sdam_event_handler = Some(EventHandler::callback(move |event| {
+            if let SdamEvent::ServerHeartbeatFailed(event) = event {
+                log_failure(
+                    "LIST_HEARTBEAT_FAILURE",
+                    &heartbeat_app,
+                    started,
+                    "hello",
+                    event.duration,
+                    &event.failure.kind,
+                );
+            }
+        }));
+
         let meter = self.clone();
+        let app = app.to_owned();
         options.cmap_event_handler = Some(EventHandler::callback(move |event| {
-            use mongodb::event::cmap::CmapEvent;
+            if let CmapEvent::PoolCleared(event) = &event {
+                eprintln!(
+                    "LIST_POOL_CLEARED app={app} elapsed_us={} interrupt_in_use={}",
+                    started.elapsed().as_micros(),
+                    event.interrupt_in_use_connections
+                );
+            }
             let mut stats = meter.stats.lock().unwrap();
             match event {
                 CmapEvent::ConnectionCheckedOut(event) => {
@@ -165,4 +194,50 @@ impl Meter {
         }));
         Client::with_options(options).unwrap()
     }
+}
+
+fn log_failure(
+    event: &str,
+    app: &str,
+    started: Instant,
+    command: &str,
+    duration: Duration,
+    error: &ErrorKind,
+) {
+    // Log classifications only. Driver error messages can contain connection
+    // addresses or details from the request or response.
+    let (kind, code, io_kind) = match error {
+        ErrorKind::Command(error) => ("command", Some(error.code), None),
+        ErrorKind::ConnectionPoolCleared { .. } => ("connection_pool_cleared", None, None),
+        ErrorKind::Io(error) => ("io", None, Some(error.kind())),
+        ErrorKind::ServerSelection { .. } => ("server_selection", None, None),
+        ErrorKind::DnsResolve { .. } => ("dns_resolution", None, None),
+        ErrorKind::Authentication { .. } => ("authentication", None, None),
+        ErrorKind::InvalidArgument { .. } => ("invalid_argument", None, None),
+        ErrorKind::InvalidResponse { .. } => ("invalid_response", None, None),
+        ErrorKind::InvalidTlsConfig { .. } => ("invalid_tls_config", None, None),
+        ErrorKind::Bson(_) => ("bson", None, None),
+        ErrorKind::BsonDeserialization(_) => ("bson_deserialization", None, None),
+        ErrorKind::BsonSerialization(_) => ("bson_serialization", None, None),
+        ErrorKind::Internal { .. } => ("internal", None, None),
+        ErrorKind::Transaction { .. } => ("transaction", None, None),
+        ErrorKind::SessionsNotSupported => ("sessions_not_supported", None, None),
+        ErrorKind::IncompatibleServer { .. } => ("incompatible_server", None, None),
+        ErrorKind::Shutdown => ("shutdown", None, None),
+        ErrorKind::Write(WriteFailure::WriteError(error)) => ("write", Some(error.code), None),
+        ErrorKind::Write(WriteFailure::WriteConcernError(error)) => {
+            ("write_concern", Some(error.code), None)
+        }
+        ErrorKind::InsertMany(_) => ("insert_many", None, None),
+        ErrorKind::BulkWrite(_) => ("bulk_write", None, None),
+        ErrorKind::GridFs(_) => ("grid_fs", None, None),
+        ErrorKind::MissingResumeToken => ("missing_resume_token", None, None),
+        ErrorKind::Custom(_) => ("custom", None, None),
+        _ => ("other", None, None),
+    };
+    eprintln!(
+        "{event} app={app} elapsed_us={} command={command} duration_us={} kind={kind} code={code:?} io_kind={io_kind:?}",
+        started.elapsed().as_micros(),
+        duration.as_micros()
+    );
 }

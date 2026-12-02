@@ -242,8 +242,22 @@
               "null"
             ]
           },
+          "confirmed_part_ids": {
+            "description": "Confirmed platform message IDs of accepted parts when reported separately.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "destination": {
             "type": "string"
+          },
+          "effect_id": {
+            "description": "Stable identity for one logical side message.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_at": {
             "description": "When the gateway observed the actual transport outcome.",
@@ -2619,6 +2633,42 @@
           "occurred_at",
           "received_at",
           "consumers"
+        ],
+        "type": "object"
+      },
+      "ChannelConfigurationView": {
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "channel_version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "observed_at": {
+            "type": "string"
+          },
+          "profile_revision": {
+            "$ref": "#/components/schemas/ProfileRevisionConfigurationView"
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceConfigurationView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel_id",
+          "record_id",
+          "channel_version",
+          "observed_at",
+          "sources",
+          "profile_revision"
         ],
         "type": "object"
       },
@@ -6785,6 +6835,10 @@
           "mapping": {
             "$ref": "#/components/schemas/ConversationInspection"
           },
+          "reset_advice": {
+            "$ref": "#/components/schemas/ResetAdvice",
+            "description": "Current reset eligibility. The write still checks the expected version and mapping."
+          },
           "transport_conversation_id": {
             "type": "string"
           }
@@ -6792,7 +6846,8 @@
         "required": [
           "consumer_id",
           "transport_conversation_id",
-          "mapping"
+          "mapping",
+          "reset_advice"
         ],
         "type": "object"
       },
@@ -7081,6 +7136,65 @@
           "name",
           "owner",
           "provider"
+        ],
+        "type": "object"
+      },
+      "ProfileRevisionConfigurationView": {
+        "properties": {
+          "availability": {
+            "type": "string"
+          },
+          "baseline_complete": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "consumer_id": {
+            "type": "string"
+          },
+          "current_revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "editable_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "profile_digest": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "requires_new_agent_key": {
+            "type": "boolean"
+          },
+          "restrictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "consumer_id",
+          "scope",
+          "availability",
+          "reason_code",
+          "profile_digest",
+          "editable_fields",
+          "requires_new_agent_key",
+          "restrictions"
         ],
         "type": "object"
       },
@@ -8018,6 +8132,13 @@
               "null"
             ]
           },
+          "routed_custom_sync_enabled": {
+            "description": "New routed Custom events can attach to the original authenticated live stream.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "thread_contract_writes_enabled": {
             "type": "boolean"
           }
@@ -8226,6 +8347,24 @@
         "required": [
           "reply_target_ref",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "ResetAdvice": {
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "eligible",
+          "reason"
         ],
         "type": "object"
       },
@@ -9125,6 +9264,26 @@
           }
         ]
       },
+      "SourceAdmissionManagement": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "can_edit": {
+            "description": "Whether the owner can edit the admission policy saved in this channel.",
+            "type": "boolean"
+          },
+          "reason_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authority",
+          "can_edit",
+          "reason_code"
+        ],
+        "type": "object"
+      },
       "SourceCheck": {
         "properties": {
           "detail": {
@@ -9185,6 +9344,69 @@
           "unavailable"
         ],
         "type": "string"
+      },
+      "SourceConfigurationEffectivity": {
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "SourceConfigurationSync": {
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "SourceConfigurationView": {
+        "properties": {
+          "effectivity": {
+            "$ref": "#/components/schemas/SourceConfigurationEffectivity"
+          },
+          "identity_scope": {
+            "type": "string"
+          },
+          "identity_verification": {
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/SourceAdmissionManagement"
+          },
+          "saved_admission": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdmissionPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SourceConfigurationSync"
+          }
+        },
+        "required": [
+          "source_id",
+          "identity_scope",
+          "identity_verification",
+          "management",
+          "sync",
+          "effectivity"
+        ],
+        "type": "object"
       },
       "SourceId": {
         "description": "A source slot's stable id, derived from a configured source and never stored\nwith it, though routing policies refer to slots by it: \"telegram\", \"relay_<platform>\"\n(\"relay_telegram\", \"relay_lark\", \"relay_feishu\", \"relay_discord\", \"relay_slack\",\n\"relay_whatsapp\"), native \"discord\" or \"whatsapp\", \"github\", \"custom\", or the\nreserved \"agent\" (hand-offs only; never configurable).\n\nAn id names a slot rather than a source instance. A channel holds at most\none source per variant and relay platform, so the id is unique within it,\nand a relay that is detached and later re-attached gets the same id back.",
@@ -11094,13 +11316,19 @@
         "description": "CMA service token; rekey only",
         "scheme": "bearer",
         "type": "http"
+      },
+      "settingsBearer": {
+        "description": "NyxID Event Gateway token with the cma:admin:settings permission",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
   "info": {
     "description": "",
     "license": {
-      "name": ""
+      "identifier": "Apache-2.0",
+      "name": "Apache-2.0"
     },
     "title": "CMA Event Gateway",
     "version": "1.0"
@@ -11129,7 +11357,67 @@
                 }
               }
             },
-            "description": ""
+            "description": "Terminal metadata for the exact admitted answer"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid_request with detail answer_receipt_invalid for an invalid answer identity"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "forbidden with detail answer_receipt_revoked when current authority has changed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid_request with detail answer_receipt_absent when no terminal receipt is available"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "conflict with detail answer_receipt_conflict for a conflicting answer identity"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "event_ref_expired with detail answer_receipt_expired when the retained record proves expiry"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "internal with detail answer_receipt_unavailable when the authoritative read is unavailable"
           },
           "default": {
             "content": {
@@ -11149,6 +11437,65 @@
         ],
         "tags": [
           "provider integration"
+        ]
+      }
+    },
+    "/admin/effective-config": {
+      "get": {
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Redacted Event Gateway startup configuration"
+          },
+          "401": {
+            "description": "A valid bearer token is required"
+          },
+          "403": {
+            "description": "The cma:admin:settings permission is required"
+          },
+          "503": {
+            "description": "Identity or startup configuration is unavailable"
+          }
+        },
+        "security": [
+          {
+            "settingsBearer": []
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "head": {
+        "operationId": "head",
+        "responses": {
+          "200": {
+            "description": "Startup configuration is available"
+          },
+          "401": {
+            "description": "A valid bearer token is required"
+          },
+          "403": {
+            "description": "The cma:admin:settings permission is required"
+          },
+          "503": {
+            "description": "Identity or startup configuration is unavailable"
+          }
+        },
+        "security": [
+          {
+            "settingsBearer": []
+          }
+        ],
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -12017,6 +12364,18 @@
             }
           },
           {
+            "description": "1..=256 ASCII bytes. When durable update receipts are enabled, an identical committed update replays its result for ten minutes.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "in": "path",
             "name": "channel_id",
             "required": true,
@@ -12351,6 +12710,62 @@
               "text/event-stream": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "description": ""
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "creatorBearer": []
+          }
+        ],
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/channels/{channel_id}/configuration-view": {
+      "get": {
+        "operationId": "getChannelConfigurationView",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CMAEG-Owner",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelConfigurationView"
                 }
               }
             },
@@ -15654,6 +16069,26 @@
               }
             },
             "description": ""
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "conflict with detail routed_reply_in_progress for an operation still settling, or reply_idempotency_conflict for a changed answer",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying routed_reply_in_progress. Currently 2.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "default": {
             "content": {

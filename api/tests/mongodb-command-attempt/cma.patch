@@ -1,0 +1,259 @@
+--- a/api/crates/cma/src/store/mongo_diagnostics/metadata_hook.rs
++++ b/api/crates/cma/src/store/mongo_diagnostics/metadata_hook.rs
+@@ -9,10 +9,10 @@
+     borrow::Cow,
+     collections::hash_map::DefaultHasher,
+     hash::{Hash, Hasher},
++    sync::Arc,
+     time::{Instant, SystemTime},
+ };
+ 
+-#[cfg(test)]
+ pub(super) fn disabled() -> OpentelemetryOptions {
+     OpentelemetryOptions::builder()
+         .enabled(false)
+@@ -23,17 +23,20 @@
+ pub(super) fn install(options: &mut ClientOptions, diagnostics: Option<Diagnostics>) {
+     // A public command handler forces complete reply decoding in driver 3.9.1.
+     options.command_event_handler = None;
+-    options.tracing = Some(
+-        OpentelemetryOptions::builder()
++    options.command_attempt_observer =
++        Some(Arc::new(crate::telemetry::agent_output::command_started));
++    options.tracing = Some(match diagnostics {
++        None => disabled(),
++        Some(diagnostics) => OpentelemetryOptions::builder()
+             .enabled(true)
+             .query_text_max_length(0usize)
+             .tracer_provider(Provider(diagnostics))
+             .build(),
+-    );
++    });
+ }
+ 
+ #[derive(Clone)]
+-struct Provider(Option<Diagnostics>);
++struct Provider(Diagnostics);
+ impl TracerProvider for Provider {
+     type Tracer = Self;
+     fn tracer_with_scope(&self, _scope: InstrumentationScope) -> Self {
+@@ -44,22 +47,16 @@
+     type Span = MetadataSpan;
+     fn build_with_context(&self, builder: SpanBuilder, _parent: &Context) -> MetadataSpan {
+         let attributes = builder.attributes.as_deref().unwrap_or_default();
+-        // Operation/transaction spans are not command attempts; don't double count.
+         let command = text(attributes, "db.command.name");
+-        if command.is_some() {
+-            crate::telemetry::agent_output::command_started();
+-        }
+-        let tracked = self.0.as_ref().and_then(|diagnostics| {
+-            command.zip(connection(attributes)).and_then(|(name, key)| {
+-                let collection = text(attributes, "db.collection.name").unwrap_or("");
+-                let session = attributes
+-                    .iter()
+-                    .any(|a| a.key.as_str() == "db.mongodb.lsid");
+-                diagnostics
+-                    .started(key, metadata(name, collection, session, false))
+-                    .map(|id| (key, id))
+-            })
+-        });
++        let tracked = command.zip(connection(attributes)).and_then(|(name, key)| {
++            let collection = text(attributes, "db.collection.name").unwrap_or("");
++            let session = attributes
++                .iter()
++                .any(|a| a.key.as_str() == "db.mongodb.lsid");
++            self.0
++                .started(key, metadata(name, collection, session, false))
++                .map(|id| (key, id))
++        });
+         // No attributes, span name, namespace, lsid, error or query text survives.
+         MetadataSpan {
+             diagnostics: self.0.clone(),
+@@ -110,7 +107,7 @@
+     Some(hash.finish())
+ }
+ struct MetadataSpan {
+-    diagnostics: Option<Diagnostics>,
++    diagnostics: Diagnostics,
+     tracked: Option<(u64, u64)>,
+     started: Instant,
+     context: SpanContext,
+@@ -119,10 +116,8 @@
+ }
+ impl MetadataSpan {
+     fn complete(&mut self) {
+-        if let (Some(diagnostics), Some((connection, id))) =
+-            (&self.diagnostics, self.tracked.take())
+-        {
+-            diagnostics.finished(
++        if let Some((connection, id)) = self.tracked.take() {
++            self.diagnostics.finished(
+                 connection,
+                 id,
+                 self.started.elapsed(),
+--- a/api/crates/cma/src/store/mongo_diagnostics/mod.rs
++++ b/api/crates/cma/src/store/mongo_diagnostics/mod.rs
+@@ -87,9 +87,17 @@
+     pool: &'static str,
+     value: Option<&str>,
+ ) -> Option<Diagnostics> {
+-    if value != Some("true") || !output::initialize() {
+-        // Count commands in an output recording scope even when detailed
+-        // diagnostics are disabled; the hook never requests query text.
++    install_with_output(options, pool, value, output::initialize)
++}
++
++fn install_with_output(
++    options: &mut mongodb::options::ClientOptions,
++    pool: &'static str,
++    value: Option<&str>,
++    initialize: impl FnOnce() -> bool,
++) -> Option<Diagnostics> {
++    if value != Some("true") || !initialize() {
++        // Keep the command observer when diagnostics are disabled or unavailable.
+         metadata_hook::install(options, None);
+         return None;
+     }
+--- a/api/crates/cma/src/store/mongo_diagnostics/tests.rs
++++ b/api/crates/cma/src/store/mongo_diagnostics/tests.rs
+@@ -7,16 +7,27 @@
+         let mut options = mongodb::options::ClientOptions::default();
+         assert!(install_configured(&mut options, "general", value).is_none());
+         assert!(options.command_event_handler.is_none());
++        assert!(options.command_attempt_observer.is_some());
+         let tracing = options.tracing.unwrap();
+-        assert_eq!(tracing.enabled, Some(true));
++        assert_eq!(tracing.enabled, Some(false));
+         assert_eq!(tracing.query_text_max_length, Some(0));
+     }
+     let mut options = mongodb::options::ClientOptions::default();
+     assert!(install_configured(&mut options, "general", Some("true")).is_some());
+     assert!(options.command_event_handler.is_none());
++    assert!(options.command_attempt_observer.is_some());
+     let tracing = options.tracing.unwrap();
+     assert_eq!(tracing.enabled, Some(true));
+     assert_eq!(tracing.query_text_max_length, Some(0));
++}
++
++#[test]
++fn unavailable_output_disables_tracing_and_keeps_command_observer() {
++    let mut options = mongodb::options::ClientOptions::default();
++    assert!(install_with_output(&mut options, "general", Some("true"), || false).is_none());
++    assert!(options.command_event_handler.is_none());
++    assert!(options.command_attempt_observer.is_some());
++    assert_eq!(options.tracing.unwrap().enabled, Some(false));
+ }
+ 
+ #[derive(Clone, Default)]
+--- a/api/crates/cma/src/store/mongo_diagnostics/metadata_hook/tests.rs
++++ b/api/crates/cma/src/store/mongo_diagnostics/metadata_hook/tests.rs
+@@ -27,7 +27,7 @@
+ }
+ 
+ #[test]
+-fn disabled_details_still_count_real_command_attempts_without_private_attributes() {
++fn command_observer_counts_without_metadata_and_tracer_does_not_double_count() {
+     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+     let handle = recorder.handle();
+     let runtime = tokio::runtime::Builder::new_current_thread()
+@@ -35,8 +35,12 @@
+         .unwrap();
+     metrics::with_local_recorder(&recorder, || {
+         runtime.block_on(async {
+-            let provider = Provider(None);
++            let mut options = ClientOptions::default();
++            install(&mut options, None);
++            let seen = options.command_attempt_observer.unwrap();
++            let provider = Provider(Diagnostics::default());
+             crate::telemetry::agent_output::observe(async {
++                seen();
+                 drop(start(&provider));
+                 drop(
+                     provider.build_with_context(
+@@ -50,6 +54,7 @@
+             .await
+             .unwrap();
+             let error = crate::telemetry::agent_output::observe(async {
++                seen();
+                 drop(start(&provider));
+                 Err::<(), _>(layer2_core::sandbox::AgentConversationError::Unavailable(
+                     "private-error".into(),
+@@ -97,7 +102,7 @@
+         .finish();
+     let _guard = tracing::subscriber::set_default(subscriber);
+     let diagnostics = Diagnostics::default();
+-    let provider = Provider(Some(diagnostics.clone()));
++    let provider = Provider(diagnostics.clone());
+     let mut span = DiagnosticContext::background("scheduler")
+         .with_phase("probe")
+         .scope(async { start(&provider) })
+@@ -131,7 +136,7 @@
+ #[tokio::test]
+ async fn concurrent_contexts_remain_distinct_and_operation_spans_are_ignored() {
+     let diagnostics = Diagnostics::default();
+-    let provider = Provider(Some(diagnostics.clone()));
++    let provider = Provider(diagnostics.clone());
+     let a = DiagnosticContext::background("scheduler").scope(async {
+         tokio::task::yield_now().await;
+         start(&provider)
+@@ -178,7 +183,7 @@
+             2: Some(capture.recorder.clone()),
+             ..Default::default()
+         };
+-        let provider = Provider(Some(diagnostics.clone()));
++        let provider = Provider(diagnostics.clone());
+         let mut attempt = Attempt::start(
+             Some(capture.recorder.clone()),
+             tokio::time::Instant::now(),
+--- a/api/crates/cma/src/store/mongo_diagnostics/mongo_tests.rs
++++ b/api/crates/cma/src/store/mongo_diagnostics/mongo_tests.rs
+@@ -310,3 +310,49 @@
+     assert!(physical.windows(2).all(|pair| pair[0] == pair[1]));
+     fixture.drop().await.unwrap();
+ }
++
++#[tokio::test]
++#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
++async fn off_command_observer_isolates_scopes_and_counts_inherited_work_after_cancel() {
++    use crate::telemetry::agent_output::{count_commands, inherit_commands};
++    use tokio::sync::oneshot;
++
++    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
++    let mut options = ClientOptions::parse(&uri).await.unwrap();
++    assert!(install_configured(&mut options, "general", Some("false")).is_none());
++    let client = Client::with_options(options).unwrap();
++    let db = client.database("admin");
++
++    let (entered, ready) = oneshot::channel();
++    let (resume, gate) = oneshot::channel();
++    let (done, finished) = oneshot::channel();
++    let a = db.clone();
++    let first = count_commands(async move {
++        let (child, receive_child) = oneshot::channel();
++        let parent = tokio::spawn(inherit_commands(async move {
++            a.run_command(doc! {"ping": 1}).await.unwrap();
++            let task = tokio::spawn(inherit_commands(async move {
++                gate.await.unwrap();
++                a.run_command(doc! {"ping": 1}).await.unwrap();
++                done.send(()).unwrap();
++            }));
++            child.send(task).unwrap();
++            entered.send(()).unwrap();
++            std::future::pending::<()>().await;
++        }));
++        ready.await.unwrap();
++        parent.abort();
++        assert!(parent.await.unwrap_err().is_cancelled());
++        resume.send(()).unwrap();
++        finished.await.unwrap();
++        receive_child.await.unwrap().await.unwrap();
++    });
++    let other = count_commands(async {
++        db.run_command(doc! {"ping": 1}).await.unwrap();
++    });
++    let (((), inherited_attempts), ((), other_attempts)) = tokio::join!(first, other);
++    assert_eq!(inherited_attempts, 2);
++    assert_eq!(other_attempts, 1);
++    drop(db);
++    client.shutdown().await;
++}

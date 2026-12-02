@@ -174,7 +174,7 @@ impl Sweep {
                             .validate()
                             .map_err(|error| corrupt(&error.to_string()))?;
                         reconciler
-                            .reconcile_binding(&sandbox, &self.inventory, now)
+                            .reconcile_binding(&sandbox, &self.inventory, now, false)
                             .await?
                     } else {
                         true

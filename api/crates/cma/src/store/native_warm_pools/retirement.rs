@@ -297,12 +297,10 @@ pub(super) async fn scan_with_backfill_limit(
             &store.database,
             target.machine,
             &target.plan.spec.image.uri,
-            (target.machine && target.plan.spec.image.uri == image).then_some(
-                layer3_adapter::SandboxCapacity {
-                    cpu_millis: target.plan.spec.cpu_millis,
-                    memory_mib: target.plan.spec.memory_mib,
-                },
-            ),
+            (target.plan.spec.image.uri == image).then_some(layer3_adapter::SandboxCapacity {
+                cpu_millis: target.plan.spec.cpu_millis,
+                memory_mib: target.plan.spec.memory_mib,
+            }),
         )
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
@@ -377,8 +375,9 @@ fn deferred_unsettled(
     diag: diagnostics::UnsettledSandboxDiagnostics,
 ) -> RetirementScan {
     diagnostics::log_unsettled_deferral(target, diag);
-    RetirementScan::Blocked(PoolFailure::retirement(
+    RetirementScan::Blocked(PoolFailure::retirement_with_subreason(
         "sandbox_unsettled",
+        diag.deferral_subreason,
         "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle.",
     ))
 }
@@ -472,5 +471,7 @@ mod settlement_backfill_tests;
 mod superseded_home_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unsettled_subreason_tests;
 #[cfg(test)]
 mod unsettled_tests;

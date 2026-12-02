@@ -50,7 +50,7 @@ pub(super) async fn remove(
     page: DeletePage<'_>,
     contexts: &[Context],
     now: &str,
-    options: Options,
+    options: Options<'_>,
     batch: &mut Batch,
 ) -> Result<(), Error> {
     let DeletePage { rows, ids } = page;

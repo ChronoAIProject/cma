@@ -57,7 +57,7 @@ async fn operation_replay_freezes_page_boundaries_and_does_not_admit_commands() 
                     &AgentId("agt_fixture".into()),
                     1,
                     &mut assembly,
-                    AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                    &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                     layer2_core::now_rfc3339(),
                 )
                 .await
@@ -156,7 +156,7 @@ async fn native_operations_survive_public_replay_and_browser_reload() {
                 &agent.id,
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(update.clone()).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(update.clone()).unwrap()),
                 layer2_core::now_rfc3339(),
             )
             .await

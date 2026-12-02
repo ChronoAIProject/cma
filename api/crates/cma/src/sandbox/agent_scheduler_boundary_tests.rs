@@ -69,7 +69,8 @@ async fn discovery_and_reconciliation_errors_are_projected_at_real_spawn_boundar
             ..Default::default()
         });
         let mut work = ScheduledWork::new(worker, 2, crate::background::BackgroundBudget::new());
-        work.poll(true);
+        work.reconcile();
+        work.discover();
         let expected: Vec<_> = work
             .kinds
             .values()

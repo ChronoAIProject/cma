@@ -50,8 +50,17 @@ impl DurableJournal {
         api: DiscordApi,
         activity: Arc<dyn ActivityObserver>,
         status: StatusAttempt,
+        recovery_revision: Option<&str>,
     ) -> Result<Arc<Self>, GatewayError> {
-        Self::acquire_store_observed(Store::new(records, keys), record, api, activity, status).await
+        Self::acquire_store_observed(
+            Store::new(records, keys),
+            record,
+            api,
+            activity,
+            status,
+            recovery_revision,
+        )
+        .await
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn acquire_replicated(
@@ -62,6 +71,7 @@ impl DurableJournal {
         activity: Arc<dyn ActivityObserver>,
         status: StatusAttempt,
         membership: &crate::replicas::membership::Membership,
+        recovery_revision: Option<&str>,
     ) -> Result<Arc<Self>, GatewayError> {
         let replica = crate::replicas::store::Store::new(records.clone(), keys.clone())
             .map_err(super::source_fence::failure)?;
@@ -69,7 +79,7 @@ impl DurableJournal {
         let clock = membership.clone();
         store.clock = Arc::new(move || clock.now_millis());
         store.replica = Some(replica);
-        Self::acquire_store_observed(store, record, api, activity, status).await
+        Self::acquire_store_observed(store, record, api, activity, status, recovery_revision).await
     }
     pub(super) async fn acquire_store(
         store: Store,
@@ -77,7 +87,8 @@ impl DurableJournal {
         api: DiscordApi,
         activity: Arc<dyn ActivityObserver>,
     ) -> Result<Arc<Self>, GatewayError> {
-        Self::acquire_store_observed(store, record, api, activity, StatusAttempt::default()).await
+        Self::acquire_store_observed(store, record, api, activity, StatusAttempt::default(), None)
+            .await
     }
     pub(super) async fn acquire_store_observed(
         store: Store,
@@ -85,10 +96,20 @@ impl DurableJournal {
         api: DiscordApi,
         activity: Arc<dyn ActivityObserver>,
         status: StatusAttempt,
+        recovery_revision: Option<&str>,
     ) -> Result<Arc<Self>, GatewayError> {
         status.step(Stage::Resolve);
         let api = api.with_status(status.clone());
         let authority = status.result(load_authority(&store, record).await)?;
+        if let Some(expected) = recovery_revision {
+            status.result(if expected == authority.revision {
+                Ok(())
+            } else {
+                Err(GatewayError::Authority)
+            })?;
+            status.step(Stage::Discovery);
+            status.result(api.require_message_content(&authority.token).await)?;
+        }
         let observed = api.discover(&authority.token, &authority.bot_id).await?;
         status.step(Stage::Lease);
         let id = index_id("discord-gateway-ownership-v1", &[&authority.bot_id]);
@@ -117,7 +138,9 @@ impl DurableJournal {
                     status.lease_refused(reason);
                     return Err(GatewayError::Authority);
                 }
-                if lease.revision != authority.revision {
+                // A 4014 requires a new Identify even if discarding the old
+                // checkpoint failed and the previous lease expired instead.
+                if recovery_revision.is_some() || lease.revision != authority.revision {
                     lease.checkpoint = None;
                 }
                 lease.epoch = lease.epoch.checked_add(1).ok_or(GatewayError::Protocol)?;

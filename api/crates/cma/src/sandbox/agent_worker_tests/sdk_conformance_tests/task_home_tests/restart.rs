@@ -306,3 +306,4 @@ async fn initial_task_public_uncertain_runtime_write_requires_recovery_without_r
 }
 
 mod owner_stop;
+mod workspace_removal;

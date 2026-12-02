@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 #[path = "mongo_admission_tests.rs"]
 mod admission;
+#[path = "mongo_discovery_list_tests.rs"]
+mod discovery_list;
 #[path = "mongo_membership_tests.rs"]
 mod membership;
 #[path = "mongo_split_read_tests.rs"]
@@ -314,6 +316,7 @@ async fn mongo_native_bot_epoch_refuses_old_checkpoint_and_rotated_source() {
                 Arc::new(crate::turns::observer::NoopObserver),
                 Default::default(),
                 &node.partitions.membership,
+                None,
             )
             .await
         }

@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_ownership::{
     authority::CleanupState,
     lease_operation::{LeaseWrite, WriteOutcome},
+    receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
 
@@ -11,18 +12,22 @@ impl OwnershipCoordinator {
         id: &AgentId,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
+            acquisition_refused("coordinator_not_ready");
             return Err(OwnershipError::Stale);
         }
         if let Some(authority) = self.local(id).await {
             return Ok(Some(authority));
         }
         let Ok(_admission) = self.acquisition.try_read() else {
+            acquisition_refused("acquisition_admission_busy");
             return Ok(None);
         };
         let Some(_agent_lock) = self.agent_acquisitions.try_lock(id) else {
+            acquisition_refused("agent_acquisition_busy");
             return Ok(None);
         };
         if !self.is_ready() {
+            acquisition_refused("coordinator_not_ready_after_lock");
             return Err(OwnershipError::Stale);
         }
         let (old, existing) = self
@@ -34,19 +39,24 @@ impl OwnershipCoordinator {
             .unwrap_or_default();
         if let Some(old) = &old {
             if let Some(error) = old.settlement_error() {
+                acquisition_refused("retained_settlement_failed");
                 return Err(error);
             }
             if old.is_current() {
                 return Ok(Some(old.clone()));
             }
             if !old.retirement_pending() {
+                acquisition_refused("retained_authority_stale");
                 return Err(OwnershipError::Stale);
             }
         }
         let mut completion = match &old {
             Some(old) => match old.cleanup.try_lock() {
                 Ok(state) => Some(state),
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    acquisition_refused("receiver_cleanup_busy");
+                    return Ok(None);
+                }
             },
             None => None,
         };
@@ -61,12 +71,19 @@ impl OwnershipCoordinator {
                 )
                 .await;
         }
-        if self.skipped_heartbeats.load(Ordering::Acquire) > 0
-            || completion
-                .as_ref()
-                .is_some_and(|state| !state.local_quiescent)
-            || self.cleanup_pacing.deferred(id)
+        if self.skipped_heartbeats.load(Ordering::Acquire) > 0 {
+            acquisition_refused("heartbeat_skipped");
+            return Ok(None);
+        }
+        if completion
+            .as_ref()
+            .is_some_and(|state| !state.local_quiescent)
         {
+            acquisition_refused("receiver_not_quiescent");
+            return Ok(None);
+        }
+        if self.cleanup_pacing.deferred(id) {
+            acquisition_refused("receiver_cleanup_deferred");
             return Ok(None);
         }
         let Some(operation) = self.start_acquisition(id, old.as_ref()) else {
@@ -89,19 +106,30 @@ impl OwnershipCoordinator {
     ) -> Option<Arc<LeaseWrite>> {
         let mut owned = self.owned.lock().unwrap();
         let member_until = self.member_deadline.lock().unwrap();
-        if Instant::now() >= *member_until
-            || self.is_draining()
-            || *self.failed.borrow()
-            || self.dependency_hold.load(Ordering::Acquire)
-            || self.skipped_heartbeats.load(Ordering::Acquire) > 0
-        {
+        let refusal = if Instant::now() >= *member_until {
+            Some("member_deadline")
+        } else if self.is_draining() {
+            Some("coordinator_draining")
+        } else if *self.failed.borrow() {
+            Some("coordinator_failed")
+        } else if self.dependency_hold.load(Ordering::Acquire) {
+            Some("dependency_hold")
+        } else if self.skipped_heartbeats.load(Ordering::Acquire) > 0 {
+            Some("heartbeat_skipped")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            acquisition_refused(refusal);
             return None;
         }
         if let Some(old) = old {
             if owned.get(id).is_none_or(|slot| !slot.owns(old)) {
+                acquisition_refused("retained_slot_changed");
                 return None;
             }
         } else if !owned.contains_key(id) && owned.len() >= self.capacity {
+            acquisition_refused("owner_capacity");
             return None;
         }
         // Keep custody before the store task can issue a write.
@@ -122,7 +150,10 @@ impl OwnershipCoordinator {
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         let outcome = match operation.join_until(until).await {
             Ok(outcome) => outcome,
-            Err(OwnershipError::Unavailable(_)) if self.contains_failures() => return Ok(None),
+            Err(OwnershipError::Unavailable(_)) if self.contains_failures() => {
+                acquisition_refused("acquisition_wait_unavailable");
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         // A waiter may run out of time without dropping the store task. Only
@@ -258,7 +289,10 @@ impl OwnershipCoordinator {
                     owned.remove(id);
                 }
                 return match error {
-                    OwnershipError::Unavailable(_) if self.contains_failures() => Ok(None),
+                    OwnershipError::Unavailable(_) if self.contains_failures() => {
+                        acquisition_refused("acquisition_not_issued");
+                        Ok(None)
+                    }
                     error => Err(error),
                 };
             }
@@ -270,6 +304,7 @@ impl OwnershipCoordinator {
             }
         };
         let Some((token, until)) = acquisition else {
+            acquisition_refused("store_returned_no_owner");
             slot.acquisition = None;
             if slot.authority.is_none()
                 || completion
@@ -285,23 +320,37 @@ impl OwnershipCoordinator {
             .as_ref()
             .is_some_and(|old| token.epoch <= old.token.epoch)
         {
+            acquisition_refused("store_returned_retained_epoch");
             slot.acquisition = None;
             return Ok(None);
         }
         if completion.as_ref().is_some_and(|state| matches!(state.settlement, Some(Settlement::Superseded { newer_epoch }) if newer_epoch > token.epoch)) {
+            acquisition_refused("receiver_superseded");
             owned.remove(id);
             return Ok(None);
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let publish_until = until.filter(|until| {
-            may_publish
-                && Instant::now() < *until
-                && Instant::now() < *member_until
-                && !self.is_draining()
-                && !*self.failed.borrow()
-                && !self.dependency_hold.load(Ordering::Acquire)
-                && self.skipped_heartbeats.load(Ordering::Acquire) == 0
-        });
+        let publication_refusal = match until {
+            None => Some("publication_deadline_unconfirmed"),
+            Some(_) if !may_publish => Some("publication_not_allowed"),
+            Some(until) if Instant::now() >= until => Some("publication_owner_deadline"),
+            Some(_) if Instant::now() >= *member_until => Some("publication_member_deadline"),
+            Some(_) if self.is_draining() => Some("publication_draining"),
+            Some(_) if *self.failed.borrow() => Some("publication_coordinator_failed"),
+            Some(_) if self.dependency_hold.load(Ordering::Acquire) => {
+                Some("publication_dependency_hold")
+            }
+            Some(_) if self.skipped_heartbeats.load(Ordering::Acquire) > 0 => {
+                Some("publication_heartbeat_skipped")
+            }
+            Some(_) => None,
+        };
+        let publish_until = if let Some(reason) = publication_refusal {
+            acquisition_refused(reason);
+            None
+        } else {
+            until
+        };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {
             Authority::with_store_policy(token, until, self.store.clone(), self.policy)

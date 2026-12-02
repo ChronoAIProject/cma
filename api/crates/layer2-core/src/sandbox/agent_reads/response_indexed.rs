@@ -14,15 +14,23 @@ mod validation;
 #[derive(Clone, Copy)]
 pub(in crate::sandbox::agent_reads) enum OutputCapture {
     Exact(Option<[u8; 32]>),
-    Live([u8; 32]),
+    Live { key: [u8; 32], opening: bool },
 }
 
 impl OutputCapture {
     pub(in crate::sandbox::agent_reads) fn key(self) -> Option<[u8; 32]> {
         match self {
             Self::Exact(key) => key,
-            Self::Live(key) => Some(key),
+            Self::Live { key, .. } => Some(key),
         }
+    }
+
+    fn opening(self) -> bool {
+        matches!(self, Self::Live { opening: true, .. })
+    }
+
+    pub(in crate::sandbox::agent_reads) fn allows_advance(self) -> bool {
+        matches!(self, Self::Live { .. })
     }
 
     pub(in crate::sandbox::agent_reads) async fn open<'a>(
@@ -35,7 +43,7 @@ impl OutputCapture {
     {
         if let Some(binding) = binding {
             return store
-                .agent_bound_output_capture(agent, binding, matches!(self, Self::Live(_)))
+                .agent_bound_output_capture(agent, binding, self.allows_advance())
                 .await;
         }
         match self {
@@ -43,7 +51,7 @@ impl OutputCapture {
                 .agent_output_reader(agent, turn)
                 .await?
                 .map(AgentResponseCapture::exact)),
-            Self::Live(_) => store.agent_output_capture(agent, turn).await,
+            Self::Live { .. } => store.agent_output_capture(agent, turn).await,
         }
     }
 }
@@ -344,7 +352,7 @@ impl AgentReadService {
             // Without an exact operation key the memo may need to open a
             // second snapshot during projection.
             (Some(service), None, _) | (Some(service), Some(_), Some(_)) => service
-                .output_flight(agent, turn)
+                .output_flight(agent, turn, mode.opening())
                 .await
                 .map_err(log_store_error)?,
             _ => None,

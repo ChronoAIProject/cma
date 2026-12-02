@@ -110,6 +110,9 @@
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
+#sign-in-landing-how {
+  scroll-margin-block-start: var(--space-4);
+}
 .sign-in-landing__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -376,10 +376,10 @@
   }
 }
 
-.sidebar__new[aria-current='page'] {
+.sidebar__new--active {
   background: var(--dsw-specific-sidebar-new-current);
 }
-.sidebar__new[aria-current='page'] > svg,
+.sidebar__new--active > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);
 }

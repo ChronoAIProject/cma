@@ -1,3 +1,4 @@
+import { ConsumerTargetsField } from './ConsumerTargetsField';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
 import { RoutingRulesSection } from './RoutingRulesSection';
 import {
@@ -9,6 +10,11 @@ import {
   type EditorSection,
   type Fields,
 } from './model';
+import {
+  channelConsumers,
+  defaultTargetsValidation,
+  effectiveMaxTargets,
+} from './routingValidation';
 
 export const consumerNamePattern = '[a-z][a-z0-9_-]{1,31}';
 const consumerNameRegex = new RegExp(`^${consumerNamePattern}$`);
@@ -183,6 +189,9 @@ export function RoutingFields({
   const addressing = object(value.addressing),
     events = object(value.agent_events),
     destination = object(value.default_reply);
+  const consumers = channelConsumers(value);
+  const maxTargets = effectiveMaxTargets(value);
+  const defaultTargets = defaultTargetsValidation(value);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   return (
     <>
@@ -190,12 +199,15 @@ export function RoutingFields({
         title="Event routing"
         description="Choose the default recipients and how a sender can address a particular agent."
       >
-        <StringList
+        <ConsumerTargetsField
           path="/routing/default_targets"
           label="Default consumer IDs"
-          value={strings(value.default_targets)}
+          value={value.default_targets}
+          consumers={consumers}
+          maxTargets={maxTargets}
+          validation={defaultTargets}
+          requireReady
           onChange={(v) => set('default_targets', v)}
-          max={8}
         />
         <NumberField
           path="/routing/max_targets"

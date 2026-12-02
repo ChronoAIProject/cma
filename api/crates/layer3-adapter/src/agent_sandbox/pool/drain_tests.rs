@@ -358,7 +358,14 @@ async fn drain_requires_marker_complete_inventory_and_original_definitions() {
             "template_uid" => fixture.edit("sandboxtemplates", &binding(&home).template_name, |row| row["metadata"]["uid"] = json!("other-template")),
             _ => fixture.state.lock().unwrap().list_replies.push_back((200, json!({"apiVersion":API_VERSION,"kind":"SandboxClaimList","metadata":{},"items":[]}))),
         }
-        assert!(request_drain(&fixture, &home).await.is_err(), "{change}");
+        if change == "template_uid" {
+            assert_eq!(
+                drain(&fixture, &home).await.unwrap_err(),
+                crate::AdapterError::NativePoolBindingUidMismatch,
+            );
+        } else {
+            assert!(request_drain(&fixture, &home).await.is_err(), "{change}");
+        }
         no_writes(&fixture);
     }
 }

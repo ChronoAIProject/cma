@@ -1,5 +1,5 @@
 import { Presence } from '../../ui/Presence';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
 import { catalogFailure, type CatalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
@@ -26,6 +26,8 @@ export function ServicePicker({
 }) {
   const searchId = useId();
   const helpId = useId();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const resultStatus = useRef<HTMLParagraphElement>(null);
   const [query, setQuery] = useState('');
   const searchTerm = query.trim().toLocaleLowerCase();
   const [reload, setReload] = useState(0);
@@ -54,6 +56,38 @@ export function ServicePicker({
       });
     return () => request.abort();
   }, [catalog, reload]);
+  const fixedIds = new Set(fixed.map(({ id }) => id));
+  const selectedIds = new Set(value);
+  const catalogIds = new Set(state.entries.map(({ id }) => id));
+  const entries: ServiceCatalogEntry[] = [
+    ...fixed.map(({ id, reason }) => ({ id, name: id, description: reason })),
+    ...state.entries.filter(({ id }) => !fixedIds.has(id)),
+    ...value
+      .filter((id) => !catalogIds.has(id) && !fixedIds.has(id))
+      .map((id) => ({ id, name: 'Service unavailable' })),
+  ];
+  const visibleEntries = entries.flatMap((entry) => {
+    const pinned = fixedIds.has(entry.id);
+    if (!pinned && isCodexConnection(entry.id)) return [];
+    const selected = selectedIds.has(entry.id);
+    const matches = entry.name.toLocaleLowerCase().includes(searchTerm);
+    return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
+  });
+  const matchCount = visibleEntries.filter(({ matches }) => matches).length;
+  const resultText =
+    catalog === undefined
+      ? 'The service catalogue is unavailable.'
+      : state.loading
+        ? 'Loading services'
+        : state.error
+          ? ''
+          : searchTerm && matchCount === 0
+            ? 'No services match your search.'
+            : !searchTerm && visibleEntries.every(({ pinned }) => pinned)
+              ? 'No services available'
+              : searchTerm
+                ? `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`
+                : `${matchCount} ${matchCount === 1 ? 'service' : 'services'}`;
   return (
     <div className="profile-field">
       <p id={helpId} className="profile-field__help">
@@ -63,89 +97,71 @@ export function ServicePicker({
         Search services
       </label>
       <Input
+        ref={searchInput}
         id={searchId}
         value={query}
         icon={<IconSearchOutline16 />}
         aria-describedby={helpId}
-        disabled={disabled || unavailable}
-        onChange={(event) => setQuery(event.target.value)}
+        disabled={unavailable}
+        readOnly={disabled}
+        onChange={(event) => {
+          if (!disabled && !unavailable) setQuery(event.target.value);
+        }}
       />
       <ul className="profile-service-list" aria-label="Services">
-        {[
-          ...fixed.map((entry) => ({
-            id: entry.id,
-            name: entry.id,
-            description: entry.reason,
-            catalogId: undefined,
-            detailUrl: undefined,
-          })),
-          ...state.entries.filter((entry) => !fixed.some((item) => item.id === entry.id)),
-          ...value
-            .filter(
-              (id) =>
-                !state.entries.some((entry) => entry.id === id) &&
-                !fixed.some((entry) => entry.id === id),
-            )
-            .map((id) => ({
-              id,
-              name: 'Service unavailable',
-              catalogId: undefined,
-              detailUrl: undefined,
-            })),
-        ]
-          .filter(
-            (entry) => fixed.some((item) => item.id === entry.id) || !isCodexConnection(entry.id),
-          )
-          .filter((entry) => entry.name.toLocaleLowerCase().includes(searchTerm))
-          .map((entry) => (
-            <li key={entry.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={value.includes(entry.id) || fixed.some((item) => item.id === entry.id)}
-                  disabled={disabled || unavailable || fixed.some((item) => item.id === entry.id)}
-                  onChange={(event) =>
-                    onChange(
-                      event.target.checked
-                        ? [...value, entry.id]
-                        : value.filter((id) => id !== entry.id),
-                    )
-                  }
-                />
-                <span
-                  title={[entry.name, 'description' in entry ? entry.description : undefined]
-                    .filter(Boolean)
-                    .join(' — ')}
-                >
-                  <ReferenceLink
-                    kind="service"
-                    id={entry.id}
-                    name={entry.name}
-                    catalogId={entry.catalogId}
-                    detailUrl={entry.detailUrl}
-                  />{' '}
-                  {'description' in entry && entry.description !== undefined ? (
-                    <small> {entry.description}</small>
-                  ) : null}
-                </span>
-              </label>
-            </li>
-          ))}
+        {visibleEntries.map(({ entry, pinned, selected, matches }) => (
+          <li key={entry.id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={selected || pinned}
+                disabled={disabled || unavailable || pinned}
+                onChange={(event) => {
+                  if (
+                    !event.target.checked &&
+                    (!matches || !catalogIds.has(entry.id)) &&
+                    event.target === document.activeElement
+                  )
+                    searchInput.current?.focus();
+                  onChange(
+                    event.target.checked
+                      ? [...value, entry.id]
+                      : value.filter((id) => id !== entry.id),
+                  );
+                }}
+              />
+              <span title={[entry.name, entry.description].filter(Boolean).join(' — ')}>
+                <ReferenceLink
+                  kind="service"
+                  id={entry.id}
+                  name={entry.name}
+                  catalogId={entry.catalogId}
+                  detailUrl={entry.detailUrl}
+                />{' '}
+                {entry.description !== undefined ? <small> {entry.description}</small> : null}
+              </span>
+            </label>
+          </li>
+        ))}
       </ul>
       <>
-        {catalog === undefined ? (
-          <p role="status">The service catalogue is unavailable.</p>
-        ) : state.loading ? (
-          <p role="status">Loading services</p>
-        ) : state.error !== undefined ? null : state.entries.length === 0 ? (
-          <p>No services available</p>
-        ) : null}
+        <p
+          ref={resultStatus}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          tabIndex={-1}
+          className={resultText ? 'profile-field__help' : 'sr-only'}
+        >
+          {resultText}
+        </p>
         <Presence>
           {catalog === undefined ? null : state.loading ? null : state.error !== undefined ? (
             <CatalogFailureNotice
               failure={state.error}
               disabled={disabled}
               onRetry={() => {
+                resultStatus.current?.focus();
                 setState({ catalog, entries: [], loading: true });
                 setReload((version) => version + 1);
               }}

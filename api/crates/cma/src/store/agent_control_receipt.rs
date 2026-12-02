@@ -4,7 +4,7 @@ use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
     AgentStopRequest,
 };
-use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, SandboxStatus};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
@@ -58,8 +58,21 @@ impl ControlRequest {
             Err(AgentControlStoreError::StopReasonConflict) => {
                 self.replay_retirement_stop(snapshot)
             }
+            Ok(AgentControlResult::Scheduled(mut next)) => {
+                if snapshot.sandbox.status == SandboxStatus::Retiring
+                    && self.can_release_unused_worktree_claim(&snapshot.row, &snapshot.agent)
+                {
+                    next.work.cleanup_not_before = None;
+                }
+                Ok(AgentControlResult::Scheduled(next))
+            }
             plan => plan,
         }
+    }
+
+    pub(super) fn can_release_unused_worktree_claim(&self, row: &Document, agent: &Agent) -> bool {
+        matches!(self, Self::Stop(request) if request.reason == AgentStopReason::SandboxRetired)
+            && super::initial_worktree_claim::proves_unused_claim(row, agent)
     }
 
     pub(super) fn replay_retirement_stop(

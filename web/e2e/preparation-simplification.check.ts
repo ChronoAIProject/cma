@@ -122,7 +122,7 @@ for (const theme of ['dark', 'light']) {
   }
 }
 
-test('LOCAL preparation plays one visible mascot and keeps its poster after it settles', async ({
+test('LOCAL preparation keeps one visible mascot animating and falls back to its poster on reduced motion', async ({
   page,
   baseURL,
 }) => {
@@ -145,11 +145,16 @@ test('LOCAL preparation plays one visible mascot and keeps its poster after it s
   await page.clock.runFor(450);
   await expect(sprite).not.toHaveAttribute('style', firstFrame!);
   await page.clock.runFor(4000);
-  await expect(sprite).toHaveCount(0);
+  await expect(sprite).toBeVisible();
+  await expect(page.locator('.agent-mascot__sprite')).toHaveCount(1);
+  const laterFrame = await sprite.getAttribute('style');
+  await page.clock.runFor(450);
+  await expect(sprite).not.toHaveAttribute('style', laterFrame!);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(preparation.locator('.agent-mascot__sprite')).toHaveCount(0);
   await expect(preparation.locator('.agent-mascot__poster')).toBeVisible();
   await page.clock.runFor(1500);
-  await expect(sprite).toHaveCount(0);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(preparation.locator('.agent-mascot__sprite')).toHaveCount(0);
   await expect(marker).toHaveCSS('animation-name', 'none');
   await expect(marker).toBeHidden();
   await expect(current.getByText('In progress')).toBeVisible();

@@ -22,8 +22,9 @@ use super::MongoCheckpointObjectStore;
 mod transactions;
 pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
-    abort_with_acknowledgment, commit_transaction_with_refusal, is_transient,
-    transient_retry_delay, PrecommitRefusal,
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    is_transaction_write_conflict, is_transient, start_transaction_with_phase,
+    transient_retry_delay, PrecommitRefusal, WorkFenceAbort,
 };
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
@@ -100,6 +101,7 @@ pub struct MongoSandboxStore {
         Option<std::sync::Arc<dyn layer2_core::sandbox::RuntimeMigrationAuthority>>,
     pub(super) renewable_work: bool,
     pub(super) workspace_authority_retry: bool,
+    pub(super) workspace_renewal_fence_reuse: bool,
     pub(super) segment_adoption_enabled: bool,
     pub(super) bounded_approval_reads: bool,
     pub(super) runtime_loss_bounded_proof_enabled: bool,
@@ -118,10 +120,12 @@ pub struct MongoSandboxStore {
     pub(super) access_snapshot_session: bool,
     pub(super) resource_list_batch_reads: bool,
     pub(super) sandbox_agent_projection: bool,
+    pub(super) runtime_policy: Option<std::sync::Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) sandbox_snapshot_reads: bool,
     pub(super) sandbox_batched_reads: bool,
     pub(super) bounded_response_reads: bool,
     pub(super) active_log_proofs: bool,
+    pub(super) legacy_answer_proofs: bool,
     pub(crate) writer_policy:
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,
@@ -196,6 +200,7 @@ pub struct MongoSandboxStore {
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_admitted: std::sync::Arc<tokio::sync::Notify>,
+    pub(crate) agent_command_admitted: Option<std::sync::Arc<tokio::sync::Notify>>,
     // Broadcast to already leased parent waiters without consuming scheduler hints.
     pub(crate) agent_parent_ready: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_turn_terminal: tokio::sync::broadcast::Sender<layer2_core::AgentId>,

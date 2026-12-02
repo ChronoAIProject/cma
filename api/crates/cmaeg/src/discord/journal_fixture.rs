@@ -36,12 +36,16 @@ pub type ChannelGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 pub struct Memory {
     pub rows: Mutex<BTreeMap<String, Row>>,
+    pub record_reads: Mutex<BTreeMap<String, usize>>,
     pub channel: Mutex<Vec<u8>>,
+    pub channel_gets: AtomicUsize,
     pub now: Arc<AtomicI64>,
     pub user: Mutex<Value>,
     pub reaction_users: Mutex<BTreeMap<String, Value>>,
     pub user_rate_limited: AtomicBool,
     pub user_calls: AtomicUsize,
+    pub application: Mutex<Value>,
+    pub application_calls: AtomicUsize,
     pub gateway: Mutex<Value>,
     pub discord_channels: Mutex<BTreeMap<String, Value>>,
     pub channel_calls: Mutex<Vec<String>>,
@@ -80,6 +84,7 @@ impl Fixture {
         ));
         let memory = Arc::new(Memory {
             rows: Mutex::new(BTreeMap::new()),
+            record_reads: Mutex::new(BTreeMap::new()),
             channel: Mutex::new(
                 seal_blob(
                     &keys,
@@ -87,11 +92,14 @@ impl Fixture {
                 )
                 .unwrap(),
             ),
+            channel_gets: AtomicUsize::new(0),
             now: now.clone(),
             user: Mutex::new(json!({"id":"77","bot":true})),
             reaction_users: Mutex::default(),
             user_rate_limited: AtomicBool::new(false),
             user_calls: AtomicUsize::new(0),
+            application: Mutex::new(json!({"flags": 0})),
+            application_calls: AtomicUsize::new(0),
             gateway: Mutex::new(
                 json!({"url":"wss://gateway.discord.gg/","shards":1,"session_start_limit":{"total":10,"remaining":10,"reset_after":86_400_000,"max_concurrency":1}}),
             ),
@@ -116,6 +124,7 @@ impl Fixture {
             )
             .route("/api/v1/gateway/interaction-records", get(list))
             .route("/api/v10/users/@me", get(user))
+            .route("/api/v10/applications/@me", get(application))
             .route("/api/v10/users/{id}", get(reaction_user))
             .route("/api/v10/gateway/bot", get(gateway))
             .route("/api/v10/channels/{id}", get(discord_channel))
@@ -199,6 +208,13 @@ async fn user(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response 
 async fn gateway(State(state): State<Arc<Memory>>) -> Response {
     Json(state.gateway.lock().unwrap().clone()).into_response()
 }
+async fn application(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response {
+    state.application_calls.fetch_add(1, Ordering::SeqCst);
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(&format!("Bot {TOKEN}")) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.application.lock().unwrap().clone()).into_response()
+}
 async fn discord_channel(
     State(state): State<Arc<Memory>>,
     Path(id): Path<String>,
@@ -227,6 +243,7 @@ async fn discord_channel(
     }
 }
 async fn channel(State(state): State<Arc<Memory>>) -> Response {
+    state.channel_gets.fetch_add(1, Ordering::SeqCst);
     let gate = state.channel_gate.lock().unwrap().clone();
     if let Some((entered, held)) = gate {
         entered.notify_one();
@@ -257,6 +274,12 @@ async fn list(State(state): State<Arc<Memory>>, Query(query): Query<PageQuery>) 
     Json(json!({"items":items})).into_response()
 }
 async fn load(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .record_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     let rows = state.rows.lock().unwrap();
     match rows.get(&id).filter(|r| {
         r.expiry

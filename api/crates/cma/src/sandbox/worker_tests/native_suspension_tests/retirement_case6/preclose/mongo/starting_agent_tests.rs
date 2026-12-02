@@ -18,6 +18,36 @@ async fn segmented_retirement_with_capture_stops_a_starting_agent_before_convers
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn retirement_waits_when_the_old_add_worktree_intent_committed_first() {
+    for segmented in [false, true] {
+        starting_agent_before_conversation_open(segmented, OpenState::WorktreeIntent).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn retirement_waits_for_a_claim_with_a_legacy_journal() {
+    for segmented in [false, true] {
+        starting_agent_before_conversation_open(segmented, OpenState::LegacyJournal).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn retirement_waits_for_prepared_or_prior_incarnation_claims() {
+    for segmented in [false, true] {
+        for open in [
+            OpenState::PreparedClaim,
+            OpenState::PreparedIntent,
+            OpenState::PriorIncarnation,
+        ] {
+            starting_agent_before_conversation_open(segmented, open).await;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_refuses_a_starting_agent_with_a_mismatched_open_digest() {
     starting_agent_before_conversation_open(false, OpenState::MismatchedDigest).await;
 }
@@ -33,6 +63,11 @@ async fn workspace_removal_and_retirement_settle_after_a_lost_first_open_reply()
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenState {
     Unattempted,
+    WorktreeIntent,
+    LegacyJournal,
+    PreparedClaim,
+    PreparedIntent,
+    PriorIncarnation,
     MismatchedDigest,
     LostReply,
 }
@@ -53,8 +88,10 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
     use tower::ServiceExt;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let client = Client::with_uri_str(uri).await.unwrap();
     let name = format!("retirement_starting_{}", Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    let client = Client::with_options(options).unwrap();
     let base = Arc::new(
         MongoSandboxStore::open(&client, &name)
             .await
@@ -165,6 +202,96 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
         .unwrap();
     }
 
+    if let Some(update) = retained_startup_control(open) {
+        let changed = client
+            .database(&name)
+            .collection::<Document>("agents")
+            .update_one(doc! {"_id": child.id.as_str()}, update)
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+    }
+    let previous_claim = if !matches!(open, OpenState::MismatchedDigest | OpenState::LostReply) {
+        let now = SystemTime::now();
+        let authority = coordinator.acquire(&child.id).await.unwrap().unwrap();
+        let claimed = authority
+            .run(owned.claim_agent_work(
+                &child.id,
+                "child-owner",
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(18 * 60)),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let worktree = base
+            .get_worktree(&claimed.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = layer3_adapter::WorktreeRequest::new(
+            format!("worktree:{}:{}:add:v1", workspace.name, worktree.name),
+            workspace.name.clone(),
+            worktree.name,
+            worktree.base_commit,
+        );
+        let lease = claimed.work.lease.as_ref().unwrap();
+        let mut pending = claimed.clone();
+        pending.work.cleanup_debt.push(AgentCleanupDebt {
+            step: AgentWorkStep::AddWorktree,
+            operation_id: request.operation_id,
+            request_sha256: request.request_sha256,
+        });
+        pending.revision += 1;
+        pending.updated_at = rfc3339_at(now);
+        let intent = AgentWorkMutation {
+            expected_agent_revision: claimed.revision,
+            holder: lease.holder.clone(),
+            fence: lease.fence,
+            agent: pending,
+            worktree: None,
+            appended_at: rfc3339_at(now),
+            sandbox_event: None,
+            agent_logs: Vec::new(),
+        };
+        if open == OpenState::WorktreeIntent {
+            let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+            admin
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": { "times": 1 },
+                    "data": {
+                        "appName": &name,
+                        "failCommands": ["commitTransaction"],
+                        "writeConcernError": {
+                            "code": 50,
+                            "codeName": "MaxTimeMSExpired",
+                            "errmsg": "injected ambiguous worktree intent acknowledgement",
+                        },
+                    },
+                })
+                .await
+                .unwrap();
+            let _acknowledgement = authority
+                .run(owned.commit_agent_work(intent.clone()))
+                .await
+                .unwrap();
+            admin
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": "off",
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                owned.get_agent(&child.id).await.unwrap(),
+                Some(intent.agent.clone())
+            );
+        }
+        Some((authority, claimed, intent))
+    } else {
+        None
+    };
+
     let workspace_worker = if open == OpenState::LostReply {
         use crate::sandbox::workspace_worker::{
             WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
@@ -231,6 +358,7 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
         None
     };
 
+    let retirement_started = SystemTime::now();
     let mut parent = base.get_sandbox(&parent.id).await.unwrap().unwrap();
     let parent_revision = parent.revision;
     parent
@@ -245,6 +373,52 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
     let pending = base.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(pending.work.step, SandboxWorkStep::StopAgents);
     assert_eq!(pending.runtime, parent.runtime);
+    if let Some((authority, claimed, intent)) = previous_claim {
+        let stopping = owned.get_agent(&child.id).await.unwrap().unwrap();
+        assert_eq!(stopping.work.step, AgentWorkStep::FenceInteraction);
+        assert!(stopping.work.lease.is_none());
+        if open != OpenState::Unattempted {
+            let expires_at = &claimed.work.lease.as_ref().unwrap().expires_at;
+            assert_eq!(stopping.work.cleanup_not_before.as_ref(), Some(expires_at));
+            assert_eq!(
+                stopping.work.cleanup_debt,
+                if open == OpenState::WorktreeIntent {
+                    intent.agent.work.cleanup_debt
+                } else {
+                    claimed.work.cleanup_debt
+                }
+            );
+            assert!(expires_at > &rfc3339_at(retirement_started + Duration::from_secs(300)));
+            if matches!(open, OpenState::WorktreeIntent | OpenState::LegacyJournal) {
+                assert!(run_child_due(&child_worker, &child.id).await.unwrap());
+                let delayed = owned.get_agent(&child.id).await.unwrap().unwrap();
+                assert_eq!(delayed.work.step, AgentWorkStep::CloseProcess);
+                assert_eq!(&delayed.work.ready_at, expires_at);
+            }
+            server.abort();
+            delivery.tasks.drain(Duration::from_secs(1)).await.unwrap();
+            client.database(&name).drop().await.unwrap();
+            return;
+        }
+        assert!(stopping.work.cleanup_not_before.is_none());
+        let target_operation = intent.agent.work.cleanup_debt[0].operation_id.clone();
+        assert_eq!(
+            authority
+                .run(owned.commit_agent_work(intent))
+                .await
+                .unwrap(),
+            Err(SandboxStoreError::Conflict),
+        );
+        let _ = authority
+            .run(child_worker.execute_claimed_for_test(claimed, retirement_started))
+            .await
+            .unwrap();
+        assert_eq!(owned.get_agent(&child.id).await.unwrap(), Some(stopping));
+        assert!(!fixture.harness.backend.requests().await.iter().any(
+            |(_, request)| matches!(request, RequestFrame::AddWorktree(frame)
+                if frame.request.operation_id == target_operation)
+        ));
+    }
     assert!(run_child_due(&child_worker, &child.id).await.unwrap());
     let closing = owned.get_agent(&child.id).await.unwrap().unwrap();
     assert_eq!(closing.status, AgentStatus::Starting);
@@ -299,19 +473,21 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
             .await
             .unwrap(),
     ));
-    let mut request = Request::post(format!("/api/v1/agents/{}/stop", child.id))
-        .header("Idempotency-Key", "owner-stop-during-retirement")
-        .header("Content-Type", "application/json")
-        .body(Body::from(r#"{"reason":"owner"}"#))
-        .unwrap();
-    request
-        .extensions_mut()
-        .insert(layer1_public::AuthenticatedSubject(parent.owner.clone()));
-    request
-        .extensions_mut()
-        .insert(Authorization::new([Capability::UseOwnSandboxes]));
-    let response = routes.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    for _ in 0..2 {
+        let mut request = Request::post(format!("/api/v1/agents/{}/stop", child.id))
+            .header("Idempotency-Key", "owner-stop-during-retirement")
+            .header("Content-Type", "application/json")
+            .body(Body::from(r#"{"reason":"owner"}"#))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(layer1_public::AuthenticatedSubject(parent.owner.clone()));
+        request
+            .extensions_mut()
+            .insert(Authorization::new([Capability::UseOwnSandboxes]));
+        let response = routes.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+    }
     assert_eq!(
         owned.get_agent(&child.id).await.unwrap(),
         Some(closing.clone())
@@ -389,9 +565,33 @@ async fn starting_agent_before_conversation_open(segmented: bool, open: OpenStat
     let retired = base.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert!(retired.runtime.is_none());
+    assert!(retired.updated_at <= rfc3339_at(retirement_started + Duration::from_secs(300)));
     server.abort();
     delivery.tasks.drain(Duration::from_secs(1)).await.unwrap();
     client.database(&name).drop().await.unwrap();
+}
+
+fn retained_startup_control(open: OpenState) -> Option<Document> {
+    let mut prepared = doc! {
+        "record.work.warm_conversation_id": "prepared-conversation",
+        "record.work.resolved_skills": [],
+    };
+    match open {
+        OpenState::LegacyJournal => Some(doc! {"$unset": {"record.work.cleanup_debt": ""}}),
+        OpenState::PreparedClaim => Some(doc! {"$set": prepared}),
+        OpenState::PreparedIntent => {
+            let digest = "a".repeat(64);
+            prepared.insert("record.work.cleanup_debt", vec![
+                doc! {"step": "add_worktree", "operation_id": "worktree:fixture:add:v1", "request_sha256": &digest},
+                doc! {"step": "materialize_home", "operation_id": "agent:fixture:home:create:v1", "request_sha256": &digest},
+            ]);
+            Some(doc! {"$set": prepared})
+        }
+        OpenState::PriorIncarnation => {
+            Some(doc! {"$set": {"record.work.pre_restart_command_order": 1_i64}})
+        }
+        _ => None,
+    }
 }
 
 async fn verify_workspace_retirement_overlap(

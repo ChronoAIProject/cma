@@ -136,6 +136,7 @@ impl std::fmt::Debug for AuthMode {
 
 pub struct AuthState {
     creation_outcomes_enabled: bool,
+    create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,
@@ -144,9 +145,11 @@ pub struct AuthState {
     bot_father_username: Option<String>,
     agent_key_service_id: Option<String>,
     oauth_api_resource: Option<String>,
+    runtime_switch_reader: Option<worker_credentials::RuntimeSwitchReaderBinding>,
     resource_request_enabled: bool,
     proxy_require_request_proof: bool,
     silent_sign_in_enabled: bool,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     browser_session_join_enabled: bool,
     service_authorization: Option<Arc<dyn service_authorization::GrantAuthority>>,
@@ -214,9 +217,11 @@ impl AuthState {
             bindings: None,
             agent_key_service_id: None,
             oauth_api_resource: None,
+            runtime_switch_reader: None,
             resource_request_enabled: false,
             proxy_require_request_proof: false,
             silent_sign_in_enabled: false,
+            runtime_policy: None,
             legal_terms: None,
             browser_session_join_enabled: false,
             service_authorization: None,
@@ -245,6 +250,7 @@ impl AuthState {
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),
             creation_outcomes_enabled: false,
+            create_refusal_evidence_enabled: false,
         })
     }
 
@@ -253,6 +259,28 @@ impl AuthState {
             .expect("auth configured before sharing")
             .silent_sign_in_enabled = enabled;
         self
+    }
+
+    pub fn with_runtime_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("auth configured before sharing")
+            .runtime_policy = Some(policy);
+        self
+    }
+
+    fn allows_silent_sign_in(&self) -> bool {
+        use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
+        self.runtime_policy
+            .as_ref()
+            .map_or(self.silent_sign_in_enabled, |policy| {
+                policy
+                    .for_operation(std::time::Instant::now())
+                    .enabled(RuntimeSwitchKey::SilentSignIn)
+                    == Some(true)
+            })
     }
 
     pub fn requires_credential(&self) -> bool {

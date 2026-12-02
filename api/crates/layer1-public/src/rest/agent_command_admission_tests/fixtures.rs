@@ -89,6 +89,8 @@ pub(super) struct Commands {
     pub inner: Arc<InMemorySandboxStore>,
     pub reserves: AtomicUsize,
     pub unknown: AtomicBool,
+    pub lose_recovery_read: AtomicBool,
+    pub lookup_unavailable: AtomicBool,
 }
 #[async_trait::async_trait]
 impl AgentCommandStore for Commands {
@@ -99,6 +101,9 @@ impl AgentCommandStore for Commands {
         self.reserves.fetch_add(1, Ordering::SeqCst);
         let result = self.inner.reserve_command(request).await?;
         if self.unknown.load(Ordering::SeqCst) {
+            if self.lose_recovery_read.load(Ordering::SeqCst) {
+                self.lookup_unavailable.store(true, Ordering::SeqCst);
+            }
             Err(CommandLedgerError::Unavailable)
         } else {
             Ok(result)
@@ -109,6 +114,9 @@ impl AgentCommandStore for Commands {
         scope: &str,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        if self.lookup_unavailable.load(Ordering::SeqCst) {
+            return Err(CommandLedgerError::Unavailable);
+        }
         self.inner.get_admitted_command(scope, key).await
     }
     async fn get_command(
@@ -180,6 +188,8 @@ pub(super) async fn fixture() -> Fixture {
         inner: base.store.clone(),
         reserves: AtomicUsize::new(0),
         unknown: AtomicBool::new(false),
+        lose_recovery_read: AtomicBool::new(false),
+        lookup_unavailable: AtomicBool::new(false),
     });
     let service = AgentCommandService::new(commands.clone(), access.clone(), authority.clone());
     Fixture {

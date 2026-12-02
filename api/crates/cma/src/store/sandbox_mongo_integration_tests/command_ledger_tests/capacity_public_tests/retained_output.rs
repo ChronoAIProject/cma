@@ -129,7 +129,7 @@ async fn retained_output_maximum_prefix_survives_reload_old_reader_and_home_loss
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from("")),
             )),
             layer2_core::now_rfc3339(),
