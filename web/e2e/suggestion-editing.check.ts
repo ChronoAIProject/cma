@@ -141,7 +141,7 @@ for (const width of [1440, 390, 320]) {
           });
         });
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
-        await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
+        await expect(page.getByRole('main').getByText('Not sent', { exact: true })).toBeVisible();
         await expect(field).toHaveValue(edited);
         await expect(attachments).toContainText('budget.txt');
         await page.screenshot({
