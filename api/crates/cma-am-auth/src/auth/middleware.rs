@@ -188,12 +188,7 @@ async fn attach_subject_inner(
     if let Some(resolved) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         if let Some(response) = auth
-            .account_gate(
-                request.method().as_str(),
-                request.uri().path(),
-                &resolved.subject,
-                owner_session.is_some(),
-            )
+            .attach_account_standing(&mut request, &resolved.subject, owner_session.is_some())
             .await
         {
             return response;

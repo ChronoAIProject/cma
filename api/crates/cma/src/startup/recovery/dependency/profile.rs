@@ -68,6 +68,49 @@ pub(in crate::startup::recovery) async fn assert_no_startup_ddl(
     );
 }
 
+pub(in crate::startup::recovery) async fn assert_self_owned_sandbox_detail(
+    db: &Database,
+    http: &reqwest::Client,
+    url: &str,
+    subject: &str,
+) {
+    let request_start = clock(db).await;
+    let response = http.get(url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let request_end = clock(db).await;
+    let commands: Vec<Document> = db
+        .collection::<Document>("system.profile")
+        .find(doc! {
+            "appName": APP,
+            "ts": {"$gte": request_start, "$lte": request_end},
+            "command.find": "sandbox_admissions",
+            "command.filter._id": subject,
+        })
+        .projection(doc! {"_id": 0, "command.readConcern": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert!(
+        commands.iter().all(|entry| {
+            entry
+                .get_document("command")
+                .and_then(|command| command.get_document("readConcern"))
+                .and_then(|concern| concern.get_str("level"))
+                .ok()
+                == Some("linearizable")
+        }),
+        "Sandbox admission reads must be linearizable: {commands:?}"
+    );
+    let admission_reads = commands.len();
+    assert_eq!(
+        admission_reads, 2,
+        "expected one opening and one final admission read"
+    );
+    println!("sandbox_detail_admission_reads={admission_reads}");
+}
+
 pub(in crate::startup::recovery) async fn assert_no_historical_scan(
     db: &Database,
     launched: DateTime,

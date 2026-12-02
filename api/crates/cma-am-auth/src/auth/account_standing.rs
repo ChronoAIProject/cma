@@ -5,10 +5,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{http::header, response::Response};
+use axum::{
+    extract::{MatchedPath, Request},
+    http::{header, Method},
+    response::Response,
+};
 use layer2_core::{
     account_deletion::{
-        subject_hash, AccountDeletionError, AccountStanding, OwnerSessionAuthority,
+        subject_hash, AccountDeletionError, AccountStanding, OpeningAccountStanding,
+        OwnerSessionAuthority,
     },
     resource_access::{CredentialSource, ResourceActor, ResourceOwner},
     sandbox::agent_io::CommandAuthorizationError,
@@ -242,6 +247,36 @@ impl AuthState {
     ) -> Vec<&'static str> {
         super::entitlements::reported(caller, authority, self.account_deletion_enabled)
     }
+    pub(super) async fn attach_account_standing(
+        &self,
+        request: &mut Request,
+        subject: &SubjectId,
+        owner_session: bool,
+    ) -> Option<Response> {
+        if request.method() == Method::GET
+            && request
+                .extensions()
+                .get::<MatchedPath>()
+                .is_some_and(|path| path.as_str() == "/api/v1/sandboxes/{id}")
+        {
+            return match OpeningAccountStanding::check(&self.standing, subject).await {
+                Ok(Some(opening)) => {
+                    request.extensions_mut().insert(opening);
+                    None
+                }
+                Ok(None) => Some(deletion_problem()),
+                Err(_) => Some(unavailable()),
+            };
+        }
+        self.account_gate(
+            request.method().as_str(),
+            request.uri().path(),
+            subject,
+            owner_session,
+        )
+        .await
+    }
+
     pub(super) async fn account_gate(
         &self,
         method: &str,
