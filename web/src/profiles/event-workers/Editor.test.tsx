@@ -308,8 +308,10 @@ it('preserves the dirty fields and revision basis until the owner explicitly rel
     />,
   );
   const name = await screen.findByRole('textbox', { name: 'Name' });
+  await waitFor(() => expect(name).toHaveValue(record.source.name));
   await user.clear(name);
   await user.type(name, 'Unsaved worker');
+  expect(name).toHaveValue('Unsaved worker');
 
   await act(() => queryClient.invalidateQueries());
   const reload = await screen.findByRole('button', { name: 'Reload saved profile' });
@@ -355,6 +357,7 @@ it('retries an uncertain save with its original draft and revision after a backg
     />,
   );
   const name = await screen.findByRole('textbox', { name: 'Name' });
+  await waitFor(() => expect(name).toHaveValue(record.source.name));
   await user.clear(name);
   await user.type(name, 'Retained worker');
   await user.click(screen.getByRole('button', { name: 'Save new revision' }));
