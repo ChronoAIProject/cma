@@ -173,7 +173,10 @@ it.each([true, false])(
     const view = render(panel(true));
     await act(() => vi.advanceTimersByTimeAsync(1));
     fireEvent.load(screen.getByAltText('Agent browser page'));
-    fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    const takeControl = screen.getByRole('button', { name: 'Take control' });
+    expect(takeControl).toBeEnabled();
+    fireEvent.click(takeControl);
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText('You are controlling')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(3250));

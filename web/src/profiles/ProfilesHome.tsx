@@ -1,3 +1,5 @@
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useProfilePages } from '../data/profiles/queries';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
@@ -31,7 +33,7 @@ export function ProfilesHome({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = 'Profiles · CMA';
-    heading.current?.focus();
+    focusWhenUnclaimed(heading.current);
     return () => {
       document.title = 'CMA';
     };
@@ -71,7 +73,7 @@ export function ProfilesHome({
             );
           })}
         </ul>
-        {loading ? <p role="status">Loading profiles</p> : null}
+        {loading ? <AsyncStatus kind="loading" message="Loading profiles" /> : null}
         <>
           {error === undefined ? (
             !loading && items.length === 0 ? (
