@@ -395,12 +395,22 @@ async fn admission(
     owner: &str,
     key: &str,
 ) -> SandboxAdmission {
+    admit_lifecycle_fixture(store, plan, owner, key, lifecycle_input(plan)).await
+}
+
+async fn admit_lifecycle_fixture(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    input: crate::store::LifecycleInput,
+) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
     let ops = crate::store::MongoAgentLifecycleStore::open(&database)
         .await
         .unwrap();
     let result = ops
-        .create(&SubjectId::new(owner), key, lifecycle_input(plan))
+        .create(&SubjectId::new(owner), key, input)
         .await
         .unwrap();
     let crate::store::CreateResult::Created(operation_id) = result else {

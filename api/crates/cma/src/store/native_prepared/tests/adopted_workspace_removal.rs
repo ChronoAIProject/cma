@@ -7,6 +7,8 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::sandbox::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::store::MongoSandboxCredentialStore;
+use layer2_core::resource_access::ResourceActor;
+use layer2_core::sandbox::agent_io::AdmissionReceipt;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
@@ -51,7 +53,13 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         .unwrap();
     assert_eq!(token.matched_count, 1);
 
-    let request = admission(&store, &plan, "owner", "adopted-removal").await;
+    let mut lifecycle = lifecycle_input(&plan);
+    lifecycle.setup_message = Some("Use the retained workspace".into());
+    lifecycle.actor = Some(ResourceActor::Human {
+        subject: SubjectId::new("owner"),
+    });
+    let request =
+        admit_lifecycle_fixture(&store, &plan, "owner", "adopted-removal", lifecycle).await;
     let mut sandbox = request.sandbox;
     let (custody, credential) =
         install_fixture_credential(&store, &record.payload.id, &mut sandbox).await;
@@ -64,7 +72,16 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
     assert_eq!(admitted.id, record.payload.id);
     let ctx = admitted_operation(&store, &admitted.id).await;
     assert_eq!(Some(&ctx.lease), admitted.operation_lease());
-    publish_and_remove(store, &custody, credential, ctx, initialized).await;
+    assert_eq!(ctx.lease.originating_fence(), 10);
+    publish_and_remove(
+        store,
+        &custody,
+        credential,
+        ctx,
+        initialized,
+        "Prepared test",
+    )
+    .await;
     client.database(&name).drop().await.unwrap();
 }
 
@@ -129,7 +146,15 @@ async fn first_removal_of_historically_claimed_workspace_exceeds_warm_initializa
             .keys()
             .supervisor_operation_key("prepare_agent_resources")
     );
-    publish_and_remove(store, &custody, credential, ctx, initialized).await;
+    publish_and_remove(
+        store,
+        &custody,
+        credential,
+        ctx,
+        initialized,
+        "Prepared fixture",
+    )
+    .await;
     client.database(&name).drop().await.unwrap();
 }
 
@@ -140,8 +165,9 @@ async fn assert_onboarding_replay(
     agent_id: &layer2_core::AgentId,
     worktree_id: &layer2_core::WorktreeId,
     profile: AgentProfileSnapshot,
+    title: &str,
+    command: &AdmissionReceipt,
 ) {
-    use layer2_core::resource_access::ResourceActor;
     use layer2_core::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
     use layer2_core::sandbox::{AgentOrigin, FirstMessagePurpose, FirstMessageRecord};
     let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
@@ -173,7 +199,7 @@ async fn assert_onboarding_replay(
         capabilities: crate::sandbox::runtime_capabilities(
             layer3_adapter::RuntimeContract::V4.capabilities(),
         ),
-        title: Some("Prepared fixture".into()),
+        title: Some(title.into()),
         first_message: Some(first),
         origin,
         creation_key,
@@ -187,13 +213,21 @@ async fn assert_onboarding_replay(
     assert_eq!(&creation.agent.id, agent_id);
     assert_eq!(&creation.worktree.id, worktree_id);
     assert_eq!(creation.agent.profile, profile);
-    assert!(creation
-        .agent
-        .conversation
-        .first_message
-        .unwrap()
-        .common_binding
-        .is_some());
+    let first = creation.agent.conversation.first_message.unwrap();
+    let binding = first.common_binding.expect("retained onboarding binding");
+    assert_eq!(binding.receipt(), command);
+    let matching_agents = store
+        .agents
+        .count_documents(doc! {"workspace_id": workspace.id.as_str()})
+        .await
+        .unwrap();
+    assert_eq!(matching_agents, 1);
+    let matching_commands = store
+        .agent_commands
+        .count_documents(doc! {"_id": command.envelope.command_id.as_str()})
+        .await
+        .unwrap();
+    assert_eq!(matching_commands, 1);
 }
 
 async fn install_fixture_credential(
@@ -235,6 +269,7 @@ async fn publish_and_remove(
     credential: SandboxCredentialAuthority,
     ctx: OperationContext,
     initialized: InitializeWorkspaceResponse,
+    title: &str,
 ) {
     let workspace_id = WorkspaceId(initialized.receipt.workspace.workspace_id.clone());
     let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -251,6 +286,19 @@ async fn publish_and_remove(
     let member = &reserved_workspace.agents[0];
     let agent_id = member.id.clone();
     let worktree_id = member.worktree_id.clone();
+    let staged_agent = store
+        .agents
+        .find_one(doc! {"_id": agent_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let command: AdmissionReceipt = mongodb::bson::deserialize_from_document(
+        staged_agent
+            .get_document("startup_command")
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
     let resources = PrepareAgentResourcesResponse::new(
         ctx.lease.op_fence,
         PrepareAgentResourcesReceipt {
@@ -297,17 +345,17 @@ async fn publish_and_remove(
         ready.id.as_str(),
         initialized.receipt.workspace.workspace_id
     );
-    if ctx.lease.originating_fence() == 1 {
-        assert_onboarding_replay(
-            &store,
-            &parent,
-            &ready,
-            &agent_id,
-            &worktree_id,
-            owned_profile,
-        )
-        .await;
-    }
+    assert_onboarding_replay(
+        &store,
+        &parent,
+        &ready,
+        &agent_id,
+        &worktree_id,
+        owned_profile,
+        title,
+        &command,
+    )
+    .await;
     seed_settled_child_delete(&store, &agent_id, &worktree_id, &at).await;
 
     let removing = store
