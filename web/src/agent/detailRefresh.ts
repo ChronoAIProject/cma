@@ -9,7 +9,7 @@ import {
 import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure, type AgentLoadLineage } from './loadAgent';
-import { reopenAgent } from './reopenAgent';
+import { useAgentDetailRefreshRead } from '../data/agentDetails/refresh';
 import { agentReadRetryAt } from './controllerError';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { rateLimitDelay } from './transport/readRetry';
@@ -43,24 +43,25 @@ export function useAgentDetailRefresh({
   reload,
   onIdentityChange,
 }: Options) {
+  const startRead = useAgentDetailRefreshRead();
   const metadataVersion = useRef(0);
   const trigger = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     if (suspended || !ready || agentId === undefined) return;
     let active = true;
-    let inFlight: AbortController | undefined;
+    let inFlight: ReturnType<typeof startRead> | undefined;
     let queued = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAt = 0;
     const read = async (retry = false) => {
       const retained = stateRef.current;
       if (!active || retained.status !== 'ready' || retained.detail.id !== agentId) return;
-      const controller = new AbortController();
-      inFlight = controller;
+      const request = startRead(client, retained, viewerId, lineage);
+      inFlight = request;
       queued = false;
       try {
-        const next = await reopenAgent(client, retained, controller.signal, lineage);
-        if (!active || controller.signal.aborted) return;
+        const next = await request.result;
+        if (!active) return;
         setState((current) => {
           if (
             current.status !== 'ready' ||
@@ -80,9 +81,7 @@ export function useAgentDetailRefresh({
           };
         });
       } catch (error: unknown) {
-        if (!active || controller.signal.aborted) return;
-        // Cancel any sibling projection read when Promise.all rejects.
-        controller.abort();
+        if (!active) return;
         queued = false;
         if (onIdentityChange(error)) return;
         if (transientReadFailure(error)) {
@@ -130,7 +129,7 @@ export function useAgentDetailRefresh({
     return () => {
       active = false;
       trigger.current = undefined;
-      inFlight?.abort();
+      inFlight?.cancel();
       clearTimeout(retryTimer);
     };
   }, [
@@ -145,6 +144,7 @@ export function useAgentDetailRefresh({
     setState,
     reload,
     onIdentityChange,
+    startRead,
   ]);
   const refreshDetail = useCallback(() => trigger.current?.(), []);
   return { refreshDetail, metadataVersion };

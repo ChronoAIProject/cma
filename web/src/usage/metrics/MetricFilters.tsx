@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
@@ -153,9 +154,9 @@ export function MetricFilters({
         </Button>
       </div>
       {changed && (
-        <p className="usage-filter-notice" role="status">
+        <AsyncStatus as="p" live="polite" className="usage-filter-notice">
           Changes apply when you select Apply filters.
-        </p>
+        </AsyncStatus>
       )}
       {error && (
         <p className="usage-filter-range-error" id={errorId} role="alert">

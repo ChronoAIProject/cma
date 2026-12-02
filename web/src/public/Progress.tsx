@@ -1,3 +1,4 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useState } from 'react';
@@ -31,6 +32,7 @@ export function Progress({
   readonly owner?: string;
   readonly onNavigate: AppRouter['navigate'];
 }) {
+  const read = useBootstrapRead();
   const progress = useRecordedProgress(client, id);
   const record = progress.record;
   const [preview, setPreview] = useState<TriggerPreview>();
@@ -49,15 +51,15 @@ export function Progress({
   }, [record?.state, agentId, onNavigate]);
   useEffect(() => {
     if (publicId === undefined || !draft) return;
-    const controller = new AbortController();
-    void client.requests.preview(publicId, { signal: controller.signal }).then(
+    const request = read((signal) => client.requests.preview(publicId, { signal }));
+    void request.result.then(
       (value) => {
-        if (!controller.signal.aborted) setPreview(value);
+        if (!request.cancelled) setPreview(value);
       },
       () => undefined,
     );
-    return () => controller.abort();
-  }, [client, publicId, draft]);
+    return request.cancel;
+  }, [client, publicId, draft, read]);
   const back = (value: Launch) =>
     onNavigate({
       kind: 'public_trigger',

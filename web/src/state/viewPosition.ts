@@ -1,4 +1,4 @@
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 interface ReadingAnchor {
   readonly key: string;
   readonly offset: number;

@@ -3,7 +3,7 @@ import {
   Tooltip as AriaTooltip,
   TooltipTrigger,
   TooltipTriggerStateContext,
-} from 'react-aria-components';
+} from 'react-aria-components/Tooltip';
 import {
   cloneElement,
   useCallback,
