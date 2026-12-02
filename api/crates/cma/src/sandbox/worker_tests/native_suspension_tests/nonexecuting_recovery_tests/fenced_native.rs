@@ -1,8 +1,6 @@
 use super::super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::{
-    DurableSandboxReceiverCustody, MongoOperationGrant, SandboxEpochReceiver,
-};
+use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::funding::NoopFundingAdapter;
@@ -17,16 +15,16 @@ use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxCredentialSource;
-use layer3_adapter::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
-};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
+
+#[path = "fenced_native/receiver.rs"]
+mod receiver;
+use receiver::Receiver;
 
 /// Real numbered Sandbox operations with the deterministic native provider.
 pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in super::super) provider: Fixture,
-    pub(in super::super) mongo: MongoFixture,
+    database: mongodb::Database,
     pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
     managed: Option<RoutedCredentialProvider>,
@@ -44,8 +42,17 @@ impl FencedNativeFixture {
             .delete_one(doc! {"_id": mongo.ctx.resource_id()})
             .await
             .unwrap();
-        let store = Arc::new(mongo.store.clone());
-        let profiles = MongoProfileStore::open(&mongo.client, &mongo.rows.namespace().db)
+        let database = mongo.client.database(&mongo.rows.namespace().db);
+        Self::with_store(database, mongo.store, commands).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn with_store(
+        database: mongodb::Database,
+        store: MongoSandboxStore,
+        commands: Vec<String>,
+    ) -> Self {
+        let store = Arc::new(store);
+        let profiles = MongoProfileStore::open(database.client(), database.name())
             .await
             .unwrap();
         profiles
@@ -92,7 +99,7 @@ impl FencedNativeFixture {
         };
         Self {
             provider,
-            mongo,
+            database,
             store,
             custody,
             managed: None,
@@ -103,6 +110,16 @@ impl FencedNativeFixture {
         let mut fixture = Self::new_with_commands(commands).await;
         fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
         fixture
+    }
+
+    pub(in crate::sandbox::worker_tests) fn credential_custody(
+        &self,
+    ) -> Arc<MongoSandboxCredentialStore> {
+        self.custody.clone()
+    }
+
+    pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
+        self.database.clone()
     }
 
     pub(in crate::sandbox::worker_tests) fn managed_provider(&self) -> &RoutedCredentialProvider {
@@ -167,10 +184,6 @@ impl FencedNativeFixture {
         &self.provider.harness.backend
     }
 
-    pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
-        self.mongo.client.database(&self.mongo.rows.namespace().db)
-    }
-
     pub(in crate::sandbox::worker_tests) fn policy(&self) -> SandboxPolicy {
         self.provider.harness.policy.clone()
     }
@@ -206,10 +219,7 @@ impl FencedNativeFixture {
                 store: self.store.clone(),
                 routing: DispatchRouting::fixture(),
             }),
-            Arc::new(Receiver {
-                adapter: adapter.clone(),
-                challenge: Mutex::new(None),
-            }),
+            Arc::new(Receiver::new(adapter.clone(), self.store.clone())),
         );
         worker
             .install_scoped_operations(
@@ -244,8 +254,8 @@ impl FencedNativeFixture {
 
     pub(in super::super) async fn retry_at(&self, id: &SandboxId) -> Option<SystemTime> {
         let row = self
-            .mongo
-            .rows
+            .database
+            .collection::<Document>("sandboxes")
             .find_one(doc! {"_id": id.as_str()})
             .await
             .unwrap()
@@ -429,72 +439,6 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn finish(&self) {
-        self.database().drop().await.unwrap();
-    }
-}
-
-struct Receiver {
-    adapter: Arc<dyn SandboxAdapter>,
-    challenge: Mutex<Option<(RuntimeHandle, SandboxOwnerChallenge)>>,
-}
-
-impl Receiver {
-    async fn observe(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &SandboxTransportOwner,
-    ) -> Result<(), SandboxStoreError> {
-        let status = self
-            .adapter
-            .runtime_status(handle)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        if status.sandbox_id != owner.runtime.sandbox_id
-            || status.generation != owner.runtime.generation
-            || status.home_identity != owner.runtime.home_identity
-            || status.boot_id != owner.runtime.boot_id
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(())
-    }
-}
-
-#[async_trait::async_trait]
-impl SandboxEpochReceiver for Receiver {
-    async fn challenge(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &SandboxTransportOwner,
-    ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
-        self.observe(handle, owner).await?;
-        let challenge = SandboxOwnerChallenge {
-            owner: owner.clone(),
-            nonce: uuid::Uuid::new_v4().to_string(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
-        };
-        *self.challenge.lock().unwrap() = Some((handle.clone(), challenge.clone()));
-        Ok(challenge)
-    }
-
-    async fn confirm(
-        &self,
-        handle: &RuntimeHandle,
-        confirmation: &SandboxOwnerConfirmation,
-    ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError> {
-        let admitted = self.challenge.lock().unwrap().take();
-        let Some((expected_handle, challenge)) = admitted else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        if &expected_handle != handle
-            || challenge.owner != confirmation.owner
-            || challenge.nonce != confirmation.nonce
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        self.observe(handle, &confirmation.owner).await?;
-        Ok(SandboxOwnerAcknowledgement {
-            owner: confirmation.owner.clone(),
-        })
+        self.database.drop().await.unwrap();
     }
 }

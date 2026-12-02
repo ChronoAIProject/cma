@@ -180,7 +180,6 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     worker.run_due(SystemTime::now()).await.unwrap();
     let paused = f.stored(&active.id).await;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-    use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
     assert_eq!(paused.status, SandboxStatus::Paused);
     let seal_at = mongodb::bson::DateTime::now().timestamp_millis();
     let RetirementOutcome::Sealed(receipt) = f
@@ -206,12 +205,7 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     assert!(pending.purge_after.is_none());
     worker.install_sealed_retirements(f.store.clone()).unwrap();
     assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 0);
-    settle_single_retirement_home(
-        &f.store,
-        &paused.id,
-        mongodb::bson::DateTime::now().timestamp_millis(),
-    )
-    .await;
+    settle_native_retirement_home(&f, &paused).await;
     assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
     let retired = f.stored(&active.id).await;
     assert_eq!(
@@ -226,4 +220,74 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     assert!(stamp_time(retired.purge_after.as_deref().unwrap()) > now);
     assert_eq!(worker.run_due(now).await.unwrap(), 0);
     f.finish().await;
+}
+
+async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &Sandbox) {
+    use crate::outbox::home::tests::settle_claimed_home;
+    use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
+    use layer2_core::{sandbox_shard_id, OutboxStatus};
+    use layer3_adapter::agent_sandbox::NativePoolControl;
+    use layer3_adapter::HomeVolumeStore;
+    use retirement_case6::faults::RecordingRetirementProvider;
+
+    let adapter = fixture.adapter(&runtime_image());
+    let source = paused.retained_runtime_binding().unwrap();
+    let request =
+        crate::sandbox::runtime_attachment::retained_runtime_request(paused, source, "test")
+            .unwrap();
+    // Pause already proved compute absent. Keep the exact retained Home and
+    // provider Claim available until the real Outbox effect releases them.
+    adapter.verify_suspended_runtime(&request).await.unwrap();
+    let pools = fixture.provider.backend.pools.as_ref().unwrap();
+    let claims = pools.inventory_claims().await.unwrap();
+    let [original] = claims.as_slice() else {
+        panic!("one original native Claim is required");
+    };
+    let attachment = paused
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(original.request.home, attachment.request);
+    assert_eq!(pools.inventory().await.unwrap(), vec![attachment]);
+
+    let writer = fixture.store.outbox_debts();
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    let debts = writer
+        .due_in(&[sandbox_shard_id(paused.id.as_str())], now, 10)
+        .await
+        .unwrap();
+    let [debt] = debts.as_slice() else {
+        panic!("one original Home debt is required");
+    };
+    let DebtPayload::Home(target) = &debt.payload else {
+        panic!("expected confirmed original Home debt");
+    };
+    assert_eq!(target.home.sandbox_id, paused.id.as_str());
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(debt, "fixture-retirement-worker", now, now + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected numbered Home debt claim");
+    };
+    let release = RecordingRetirementProvider::home_release_for(adapter, debt);
+    let result = settle_claimed_home(&release, debt, &claim, &|| true)
+        .await
+        .unwrap();
+    assert!(pools.inventory_claims().await.unwrap().is_empty());
+    assert!(pools.inventory().await.unwrap().is_empty());
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                result,
+                mongodb::bson::DateTime::now().timestamp_millis()
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
 }
