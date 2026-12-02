@@ -74,7 +74,7 @@ async fn expired_startup_allows_only_live_recovery_custody() {
         .unwrap()
         .is_none());
     assert_eq!(
-        store.lock().agent_startup[&agent.id].lease,
+        store.startup_lease_for_test(&agent.id),
         Some(claim.lease.clone())
     );
 
