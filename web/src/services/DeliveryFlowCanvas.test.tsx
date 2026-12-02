@@ -260,6 +260,21 @@ it('fits initially without waiting for the first resize notification', () => {
   expect(flow.fitView).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the automatic fit consistent between initial layout and resize', () => {
+  const measurements = mapMeasurements();
+  const { rerender } = render(<DeliveryFlowCanvas groups={groups} />);
+  const initialFit = capture.mock.lastCall![0].fitViewOptions;
+
+  expect(initialFit).toEqual({
+    padding: { top: '48px', bottom: '64px', left: '32px', right: '32px' },
+    maxZoom: 1,
+  });
+  rerender(<DeliveryFlowCanvas groups={groups} selected="channel" />);
+  expect(capture.mock.lastCall![0].fitViewOptions).toBe(initialFit);
+  measurements.flush();
+  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ ...initialFit, duration: 200 });
+});
+
 it('does not fit a hidden map and fits after its width becomes positive', () => {
   const measurements = mapMeasurements(0);
   const { container } = render(<DeliveryFlowCanvas groups={groups} />);
