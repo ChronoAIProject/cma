@@ -1,11 +1,29 @@
 use super::*;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tokio::time::Instant;
 
 const CUTOVER_BATCH: u32 = 128;
 const CUTOVER_RENEWAL_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct CutoverProof {
+    routes: HashSet<String>,
+    retired_revisions: HashMap<String, u64>,
+}
+
+impl CutoverProof {
+    fn covers(&self, deployment: &str, sandbox: &Sandbox) -> Result<bool, String> {
+        if self.routes.is_empty() && self.retired_revisions.is_empty() {
+            return Ok(false);
+        }
+        match cutover_route_id(deployment, sandbox)? {
+            Some(id) => Ok(self.routes.contains(&id)),
+            None => Ok(self.retired_revisions.get(sandbox.id.as_str()) == Some(&sandbox.revision)),
+        }
+    }
+}
 
 impl MongoRuntimeRouting {
     pub(super) async fn reconcile_retained_rows(
@@ -42,17 +60,17 @@ impl MongoRuntimeRouting {
                 renew_at = Instant::now() + CUTOVER_RENEWAL_INTERVAL;
             }
             let full_batch = batch.len() == batch_size as usize;
-            let established = if cutover {
-                self.established_cutover_routes(&batch).await?
+            let proof = if cutover {
+                self.cutover_proof(&batch).await?
             } else {
-                HashSet::new()
+                CutoverProof::default()
             };
             for row in batch {
                 let Some(sandbox) = self.retained_candidate(row).await? else {
                     continue;
                 };
                 let eligible = !allocate_new || !initialized || sandbox.runtime.is_some();
-                if eligible && !has_established_route(&established, &self.deployment, &sandbox)? {
+                if eligible && !proof.covers(&self.deployment, &sandbox)? {
                     self.reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
                         .await?;
                 }
@@ -72,18 +90,16 @@ impl MongoRuntimeRouting {
         Ok(())
     }
 
-    /// Recheck the current Sandbox generation in bulk. Only a known durable
-    /// route can bypass per-Sandbox reconciliation and its write fence.
-    async fn established_cutover_routes(
-        &self,
-        batch: &[Document],
-    ) -> Result<HashSet<String>, String> {
+    /// Recheck the current Sandbox rows in bulk. A durable route covers its
+    /// generation, and a Retired Sandbox without a runtime needs no route.
+    async fn cutover_proof(&self, batch: &[Document]) -> Result<CutoverProof, String> {
+        let mut proof = CutoverProof::default();
         let ids = batch
             .iter()
             .filter_map(|row| row.get_str("_id").ok())
             .collect::<Vec<_>>();
         if ids.is_empty() {
-            return Ok(HashSet::new());
+            return Ok(proof);
         }
         let mut current = self
             .sandboxes
@@ -103,12 +119,17 @@ impl MongoRuntimeRouting {
             let Ok(sandbox) = super::super::sandboxes::read_sandbox(&row) else {
                 continue;
             };
-            if let Some(key) = cutover_route_id(&self.deployment, &sandbox)? {
-                keys.push(key);
+            match cutover_route_id(&self.deployment, &sandbox)? {
+                Some(key) => keys.push(key),
+                None => {
+                    proof
+                        .retired_revisions
+                        .insert(sandbox.id.as_str().to_owned(), sandbox.revision);
+                }
             }
         }
         if keys.is_empty() {
-            return Ok(HashSet::new());
+            return Ok(proof);
         }
         let mut routes = self
             .rows
@@ -117,7 +138,6 @@ impl MongoRuntimeRouting {
             .max_time(VERIFY_LIMIT)
             .await
             .map_err(|error| startup_io(&error, "runtime routing store is unavailable"))?;
-        let mut recorded = HashSet::new();
         while let Some(row) = routes
             .try_next()
             .await
@@ -127,21 +147,10 @@ impl MongoRuntimeRouting {
             let key = row
                 .get_str("_id")
                 .map_err(|_| "invalid recorded runtime route key")?;
-            recorded.insert(key.to_owned());
+            proof.routes.insert(key.to_owned());
         }
-        Ok(recorded)
+        Ok(proof)
     }
-}
-
-fn has_established_route(
-    established: &HashSet<String>,
-    deployment: &str,
-    sandbox: &Sandbox,
-) -> Result<bool, String> {
-    if established.is_empty() {
-        return Ok(false);
-    }
-    Ok(cutover_route_id(deployment, sandbox)?.is_some_and(|id| established.contains(&id)))
 }
 
 fn cutover_route_id(deployment: &str, sandbox: &Sandbox) -> Result<Option<String>, String> {
@@ -175,34 +184,63 @@ pub(super) fn route_target(
 mod tests {
     use super::*;
 
-    #[test]
-    fn cutover_requires_the_repaired_sandbox_generation_route() {
-        let at = "2020-01-01T00:00:00Z";
-        let mut sandbox: Sandbox = mongodb::bson::deserialize_from_document(doc! {
+    const AT: &str = "2020-01-01T00:00:00Z";
+
+    fn retained_sandbox() -> Sandbox {
+        mongodb::bson::deserialize_from_document(doc! {
             "id":"sbx_fixture", "owner":"fixture-owner", "name":"retained fixture",
             "status":"active", "origin":{"type":"manual"},
             "profile":{"id":"sbp_fixture","revision":1_i64,"digest":"a".repeat(64),
                 "content":{"cpu_millis":1000,"memory_mib":2048,"agent_provider":"codex",
                     "model_access":"chronoai_managed","max_workspaces":4,"max_agents_per_workspace":4}},
             "credential":{"key_generation":0_i64,"delivered":false,"sign_in":"not_required"},
-            "work":{"ready_at":at,"next_fence":1_i64,"attempts":0},
+            "work":{"ready_at":AT,"next_fence":1_i64,"attempts":0},
             "limits":{"max_workspaces":4,"max_agents_per_workspace":4},
             "lifecycle":{"next_authority":1_i64,"runtime_generation_high_water":7_i64},
             "runtime":{"runtime_id":"agent-sandbox:fixture:retained","runtime_version":"fixture-image",
-                "provision_generation":7_i64,"bound_at":at},
-            "last_activity_at":at,"created_at":at,"updated_at":at,"revision":1_i64,
-        }).unwrap();
+                "provision_generation":7_i64,"bound_at":AT},
+            "last_activity_at":AT,"created_at":AT,"updated_at":AT,"revision":1_i64,
+        }).unwrap()
+    }
+
+    #[test]
+    fn cutover_requires_the_repaired_sandbox_generation_route() {
+        let mut sandbox = retained_sandbox();
         sandbox.validate().unwrap();
-        let mut routes = HashSet::from([cutover_route_id("fixture", &sandbox).unwrap().unwrap()]);
-        assert!(has_established_route(&routes, "fixture", &sandbox).unwrap());
+        let mut proof = CutoverProof {
+            routes: HashSet::from([cutover_route_id("fixture", &sandbox).unwrap().unwrap()]),
+            ..Default::default()
+        };
+        assert!(proof.covers("fixture", &sandbox).unwrap());
 
         sandbox.revision += 1;
         sandbox.lifecycle.runtime_generation_high_water = 8;
         sandbox.runtime.as_mut().unwrap().provision_generation = Some(8);
         sandbox.validate().unwrap();
-        assert!(!has_established_route(&routes, "fixture", &sandbox).unwrap());
+        assert!(!proof.covers("fixture", &sandbox).unwrap());
 
-        routes.insert(cutover_route_id("fixture", &sandbox).unwrap().unwrap());
-        assert!(has_established_route(&routes, "fixture", &sandbox).unwrap());
+        proof
+            .routes
+            .insert(cutover_route_id("fixture", &sandbox).unwrap().unwrap());
+        assert!(proof.covers("fixture", &sandbox).unwrap());
+    }
+
+    #[test]
+    fn cutover_skips_only_the_proved_retired_revision_without_a_runtime() {
+        let active = retained_sandbox();
+        let mut retired = active.clone();
+        retired.status = SandboxStatus::Retired;
+        retired.retired_at = Some(AT.into());
+        retired.runtime = None;
+        retired.validate().unwrap();
+        let proof = CutoverProof {
+            retired_revisions: HashMap::from([(retired.id.as_str().to_owned(), retired.revision)]),
+            ..Default::default()
+        };
+        assert!(proof.covers("fixture", &retired).unwrap());
+        assert!(!proof.covers("fixture", &active).unwrap());
+
+        retired.revision += 1;
+        assert!(!proof.covers("fixture", &retired).unwrap());
     }
 }
