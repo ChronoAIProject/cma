@@ -92,7 +92,6 @@ pub(super) async fn complete(
         }
         ClaimedWork::Workspace(row) => {
             let mut next = row.as_ref().clone();
-            next.name = "survivor-publication".into();
             let completed_at = at(0);
             next.work.reset_schedule(completed_at.clone());
             next.record_resolved_commit("b".repeat(40))

@@ -159,7 +159,6 @@ async fn save(store: &MongoSandboxStore, claim: &ClaimedWork) -> Result<(), Sand
             use layer2_core::sandbox::WorkspacePrepareObservation;
             use layer3_adapter::workspace_prepare_observation::{Code, Observation, Stage};
 
-            next.name = "authorized-publication".into();
             next.work.execution.get_or_insert_default();
             next.record_prepare_observation(
                 WorkspacePrepareObservation::new(
@@ -226,21 +225,34 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
             .unwrap();
         let original = captured(&first, kind).await;
         let authority = WorkAuthority::new(original.clone(), tokio::time::Instant::now());
-        authority.run(async {
-            let expired = at(-1);
-            kind.set(&successor, doc! {"work_lease_expires_at":&expired,"record.work.lease.expires_at":&expired}).await;
-            let other = successor.clone();
-            assert_eq!(tokio::spawn(async move {
-                kind.claim(&other, "successor", at(0), at(15)).await
-            }).await.unwrap()?, Some(2));
-            let new_claim = captured(&successor, kind).await;
-            let before = kind.row(&successor).await;
-            // Even supplying the successor's revision/lease must not replace
-            // the original claim retained by the awaiting predecessor.
-            assert_eq!(save(&first, &new_claim).await, Err(SandboxStoreError::Conflict));
-            assert_eq!(kind.row(&successor).await, before);
-            Ok(())
-        }, || renew(&first, &original)).await.unwrap();
+        authority
+            .run(
+                async {
+                    kind.expire(&successor).await;
+                    let other = successor.clone();
+                    assert_eq!(
+                        tokio::spawn(async move {
+                            kind.claim(&other, "successor", at(0), at(15)).await
+                        })
+                        .await
+                        .unwrap()?,
+                        Some(2)
+                    );
+                    let new_claim = captured(&successor, kind).await;
+                    let before = kind.row(&successor).await;
+                    // Even supplying the successor's revision/lease must not replace
+                    // the original claim retained by the awaiting predecessor.
+                    assert_eq!(
+                        save(&first, &new_claim).await,
+                        Err(SandboxStoreError::Conflict)
+                    );
+                    assert_eq!(kind.row(&successor).await, before);
+                    Ok(())
+                },
+                || renew(&first, &original),
+            )
+            .await
+            .unwrap();
         let next = captured(&successor, kind).await;
         WorkAuthority::new(next.clone(), tokio::time::Instant::now())
             .run(save(&successor, &next), || renew(&successor, &next))
@@ -249,9 +261,18 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
         if let ClaimedWork::Workspace(before) = next {
             assert!(before.work.prepare_observations.is_none());
             let after = successor.get_workspace(&before.id).await.unwrap().unwrap();
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.path, before.path);
+            assert_eq!(after.profile, before.profile);
+            let mut expected = before.as_ref().clone();
+            expected.work.execution.get_or_insert_default();
+            let request = expected.original_prepare_request().unwrap();
+            let observation = after.work.prepare_observations.unwrap();
+            assert_eq!(observation.operation_id, request.operation_id);
+            assert_eq!(observation.request_sha256, request.request_sha256);
             assert_eq!(
-                after.work.prepare_observations.unwrap().operation_id,
-                before.original_prepare_request().unwrap().operation_id
+                observation.first.observation.code,
+                layer3_adapter::workspace_prepare_observation::Code::RepositorySourceUnavailable
             );
         }
     }

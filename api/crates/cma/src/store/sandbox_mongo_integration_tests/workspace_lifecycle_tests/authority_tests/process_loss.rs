@@ -88,11 +88,11 @@ async fn process_loss(kind: Kind, resume: bool) {
     assert_ne!(owner.0.id(), std::process::id());
     let stale = captured(&survivor, kind).await;
     let original = kind.row(&survivor).await;
-    let original_expiry = lease_expiry(kind, &original);
+    let original_expiry = lease_expiry(&original);
     assert_eq!(lease_holder(kind, &original), "process-owner");
     assert_eq!(lease_fence(kind, &original), kind.first_fence());
     let revision = original.get_i64("revision").unwrap();
-    let mut expiry = original_expiry.clone();
+    let mut expiry = original_expiry;
     let mut renewals = 0;
     // Observe actual renewals beyond the first expiry, then stop immediately
     // after a fresh renewal to exercise the longest remaining takeover window.
@@ -102,7 +102,7 @@ async fn process_loss(kind: Kind, resume: bool) {
             assert_eq!(held.get_i64("revision").unwrap(), revision);
             assert_eq!(lease_holder(kind, &held), "process-owner");
             assert_eq!(lease_fence(kind, &held), kind.first_fence());
-            let current = lease_expiry(kind, &held);
+            let current = lease_expiry(&held);
             if current != expiry {
                 assert!(current > expiry);
                 expiry = current;
@@ -130,7 +130,7 @@ async fn process_loss(kind: Kind, resume: bool) {
         assert_eq!(status.signal(), Some(9));
     }
     let stopped = kind.row(&survivor).await;
-    let expires_at = lease_expiry(kind, &stopped);
+    let expires_at = lease_expiry(&stopped);
     assert_eq!(lease_holder(kind, &stopped), "process-owner");
     assert_eq!(lease_fence(kind, &stopped), kind.first_fence());
     let deadline = expires_at + SLACK;
@@ -138,14 +138,14 @@ async fn process_loss(kind: Kind, resume: bool) {
         .duration_since(SystemTime::now())
         .unwrap_or_default();
     let mut claim_latencies = Vec::new();
-    let (winner, fence, claim_at, claim_latency) = timeout(remaining, async {
+    let (winner, fence, claim_latency) = timeout(remaining, async {
         loop {
             let (left, right) = tokio::join!(
                 measured_claim(kind, &survivor, "survivor-a"),
                 measured_claim(kind, &competitor, "survivor-b"),
             );
-            let (left, left_at, left_latency) = left;
-            let (right, right_at, right_latency) = right;
+            let (left, left_latency) = left;
+            let (right, right_latency) = right;
             claim_latencies.extend([left_latency, right_latency]);
             let left = accepted(left);
             let right = accepted(right);
@@ -154,10 +154,10 @@ async fn process_loss(kind: Kind, resume: bool) {
                 "two successors acquired"
             );
             if let Some(fence) = left {
-                break (&survivor, fence, left_at, left_latency);
+                break (&survivor, fence, left_latency);
             }
             if let Some(fence) = right {
-                break (&competitor, fence, right_at, right_latency);
+                break (&competitor, fence, right_latency);
             }
             sleep(POLL).await;
         }
@@ -169,10 +169,6 @@ async fn process_loss(kind: Kind, resume: bool) {
     assert!(
         acquired_at <= deadline,
         "takeover exceeded expiry + {SLACK:?}"
-    );
-    assert!(
-        claim_at >= expires_at,
-        "successor claimed before persisted expiry"
     );
     claim_latencies.sort_unstable();
     let median = (claim_latencies[(claim_latencies.len() - 1) / 2]
@@ -191,7 +187,16 @@ async fn process_loss(kind: Kind, resume: bool) {
     assert_eq!(fence, kind.first_fence() + 1);
     let successor = captured(winner, kind).await;
     let held = kind.row(winner).await;
+    let granted_at = lease_expiry(&held) - ActiveOpLease::LEASE_DURATION;
+    assert!(
+        granted_at >= expires_at,
+        "successor claimed before persisted expiry"
+    );
     assert_eq!(lease_fence(kind, &held), fence);
+    assert_eq!(
+        held["op_lease"]["op_fence"].as_i64(),
+        Some(i64::try_from(fence).unwrap())
+    );
     assert!(matches!(
         lease_holder(kind, &held),
         "survivor-a" | "survivor-b"
@@ -257,6 +262,10 @@ async fn process_loss(kind: Kind, resume: bool) {
         assert_eq!(kind.row(winner).await, held);
     }
 
+    let prior_events = winner
+        .sandbox_events(&SandboxId(Kind::Sandbox.id().into()), 0, 100)
+        .await
+        .unwrap();
     WorkAuthority::new(successor.work.clone(), Instant::now())
         .run(complete(winner, &successor), || renew(winner, &successor))
         .await
@@ -277,10 +286,38 @@ async fn process_loss(kind: Kind, resume: bool) {
         );
         assert!(kind.sandbox_operation(winner).await.unwrap().is_none());
     }
-    assert_eq!(
-        completed["record"]["name"].as_str(),
-        Some("survivor-publication")
-    );
+    match &successor.work {
+        ClaimedWork::Sandbox(_) => {
+            assert_eq!(
+                completed["record"]["name"].as_str(),
+                Some("survivor-publication")
+            );
+        }
+        ClaimedWork::Workspace(before) => {
+            let after = winner.get_workspace(&before.id).await.unwrap().unwrap();
+            assert_eq!(after.status, WorkspaceStatus::Ready);
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.path, before.path);
+            assert_eq!(after.profile, before.profile);
+            assert_eq!(
+                after.resolved_commit.as_deref(),
+                Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+            );
+            let events = winner
+                .sandbox_events(&before.sandbox_id, 0, 100)
+                .await
+                .unwrap();
+            assert_eq!(&events[..prior_events.len()], prior_events.as_slice());
+            assert_eq!(events.len(), prior_events.len() + 1);
+            assert_eq!(
+                events.last().unwrap().kind,
+                SandboxEventKind::WorkspaceReady {
+                    workspace_id: before.id.clone(),
+                    resolved_commit: "b".repeat(40),
+                }
+            );
+        }
+    }
     assert!(kind
         .claim(&competitor, "duplicate", at(0), at(15))
         .await
@@ -294,22 +331,9 @@ async fn process_loss(kind: Kind, resume: bool) {
     client.database(&name).drop().await.unwrap();
 }
 
-fn lease_expiry(kind: Kind, row: &Document) -> SystemTime {
-    match kind {
-        Kind::Sandbox => mongodb::bson::DateTime::from_millis(
-            row["op_lease"]["lease_until_ms"].as_i64().unwrap(),
-        )
-        .to_system_time(),
-        Kind::Workspace => {
-            SystemTime::UNIX_EPOCH
-                + Duration::from_secs(
-                    layer2_core::seconds_from_rfc3339(
-                        row.get_str("work_lease_expires_at").unwrap(),
-                    )
-                    .unwrap(),
-                )
-        }
-    }
+fn lease_expiry(row: &Document) -> SystemTime {
+    mongodb::bson::DateTime::from_millis(row["op_lease"]["lease_until_ms"].as_i64().unwrap())
+        .to_system_time()
 }
 
 fn lease_holder(kind: Kind, row: &Document) -> &str {
@@ -331,13 +355,13 @@ async fn measured_claim(
     kind: Kind,
     store: &MongoSandboxStore,
     holder: &str,
-) -> (Result<Option<u64>, SandboxStoreError>, SystemTime, Duration) {
+) -> (Result<Option<u64>, SandboxStoreError>, Duration) {
     let started = Instant::now();
     let claim_at = SystemTime::now();
     let result = kind
         .claim(store, holder, layer2_core::rfc3339_at(claim_at), at(15))
         .await;
-    (result, claim_at, started.elapsed())
+    (result, started.elapsed())
 }
 
 fn accepted(result: Result<Option<u64>, SandboxStoreError>) -> Option<u64> {
