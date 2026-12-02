@@ -265,7 +265,9 @@ describe('the value picker', () => {
     const trigger = screen.getByRole('button', { name: 'Agent' });
     expect(trigger).toHaveFocus();
 
-    await user.keyboard('{Enter}s');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('option', { name: 'First option' })).toHaveFocus());
+    await user.keyboard('s');
     expect(screen.getByRole('option', { name: 'Second option' })).toHaveFocus();
     expect(onChange).not.toHaveBeenCalled();
     await user.keyboard('{Enter}');

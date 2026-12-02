@@ -6,7 +6,10 @@ import { dirname, join } from 'node:path';
 type Appearance = 'light' | 'dark';
 type Capture = (name: string, options?: { fullPage?: boolean; audit?: boolean }) => Promise<void>;
 
-export const test = base.extend<{ appearance: Appearance; capture: Capture }>({
+export const test = base.extend<{
+  appearance: Appearance;
+  capture: Capture;
+}>({
   appearance: async ({ page, colorScheme, baseURL }, provide, { config }) => {
     const githubLinux = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true';
     const event = process.env.GITHUB_EVENT_NAME;
@@ -32,6 +35,9 @@ export const test = base.extend<{ appearance: Appearance; capture: Capture }>({
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
         appearance === 'dark' ? 1 : 0,
       );
+      await expect(
+        page.getByRole('button', { name: /open tanstack query devtools/i, includeHidden: true }),
+      ).toHaveCount(0);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       const variant = `${name}-${info.project.name}`;
       await expect.soft(page).toHaveScreenshot(`${variant}.png`, { fullPage });

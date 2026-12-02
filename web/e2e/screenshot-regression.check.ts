@@ -68,6 +68,9 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await routePolicy(page);
   await page.goto('/');
   await expect(page.getByLabel('Your task', { exact: true })).toBeVisible();
+  // The launcher is lazy-loaded, so let the initial module requests settle before checking it.
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('button', { name: /open tanstack query devtools/i })).toHaveCount(0);
   const width = viewport!.width;
   await settleShell(page, width, width === 390 ? 0 : 264);
   if (width === 390) {
@@ -125,7 +128,12 @@ test('Consumers connection picker', async ({ page, baseURL, capture }) => {
   await wizard
     .getByRole('button', { name: 'Event Gateway connection', exact: true })
     .press('Enter');
-  await expect(page.getByRole('option', { name: 'Research channel', exact: true })).toBeVisible();
+  const popup = page.locator('.picker__popup');
+  const option = popup.getByRole('option', { name: 'Research channel', exact: true });
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(popup).toHaveCSS('border-top-width', '1px');
+  await expect(option).toHaveCSS('min-height', '40px');
   await capture('consumer-connection');
 });
 
