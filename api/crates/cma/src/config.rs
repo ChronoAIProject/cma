@@ -75,6 +75,12 @@ pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;
 mod bot_father;
 mod browser_session;
+mod bundle;
+mod diagnostic_settings;
+pub(crate) mod effective;
+mod input;
+mod startup_parse;
+pub(crate) use diagnostic_settings::log_filter;
 mod documents;
 pub(crate) mod report_views;
 mod sandbox_billing;
@@ -264,8 +270,10 @@ impl Config {
     fn with_provider(
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         provider: runtime::Provider,
+        observe: &impl Fn(&str, cma_effective_config::Origin),
+        billing_credential: Option<&sandbox_billing::CredentialContext>,
     ) -> Result<Self, String> {
-        let mut lookup = repository_runtime_images::with_bundle(lookup)?;
+        let mut lookup = repository_runtime_images::with_observation(lookup, observe)?;
         let shell_settings::ServerSettings {
             bind,
             metrics_bind,
@@ -440,7 +448,10 @@ impl Config {
             usage_export: UsageExportConfig::from_lookup(&mut lookup)?,
             usage_metrics: MetricsConfig::from_lookup(&mut lookup)?,
             usage_measured: sandbox_usage_export::measured_enabled(&mut lookup)?,
-            sandbox_billing: SandboxBillingConfig::from_lookup(&mut lookup)?,
+            sandbox_billing: SandboxBillingConfig::with_credentials(
+                &mut lookup,
+                billing_credential,
+            )?,
             bot_father: BotFatherConfig::from_lookup(&mut lookup)?,
             document_storage,
         })

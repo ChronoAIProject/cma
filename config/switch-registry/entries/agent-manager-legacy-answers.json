@@ -7,7 +7,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
-      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/effective/flags.rs", "symbol": "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

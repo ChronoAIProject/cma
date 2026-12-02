@@ -49,6 +49,7 @@ import { registerOwnerReads } from './public-contract/owner-reads.js';
 const corpus = loadCorpus();
 // These REST operations use the shared HTTP transport without an SDK method.
 const restOnlyOperations = new Set([
+  'HEAD /api/v1/admin/effective-config',
   'GET /api/v1/admin/settings/runtime-switches',
   'PATCH /api/v1/admin/settings/runtime-switches',
   'GET /api/v1/admin/settings/runtime-switches/changes',
@@ -258,9 +259,19 @@ describe('shared public contract', () => {
           method: fixture.request.method,
           headers: fixture.request.headers,
           body: call.body,
-          requireJson: true,
+          requireJson: fixture.request.method !== 'HEAD',
         });
       };
+      if (fixture.operation === 'HEAD /api/v1/admin/effective-config') {
+        // The shared transport reports 503 as transient even without a problem body.
+        if (fixture.response.status === 503)
+          await expect(invoke()).rejects.toMatchObject({ status: 503 });
+        else if (fixture.response.status >= 400)
+          await expect(invoke()).rejects.toBeInstanceOf(ProtocolError);
+        else await expect(invoke()).resolves.toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(exchange.length);
+        return;
+      }
       if (fixture.id === 'triggers-entry-intent-cross-origin') {
         // Browser-origin rejection is an empty HTTP refusal, not a domain problem document.
         expect(fixture.response.status).toBe(403);

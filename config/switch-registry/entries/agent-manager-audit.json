@@ -7,7 +7,7 @@
       "kind": "policy",
       "default": {"literal": null},
       "definition": {"path": "api/crates/cma/src/config/activity.rs", "symbol": "gateway_audit_subject"},
-      "read_sites": [{"path": "api/crates/cma/src/config/activity.rs", "symbol": "gateway_audit_subject"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "STRING_SETTINGS"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/activity.rs", "symbol": "gateway_audit_subject"}, {"path": "api/crates/cma/src/config/effective/protected.rs", "symbol": "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "STRING_SETTINGS"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

@@ -2,7 +2,11 @@
 use super::*;
 use axum::{extract::DefaultBodyLimit, middleware, Router};
 
-pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result<Router, String> {
+pub(super) async fn compose(
+    config: &Config,
+    stores: Arc<MongoStores>,
+    snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
+) -> Result<Router, String> {
     let (_deletions, standing) = account_deletion::compose(config, &stores).await?;
     let activity = ActivityService::new(stores.activity.clone());
     let users = UserDirectory::new(stores.users.clone());
@@ -15,6 +19,7 @@ pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result
     profiles::seed_profiles(&stores, config, &policy).await?;
     let operations: Arc<dyn OperationStore> = stores.operations.clone();
     let resources = rest::admin::platform_settings_router(settings.clone())
+        .merge(rest::admin::effective_config::router(snapshot))
         .merge(rest::profiles_router(profiles::route_state(
             &stores,
             &operations,

@@ -26,6 +26,20 @@ impl AuthenticatedSubject {
     }
 }
 
+/// Request-local attestation of the exact settings grant for a verified subject.
+#[derive(Clone)]
+pub struct EffectiveConfigRead(SubjectId);
+
+impl EffectiveConfigRead {
+    pub fn for_verified_subject(subject: SubjectId) -> Self {
+        Self(subject)
+    }
+
+    pub(crate) fn matches(&self, subject: &SubjectId) -> bool {
+        &self.0 == subject
+    }
+}
+
 /// The authenticated caller and authority resolved by middleware.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedCaller(pub Caller);

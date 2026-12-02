@@ -22,6 +22,7 @@ fn recovery_enabled(config: &Config) -> bool {
 
 pub(super) async fn serve(
     config: Config,
+    settings: &effective_config::Publication,
     task_cohorts: telemetry::task_cohort::Cache,
     startup_started: Instant,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
@@ -30,6 +31,7 @@ pub(super) async fn serve(
     serve_on(
         listener,
         config,
+        settings,
         task_cohorts,
         startup_started,
         #[cfg(feature = "qualification-hooks")]
@@ -41,6 +43,7 @@ pub(super) async fn serve(
 async fn serve_on(
     listener: TcpListener,
     config: Config,
+    settings: &effective_config::Publication,
     task_cohorts: telemetry::task_cohort::Cache,
     startup_started: Instant,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
@@ -69,6 +72,7 @@ async fn serve_on(
     let owner = async {
         let result = supervise(
             &config,
+            settings,
             &task_cohorts,
             &gate,
             startup_started,
@@ -113,6 +117,7 @@ async fn serve_on(
 
 async fn supervise(
     config: &Config,
+    settings: &effective_config::Publication,
     task_cohorts: &telemetry::task_cohort::Cache,
     gate: &Gate,
     startup_started: Instant,
@@ -121,6 +126,7 @@ async fn supervise(
     if !recovery_enabled(config) {
         return generation::serve(
             config,
+            settings,
             gate,
             task_cohorts,
             None,
@@ -151,6 +157,7 @@ async fn supervise(
         );
         let result = generation::serve(
             config,
+            settings,
             gate,
             task_cohorts,
             Some(&probe),
@@ -254,6 +261,7 @@ pub(crate) async fn supervise_fixture(
     config: &Config,
     listener: TcpListener,
 ) -> Result<(), String> {
+    let settings = effective_config::Publication::empty();
     // The disposable provider has no native pools. Keep all recovery and
     // membership transitions on the same path as the process listener.
     NO_NATIVE_WARM_POOL_FIXTURE
@@ -262,6 +270,7 @@ pub(crate) async fn supervise_fixture(
             serve_on(
                 listener,
                 config.clone(),
+                &settings,
                 telemetry::task_cohort::Cache::default(),
                 Instant::now(),
                 #[cfg(feature = "qualification-hooks")]

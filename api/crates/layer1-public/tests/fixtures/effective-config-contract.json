@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "effective-config-get-ready",
+      "operation": "GET /api/v1/admin/effective-config",
+      "scenario": "effective_config_ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "schema_version": 1,
+          "service": "agent-manager",
+          "build_revision": "unknown",
+          "snapshot_id": "00000000-0000-0000-0000-000000000000",
+          "captured_at": "1970-01-01T00:00:00Z",
+          "registry_hash": "sha256:b8373645198c5a926d44f499e3ea5dc1dda3a97b98a2d516e418707e8a9a3162",
+          "effective_hash": "sha256:26156feb49bb902d3e5bf1ad65fd403ab18e51e351a69a0054e048dad051b7d0",
+          "fingerprint": "sha256:6fca4a4438fc9f95bacd23e5dcc65d4fa36d5494b9af907de377419af64387a3",
+          "hash_complete": true,
+          "coverage": {
+            "unresolved_public": [],
+            "errors": []
+          },
+          "settings": [],
+          "effects": []
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-get-anonymous",
+      "operation": "GET /api/v1/admin/effective-config",
+      "scenario": "effective_config_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-get-ungranted",
+      "operation": "GET /api/v1/admin/effective-config",
+      "scenario": "effective_config_ungranted",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/settings-permission-required",
+          "title": "settings permission required",
+          "status": 403,
+          "detail": "The exact settings permission is required.",
+          "code": "settings_permission_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-get-unavailable",
+      "operation": "GET /api/v1/admin/effective-config",
+      "scenario": "effective_config_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/effective-config-unavailable",
+          "title": "effective config unavailable",
+          "status": 503,
+          "detail": "The startup configuration snapshot is unavailable.",
+          "code": "effective_config_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-head-ready",
+      "operation": "HEAD /api/v1/admin/effective-config",
+      "scenario": "effective_config_ready",
+      "request": {
+        "method": "HEAD",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/json"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-head-anonymous",
+      "operation": "HEAD /api/v1/admin/effective-config",
+      "scenario": "effective_config_anonymous",
+      "request": {
+        "method": "HEAD",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-head-ungranted",
+      "operation": "HEAD /api/v1/admin/effective-config",
+      "scenario": "effective_config_ungranted",
+      "request": {
+        "method": "HEAD",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "effective-config-head-unavailable",
+      "operation": "HEAD /api/v1/admin/effective-config",
+      "scenario": "effective_config_unavailable",
+      "request": {
+        "method": "HEAD",
+        "path": "/api/v1/admin/effective-config",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    }
+  ]
+}

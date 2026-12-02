@@ -88,3 +88,18 @@ export const operatorDispatch: Record<string, Dispatch> = {
   'POST /api/v1/a2a': ({ client }) => client.unsupported.a2a(),
   'GET /.well-known/agent-card.json': ({ client }) => client.unsupported.agentCard(),
 };
+
+export function effectiveConfigProjection(body: unknown) {
+  const snapshot = body as Record<string, unknown>;
+  const fields = [
+    'service',
+    'captured_at',
+    'registry_hash',
+    'effective_hash',
+    'fingerprint',
+    'hash_complete',
+    'settings',
+    'effects',
+  ];
+  return Object.fromEntries(fields.map((field) => [field, snapshot[field]]));
+}

@@ -93,7 +93,7 @@
     {"key": "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT", "site": {"path": "api/crates/cma/src/config/public_owner_sandbox_limit.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config.rs", "symbol": "with_provider"}, "category": "configuration_parameter"},
     {"key": "CHRONO_PUBLIC_STREAM_LIMIT", "site": {"path": "api/crates/cma/src/config/public_streams.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_REPOSITORY_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config/repository_runtime_images.rs", "symbol": "with_bundle"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_REPOSITORY_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config/repository_runtime_images.rs", "symbol": "with_observation"}, "category": "configuration_parameter"},
     {"key": "CHRONO_RUNTIME_BOOTSTRAP_SOCKET", "site": {"path": "api/crates/layer4-runtime/src/pool_bootstrap.rs", "symbol": "socket_path"}, "category": "platform_binding"},
     {"key": "CHRONO_RUNTIME_CONTROL_TOKEN", "site": {"path": "api/crates/layer4-runtime/src/control_auth.rs", "symbol": "from_environment"}, "category": "credential_reference"},
     {"key": "CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE", "site": {"path": "api/crates/cma/src/config/runtime_migration.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},

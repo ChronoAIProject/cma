@@ -11,9 +11,25 @@ pub(crate) struct SandboxBillingConfig {
     pub producer_id: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Credential {
+    ClientId,
+    ClientSecret,
+}
+
+pub(super) type CredentialContext = std::cell::Cell<Option<Credential>>;
+
 impl SandboxBillingConfig {
+    #[cfg(test)]
     pub(super) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    ) -> Result<Option<Self>, String> {
+        Self::with_credentials(lookup, None)
+    }
+
+    pub(super) fn with_credentials(
+        lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+        credential: Option<&CredentialContext>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_NYXID_SANDBOX_BILLING_ENABLED")?.as_deref() {
             None | Some("false") => return Ok(None),
@@ -46,9 +62,19 @@ impl SandboxBillingConfig {
         let client_credentials = match (id, secret) {
             (None, None) => None,
             (Some(id), Some(secret)) => {
-                for (key, reference) in [(id_key, &id), (secret_key, &secret)] {
+                for (kind, key, reference) in [
+                    (Credential::ClientId, id_key, &id),
+                    (Credential::ClientSecret, secret_key, &secret),
+                ] {
                     validate_reference(key, reference)?;
-                    let value = lookup(reference).map_err(|_| {
+                    if let Some(context) = credential {
+                        context.set(Some(kind));
+                    }
+                    let value = lookup(reference);
+                    if let Some(context) = credential {
+                        context.set(None);
+                    }
+                    let value = value.map_err(|_| {
                         format!("{key} references an unavailable environment value")
                     })?;
                     if value.is_none_or(|value| value.trim().is_empty()) {

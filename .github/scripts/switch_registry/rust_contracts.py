@@ -114,6 +114,24 @@ def flag_facts(path, node, test):
             yield fact(path, element, key, key, "descriptor", kind="bool", test=test)
 
 
+def am_projection_facts(path, node, test, name):
+    parts = tokens(token_tree(node))
+    if name == "declare_flags":
+        yield from flag_facts(path, node, test)
+    elif name == "declare_scalars":
+        for position, item in enumerate(parts):
+            if item.type == "identifier" and (position == 0 or parts[position - 1].type == ";"):
+                yield fact(path, item, compact(item), compact(item), "rust-reference", kind="int", test=test)
+    else:
+        for scope in (part for part in parts if part.type == "token_tree"):
+            for item in tokens(scope):
+                if item.type == "identifier":
+                    # Readback deliberately masks even some catalog-safe policy
+                    # inputs. Register the reference without changing their
+                    # existing catalog exposure contract.
+                    yield fact(path, item, compact(item), compact(item), "rust-reference", test=test)
+
+
 def graduated_facts(path, node, tree):
     name = node.child_by_field_name("name")
     value = node.child_by_field_name("value")
@@ -235,6 +253,12 @@ def structured_reads(path, tree, external_test):
                 yield from runtime_facts(path, node)
             elif name == "flags" and path.endswith("/effective_config/flags.rs"):
                 yield from flag_facts(path, node, test)
+            elif (path, name) in {
+                ("api/crates/cma/src/config/effective/flags.rs", "declare_flags"),
+                ("api/crates/cma/src/config/effective/scalars.rs", "declare_scalars"),
+                ("api/crates/cma/src/config/effective/protected.rs", "declare_protected"),
+            }:
+                yield from am_projection_facts(path, node, test, name)
         elif node.type == "const_item" and path in {AM_DEFAULTS, EG_DEFAULTS}:
             yield from graduated_facts(path, node, tree)
         elif node.type == "const_item" and path.endswith("/config/feature_switches.rs"):

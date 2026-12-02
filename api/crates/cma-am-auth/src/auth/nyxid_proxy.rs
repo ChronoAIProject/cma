@@ -152,6 +152,7 @@ impl AuthState {
         let authorization =
             crate::permissions::capabilities_from_permissions(identity.permissions.iter().cloned());
         let assertion_only = || RequestAuth {
+            effective_config_read: None,
             binding: None,
             credential_source: CredentialSource::Independent {
                 expires_at: Some(identity.expires_at),

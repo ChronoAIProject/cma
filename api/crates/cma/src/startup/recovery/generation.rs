@@ -16,6 +16,7 @@ pub(super) enum Outcome {
 
 pub(super) async fn serve(
     config: &Config,
+    settings: &effective_config::Publication,
     gate: &Gate,
     task_cohorts: &telemetry::task_cohort::Cache,
     probe: Option<&StartupProbe>,
@@ -32,6 +33,7 @@ pub(super) async fn serve(
             "composition",
             StartupComposition::build(
                 config,
+                settings.reader(),
                 #[cfg(feature = "qualification-hooks")]
                 qualification.as_ref().map(|(_, registry)| registry.clone()),
             ),
@@ -46,6 +48,7 @@ pub(super) async fn serve(
         StartupComposition::ReleaseQuarantined(router) => {
             let app = with_request_context(with_cors(router, config.cors_origins.clone()));
             let service = gate::Generation::new(app, None, None, None);
+            settings.publish();
             if gate.publish(service.clone()) {
                 gate.stopped().await;
             }
@@ -125,7 +128,7 @@ pub(super) async fn serve(
                 if let Err(error) = result {
                     gate.close_for(DrainCause::StartupStalled);
                     admission_failed = Some(error);
-                } else if admission.open() && gate.publish(service.clone()) {
+                } else if admission.open() && publish(gate, service.clone(), settings) {
                     serving_entry(startup_started);
                     tokio::select! {
                         biased;
@@ -383,3 +386,12 @@ fn retry_if_temporary(
 
 #[cfg(test)]
 mod tests;
+
+fn publish(
+    gate: &Gate,
+    service: Arc<gate::Generation>,
+    settings: &effective_config::Publication,
+) -> bool {
+    settings.publish();
+    gate.publish(service)
+}

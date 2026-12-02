@@ -7,7 +7,7 @@
       "kind": "policy",
       "default": {"literal": "disabled"},
       "definition": {"path": "api/crates/cma/src/config/task_experience.rs", "symbol": "from_lookup"},
-      "read_sites": [{"path": "api/crates/cma/src/config/task_experience.rs", "symbol": "from_lookup"}, {"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "Mode"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/effective/protected.rs", "symbol": "CHRONO_TASK_EXPERIENCE_POLICY"}, {"path": "api/crates/cma/src/config/task_experience.rs", "symbol": "from_lookup"}, {"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "Mode"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

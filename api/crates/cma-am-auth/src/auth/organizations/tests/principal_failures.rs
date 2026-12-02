@@ -29,6 +29,7 @@ async fn response(f: &Fixture) -> (StatusCode, Value) {
         f.auth.clone(),
     )));
     let resolved = crate::auth::RequestAuth {
+        effective_config_read: None,
         binding: None,
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
         subject: caller().subject,
