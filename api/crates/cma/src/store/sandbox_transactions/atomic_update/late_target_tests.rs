@@ -5,7 +5,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPe
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxStatus;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::{doc, Document};
@@ -216,6 +216,9 @@ impl MongoSandboxStore {
                 .unwrap(),
             Confirmed::Replayed(leg.clone()),
         );
+        let stale_rollback = rollback;
+        let rollback = store.take_over_image_update_fixture(&stale_rollback).await;
+        let proof = allocation_finality(&rollback, 0).unwrap();
         assert_eq!(
             store
                 .publish_image_update_paused(&rollback, original.clone(), proof, cause)
@@ -230,11 +233,40 @@ impl MongoSandboxStore {
             .await
             .unwrap()
             .unwrap();
+        let events = store.sandbox_events(&sandbox.id, 0, 200).await.unwrap();
+        for (publisher, reason, expected) in [
+            (&stale_rollback, cause, Confirmed::StaleFence),
+            (&rollback, RollbackCause::Deadline, Confirmed::Superseded),
+            (&rollback, cause, Confirmed::Replayed(())),
+        ] {
+            let proof = allocation_finality(publisher, 0).unwrap();
+            assert_eq!(
+                store
+                    .publish_image_update_paused(publisher, original.clone(), proof, reason)
+                    .await
+                    .unwrap(),
+                expected,
+            );
+            assert_eq!(
+                store
+                    .sandboxes
+                    .find_one(doc! {"_id": sandbox.id.as_str()})
+                    .await
+                    .unwrap(),
+                Some(before.clone()),
+            );
+            assert_eq!(
+                store.sandbox_events(&sandbox.id, 0, 200).await.unwrap(),
+                events,
+            );
+        }
+        let mut late_target = rollback.clone();
+        late_target.lease.phase = OpExecPhase::Executing;
         let custody = Self::retained_revive_fixture_custody(&client, &name).await;
         assert_eq!(
             store
                 .publish_image_update_reopen(
-                    &ctx,
+                    &late_target,
                     ImageUpdatePublication {
                         dispatch: &dispatch,
                         receipt_sha256: &"e".repeat(64),
@@ -250,7 +282,7 @@ impl MongoSandboxStore {
         );
         assert_eq!(
             store
-                .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+                .confirm_image_update_batch_dispatch(&late_target, &dispatch)
                 .await
                 .unwrap(),
             Confirmed::Superseded
@@ -279,7 +311,7 @@ impl MongoSandboxStore {
             .unwrap()
             .unwrap();
         assert_eq!(qualified.operation_id, ctx.lease.op_id);
-        assert_eq!(qualified.write_fence, ctx.lease.op_fence);
+        assert_eq!(qualified.write_fence, rollback.lease.op_fence);
         assert_eq!(qualified.retry_target(), Some(image.as_str()));
         assert!(!store
             .matches_open_image_update(&paused, &image)
