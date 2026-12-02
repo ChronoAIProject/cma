@@ -14,10 +14,87 @@ use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
-    RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeTransitionPermit,
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
+    RuntimeTransitionPermit,
 };
 
 impl NativeImageUpdate {
+    /// Prove a stopped native source while both the provider identity and the
+    /// committed operation still exclude a prior launch for this leg.
+    pub(in crate::sandbox) async fn prove_stopped_without_image_update_launch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
+        let Some(admission) = self
+            .store
+            .read_image_update_unlaunched_source(ctx)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(None);
+        };
+        let (sandbox, target, rollback) = &admission;
+        if ctx.lease.phase == OpExecPhase::Executing && rollback.is_some() {
+            return Ok(None);
+        }
+        let original = retained_runtime_request(sandbox, &target.original, &self.deployment)
+            .map_err(adapter_error)?;
+        let source = match rollback {
+            Some(leg) if leg.target_finality.suspended_generation == target.generation => {
+                image_runtime(&original, &target.target_image, target.generation)
+            }
+            _ => original.clone(),
+        };
+        let Some(policy) = self.adapter.retained_startup_policy() else {
+            return Ok(None);
+        };
+        let qualify = |request: &RuntimeAdoptionRequest,
+                       observed: &RetainedStartupPolicyPredecessor| {
+            request.spec.home_volume.as_ref().is_some_and(|home| {
+                home.receipt
+                    .native_authority
+                    .as_ref()
+                    .is_some_and(|authority| {
+                        observed.uid == authority.sandbox_uid
+                            && home
+                                .identity()
+                                .is_ok_and(|identity| observed.home_identity == identity)
+                            && observed.generation == request.generation
+                            && request.expected_image.as_ref() == Some(&observed.image)
+                            && !observed.resource_version.is_empty()
+                    })
+            })
+        };
+        let mut stopped = policy
+            .inspect_retained_startup_policy(&source)
+            .await
+            .ok()
+            .filter(|observed| qualify(&source, observed));
+        if stopped.is_none() {
+            if let Some(leg) = rollback {
+                let parked =
+                    image_runtime(&original, &target.original.runtime_version, leg.generation);
+                stopped = policy
+                    .inspect_retained_startup_policy(&parked)
+                    .await
+                    .ok()
+                    .filter(|observed| qualify(&parked, observed));
+            }
+        }
+        if stopped.is_none()
+            || self
+                .store
+                .read_image_update_unlaunched_source(ctx)
+                .await
+                .map_err(store_error)?
+                .as_ref()
+                != Some(&admission)
+        {
+            return Ok(None);
+        }
+        Ok(stopped)
+    }
+
     pub(super) async fn recover(
         &self,
         ctx: &OperationContext,
