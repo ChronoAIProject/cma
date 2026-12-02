@@ -275,6 +275,170 @@ impl LiveAgentRegistry {
 mod tests {
     use super::*;
 
+    impl LiveAgentRegistry {
+        pub(crate) fn published_target_is_attached(&self, target: &LiveAgentTarget) -> bool {
+            self.target_is_attached(target)
+        }
+
+        pub(crate) fn staged_attachment(
+            &self,
+            target: &LiveAgentTarget,
+            authority_fence: u64,
+        ) -> Result<Option<LiveAgentAttachment>, LiveAgentRegistryError> {
+            let mut state = self.lock();
+            validate_authority(
+                &state,
+                &target.agent_id,
+                target.runtime_generation,
+                authority_fence,
+            )?;
+            let Some(entry) = state.staged.get_mut(&target.agent_id) else {
+                return Ok(None);
+            };
+            validate_replacement(
+                entry,
+                &target.conversation_id,
+                target.runtime_generation,
+                authority_fence,
+            )?;
+            if entry.input.activation.is_none()
+                || entry.runtime_generation != target.runtime_generation
+                || entry.input.sender().is_none()
+                || entry.task.is_finished()
+            {
+                return Ok(None);
+            }
+            entry.authority_fence = authority_fence;
+            let attachment = attachment(&target.agent_id, entry, false);
+            accept_authority(
+                &mut state,
+                &target.agent_id,
+                target.runtime_generation,
+                authority_fence,
+            );
+            Ok(Some(attachment))
+        }
+
+        pub(crate) fn begin_recovery(
+            self: &Arc<Self>,
+            target: &LiveAgentTarget,
+            fence: u64,
+            capabilities: RuntimeCapabilities,
+            updates: mpsc::Receiver<ConversationUpdate>,
+            recorder: Arc<dyn AgentUpdateRecorder>,
+        ) -> Result<RecoveryOutput, LiveAgentRegistryError> {
+            let manager_authority = self.attachment_owner(&target.agent_id)?;
+            let mut state = self.lock();
+            validate_authority(&state, &target.agent_id, target.runtime_generation, fence)?;
+            for entry in [&state.staged, &state.entries]
+                .into_iter()
+                .filter_map(|entries| entries.get(&target.agent_id))
+            {
+                validate_replacement(
+                    entry,
+                    &target.conversation_id,
+                    target.runtime_generation,
+                    fence,
+                )?;
+                if exact_authority(entry, target.runtime_generation, fence) {
+                    return Err(LiveAgentRegistryError::StaleGeneration);
+                }
+            }
+            accept_authority(
+                &mut state,
+                &target.agent_id,
+                target.runtime_generation,
+                fence,
+            );
+            let (activate, activated) = oneshot::channel();
+            let (task, stopped) =
+                updates::spawn_observed(Arc::downgrade(self), activated, updates, recorder);
+            // The recorder can run before reconnect supplies the real input writer.
+            let input = ConversationInputSender::spawn(1, |_| async {
+                Err(layer3_adapter::AdapterError::Rejected(
+                    "recovery input has not been connected".into(),
+                ))
+            });
+            let entry = RegistryEntry {
+                manager_authority,
+                conversation_id: target.conversation_id.clone(),
+                runtime_generation: target.runtime_generation,
+                authority_fence: fence,
+                capabilities,
+                input: AttachmentInput {
+                    input,
+                    activation: None,
+                },
+                published: false,
+                nonce: self.next_nonce.fetch_add(1, Ordering::Relaxed) + 1,
+                task,
+            };
+            let attachment = attachment(&target.agent_id, &entry, true);
+            if let Some(previous) = state.entries.remove(&target.agent_id) {
+                previous.task.abort();
+            }
+            if let Some(previous) = state.staged.insert(target.agent_id.clone(), entry) {
+                previous.task.abort();
+            }
+            let _ = activate.send(attachment.identity());
+            Ok(RecoveryOutput {
+                registry: self.clone(),
+                attachment,
+                stopped,
+                armed: true,
+            })
+        }
+    }
+
+    pub(crate) struct RecoveryOutput {
+        registry: Arc<LiveAgentRegistry>,
+        attachment: LiveAgentAttachment,
+        stopped: oneshot::Receiver<()>,
+        armed: bool,
+    }
+
+    impl RecoveryOutput {
+        pub(crate) async fn stopped(&mut self) {
+            let _ = (&mut self.stopped).await;
+        }
+
+        pub(crate) fn finish(
+            mut self,
+            input: ConversationInputSender,
+        ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
+            let attachment = &self.attachment;
+            {
+                let mut state = self.registry.lock();
+                self.registry.attachment_owner(&attachment.agent_id)?;
+                validate_authority(
+                    &state,
+                    &attachment.agent_id,
+                    attachment.runtime_generation,
+                    attachment.authority_fence,
+                )?;
+                exact_entry(&state.staged, attachment)
+                    .filter(|entry| entry.input.activation.is_none() && !entry.task.is_finished())
+                    .ok_or(LiveAgentRegistryError::NotAttached)?;
+                state
+                    .staged
+                    .get_mut(&attachment.agent_id)
+                    .expect("exact staged attachment exists")
+                    .input
+                    .input = input;
+            }
+            self.armed = false;
+            Ok(attachment.clone())
+        }
+    }
+
+    impl Drop for RecoveryOutput {
+        fn drop(&mut self) {
+            if self.armed {
+                self.registry.rollback(&self.attachment);
+            }
+        }
+    }
+
     #[test]
     fn recorder_loss_is_exact_and_an_equal_control_fence_takes_precedence() {
         let mut state = RegistryState::default();
