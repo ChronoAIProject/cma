@@ -156,13 +156,26 @@ fn target(row: &Document) -> Checked {
     fields(
         open,
         &["step", "operation_id", "request_sha256", "completed_at"],
-        &[],
+        &["startup"],
     )?;
     if text(open, "step", 1, 32)? != "open_conversation" {
         return Err(invalid());
     }
     text(open, "operation_id", 1, 545)?;
     digest(open, "request_sha256")?;
+    // Numbered Open retains the original startup identity. Historical receipts
+    // omit the witness entirely, and an explicit null is malformed.
+    if open.contains_key("startup") {
+        let startup = object(open, "startup")?;
+        fields(
+            startup,
+            &["operation_id", "originating_fence", "conversation_id"],
+            &[],
+        )?;
+        text(startup, "operation_id", 1, 545)?;
+        long(startup, "originating_fence", 1, i64::MAX)?;
+        text(startup, "conversation_id", 1, 512)?;
+    }
     time(open, "completed_at")
 }
 
