@@ -1,4 +1,3 @@
-import type { ApiError } from '@cma/client';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import { SkeletonRows } from '../ui/Skeleton';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -9,8 +8,7 @@ import { PageHeader } from '../ui/PageHeader';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
-import { loadSandbox } from './loadHierarchy';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAccessibleSandbox } from '../data/resourceAccess';
 import { WorkspaceBranch } from './WorkspaceContents';
 import { Button } from '../ui/Button';
 import { resourceCount } from '../vocabulary/count';
@@ -42,33 +40,21 @@ export function SandboxAccessPage({
     readonly id: string;
     readonly views: typeof views;
   }>();
-  const read = useMemo(
-    () =>
-      client === undefined
-        ? undefined
-        : async (signal: AbortSignal) => {
-            const result = await loadSandbox(client, id, signal);
-            signal.throwIfAborted();
-            if (
-              result.value.detail.access === 'shared' ||
-              ['retiring', 'retired'].includes(result.value.detail.status)
-            )
-              views?.forgetSandbox(id);
-            setKnownPersonal(
-              result.value.detail.access === 'shared' ? undefined : { client, id, views },
-            );
-            return result;
-          },
-    [client, id, views],
+  const current = useAccessibleSandbox(
+    client,
+    id,
+    (result) => {
+      if (
+        result.detail.access === 'shared' ||
+        ['retiring', 'retired'].includes(result.detail.status)
+      )
+        views?.forgetSandbox(id);
+      setKnownPersonal(
+        result.detail.access === 'shared' || !client ? undefined : { client, id, views },
+      );
+    },
+    views,
   );
-  const retryPolicy = useMemo(
-    () => ({
-      scope: read ?? {},
-      applies: (error: ApiError) => error.status === 503 && error.retryAfterMs !== undefined,
-    }),
-    [read],
-  );
-  const current = useAuthorizedRead(read, false, retryPolicy);
   const transient = current.state.status === 'error' && current.state.transient === true;
   useEffect(() => {
     if (!transient) return;

@@ -189,9 +189,18 @@ function EventGatewayBody({
           <IconRefreshOutline16 />
         </button>
       </div>
-      <PageStatus error={welcomeError ? undefined : channels.error} retry={requestRefresh} />
+      <PageStatus
+        error={welcomeError ? undefined : channels.error}
+        errorRevision={channels.errorRevision}
+        retry={requestRefresh}
+      />
       {channels.value && items.length === 0 ? (
-        <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No channels yet." />
+        <AsyncStatus
+          kind="empty"
+          className="gateway-sidebar__empty"
+          message="No channels yet."
+          revision={channels.valueRevision}
+        />
       ) : null}
       <div
         className="agent-navigation"
@@ -315,7 +324,12 @@ function EventGatewayBody({
       ))}
       {welcomeError ? (
         <div className="gateway-empty">
-          <PageStatus busy={channels.busy} error={welcomeError} retry={requestRefresh} />
+          <PageStatus
+            busy={channels.busy}
+            error={welcomeError}
+            errorRevision={channels.errorRevision}
+            retry={requestRefresh}
+          />
         </div>
       ) : welcome ? (
         <GatewayWelcome

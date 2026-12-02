@@ -16,7 +16,7 @@ function verifyWorkflow(workflow) {
   assert.equal(job.defaults.run["working-directory"], "web");
   assert.equal(job["continue-on-error"], undefined);
   const steps = job.steps;
-  const everywhere = Object.values(workflow.jobs).flatMap((entry) => entry.steps);
+  const everywhere = Object.values(workflow.jobs).flatMap((entry) => entry.steps ?? []);
   const mechanics = steps.filter((step) => step.name === "Design, shell and auth gate mechanics");
   assert.equal(mechanics.length, 1);
   assert.equal(mechanics[0].run, "node --test ../.github/scripts/p1-browser-ci.test.mjs");

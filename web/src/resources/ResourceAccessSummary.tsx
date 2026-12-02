@@ -1,8 +1,7 @@
-import { useMemo } from 'react';
 import type { EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { summarizeAccess, type AccessSummaryState } from './accessSummary';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useResourceOrganizations } from '../data/resourceAccess';
 import './ResourceAccessSummary.css';
 
 const pendingLabel = 'Checking access…';
@@ -47,16 +46,7 @@ export function ResourceAccessDetails({
   readonly access: EffectiveAccess;
 }) {
   const isOrganization = access.owner?.kind === 'organization';
-  const read = useMemo(
-    () =>
-      !isOrganization
-        ? undefined
-        : async (signal: AbortSignal) => ({
-            value: (await client.resourceAccess.organizations({ signal })).items,
-          }),
-    [client, isOrganization],
-  );
-  const names = useAuthorizedRead(read);
+  const names = useResourceOrganizations(client, isOrganization);
   return (
     <ResourceAccessSummary
       value={{

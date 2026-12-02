@@ -1,7 +1,7 @@
-import { Fragment, useMemo, useState } from 'react';
-import type { ChannelBinding, ChannelUsageEvent, EffectiveAccess } from '@cma/client';
+import { Fragment, useState } from 'react';
+import type { ChannelBinding, ChannelUsageEvent } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useChannelHistory } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
 import './ChannelHistory.css';
 
@@ -64,19 +64,7 @@ function ActorDetails({ actor }: { readonly actor: ChannelUsageEvent['actor'] })
     </dl>
   );
 }
-function deadline(access: EffectiveAccess, started: number): number {
-  const value = Math.min(
-    started + 55_000,
-    access.revalidate_at == null ? Infinity : Date.parse(access.revalidate_at),
-  );
-  if (
-    !access.capabilities.includes('manage_bridge') ||
-    !Number.isFinite(value) ||
-    value <= Date.now()
-  )
-    throw new Error('Current access does not allow channel history.');
-  return value;
-}
+
 function Bindings({ items }: { readonly items: readonly ChannelBinding[] }) {
   return items.length === 0 ? (
     <p>No active bindings</p>
@@ -134,29 +122,7 @@ export function ChannelHistory({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () =>
-      !enabled
-        ? undefined
-        : async (signal: AbortSignal) => {
-            const started = Date.now();
-            const initial = await client.resourceAccess.effective('agent', id, { signal });
-            const expires = deadline(initial, started);
-            const value = await client.agents.channelUsageHistory(id, {
-              cursor,
-              limit: 20,
-              signal,
-            });
-            signal.throwIfAborted();
-            const current = await client.resourceAccess.effective('agent', id, { signal });
-            const finalDeadline = Math.min(expires, deadline(current, started));
-            if (current.policy_revision !== initial.policy_revision || finalDeadline <= Date.now())
-              throw new Error('Channel access changed. Refresh to check your current access.');
-            return { value, revalidateAt: new Date(finalDeadline).toISOString() };
-          },
-    [client, id, cursor, enabled],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useChannelHistory(client, id, cursor, enabled);
   return (
     <section className="channel-history" aria-label="Channel binding history">
       <p>
