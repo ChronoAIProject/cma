@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { parse } from 'postcss';
 import { describe, expect, it, vi } from 'vitest';
 import { Button } from './Button';
 import { Picker } from './Picker';
@@ -374,5 +375,56 @@ describe('the value picker', () => {
     // Otherwise the row it sits in resizes every time the value changes.
     const css = readFileSync(join(SRC, 'ui', 'Picker.css'), 'utf8');
     expect(css).toMatch(/\.picker--filter \.picker__anchor\s*\{\s*min-width: 160px/);
+  });
+
+  it('renders selection as a tick and styles Picker options independently of Menu', async () => {
+    const user = userEvent.setup();
+    renderPicker();
+    await user.click(screen.getByRole('button', { name: 'Agent' }));
+    const selected = screen.getByRole('option', { name: 'First option' });
+    const other = screen.getByRole('option', { name: 'Second option' });
+    const disabled = screen.getByRole('option', { name: /Unavailable option/ });
+    expect(selected).toHaveClass('picker__option');
+    expect(selected).toHaveAttribute('aria-selected', 'true');
+    expect(selected.querySelector('.picker__check')).toBeInTheDocument();
+    expect(other.querySelector('.picker__check')).toBeNull();
+    expect(disabled).toHaveClass('picker__option');
+    expect(disabled).toHaveAttribute('aria-disabled', 'true');
+
+    const css = parse(readFileSync(join(SRC, 'ui', 'Picker.css'), 'utf8'));
+    const declarations = (selector: string) => {
+      const properties: Record<string, string> = {};
+      css.walkRules((rule) => {
+        if (rule.selectors.includes(selector))
+          rule.walkDecls((declaration) => {
+            properties[declaration.prop] = declaration.value;
+          });
+      });
+      return properties;
+    };
+    expect(declarations('.picker__option')).toMatchObject({
+      'min-height': '40px',
+      'border-radius': '7px',
+      'box-sizing': 'border-box',
+    });
+    expect(declarations('.picker__option')).not.toHaveProperty('background');
+    expect(declarations(".picker__option[data-hovered]:not([aria-disabled='true'])")).toMatchObject(
+      {
+        background: 'var(--dsw-alias-interactive-bg-hover)',
+      },
+    );
+    expect(declarations(".picker__option[aria-disabled='true']")).toMatchObject({
+      cursor: 'not-allowed',
+    });
+    expect(declarations('.picker__option[data-focus-visible]')).toMatchObject({
+      'box-shadow': 'var(--focus-ring)',
+    });
+    expect(declarations('.picker__check')).toMatchObject({ flex: 'none' });
+    css.walkRules((rule) => {
+      if (/\.picker__option[^,]*\[(?:data-selected|aria-selected)/.test(rule.selector))
+        expect(
+          rule.nodes.some((node) => node.type === 'decl' && node.prop.startsWith('background')),
+        ).toBe(false);
+    });
   });
 });
