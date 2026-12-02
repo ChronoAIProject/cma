@@ -12,6 +12,7 @@ use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, Comm
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
+use layer2_core::sandbox::ResolvedAgentSkill;
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest,
     PurgeAgentSlotResponse,
@@ -24,6 +25,7 @@ use mongodb::{Client, ClientSession, Collection};
 mod fixture;
 #[cfg(test)]
 mod fixture_pin;
+mod open_pin;
 mod persistence;
 
 /// Store-owned publication of an Agent startup failure proved by the receiver.
@@ -106,6 +108,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
+        resolved_skills: Option<&[ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn reserve_purge(
@@ -260,13 +263,17 @@ pub(in crate::sandbox) fn startup_origin_predicate(
 }
 
 fn open_fields_match(row: &Document, witness: &Document) -> bool {
-    ["startup_open_payload", "startup_open_provenance"]
-        .into_iter()
-        .all(|field| {
-            witness
-                .get(field)
-                .is_none_or(|expected| row.get(field) == Some(expected))
-        })
+    [
+        "startup_open_payload",
+        "startup_open_provenance",
+        crate::store::startup_open::RESOLVED_SKILLS,
+    ]
+    .into_iter()
+    .all(|field| {
+        witness
+            .get(field)
+            .is_none_or(|expected| row.get(field) == Some(expected))
+    })
 }
 
 #[cfg(test)]
