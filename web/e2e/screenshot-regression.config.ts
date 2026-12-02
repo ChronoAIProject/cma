@@ -1,15 +1,21 @@
 import { defineConfig } from '@playwright/test';
 
 const origin = 'http://127.0.0.1:4703';
-const viewports = {
-  mobile: { width: 390, height: 844 },
-  desktop: { width: 1600, height: 1000 },
-};
+const viewports = [
+  { width: 390, height: 844 },
+  { width: 1600, height: 1000 },
+];
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'screenshot-regression.check.ts',
-  snapshotPathTemplate: '{testDir}/screenshot-baselines/{projectName}/{arg}{ext}',
+  testMatch: [
+    'screenshot-regression.check.ts',
+    'screenshot-artifacts.check.ts',
+    'screenshot-gateway.check.ts',
+    'screenshot-operations.check.ts',
+    'screenshot-triggers.check.ts',
+  ],
+  snapshotPathTemplate: '{testDir}/screenshot-baselines/{arg}{ext}',
   outputDir: 'test-results/screenshot-regression',
   updateSnapshots: 'none',
   forbidOnly: true,
@@ -19,9 +25,9 @@ export default defineConfig({
   expect: {
     toHaveScreenshot: { animations: 'disabled', caret: 'hide', scale: 'css', maxDiffPixels: 0 },
   },
-  projects: Object.entries(viewports).flatMap(([name, viewport]) =>
+  projects: viewports.flatMap((viewport) =>
     (['light', 'dark'] as const).map((colorScheme) => ({
-      name: `${name}-${colorScheme}`,
+      name: `${viewport.width}-${colorScheme}`,
       use: { colorScheme, viewport },
     })),
   ),
