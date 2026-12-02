@@ -311,6 +311,7 @@ async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatched_action() {
+    use AgentLogKind::Deleted;
     for committed in [false, true] {
         let (admin, client, name, app) = fault_client("custody").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -422,12 +423,8 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
             assert_eq!(retired.status, AgentStatus::Deleted);
             let logs = restarted.agent_log(&child.id, 0, 100).await.unwrap();
             assert_eq!(&logs[..history.len()], &history);
-            assert_eq!(
-                logs.iter()
-                    .filter(|entry| entry.kind == AgentLogKind::Deleted)
-                    .count(),
-                1
-            );
+            let deleted = logs.iter().filter(|entry| entry.kind == Deleted);
+            assert_eq!(deleted.count(), 1);
         }
         client.database(&name).drop().await.unwrap();
     }
