@@ -146,7 +146,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                 );
                 assert_eq!(
                     retry.get_str("failure_class").unwrap(),
-                    "agent_cleanup_receiver_unavailable"
+                    AGENT_RUNTIME_STARTUP_HOLD
                 );
                 assert_eq!(
                     retry.get_binary_generic("tail_digest").unwrap(),

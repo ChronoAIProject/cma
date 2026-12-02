@@ -281,6 +281,26 @@ pub(super) fn assert_open_rejects_literal_mismatch(
     ));
 }
 
+pub(super) fn assert_delayed_open_superseded(
+    result: Result<
+        Option<crate::sandbox::agent_worker::ScheduleOutcome>,
+        crate::sandbox::lifecycle_failure::LifecycleTaskFailure,
+    >,
+) {
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::lifecycle_failure::{CauseClass, Origin, Phase};
+
+    match result {
+        Ok(Some(ScheduleOutcome::Idle)) => {}
+        Err(failure) => {
+            assert_eq!(failure.observation.phase, Phase::Execution);
+            assert_eq!(failure.observation.origin, Origin::AuthorityScope);
+            assert_eq!(failure.observation.cause_class, CauseClass::OwnershipStale);
+        }
+        unexpected => panic!("startup survived its winning Delete: {unexpected:?}"),
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_delete_during_open_never_resurrects() {

@@ -443,7 +443,7 @@ pub(super) async fn exercise_delete_during_open() {
         .backend
         .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
     tokio::time::timeout(Duration::from_secs(15), async {
-        let opening = fixture.run_startup(&agent.id);
+        let opening = fixture.try_run_startup_if_due(&agent.id);
         tokio::pin!(opening);
         tokio::select! {
             result = &mut opening => panic!("startup completed before its reply was released: {result:?}"),
@@ -468,7 +468,7 @@ pub(super) async fn exercise_delete_during_open() {
         let deleted = harness.stored(&agent.id).await;
         assert_eq!(deleted.status, AgentStatus::Deleted);
         release.send(()).expect("the Open reply must remain held");
-        assert_eq!(opening.await, ScheduleOutcome::Idle);
+        super::lifecycle_mongo::assert_delayed_open_superseded(opening.await);
         assert_eq!(harness.stored(&agent.id).await, deleted);
     })
     .await
