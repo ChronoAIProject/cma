@@ -1,7 +1,11 @@
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-use crate::sandbox::IssuanceState;
+use crate::sandbox::{IssuanceIdentity, IssuanceState};
+use crate::store::outbox_debts::{
+    AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, WriteDisposition,
+};
 use axum::http::{header::AUTHORIZATION, HeaderValue, Method, StatusCode};
+use layer2_core::OutboxStatus;
 
 const KEYS_PATH: &str = "/api/v1/api-keys";
 const KEY_ID: &str = "fixture-provider-key";
@@ -16,14 +20,20 @@ pub(super) fn assert_revoke(request: &Exchange, owner_grant: &HeaderValue) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn rejected_late_mint_revokes_once_and_leaves_no_active_key() {
-    verify_late_mint_cleanup(&[StatusCode::NO_CONTENT], 0).await;
+    verify_late_mint_cleanup(&[(StatusCode::NO_CONTENT, true)], 0, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn rejected_late_mint_treats_not_found_and_conflict_as_settled() {
+async fn rejected_late_mint_checks_absence_after_a_lost_revoke_reply() {
     for status in [StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
-        verify_late_mint_cleanup(&[status], 0).await;
+        // The provider applied the first DELETE, but the gateway lost its reply.
+        verify_late_mint_cleanup(
+            &[(StatusCode::BAD_GATEWAY, true), (status, false)],
+            0,
+            false,
+        )
+        .await;
     }
 }
 
@@ -31,19 +41,43 @@ async fn rejected_late_mint_treats_not_found_and_conflict_as_settled() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn rejected_late_mint_retries_transient_revoke_at_the_same_fence() {
     verify_late_mint_cleanup(
-        &[StatusCode::SERVICE_UNAVAILABLE, StatusCode::NO_CONTENT],
+        &[
+            (StatusCode::SERVICE_UNAVAILABLE, false),
+            (StatusCode::NO_CONTENT, true),
+        ],
         0,
+        false,
     )
     .await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn rejected_late_mint_stops_after_one_retry_and_retains_the_issuance_intent() {
-    verify_late_mint_cleanup(&[StatusCode::SERVICE_UNAVAILABLE; 2], 1).await;
+async fn rejected_late_mint_keeps_custody_when_refusals_leave_the_key_active() {
+    for status in [StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
+        verify_late_mint_cleanup(&[(status, false); 2], 1, false).await;
+    }
 }
 
-async fn verify_late_mint_cleanup(revoke_responses: &[StatusCode], expected_active: usize) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_late_mint_revokes_an_active_key_after_an_empty_sweep() {
+    verify_late_mint_cleanup(
+        &[
+            (StatusCode::CONFLICT, false),
+            (StatusCode::NO_CONTENT, true),
+        ],
+        0,
+        true,
+    )
+    .await;
+}
+
+async fn verify_late_mint_cleanup(
+    revoke_responses: &[(StatusCode, bool)],
+    expected_active: usize,
+    settle_empty_sweep: bool,
+) {
     let mut f = Fixture::new("late_mint_cleanup").await;
     let original = f.operation.as_ref().unwrap().lease.clone();
     let mut issuing = f.issue(1);
@@ -85,13 +119,57 @@ async fn verify_late_mint_cleanup(revoke_responses: &[StatusCode], expected_acti
     let retiring = observer.get_sandbox(&f.claim.id).await.unwrap().unwrap();
     assert_eq!(retiring.status, SandboxStatus::Retiring);
 
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &intent.identity
+    else {
+        panic!("the dispatched mint must retain its provider identity");
+    };
+    let expected_debt = DebtPayload::Credentials(vec![CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
+    }]);
+    let outbox = observer.outbox_debts();
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [debt] = due.as_slice() else {
+        panic!("retirement must retain the original mint debt");
+    };
+    assert_eq!(debt.payload, expected_debt);
+    if settle_empty_sweep {
+        let ClaimOutcome::Claimed(claim) = outbox
+            .claim_in(debt, "fixture-empty-sweep", now_ms, now_ms + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("the sweep must claim the original mint debt");
+        };
+        assert!(owner_inventory(&mut f, &owner_grant, &[]).await.is_empty());
+        assert_eq!(
+            outbox
+                .finish_claim(
+                    &claim,
+                    AttemptResult::Settled {
+                        evidence_id: "a".repeat(64)
+                    },
+                    now_ms
+                )
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled)
+        );
+        assert!(outbox
+            .due_in(&[shard], now_ms, 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
     let mut active_keys = vec![json!({"id": KEY_ID, "name": key_name})];
     accepted(mint);
-    for &status in revoke_responses {
-        if matches!(status, StatusCode::NOT_FOUND | StatusCode::CONFLICT) {
-            // A concurrent cleanup removed the key before this DELETE arrived.
-            assert!(active_keys.pop().is_some());
-        }
+    for &(status, applied) in revoke_responses {
         let revoke = tokio::select! {
             revoke = f.peer.next() => revoke,
             result = &mut issuing => panic!("late mint must be revoked: {result:?}"),
@@ -105,10 +183,17 @@ async fn verify_late_mint_cleanup(revoke_responses: &[StatusCode], expected_acti
             observer.get_sandbox(&f.claim.id).await.unwrap().as_ref(),
             Some(&retiring)
         );
-        if status == StatusCode::NO_CONTENT {
+        if applied {
             assert!(active_keys.pop().is_some());
         }
         revoke.respond(status.as_u16(), "");
+        if matches!(status, StatusCode::NOT_FOUND | StatusCode::CONFLICT) {
+            let listing = tokio::select! {
+                listing = f.peer.next() => listing,
+                result = &mut issuing => panic!("revoke refusal must be verified: {result:?}"),
+            };
+            answer_inventory(listing, &owner_grant, &active_keys);
+        }
     }
     let outcome = tokio::select! {
         outcome = &mut issuing => outcome.unwrap().unwrap(),
@@ -122,12 +207,39 @@ async fn verify_late_mint_cleanup(revoke_responses: &[StatusCode], expected_acti
         revoke_responses.len()
     );
     assert!(f.custody.list(&f.claim.id).await.unwrap().is_empty());
-    assert_eq!(f.custody.issuance(&f.claim).await.unwrap(), Some(intent));
+    assert_eq!(
+        f.custody.issuance(&f.claim).await.unwrap().as_ref(),
+        Some(&intent)
+    );
     assert_eq!(
         observer.get_sandbox(&f.claim.id).await.unwrap(),
         Some(retiring)
     );
 
+    if expected_active > 0 {
+        assert_eq!(outbox.due_in(&[shard], now_ms, 10).await.unwrap(), due);
+    }
+    let active = owner_inventory(&mut f, &owner_grant, &active_keys).await;
+    assert_eq!(active.len(), expected_active);
+    for key in active {
+        assert_eq!(key.id, KEY_ID);
+        assert_eq!(key.credential_id, intent.operation_id);
+    }
+    f.cleanup().await;
+}
+
+fn answer_inventory(listing: Exchange, owner_grant: &HeaderValue, active_keys: &[Value]) {
+    assert_eq!(listing.method, Method::GET);
+    assert_eq!(listing.uri.path(), KEYS_PATH);
+    assert_eq!(listing.headers.get(AUTHORIZATION), Some(owner_grant));
+    listing.json(json!(active_keys));
+}
+
+async fn owner_inventory(
+    f: &mut Fixture,
+    owner_grant: &HeaderValue,
+    active_keys: &[Value],
+) -> Vec<crate::auth::keys::OwnedKey> {
     let owner_token = owner_grant
         .to_str()
         .unwrap()
@@ -136,19 +248,6 @@ async fn verify_late_mint_cleanup(revoke_responses: &[StatusCode], expected_acti
         .to_owned();
     let issuer = f.issuer.clone();
     let inventory = tokio::spawn(async move { issuer.owned_keys(&owner_token).await });
-    let listing = f.peer.next().await;
-    assert_eq!(listing.method, Method::GET);
-    assert_eq!(listing.uri.path(), KEYS_PATH);
-    assert_eq!(listing.headers.get(AUTHORIZATION), Some(&owner_grant));
-    listing.json(json!(active_keys));
-    let active = inventory.await.unwrap().unwrap();
-    assert_eq!(active.len(), expected_active);
-    for key in active {
-        assert_eq!(key.id, KEY_ID);
-        assert_eq!(
-            format!("cma:work-contract:{}", key.credential_id),
-            body["name"]
-        );
-    }
-    f.cleanup().await;
+    answer_inventory(f.peer.next().await, owner_grant, active_keys);
+    inventory.await.unwrap().unwrap()
 }

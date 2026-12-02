@@ -7,7 +7,9 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::{
     CredentialError, ManagedSandboxCredentials, OwnerTokenSource, SandboxCredentialController,
 };
+use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin};
 use crate::store::sandbox_credentials::MongoSandboxCredentialStore;
+use crate::store::transaction_terminal::GuardedTerminal;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
 use serde_json::{json, Value};
@@ -165,10 +167,29 @@ impl Fixture {
                 "op_attempt": 0_i64,
                 "op_quiescence_target": mongodb::bson::serialize_to_document(&operation.quiescence_target).unwrap(),
             }).await;
-            (
-                store.get_sandbox(&sandbox_id).await.unwrap().unwrap(),
-                Some(operation),
-            )
+            let claim = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+            let origin = Origin {
+                resource: DebtResource::Sandbox(sandbox_id.clone()),
+                sandbox_id: sandbox_id.clone(),
+                owner_id: claim.owner.clone(),
+                op_id: operation.lease.op_id.clone(),
+                op_fence: operation.lease.originating_fence(),
+                write_fence: operation.lease.op_fence,
+            };
+            let mut session = client.start_session().await.unwrap();
+            session.start_transaction().await.unwrap();
+            store
+                .outbox_debts()
+                .put_guard(
+                    &mut session,
+                    &origin,
+                    &operation.keys().credential_issuance_key(),
+                    now,
+                )
+                .await
+                .unwrap();
+            session.commit_guarded().await.unwrap();
+            (claim, Some(operation))
         } else {
             let claim = store
                 .claim_sandbox_work(&sandbox_id, "original", at(0), at(15))
