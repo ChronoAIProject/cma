@@ -21,16 +21,26 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
-        use crate::store::work_schema::sandbox_phase_filter;
-        use mongodb::bson::Bson;
-        use mongodb::options::ReadConcern;
+        Ok(self
+            .read_revive_provider_source(
+                ctx,
+                doc! {
+                    "op_runtime_transition_permit": {"$exists": false},
+                    "op_revive_dispatch": {"$exists": false},
+                    "op_revive_rollback_suspend_permit": {"$exists": false},
+                },
+            )
+            .await?
+            .map(|(sandbox, _)| sandbox))
+    }
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-        {
-            return Ok(None);
-        }
+    pub(super) async fn read_revive_provider_source(
+        &self,
+        ctx: &OperationContext,
+        evidence: Document,
+    ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+
         let QuiescenceTarget::Allocation {
             allocation_id,
             claim,
@@ -39,60 +49,17 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let phase =
-            sandbox_phase_filter(SandboxStatus::Reviving.as_str(), ctx, ctx.lease.phase, true)?;
-        let mut filter = doc! {
-            "$and": [phase, {
-                "op_runtime_transition_permit": {"$exists": false},
-                "op_revive_dispatch": {"$exists": false},
-                "op_revive_rollback_suspend_permit": {"$exists": false},
-            }],
-        };
-        if ctx.lease.phase == OpExecPhase::Executing {
-            filter.insert(
-                "$expr",
-                doc! {"$lt": [{"$toLong": "$$NOW"}, ctx.lease.deadline_at_ms]},
-            );
-        }
-        let Some(row) = self
-            .sandboxes
-            .find_one(filter)
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(db_unavailable)?
+        let Some((sandbox, row)) = self
+            .read_retained_provider_row(
+                ctx,
+                MajorOpKind::ReviveSandbox,
+                SandboxStatus::Reviving,
+                evidence,
+            )
+            .await?
         else {
             return Ok(None);
         };
-        let numeric = |field| match row.get(field) {
-            Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
-            Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
-            _ => None,
-        };
-        let attempt = if row.contains_key("op_attempt") {
-            numeric("op_attempt")
-        } else {
-            Some(0)
-        };
-        let target = row
-            .get("op_quiescence_target")
-            .cloned()
-            .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if attempt != Some(u64::from(ctx.attempt))
-            || numeric("owner_epoch") != Some(ctx.owner_epoch)
-            || numeric("runtime_generation") != Some(ctx.runtime_generation)
-            || target.as_ref() != Some(&ctx.quiescence_target)
-        {
-            return Ok(None);
-        }
-        let sandbox = read_sandbox(&row)?;
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let mut renewed = ctx.lease.clone();
-        renewed.lease_until_ms = lease.lease_until_ms;
-        if &renewed != lease || lease.lease_until_ms < ctx.lease.lease_until_ms {
-            return Ok(None);
-        }
         let source = sandbox
             .retained_runtime_binding()
             .ok_or(SandboxStoreError::Conflict)?;
@@ -137,7 +104,78 @@ impl MongoSandboxStore {
         sandbox
             .require_unpublished_runtime_quiescence()
             .map_err(|_| SandboxStoreError::Conflict)?;
-        Ok(Some(sandbox))
+        Ok(Some((sandbox, row)))
+    }
+
+    /// Majority read of the exact current retained operation, including scalar
+    /// phase guards, the original deadline and any forward-only lease renewal.
+    pub(super) async fn read_retained_provider_row(
+        &self,
+        ctx: &OperationContext,
+        kind: MajorOpKind,
+        status: SandboxStatus,
+        evidence: Document,
+    ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use crate::store::work_schema::sandbox_phase_filter;
+        use mongodb::bson::Bson;
+        use mongodb::options::ReadConcern;
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.lease.op_kind != kind
+            || !matches!(
+                ctx.lease.phase,
+                OpExecPhase::Executing | OpExecPhase::FencingRollback
+            )
+        {
+            return Ok(None);
+        }
+        let phase = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
+        let deadline = if ctx.lease.phase == OpExecPhase::Executing {
+            super::executing_before_deadline()
+        } else {
+            doc! {}
+        };
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {"$and": [phase, evidence, deadline]})
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(db_unavailable)?
+        else {
+            return Ok(None);
+        };
+        let numeric = |field| match row.get(field) {
+            Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
+            Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
+            _ => None,
+        };
+        let attempt = if row.contains_key("op_attempt") {
+            numeric("op_attempt")
+        } else {
+            Some(0)
+        };
+        let target = row
+            .get("op_quiescence_target")
+            .cloned()
+            .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
+        if attempt != Some(u64::from(ctx.attempt))
+            || numeric("owner_epoch") != Some(ctx.owner_epoch)
+            || numeric("runtime_generation") != Some(ctx.runtime_generation)
+            || target.as_ref() != Some(&ctx.quiescence_target)
+        {
+            return Ok(None);
+        }
+        let sandbox = read_sandbox(&row)?;
+        let lease = sandbox
+            .in_flight_operation()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let mut renewed = ctx.lease.clone();
+        renewed.lease_until_ms = lease.lease_until_ms;
+        if &renewed != lease || lease.lease_until_ms < ctx.lease.lease_until_ms {
+            return Ok(None);
+        }
+        Ok(Some((sandbox, row)))
     }
 
     /// Build the batch from one fenced snapshot. A dispatched batch reuses
