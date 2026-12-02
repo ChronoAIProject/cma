@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Menu, type MenuEntry } from './Menu';
 import { Button } from './Button';
 import { IconEllipsisOutline16 } from './icons';
@@ -14,10 +14,12 @@ export function MoreActions({
   items,
   onSelect,
   label = 'More actions',
+  anchorRef,
 }: {
   readonly items: readonly MenuEntry[];
   readonly onSelect: (id: string) => void;
   readonly label?: string;
+  readonly anchorRef?: Ref<HTMLButtonElement>;
 }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
@@ -34,6 +36,7 @@ export function MoreActions({
       }}
       anchor={
         <Button
+          ref={anchorRef}
           size="sm"
           variant="outline"
           icon={<IconEllipsisOutline16 />}
