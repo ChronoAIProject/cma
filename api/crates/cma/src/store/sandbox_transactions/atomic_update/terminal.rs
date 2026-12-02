@@ -260,12 +260,13 @@ pub(super) fn image_update_replay(
     let signed = |value, field| super::signed(value, field).map_err(SandboxStoreError::Corrupt);
     let fence = signed(ctx.lease.op_fence, "image update terminal fence")?;
     let generation = signed(generation, "image update generation")?;
-    Ok(doc! {
+    let mut replay = doc! {
         "_id": ctx.resource_id(),
         "op_lease.op_kind": "update_sandbox_image",
         "op_lease.op_id": &ctx.lease.op_id,
         "op_lease.op_fence": fence,
         "op_terminal_result.op_fence": fence,
+        "op_committed_phase": if rollback { "fencing_rollback" } else { "executing" },
         "owner_epoch": signed(ctx.owner_epoch, "image update owner epoch")?,
         "status": status.name(),
         "runtime_generation": generation,
@@ -275,7 +276,15 @@ pub(super) fn image_update_replay(
         "op_image_update_result.generation": generation,
         "op_image_update_result.receipt_sha256": receipt,
         "op_image_update_result.rollback": rollback,
-    })
+    };
+    // Field matches locate the row. Whole-field comparisons reject an array
+    // containing one of the requested receipt values.
+    let exact = replay
+        .iter()
+        .map(|(field, value)| doc! { "$eq": [format!("${field}"), {"$literal": value.clone()}] })
+        .collect::<Vec<_>>();
+    replay.insert("$expr", doc! { "$and": exact });
+    Ok(replay)
 }
 
 fn require_active_runtime(
