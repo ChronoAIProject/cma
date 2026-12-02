@@ -664,7 +664,12 @@
         "method": "POST",
         "path": "/api/v1/agents",
         "headers": {
-          "cookie": "cma_session=contract-browser"
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-agents-refusal-disabled"
+        },
+        "body": {
+          "name": "Contract agent"
         }
       },
       "response": {
@@ -692,7 +697,12 @@
         "method": "POST",
         "path": "/api/v1/agents",
         "headers": {
-          "cookie": "cma_session=contract-browser"
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-agents-refusal-enabled"
+        },
+        "body": {
+          "name": "Contract agent"
         }
       },
       "response": {
@@ -722,7 +732,15 @@
         "method": "POST",
         "path": "/api/v1/sandboxes",
         "headers": {
-          "cookie": "cma_session=contract-browser"
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-sandboxes-refusal-disabled"
+        },
+        "body": {
+          "sandbox_profile": {
+            "id": "sbp_contract",
+            "revision": 1
+          }
         }
       },
       "response": {
@@ -750,7 +768,15 @@
         "method": "POST",
         "path": "/api/v1/sandboxes",
         "headers": {
-          "cookie": "cma_session=contract-browser"
+          "content-type": "application/json",
+          "cookie": "cma_session=contract-browser",
+          "idempotency-key": "auth-create-sandboxes-refusal-enabled"
+        },
+        "body": {
+          "sandbox_profile": {
+            "id": "sbp_contract",
+            "revision": 1
+          }
         }
       },
       "response": {

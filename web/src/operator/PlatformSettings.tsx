@@ -1,6 +1,7 @@
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
@@ -35,6 +36,12 @@ export function PlatformSettings({
   );
   const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: ['retry'],
+    fallbackRef: heading,
+  });
   useEffect(() => {
     const controller = new AbortController();
     client.admin.readSettings({ signal: controller.signal }).then(
@@ -48,7 +55,12 @@ export function PlatformSettings({
     return () => controller.abort();
   }, [client, reload]);
   return (
-    <section className="operator-settings" aria-label="Platform settings">
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      className="operator-settings"
+      aria-label="Platform settings"
+    >
       <h2 ref={heading} tabIndex={-1}>
         Platform settings
       </h2>
@@ -64,10 +76,8 @@ export function PlatformSettings({
           ) : (
             <Button
               icon={<IconRefreshOutline16 />}
-              onClick={({ currentTarget }) => {
-                if (currentTarget.ownerDocument.activeElement === currentTarget) {
-                  heading.current?.focus();
-                }
+              ref={itemRef('retry')}
+              onClick={() => {
                 setState({});
                 setReload((value) => value + 1);
               }}
@@ -131,6 +141,7 @@ function SettingsEditor({
   useEffect(() => {
     if (validationAttempt === lastFocusedAttempt.current) return;
     lastFocusedAttempt.current = validationAttempt;
+    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit validation request places the cursor in the invalid field.
     formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);

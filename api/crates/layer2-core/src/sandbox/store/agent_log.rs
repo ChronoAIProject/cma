@@ -396,3 +396,18 @@ pub trait AgentLogStore: Send + Sync {
         Ok(None)
     }
 }
+
+/// A boundary that prevents a legacy message from being part of the same turn.
+pub fn breaks_answer_turn(kind: &AgentLogKind) -> bool {
+    matches!(
+        kind,
+        AgentLogKind::TurnStarted { .. }
+            | AgentLogKind::ConversationGap { .. }
+            | AgentLogKind::TurnCompleted { .. }
+            | AgentLogKind::TurnFailed { .. }
+            | AgentLogKind::TurnInterrupted { .. }
+            | AgentLogKind::ConversationOpened { .. }
+            | AgentLogKind::RuntimeGenerationRetired { .. }
+            | AgentLogKind::Created { .. }
+    )
+}

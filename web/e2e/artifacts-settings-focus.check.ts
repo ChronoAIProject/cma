@@ -55,7 +55,8 @@ test('LOCAL Artifacts retry keeps focus in the library for empty and matching se
       await expect(library.getByText('No matching documents')).toBeVisible();
       await expectKeyboardFocus(search);
       await page.keyboard.press('Tab');
-      await expect(library.locator(':focus-visible')).toBeFocused();
+      const blank = library.getByRole('button', { name: /Blank document/ });
+      await expectKeyboardFocus(blank);
       const clear = library.getByRole('button', { name: 'Clear search' });
       await clear.press('Enter');
       await expectKeyboardFocus(search);
@@ -145,12 +146,35 @@ test('LOCAL Platform settings retry keeps loading and recovered controls in keyb
     await expect(loading).toHaveCount(0);
     await expectKeyboardFocus(heading);
     await page.keyboard.press('Tab');
-    await expect(settings.locator(':focus-visible')).toBeFocused();
-    if (attempt === 2) await expectKeyboardFocus(retry);
+    await expectKeyboardFocus(
+      attempt === 2 ? retry : settings.getByRole('link', { name: 'Spend controls', exact: true }),
+    );
   }
   await expect(
     settings.getByRole('region', { name: 'Platform period', exact: true }),
   ).toBeVisible();
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
+});
+
+test('LOCAL Artifacts deletion restores the library keyboard position', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  await page.goto('/artifacts');
+  const library = page.getByRole('region', { name: 'Artifacts', exact: true });
+  const remove = library.getByRole('button', { name: 'Delete Product brief' });
+  const dialog = page.getByRole('dialog', { name: 'Delete document?' });
+  await remove.press('Enter');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().press('Enter');
+  await expect(remove).toBeFocused();
+  await remove.press('Enter');
+  await dialog.getByRole('button', { name: 'Delete document', exact: true }).press('Enter');
+  await expect(remove).toHaveCount(0);
+  const search = library.getByRole('searchbox', { name: 'Search artifacts' });
+  await expectKeyboardFocus(search);
+  await page.keyboard.press('Tab');
+  await expectKeyboardFocus(library.getByRole('button', { name: /Blank document/ }));
 });
