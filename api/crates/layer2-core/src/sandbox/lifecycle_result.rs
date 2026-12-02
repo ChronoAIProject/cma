@@ -163,7 +163,11 @@ impl SandboxLifecycleResult {
         } else {
             let parked = runtime_update_parked(sandbox);
             let mut result = if let Some(lease) = sandbox.in_flight_operation() {
-                Self::from_lease(lease, now, false)
+                if let Some(admitted_at) = sandbox.queued_control_admitted_at() {
+                    Self::from_admission(lease.op_id.clone(), admitted_at, now, false)
+                } else {
+                    Self::from_lease(lease, now, false)
+                }
             } else if parked {
                 Self::from_lease(sandbox.operation_lease()?, now, true)
             } else if sandbox.status == SandboxStatus::Provisioning {
