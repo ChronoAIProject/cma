@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
-import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useTransientRead } from '../data/transientRead';
 import { downloadAgentHistory } from './historyExport';
 import { readRetainedHistory, type RetainedHistory } from './readRetainedHistory';
 
@@ -10,11 +10,11 @@ export function useHistoryExport(
   enabled: boolean,
   authority?: object,
 ) {
-  const active = useRef<AbortController | undefined>(undefined);
-  const readDetail = useAgentDetailRequest('', viewerId);
+  const active = useRef<{ cancel: () => void } | undefined>(undefined);
+  const read = useTransientRead();
   const scope = useMemo(
-    () => ({ client, viewerId, enabled, authority }),
-    [client, viewerId, enabled, authority],
+    () => ({ client, viewerId, enabled, authority, read }),
+    [client, viewerId, enabled, authority, read],
   );
   const current = useRef<typeof scope | undefined>(undefined);
   const [result, setResult] = useState<{
@@ -27,7 +27,7 @@ export function useHistoryExport(
     current.current = scope;
     return () => {
       current.current = undefined;
-      active.current?.abort();
+      active.current?.cancel();
       active.current = undefined;
     };
   }, [scope]);
@@ -38,20 +38,21 @@ export function useHistoryExport(
     format: 'history' | 'transcript' = 'history',
   ) => {
     if (!enabled || current.current !== scope || active.current) return;
-    const operation = new AbortController();
+    const operation = read<Blob | RetainedHistory>(viewerId, (signal) =>
+      retained
+        ? readRetainedHistory(client, agentId, signal, format)
+        : client.exportAgentHistory(agentId, { signal }),
+    );
     active.current = operation;
-    const timeout = window.setTimeout(() => operation.abort(), 120_000);
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      operation.cancel();
+    }, 120_000);
     setResult({ scope, pending: true });
     try {
-      const source = await readDetail<Blob | RetainedHistory>(
-        'history-export',
-        operation.signal,
-        (signal) =>
-          retained
-            ? readRetainedHistory(client, agentId, signal, format)
-            : client.exportAgentHistory(agentId, { signal }),
-      );
-      if (operation.signal.aborted || current.current !== scope) return;
+      const source = await operation.result;
+      if (timedOut || current.current !== scope) return;
       downloadAgentHistory(agentId, source);
       if (!(source instanceof Blob))
         setResult({
@@ -62,7 +63,7 @@ export function useHistoryExport(
             : `Exported recorded messages and turn outcomes through sequence ${source.transcript.throughSeq}.`,
         });
     } catch (failure) {
-      if (!operation.signal.aborted)
+      if (!timedOut && current.current === scope)
         setResult({
           scope,
           pending: true,
@@ -75,7 +76,7 @@ export function useHistoryExport(
         setResult((previous) => ({
           ...previous,
           pending: false,
-          ...(operation.signal.aborted ? { error: 'History export timed out. Please retry.' } : {}),
+          ...(timedOut ? { error: 'History export timed out. Please retry.' } : {}),
         }));
       }
     }

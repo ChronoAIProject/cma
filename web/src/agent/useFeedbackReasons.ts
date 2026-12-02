@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
-import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useConcurrentCommands } from '../data/command';
+import { useTransientRead } from '../data/transientRead';
 import type { FeedbackDetails } from '../api/feedbackTypes';
 import { FeedbackReasonsError } from '../api/rest/feedbackReasons';
 import {
@@ -29,6 +30,8 @@ export interface FeedbackReasonControls {
   readonly save: (message: string) => void;
   readonly voteSaved: (message: string, vote: MessageVote) => void;
 }
+type Request = { readonly cancel: () => void; readonly signal?: AbortSignal };
+
 const emptyDraft: ReasonDraft = { reasons: [], comment: '' };
 
 export function useFeedbackReasons(
@@ -37,7 +40,8 @@ export function useFeedbackReasons(
   enabled: boolean,
 ): FeedbackReasonControls | undefined {
   const client = useCmaClient();
-  const readDetail = useAgentDetailRequest(agent, viewer);
+  const read = useTransientRead();
+  const write = useConcurrentCommands();
   const supported =
     enabled &&
     viewer !== undefined &&
@@ -47,7 +51,7 @@ export function useFeedbackReasons(
     [agent, viewer, supported, client],
   );
   const active = useRef<object | undefined>(scope);
-  const requests = useRef(new Map<string, AbortController>());
+  const requests = useRef(new Map<string, Request>());
   const [state, setState] = useState<{
     scope: object;
     rows: Record<string, ReasonRow>;
@@ -59,7 +63,7 @@ export function useFeedbackReasons(
     const pending = requests.current;
     return () => {
       active.current = undefined;
-      for (const request of pending.values()) request.abort();
+      for (const request of pending.values()) request.cancel();
       pending.clear();
     };
   }, [scope, viewer, enabled]);
@@ -87,24 +91,23 @@ export function useFeedbackReasons(
         };
       });
     }
-    function start(message: string) {
-      requests.current.get(message)?.abort();
-      const request = new AbortController();
-      requests.current.set(message, request);
-      return request;
+    function cancel(message: string) {
+      const request = requests.current.get(message);
+      requests.current.delete(message);
+      request?.cancel();
     }
-    function valid(message: string, request: AbortController) {
+    function valid(message: string, request: Request) {
       return (
-        !request.signal.aborted &&
+        !request.signal?.aborted &&
         active.current === scope &&
         requests.current.get(message) === request
       );
     }
-    function fail(message: string, request: AbortController, cause: unknown) {
+    function fail(message: string, request: Request, cause: unknown) {
       if (!valid(message, request)) return;
       if (cause instanceof FeedbackReasonsError && [401, 403, 404].includes(cause.status)) {
         feedbackAuthority(viewer, false);
-        for (const pending of requests.current.values()) pending.abort();
+        for (const messageId of requests.current.keys()) cancel(messageId);
         setState({ scope, rows: {}, denied: true });
         return;
       }
@@ -126,7 +129,11 @@ export function useFeedbackReasons(
         update(message, (row) => ({ ...row, open: true }));
         return;
       }
-      const request = start(message);
+      cancel(message);
+      const request = read(viewer, (signal) =>
+        client.readFeedbackDetails!(agent, message, { signal }),
+      );
+      requests.current.set(message, request);
       update(message, (row) => ({
         ...row,
         open: reveal || row.open,
@@ -134,9 +141,7 @@ export function useFeedbackReasons(
         error: undefined,
         saved: false,
       }));
-      void readDetail('feedback-reasons', request.signal, (active) =>
-        client.readFeedbackDetails!(agent, message, { signal: active }),
-      )
+      void request.result
         .then((details) => {
           if (!valid(message, request)) return;
           if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
@@ -187,7 +192,7 @@ export function useFeedbackReasons(
           open(message, true, false);
           return;
         }
-        requests.current.get(message)?.abort();
+        cancel(message);
         retainReasonDraft(agent, viewer!, message, undefined);
         update(message, () => ({ open: false, draft: emptyDraft }));
       },
@@ -211,7 +216,11 @@ export function useFeedbackReasons(
         };
         const draft = { ...row.draft, pending: body };
         retainReasonDraft(agent, viewer!, message, draft);
-        const request = start(message);
+        cancel(message);
+        const request = write((signal) =>
+          client.setFeedbackReasons!(agent, message, body, { signal }),
+        );
+        requests.current.set(message, request);
         update(message, (previous) => ({
           ...previous,
           draft,
@@ -219,7 +228,7 @@ export function useFeedbackReasons(
           error: undefined,
           saved: false,
         }));
-        void client.setFeedbackReasons!(agent, message, body, { signal: request.signal })
+        void request.result
           .then((details) => {
             if (!valid(message, request)) return;
             if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
@@ -238,5 +247,5 @@ export function useFeedbackReasons(
           });
       },
     };
-  }, [agent, viewer, client, supported, state, scope, readDetail]);
+  }, [agent, viewer, client, supported, state, scope, read, write]);
 }

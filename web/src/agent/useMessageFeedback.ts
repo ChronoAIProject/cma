@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
-import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useConcurrentCommands } from '../data/command';
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { useTransientRead } from '../data/transientRead';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
 import { useFeedbackReasons, type FeedbackReasonControls } from './useFeedbackReasons';
 
@@ -30,7 +32,8 @@ export function useMessageFeedback(
   cursor?: number,
 ): MessageFeedbackControls | undefined {
   const client = useCmaClient();
-  const readDetail = useAgentDetailRequest(agentId, viewerId);
+  const startRead = useTransientRead();
+  const startVote = useConcurrentCommands();
   const supported =
     enabled &&
     viewerId !== undefined &&
@@ -42,7 +45,7 @@ export function useMessageFeedback(
   );
   const active = useRef<object | undefined>(scope);
   const lastConversation = useRef({ scope, cursor });
-  const pending = useRef(new Map<string, AbortController>());
+  const pending = useRef(new Map<string, { cancel: () => void }>());
   const refresh = useRef<{
     reload: () => void;
     invalidate: () => void;
@@ -60,7 +63,7 @@ export function useMessageFeedback(
     const requests = pending.current;
     return () => {
       active.current = undefined;
-      for (const request of requests.values()) request.abort();
+      for (const request of requests.values()) request.cancel();
       requests.clear();
     };
   }, [scope]);
@@ -73,7 +76,8 @@ export function useMessageFeedback(
   }, [scope, cursor]);
   useEffect(() => {
     if (!supported) return;
-    let reading: AbortController | undefined;
+    let reading: { cancel: () => void } | undefined;
+    let closed = false;
     let leftForeground = document.visibilityState !== 'visible';
     let refreshQueued = false;
     const leaveForeground = () => {
@@ -95,13 +99,13 @@ export function useMessageFeedback(
         // A refresh must observe any votes already being saved when it was requested.
         read.waitingForWrites = pending.current.size !== 0;
         if (read.waitingForWrites) return;
-        const request = new AbortController();
+        const request = startRead(viewerId, (signal) =>
+          client.readMessageFeedback!(agentId, { signal }),
+        );
         reading = request;
-        void readDetail('message-feedback', request.signal, (active) =>
-          client.readMessageFeedback!(agentId, { signal: active }),
-        )
+        void request.result
           .then((items) => {
-            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            if (closed || active.current !== scope || refreshQueued) return;
             const rows: Record<string, FeedbackRow> = Object.fromEntries(
               items.map((item) => [item.message_id, { vote: item.vote }]),
             );
@@ -134,7 +138,7 @@ export function useMessageFeedback(
             });
           })
           .catch((cause: unknown) => {
-            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            if (closed || active.current !== scope || refreshQueued) return;
             const retryable =
               cause instanceof ApiError ? cause.isRetryable : cause instanceof TypeError;
             setState((previous) => ({
@@ -153,7 +157,7 @@ export function useMessageFeedback(
           })
           .finally(() => {
             reading = undefined;
-            if (request.signal.aborted || active.current !== scope) return;
+            if (closed || active.current !== scope) return;
             if (refreshQueued) {
               refreshQueued = false;
               read.reload();
@@ -176,17 +180,18 @@ export function useMessageFeedback(
     };
     refresh.current = read;
     read.reload();
-    document.addEventListener('visibilitychange', foreground);
+    const unsubscribe = subscribeToPageFocus(foreground);
     window.addEventListener('blur', leaveForeground);
     window.addEventListener('focus', foreground);
     return () => {
       refresh.current = null;
-      reading?.abort();
-      document.removeEventListener('visibilitychange', foreground);
+      closed = true;
+      reading?.cancel();
+      unsubscribe();
       window.removeEventListener('blur', leaveForeground);
       window.removeEventListener('focus', foreground);
     };
-  }, [scope, supported, client, agentId, viewerId, readDetail]);
+  }, [scope, supported, client, agentId, viewerId, startRead]);
 
   return useMemo(() => {
     if (!supported) return undefined;
@@ -210,8 +215,10 @@ export function useMessageFeedback(
         const retained = current.rows[messageId];
         if (retained?.error && vote !== retained.retryVote) return;
         if (vote === 'down') reasons?.open(messageId, false);
-        const request = new AbortController();
         retainFeedback(agentId, viewerId!, messageId, vote);
+        const request = startVote((signal) =>
+          client.setMessageFeedback!(agentId, messageId, vote, { signal }),
+        );
         pending.current.set(messageId, request);
         setState((previous) => ({
           ...previous,
@@ -220,7 +227,7 @@ export function useMessageFeedback(
             [messageId]: { vote: previous.rows[messageId]?.vote ?? null, pending: true },
           },
         }));
-        void client.setMessageFeedback!(agentId, messageId, vote, { signal: request.signal })
+        void request.result
           .then((result) => {
             if (request.signal.aborted || active.current !== scope) return;
             retainFeedback(agentId, viewerId!, messageId, undefined);
@@ -252,5 +259,5 @@ export function useMessageFeedback(
           });
       },
     };
-  }, [supported, state, scope, client, agentId, viewerId, reasons]);
+  }, [supported, state, scope, client, agentId, viewerId, reasons, startVote]);
 }

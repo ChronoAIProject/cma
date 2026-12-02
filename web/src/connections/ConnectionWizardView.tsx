@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { connectionCopy } from '../vocabulary/connect';
@@ -111,12 +112,14 @@ export function ConnectionWizardView({
     >
       <p>{description}</p>
       {report === undefined ? (
-        <p role="status">Checking your connections…</p>
+        <AsyncStatus as="p" live="polite">
+          Checking your connections…
+        </AsyncStatus>
       ) : (
         <>
-          <p className="connection-wizard__count" role="status">
+          <AsyncStatus as="p" live="polite" className="connection-wizard__count">
             {connected} of {report.services.length} connections verified
-          </p>
+          </AsyncStatus>
           {(['nyxid', 'codex'] as const).map((kind) => (
             <div className="connection-wizard__group" key={kind}>
               <h3>{kind === 'nyxid' ? 'NyxID services' : 'Model subscription'}</h3>
@@ -168,19 +171,19 @@ export function ConnectionWizardView({
               </p>
             </>
           )}
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {sameTabUrl !== undefined
               ? connectionCopy.blocked
               : blocked
                 ? 'Open the sign-in window to continue. CMA will keep checking here.'
                 : 'Finish sign-in in the other window. CMA is checking automatically…'}
-          </p>
+          </AsyncStatus>
         </div>
       )}
       {resumeRequired ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Sign-in was interrupted. Your original action is waiting for your confirmation.
-        </p>
+        </AsyncStatus>
       ) : null}
       {actionError === undefined ? null : (
         <p role="alert" className="connection-wizard__error">

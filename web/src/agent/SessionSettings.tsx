@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
 import { usageDescription } from './usageDescription';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -215,26 +216,38 @@ function SessionSettingsForm({
           </div>
         </>
       ) : error ? null : (
-        <p className="agent-settings__loading" role="status">
+        <AsyncStatus as="p" live="polite" className="agent-settings__loading">
           Loading Agent settings…
-        </p>
+        </AsyncStatus>
       )}
       <div className="agent-settings__status">
         {changed && !intent && !pending ? (
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {draft?.model === ''
               ? 'Choose a model to apply these settings.'
               : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
-          </p>
+          </AsyncStatus>
         ) : null}
         {editor.pending ? (
-          <p role="status">Waiting for the runtime to confirm these settings.</p>
+          <AsyncStatus as="p" live="polite">
+            Waiting for the runtime to confirm these settings.
+          </AsyncStatus>
         ) : null}
         {applyBlockedBy && changed ? (
-          <p role="status">{applyBlockMessage[applyBlockedBy]}</p>
+          <AsyncStatus as="p" live="polite">
+            {applyBlockMessage[applyBlockedBy]}
+          </AsyncStatus>
         ) : null}
-        {intent ? <p role="status">{unconfirmedSettingsWarning(viewerId)}</p> : null}
-        {editor.waiting ? <p role="status">Waiting before another request is allowed.</p> : null}
+        {intent ? (
+          <AsyncStatus as="p" live="polite">
+            {unconfirmedSettingsWarning(viewerId)}
+          </AsyncStatus>
+        ) : null}
+        {editor.waiting ? (
+          <AsyncStatus as="p" live="polite">
+            Waiting before another request is allowed.
+          </AsyncStatus>
+        ) : null}
         {error ? <p role="alert">{error}</p> : null}
         {error && draft ? (
           <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
@@ -242,7 +255,11 @@ function SessionSettingsForm({
           </Button>
         ) : null}
         <Presence>
-          {confirmed ? <p role="status">Settings applied to this Agent.</p> : null}
+          {confirmed ? (
+            <AsyncStatus as="p" live="polite">
+              Settings applied to this Agent.
+            </AsyncStatus>
+          ) : null}
         </Presence>
         {draft && (changed || intent !== undefined || pending) ? (
           <Button

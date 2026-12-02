@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type ComponentProps } from 'react';
+import { focusTarget } from '../../ui/focus';
 import type { FileCreateForm } from './FileCreateForm';
 
 type CreationKind = ComponentProps<typeof FileCreateForm>['kind'];
@@ -13,7 +14,7 @@ export function useFileCreation() {
   }, []);
   const openCreation = (kind: CreationKind, guardDraft: (action: () => void) => void) => {
     if (create === kind && inputRef.current) {
-      inputRef.current.focus();
+      focusTarget(inputRef.current);
       return;
     }
     guardDraft(() => {
