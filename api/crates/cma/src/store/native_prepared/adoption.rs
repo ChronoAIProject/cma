@@ -26,6 +26,7 @@ impl MongoSandboxStore {
 
         let mut record = read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
+        ownership.owner.clone_from(&parent.owner);
         let database = self.client.database(&self.sandboxes.namespace().db);
         let operations = MongoAgentLifecycleStore::open(&database).await.unwrap();
         let result = operations
@@ -55,7 +56,6 @@ impl MongoSandboxStore {
         ownership.operation_id = operation_id;
         ownership.agent = Some(record.payload.plan.workspaces[0].agents[0].clone());
         parent.id = record.payload.id.clone();
-        parent.owner = ownership.owner.clone();
         parent.origin = SandboxOrigin::Lifecycle {
             operation_id: ownership.operation_id.clone(),
         };
