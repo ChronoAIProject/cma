@@ -437,7 +437,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
     fireEvent.click(consumer);
     await import('./bots/BotPage');
   });
-  expect(screen.getByRole('heading', { name: bot.name })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: bot.name })).toBeVisible();
   expect(window.location.pathname).toBe('/bots/' + bot.bot_id);
   expect(currentService()).toBe('Service: Event Gateway');
   fireEvent.click(channels);

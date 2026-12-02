@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -12,7 +13,7 @@ it('lists states and provider levels, pages explicitly, and opens canonical deta
     .mockResolvedValue({ items: [], next_after: null });
   const client = botClient({ list });
   const onNavigate = vi.fn();
-  render(<BotsList client={client} onNavigate={onNavigate} />);
+  render(<BotsList viewer="owner" client={client} onNavigate={onNavigate} />);
   expect(screen.queryByText('No consumers on this page.')).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(await screen.findByRole('link', { name: 'Research assistant' }));
@@ -43,8 +44,10 @@ it('retains rows after a temporary outage but clears them after access denial', 
     .fn()
     .mockResolvedValueOnce({ items: [bot], next_after: null })
     .mockRejectedValueOnce(new ApiError(503, 'The Bot store is unavailable.'))
-    .mockRejectedValue(new ApiError(403, 'Reconnect your CMA account.'));
-  render(<BotsList client={botClient({ list })} onNavigate={vi.fn()} />);
+    .mockRejectedValueOnce(new ApiError(403, 'Reconnect your CMA account.'))
+    .mockRejectedValueOnce(new ApiError(503, 'The Bot store is unavailable again.'))
+    .mockResolvedValue({ items: [bot], next_after: null });
+  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
   await screen.findByRole('link', { name: 'Research assistant' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
@@ -57,6 +60,11 @@ it('retains rows after a temporary outage but clears them after access denial', 
   // A denial is not an empty list: it must not claim there are no consumers.
   expect(screen.queryByText('No consumers yet')).not.toBeInTheDocument();
   expect(screen.queryByRole('status', { name: /Loading/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
+  await screen.findByText('The Bot store is unavailable again.');
+  expect(screen.queryByRole('link', { name: 'Research assistant' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
+  await screen.findByRole('link', { name: 'Research assistant' });
 });
 
 it('draws every state as its badge tone and the last test in words', async () => {
@@ -80,7 +88,7 @@ it('draws every state as its badge tone and the last test in words', async () =>
         : null,
   }));
   const list = vi.fn().mockResolvedValue({ items, next_after: null });
-  render(<BotsList client={botClient({ list })} onNavigate={vi.fn()} />);
+  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
   await screen.findByRole('link', { name: 'Consumer 0' });
   const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
   rows.forEach((row, index) => {
@@ -100,7 +108,7 @@ it('reserves rows while loading, then says when there are no consumers yet', asy
         finish = resolve;
       }),
   );
-  render(<BotsList client={botClient({ list })} onNavigate={vi.fn()} />);
+  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
   expect(screen.getByRole('status')).toHaveTextContent('Loading consumers');
   finish({ items: [], next_after: null });
   expect(await screen.findByRole('cell', { name: 'No consumers yet' })).toBeVisible();
