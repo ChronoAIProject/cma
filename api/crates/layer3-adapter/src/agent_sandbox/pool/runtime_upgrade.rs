@@ -14,6 +14,8 @@ pub(crate) struct RetainedStartupPolicyProof {
     pub operation_id: String,
     pub predecessor_resource_version: String,
     pub journal_recovery: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

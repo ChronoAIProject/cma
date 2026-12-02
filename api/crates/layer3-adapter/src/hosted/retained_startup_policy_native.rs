@@ -33,6 +33,18 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         self.bind_resumed(handle, next).await
     }
 
+    async fn park_retained_policy_with_home(
+        &self,
+        handle: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        self.client
+            .park_retained_startup_policy(handle, previous, home, admission)
+            .await
+    }
+
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
