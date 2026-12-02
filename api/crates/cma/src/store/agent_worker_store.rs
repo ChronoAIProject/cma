@@ -194,33 +194,6 @@ impl AgentWorkerStore for MongoSandboxStore {
         Ok(())
     }
 
-    async fn prepared_agent_replay_matches(
-        &self,
-        agent: &layer2_core::sandbox::Agent,
-        sandbox: &layer2_core::sandbox::Sandbox,
-        workspace: &layer2_core::sandbox::Workspace,
-        worktree: &layer2_core::sandbox::Worktree,
-    ) -> Result<bool, SandboxStoreError> {
-        if agent.work.warm_conversation_id.is_none() {
-            return Ok(false);
-        }
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(super::native_prepared::replay_proof_revision(
-            self,
-            agent,
-            sandbox,
-            workspace,
-            worktree,
-            &mut session,
-        )
-        .await?
-        .is_some())
-    }
-
     async fn commit_prepared_agent_open_ready(
         &self,
         mutation: AgentWorkMutation,

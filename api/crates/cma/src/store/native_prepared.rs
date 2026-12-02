@@ -12,7 +12,6 @@ use mongodb::{Collection, IndexModel};
 mod admission;
 mod adoption;
 mod agent_open_ready;
-mod agent_replay;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
 mod authority;
 mod machine_origin;
@@ -30,7 +29,6 @@ pub(super) use admission::{claim_ready, ClaimOutcome};
 pub(super) use adoption::{
     adopt_agent, adopt_workspace, completed_installation_digest, completed_workspace,
 };
-pub(super) use agent_replay::replay_proof_revision;
 pub(crate) use model::NativePreparedPlan;
 use model::Record;
 #[cfg(test)]
