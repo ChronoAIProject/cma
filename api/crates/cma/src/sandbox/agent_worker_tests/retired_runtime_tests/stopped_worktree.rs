@@ -231,10 +231,11 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
     };
     use mongodb::bson::doc;
 
-    for (ready, reason) in [
-        (false, AgentStopReason::Owner),
-        (true, AgentStopReason::Owner),
-        (true, AgentStopReason::SandboxRetired),
+    for (ready, reason, pinned) in [
+        (false, AgentStopReason::Owner, false),
+        (true, AgentStopReason::Owner, false),
+        (true, AgentStopReason::SandboxRetired, false),
+        (true, AgentStopReason::Owner, true),
     ] {
         let fixture = ScopedDeleteFixture::new().await;
         let h = &fixture.harness;
@@ -376,6 +377,20 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
         } else {
             None
         };
+        if pinned {
+            authority
+                .run(super::public_api::pin_bootstrap_open(
+                    &fixture,
+                    startup.as_ref().unwrap(),
+                ))
+                .await
+                .unwrap();
+            assert!(h.stored(&agent.id).await.has_no_runtime_effects());
+            let row = fixture.row(&agent.id).await;
+            assert!(!row.contains_key("startup_ready_receipt"));
+            assert!(row.contains_key("startup_open_payload"));
+            assert!(row.contains_key("startup_open_provenance"));
+        }
         h.backend.record_receiver_observations();
         let before = h.backend.requests().await.len();
         let current = h.stored(&agent.id).await;
@@ -396,6 +411,16 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
                 .is_none());
         }
         assert!(claim().await.is_none());
+        if pinned {
+            authority
+                .run(super::public_api::finish_pinned_bootstrap_controls(
+                    &fixture, &source, &scope, &candidate,
+                ))
+                .await
+                .unwrap();
+            fixture.database.drop().await.unwrap();
+            continue;
+        }
         let candidate = fixture.candidate(&agent.id).await;
         fixture.run(&candidate).await;
         let stopped = h.stored(&agent.id).await;
