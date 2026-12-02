@@ -4,8 +4,8 @@ import { useEditableList } from '../../ui/focus/useEditableList';
 import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
-import { FieldFrame, FormField } from '../../ui/forms/FormField';
-import { fieldDescription, fieldState } from '../../ui/forms/fieldBinding';
+import { FormField } from '../../ui/forms/FormField';
+import { fieldState } from '../../ui/forms/fieldBinding';
 import { Picker } from '../../ui/Picker';
 import { useServerFieldError, useValidationPath } from './ValidationPath';
 import { text } from './model';
@@ -185,8 +185,7 @@ export function Choice({
   onChange,
   hint,
   validationMessage,
-  describedBy,
-  invalid,
+  groupErrorId,
 }: {
   path?: string;
   label: string;
@@ -195,11 +194,9 @@ export function Choice({
   onChange: (v: string) => void;
   hint?: string;
   validationMessage?: string;
-  describedBy?: string;
-  invalid?: boolean;
+  groupErrorId?: string;
 }) {
   const validationPath = useValidationPath(path);
-  const id = useId();
   const serverError = useServerFieldError(validationPath);
   const message = validationMessage ?? serverError;
   const entries = options.map((v) =>
@@ -209,31 +206,28 @@ export function Choice({
   if (current && !entries.some((v) => v.value === current))
     entries.push({ value: current, label: current });
   return (
-    <FieldFrame
+    <FormField
       className="channel-value-field"
       hintClassName="channel-field-hint"
       errorClassName="channel-field-error"
       data-validation-path={validationPath}
-      id={id}
       label={label}
       hint={hint}
-      error={message}
+      revision={current}
+      state={fieldState(current, message)}
+      groupErrorId={groupErrorId}
       errorFirst
     >
-      <Picker
-        id={id}
-        label={label}
-        value={current}
-        options={entries}
-        onChange={onChange}
-        invalid={Boolean(message) || invalid}
-        describedBy={fieldDescription(
-          hint ? `${id}-hint` : undefined,
-          message ? `${id}-error` : undefined,
-          describedBy,
-        )}
-      />
-    </FieldFrame>
+      {(binding) => (
+        <Picker
+          field={binding}
+          label={label}
+          value={current}
+          options={entries}
+          onChange={onChange}
+        />
+      )}
+    </FormField>
   );
 }
 export function Toggle({
@@ -243,8 +237,7 @@ export function Toggle({
   onChange,
   disabled,
   hint,
-  invalid,
-  describedBy,
+  groupErrorId,
 }: {
   path?: string;
   label: string;
@@ -252,25 +245,32 @@ export function Toggle({
   onChange: (v: boolean) => void;
   disabled?: boolean;
   hint?: string;
-  invalid?: boolean;
-  describedBy?: string;
+  groupErrorId?: string;
 }) {
   const validationPath = useValidationPath(path);
+  const checked = value === true;
+  const revision = Number(checked);
   return (
-    <label className="channel-toggle-field" data-validation-path={validationPath}>
-      <input
-        type="checkbox"
-        checked={value === true}
-        disabled={disabled}
-        aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span>
-        <span>{label}</span>
-        {hint ? <small>{hint}</small> : null}
-      </span>
-    </label>
+    <FormField
+      layout="checkbox"
+      className="channel-toggle-field"
+      data-validation-path={validationPath}
+      label={label}
+      hint={hint}
+      revision={revision}
+      state={fieldState(revision)}
+      groupErrorId={groupErrorId}
+    >
+      {(binding) => (
+        <input
+          {...binding}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      )}
+    </FormField>
   );
 }
 export function StringList({
