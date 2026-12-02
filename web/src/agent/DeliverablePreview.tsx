@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useCommand } from '../data/command';
 import { fileBase64 } from '../api/agentFiles';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusTarget } from '../ui/focus';
 import { Modal } from '../ui/Modal';
 import { FilePreview, imageType, textContent } from './files/FilePreview';
 import { ImagePreview } from './files/ImagePreview';
@@ -20,8 +23,7 @@ export function DeliverablePreview({
 }) {
   const reading = usePreviewRead(selected);
   const [failure, setFailure] = useState<PreviewValue>();
-  const [downloading, setDownloading] = useState(false);
-  const pending = useRef<AbortController | undefined>(undefined);
+  const active = useRef(false);
   const value =
     failure ??
     (reading.state.status === 'ready' && !reading.refreshing ? reading.state.value : undefined);
@@ -29,27 +31,31 @@ export function DeliverablePreview({
   const root = useRef<HTMLElement>(null);
   const { item, access, answerId } = selected;
   const readDetail = useAgentDetailRequest(access.agentId);
+  const downloadCommand = useCommand({
+    send: async (_: void, { signal }) => {
+      const bytes = await readDetail('deliverable-download', signal, (request) =>
+        access.client.downloadAnswerDeliverable(access.agentId, answerId, item, {
+          signal: request,
+        }),
+      );
+      signal.throwIfAborted();
+      saveDelivery(bytes, item.reference.name);
+    },
+  });
+  const downloading = downloadCommand.isPending;
   useEffect(() => {
-    root.current?.querySelector('button')?.focus({ preventScroll: true });
-    return () => pending.current?.abort();
+    focusTarget(root.current?.querySelector('button'), { preventScroll: true });
   }, [selected]);
   async function download() {
-    if (pending.current) return;
-    const abort = new AbortController();
-    pending.current = abort;
-    setDownloading(true);
+    if (active.current) return;
+    active.current = true;
     try {
-      const downloaded = await readDetail('deliverable-download', abort.signal, (signal) =>
-        access.client.downloadAnswerDeliverable(access.agentId, answerId, item, { signal }),
-      );
-      if (!abort.signal.aborted) saveDelivery(downloaded, item.reference.name);
+      await downloadCommand.run();
     } catch (error) {
-      if (!abort.signal.aborted) setFailure({ status: downloadFailureStatus(error) ?? 'error' });
+      if (!(error instanceof DOMException && error.name === 'AbortError'))
+        setFailure({ status: downloadFailureStatus(error) ?? 'error' });
     } finally {
-      if (!abort.signal.aborted) {
-        pending.current = undefined;
-        setDownloading(false);
-      }
+      active.current = false;
     }
   }
   const content = bytes
@@ -116,18 +122,30 @@ export function DeliverablePreview({
           ) : null}
         </div>
         {value && value.status !== 'error' && content ? (
-          <p role="status">{statusText[value.status]}</p>
+          <AsyncStatus as="p" live="polite">
+            {statusText[value.status]}
+          </AsyncStatus>
         ) : null}
         {reading.state.status === 'error' || value?.status === 'error' ? (
-          <p role="status">Preview failed; retry.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview failed; retry.
+          </AsyncStatus>
         ) : !value ? (
-          <p role="status">Loading preview…</p>
+          <AsyncStatus as="p" live="polite">
+            Loading preview…
+          </AsyncStatus>
         ) : value.tooLarge ? (
-          <p role="status">Preview exceeds the 1 MiB limit. Download to view this file.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview exceeds the 1 MiB limit. Download to view this file.
+          </AsyncStatus>
         ) : value.unsupported ? (
-          <p role="status">Preview is not supported; download to view this file.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview is not supported; download to view this file.
+          </AsyncStatus>
         ) : !content ? (
-          <p role="status">{statusText[value.status as keyof typeof statusText]}</p>
+          <AsyncStatus as="p" live="polite">
+            {statusText[value.status as keyof typeof statusText]}
+          </AsyncStatus>
         ) : imageMime ? (
           <DeliverableImagePreview
             name={item.reference.name}

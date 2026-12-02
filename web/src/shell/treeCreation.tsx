@@ -1,3 +1,6 @@
+import { createRequestCancellation } from '../api-client/cancellation';
+import { useTransientRead } from '../data/transientRead';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import type { AgentCreationCategory } from '@cma/client';
 import { useEffect, useMemo, useState } from 'react';
 import { creationLabels } from '../agent/provenance';
@@ -39,6 +42,7 @@ export function useTreeCreation(
   enabled: boolean,
 ): CreationFacts {
   const scope = useTreeCreationScope(viewerId);
+  const read = useTransientRead();
   const identity = JSON.stringify(agentIds(items));
   const request = useMemo(() => ({ scope, identity, enabled }), [scope, identity, enabled]);
   const [state, setState] = useState<{
@@ -48,7 +52,8 @@ export function useTreeCreation(
   useEffect(() => {
     if (!request.enabled) return;
     const ids = JSON.parse(request.identity) as string[];
-    const lifetime = new AbortController();
+    const lifetime = createRequestCancellation();
+    const reads = new Set<() => void>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pending = false;
     const poll = async () => {
@@ -72,7 +77,13 @@ export function useTreeCreation(
           if (id === undefined) return;
           let category: AgentCreationCategory | 'unavailable' = 'unavailable';
           try {
-            const value = await scope.client.readAgentProvenance(id, { signal: lifetime.signal });
+            const operation = read(viewerId, (signal) =>
+              scope.client.readAgentProvenance(id, {
+                signal: AbortSignal.any([signal, lifetime.signal]),
+              }),
+            );
+            reads.add(operation.cancel);
+            const value = await operation.result.finally(() => reads.delete(operation.cancel));
             if (value.agent_id === id) category = value.creation_origin;
           } catch {
             /* A refused or missing fact never supplies a creation category. */
@@ -98,14 +109,15 @@ export function useTreeCreation(
       clearTimeout(timer);
       void poll();
     };
-    document.addEventListener('visibilitychange', foreground);
+    const unsubscribe = subscribeToPageFocus(foreground);
     void poll();
     return () => {
       lifetime.abort();
+      for (const cancel of reads) cancel();
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', foreground);
+      unsubscribe();
     };
-  }, [request, scope]);
+  }, [request, scope, read, viewerId]);
   return enabled && state?.request === request ? state.facts : emptyFacts;
 }
 

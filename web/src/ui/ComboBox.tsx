@@ -1,17 +1,17 @@
 import { useContext, useEffect, useRef } from 'react';
 import type { ReactNode, Ref, RefObject } from 'react';
 import { usePresenceExiting } from './Presence';
+import { Header } from 'react-aria-components/Header';
+import { PopoverContext } from 'react-aria-components/Popover';
+import { useContextProps } from 'react-aria-components/slots';
 import {
   ComboBox as AriaComboBox,
   ComboBoxStateContext,
-  Header,
   Input as AriaInput,
   ListBox,
   ListBoxItem,
   ListBoxSection,
-  PopoverContext,
-  useContextProps,
-} from 'react-aria-components';
+} from 'react-aria-components/ComboBox';
 
 export interface ComboBoxOption {
   readonly id: string;

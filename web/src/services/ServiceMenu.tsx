@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import { isBotRoute } from '../BotManagement';
-import type { AppRoute } from '../routing/routes';
-import { routePath } from '../routing/routes';
+import { isBotRoute, routePath, type AppRoute } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import { IconAgentPresetOutline16, IconChevronDownOutline14, IconCodeOutline16 } from '../ui/icons';
 import './Services.css';

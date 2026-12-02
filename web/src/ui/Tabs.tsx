@@ -2,14 +2,14 @@ import { useContext, useLayoutEffect, type ForwardedRef, type ReactNode } from '
 import { useHover } from 'react-aria/useHover';
 import { useObjectRef } from 'react-aria/useObjectRef';
 import { useTab } from 'react-aria/useTabList';
+import { createLeafComponent } from 'react-aria-components/CollectionBuilder';
 import {
-  createLeafComponent,
   type Key,
   TabListStateContext,
   TabList as AriaTabList,
   TabPanel as AriaTabPanel,
   Tabs as AriaTabs,
-} from 'react-aria-components';
+} from 'react-aria-components/Tabs';
 import { observeHorizontalItem } from './revealHorizontalItem';
 
 export function Tabs<Key extends string>({

@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentStatus } from '../api/types';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
@@ -44,7 +45,9 @@ export function placeholder(
 export function FirstTextSendNotice({ onCancel }: { readonly onCancel: () => void }) {
   return (
     <div className="agent-composer__notice">
-      <span role="status">Checking connections before sending…</span>{' '}
+      <AsyncStatus as="span" live="polite">
+        Checking connections before sending…
+      </AsyncStatus>{' '}
       <Button size="sm" onClick={onCancel}>
         Cancel send
       </Button>
@@ -64,7 +67,7 @@ export function ComposerStatusNotice({
   return (
     <Presence>
       {notice === undefined && savingStartedAt === undefined ? null : (
-        <p id={id} className="agent-composer__notice" role="status">
+        <AsyncStatus as="p" id={id} className="agent-composer__notice" live="polite">
           {notice}
           {savingStartedAt === undefined ? null : (
             <>
@@ -73,7 +76,7 @@ export function ComposerStatusNotice({
               <time dateTime={savingStartedAt}>{new Date(savingStartedAt).toLocaleString()}</time>.
             </>
           )}
-        </p>
+        </AsyncStatus>
       )}
     </Presence>
   );

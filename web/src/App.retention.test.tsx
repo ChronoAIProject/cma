@@ -57,14 +57,15 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => {
     show();
   });
-  const composer = screen.getByRole('textbox', { name: 'Message' });
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Retain this Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => {
     fireEvent.click(gateway);
   });
+  const channelWorkspace = await screen.findByRole('region', { name: 'Channel workspace' });
   const gatewayMain = screen.getByRole('main');
-  const workspace = within(within(gatewayMain).getByRole('region', { name: 'Channel workspace' }));
+  const workspace = within(channelWorkspace);
   fireEvent.click(workspace.getByRole('button', { name: 'New channel' }));
   const editor = screen.getByLabelText('Channel name');
   const form = within(editor.closest('form')!);
@@ -403,12 +404,12 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
       </AuthContextProvider>,
     );
   });
-  const composer = screen.getByRole('textbox', { name: 'Message' });
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Keep my Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => fireEvent.click(gateway));
   fireEvent.click(
-    within(screen.getByRole('region', { name: 'Channel workspace' })).getByRole('button', {
+    within(await screen.findByRole('region', { name: 'Channel workspace' })).getByRole('button', {
       name: 'New channel',
     }),
   );
