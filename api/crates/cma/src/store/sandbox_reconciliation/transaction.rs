@@ -21,7 +21,7 @@ use super::super::sandbox_mongo::{
     record_bson, signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use super::agents::{load_agents, publish_agents};
+use super::agents::{load_agents, publish_agents, AgentPublications, RetiredStopReceipt};
 use super::telemetry::measure;
 
 mod scoped;
@@ -78,6 +78,7 @@ pub(super) struct RecoveryReceipt {
     pub(super) sandbox: Sandbox,
     pub(super) agents: Vec<Agent>,
     pub(super) logs: Vec<AgentLogEntry>,
+    pub(super) retired_stops: std::collections::BTreeMap<layer2_core::AgentId, RetiredStopReceipt>,
     pub(super) events: Vec<SandboxEvent>,
     pub(super) outcome: SandboxRuntimeLossOutcome,
 }
@@ -146,7 +147,7 @@ pub(super) async fn apply(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
-    let (agents, logs) = measure(
+    let published = measure(
         "agent_writes",
         publish_agents(store, &current, rows, &mutation.agents, request, session),
     )
@@ -159,8 +160,7 @@ pub(super) async fn apply(
         document.get("op_lease"),
         last_seq,
         *mutation,
-        agents,
-        logs,
+        published,
         session,
     )
     .await
@@ -175,8 +175,7 @@ async fn persist_sandbox(
     observed_lease: Option<&Bson>,
     last_seq: u64,
     mutation: layer2_core::sandbox::store::SandboxRuntimeLossMutation,
-    agents: Vec<Agent>,
-    logs: Vec<AgentLogEntry>,
+    published: AgentPublications,
     session: &mut ClientSession,
 ) -> Result<RecoveryApplication, ApplyError> {
     measure(
@@ -280,8 +279,9 @@ async fn persist_sandbox(
         Ok(RecoveryApplication::Persist(Box::new(RecoveryReceipt {
             segmented: Vec::new(),
             sandbox: mutation.sandbox,
-            agents,
-            logs,
+            agents: published.agents,
+            logs: published.logs,
+            retired_stops: published.retired_stops,
             events,
             outcome: mutation.outcome,
         })))

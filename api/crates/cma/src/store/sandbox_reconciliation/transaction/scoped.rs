@@ -75,8 +75,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
-    let mut published = Vec::new();
-    let mut logs = Vec::new();
+    let mut published = AgentPublications::default();
     let mut receipts = Vec::new();
     for (agent, source) in segmented {
         let change = mutation
@@ -87,23 +86,31 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
             store, &current, &agent, &source, change, request, &mut scope,
         )
         .await?;
-        published.push(result.agent);
-        logs.extend(result.logs);
+        if let Some(stop) = result.retired_stop {
+            published.retired_stops.insert(agent.id.clone(), stop);
+        }
+        published.agents.push(result.agent);
+        published.logs.extend(result.logs);
         receipts.extend(result.recorded);
     }
     let session = scope.release();
     // Legacy rows never receive adoption permission from the presence of a v2
     // sibling. Their original validator and append capacity rules still apply.
     let legacy = validate_agents(store, legacy, session).await?;
-    let (legacy, legacy_logs) = measure(
+    let legacy = measure(
         "agent_writes",
         publish_agents(store, &current, legacy, &mutation.agents, request, session),
     )
     .await?;
-    published.extend(legacy);
-    logs.extend(legacy_logs);
-    published.sort_by(|left, right| left.id.cmp(&right.id));
-    logs.sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
+    published.agents.extend(legacy.agents);
+    published.logs.extend(legacy.logs);
+    published.retired_stops.extend(legacy.retired_stops);
+    published
+        .agents
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    published
+        .logs
+        .sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
     let mut result = persist_sandbox(
         store,
         request,
@@ -113,7 +120,6 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         last_seq,
         *mutation,
         published,
-        logs,
         session,
     )
     .await?;
