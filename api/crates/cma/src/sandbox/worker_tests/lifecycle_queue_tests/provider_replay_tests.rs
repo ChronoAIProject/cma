@@ -249,3 +249,88 @@ async fn registered_revive_refuses_changed_stopped_provider_version_before_reser
     assert_ne!(current.status, SandboxStatus::Active);
     client.database(&name).drop().await.unwrap();
 }
+
+struct StoppedPauseReceiver;
+
+#[async_trait::async_trait]
+impl crate::sandbox::worker::SandboxReceiverCustody for StoppedPauseReceiver {
+    async fn confirm_operation(
+        &self,
+        _: &layer2_core::agent_ownership::WorkScope<'_>,
+        _: &OperationContext,
+    ) -> Result<Option<crate::agent_manager::takeover::SandboxOperationAuthority>, SandboxStoreError>
+    {
+        panic!("a persisted Suspend must reconcile without challenging the stopped boot")
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registered_pause_reconciles_suspend_without_the_original_receiver() {
+    use mongodb::bson::{doc, Document};
+
+    for provider_already_applied in [false, true] {
+        let (client, name, store) = database().await;
+        let store = Arc::new(store);
+        let custody =
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+        let (original, previous, _, _) = store.admit_retained_pause_fixture().await;
+        let pausing = store.get_sandbox(&original.id).await.unwrap().unwrap();
+        let source = pausing.runtime.as_ref().unwrap();
+        let adoption = retained_runtime_request(&pausing, source, "test").unwrap();
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
+        let permit = adapter
+            .prepare_runtime_transition(
+                &adoption,
+                previous
+                    .keys()
+                    .supervisor_operation_key("pause.suspend")
+                    .as_str(),
+                RuntimeTransitionAction::Suspend,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .retained_transition_permit(&previous, &pausing, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit))
+        );
+        if provider_already_applied {
+            *adapter.suspended_generation.lock().unwrap() = Some(adoption.generation);
+        }
+        adapter.confirm_compute_absence();
+
+        let collection = client.database(&name).collection::<Document>("sandboxes");
+        assert_eq!(collection.update_one(doc! {"_id": pausing.id.as_str()}, doc! {
+            "$set": {"op_lease.owner_member": "previous-member", "op_lease.lease_until_ms": 0_i64}
+        }).await.unwrap().modified_count, 1);
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody).await;
+        worker
+            .install_scoped_operations(
+                store.clone(),
+                SandboxReceiver(Arc::new(StoppedPauseReceiver)),
+                effects,
+            )
+            .unwrap();
+        assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
+        let paused = store.get_sandbox(&pausing.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert!(paused.runtime.is_none());
+        assert_eq!(paused.retained_runtime_binding(), Some(source));
+        assert_eq!(paused.lifecycle.home, original.lifecycle.home);
+        assert_eq!(adapter.suspend_calls(), 1);
+        assert_eq!(
+            *adapter.suspended_generation.lock().unwrap(),
+            Some(adoption.generation)
+        );
+        assert!(store
+            .read_pause_suspend_replay(&previous)
+            .await
+            .unwrap()
+            .is_none());
+        client.database(&name).drop().await.unwrap();
+    }
+}
