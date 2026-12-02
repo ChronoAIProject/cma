@@ -545,7 +545,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "cma-qualification",
  "cmaeg-core",
+ "futures-util",
  "html5ever",
  "reqwest",
  "ring",
