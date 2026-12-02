@@ -15,7 +15,11 @@ async fn maintenance_deadlines_use_store_time_and_preserve_request_history() {
                     .request_runtime_update(TARGET_IMAGE.into(), false, NOW.into())
                     .unwrap());
             }
-            store.create_sandbox(before.clone()).await.unwrap();
+            assert!(store
+                .lock()
+                .sandboxes
+                .insert(before.id.clone(), before.clone())
+                .is_none());
 
             let start = store_clock_ms().unwrap();
             let outcome = match kind {
