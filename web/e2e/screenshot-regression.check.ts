@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page, colorScheme, baseURL }, { config }) => {
-  if (
-    config.updateSnapshots !== 'none' &&
-    (process.platform !== 'linux' ||
-      process.env.GITHUB_ACTIONS !== 'true' ||
-      process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
-  ) {
-    throw new Error('Update screenshot baselines using the manual CI workflow.');
+  const githubLinux = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true';
+  const event = process.env.GITHUB_EVENT_NAME;
+  const updatesAllowed =
+    githubLinux &&
+    ((event === 'pull_request' && config.updateSnapshots === 'missing') ||
+      (event === 'workflow_dispatch' && config.updateSnapshots === 'all'));
+  if (config.updateSnapshots !== 'none' && !updatesAllowed) {
+    throw new Error('Generate missing baselines in PR CI or update baselines in manual CI.');
   }
   if (colorScheme !== 'light' && colorScheme !== 'dark') {
     throw new Error('Screenshot projects require a fixed light or dark color scheme.');
