@@ -136,6 +136,25 @@ it('does not navigate or mount if the existing history state cannot be retained'
   expect(history.state).toEqual({ legacy: true });
 });
 
+it('leaves a consumed destination intact when its handoff cannot be removed', () => {
+  vi.stubGlobal('navigation', undefined);
+  const destination = new URL('/artifacts', location.href).href;
+  sessionStorage.setItem(
+    'cma.history-document.fixture',
+    JSON.stringify({ state: { legacy: true }, destination }),
+  );
+  history.replaceState(null, '', `${destination}?cmaHistoryDocument=fixture`);
+  vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    throw new DOMException('Storage unavailable', 'SecurityError');
+  });
+  const replace = vi.fn();
+  expect(() => prepareHistoryDocument(replace)).toThrow('Storage unavailable');
+  expect(location.href).toBe(destination);
+  expect(history.state).toMatchObject({ legacy: true, cmaNavigation: { documentBoundary: true } });
+  expect(prepareHistoryDocument(replace)).toBe(true);
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it('refuses to silently alter a non-JSON legacy state during the handoff', () => {
   vi.stubGlobal('navigation', undefined);
   const state = { recordedAt: new Date('2026-01-01T00:00:00Z') };

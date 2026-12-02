@@ -1,4 +1,24 @@
 const consentRecoveryKey = 'cma:legal-consent-recovery';
+const silentAttemptKey = 'cma.auth.silent-attempt';
+
+export function recordSilentSignInAttempt(onlyIfAbsent: boolean): boolean {
+  try {
+    if (onlyIfAbsent && sessionStorage.getItem(silentAttemptKey) !== null) return false;
+    sessionStorage.setItem(silentAttemptKey, '1');
+    return true;
+  } catch {
+    console.warn('Could not record the tab’s silent sign-in attempt.');
+    return false;
+  }
+}
+
+export function clearSilentSignInAttempt(): void {
+  try {
+    sessionStorage.removeItem(silentAttemptKey);
+  } catch {
+    console.warn('Could not clear the tab’s silent sign-in attempt.');
+  }
+}
 
 function versionPair(owner: string, advertised: string, accepted: string): string {
   return JSON.stringify([owner, advertised, accepted]);

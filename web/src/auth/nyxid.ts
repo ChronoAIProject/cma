@@ -24,6 +24,7 @@ import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
 import { publishSignOutNotice } from './signOutNotice';
 
 /** Where the control plane answers questions about the current browser identity. */
@@ -41,13 +42,6 @@ const IDENTITY_ENDPOINT = '/auth/session';
 const IDENTITY_TIMEOUT_MS = 8000;
 const LOGIN_ENDPOINT = '/auth/login';
 const LOGOUT_ENDPOINT = '/auth/logout';
-
-/**
- * Set for the tab once a silent sign-in has been tried. A provider that
- * declines sends the browser back here still anonymous, and asking again would
- * loop; the landing's own sign-in remains for a person who wants it.
- */
-const SILENT_ATTEMPT_KEY = 'cma.auth.silent-attempt';
 
 /** What the control plane reports for the current cookie. */
 interface IdentityResponse {
@@ -286,10 +280,7 @@ export function createNyxidAuthProvider(): AuthProvider {
         return { status: 'anonymous' };
       }
 
-      remember(() => {
-        sessionStorage.removeItem(SILENT_ATTEMPT_KEY);
-        return true;
-      });
+      clearSilentSignInAttempt();
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
       const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
@@ -341,10 +332,7 @@ export function createNyxidAuthProvider(): AuthProvider {
         const body: IdentityResponse | null = await identity.json().catch(() => null);
         if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
         return () => {
-          remember(() => {
-            sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-            return true;
-          });
+          recordSilentSignInAttempt(false);
           publishSignOutNotice();
           window.location.assign('/');
         };
@@ -381,12 +369,9 @@ export function createNyxidAuthProvider(): AuthProvider {
         });
         return false;
       }
-      const started = remember(() => {
-        if (sessionStorage.getItem(SILENT_ATTEMPT_KEY) !== null) return false;
-        sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-        return true;
-      });
-      if (!started) return false;
+      // A provider can return the tab still anonymous. Claim the single attempt
+      // before navigation so that returning here cannot start a redirect loop.
+      if (!recordSilentSignInAttempt(true)) return false;
       const target = new URL(signInPath(returnTo), window.location.origin);
       target.searchParams.set('prompt', 'none');
       // Replace: the anonymous page was never somewhere the person chose to

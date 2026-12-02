@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { activityHistoryRange, useActivityHistory } from '../data/services/activity';
+import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { QuotedContextSummary } from './QuotedContextSummary';
 import { Presence } from '../ui/Presence';
 import { IconCheckOutline16 } from '../ui/icons';
@@ -82,7 +85,7 @@ export function ChannelActivity({
 
 function activityHistoryBoundary(page: ActivityPage | undefined) {
   if (!page) return '';
-  if (page.has_more) return 'Earlier activity is unavailable in this view.';
+  if (page.has_more) return 'The recent activity list is limited.';
 
   const retention = `${page.retention_days} ${page.retention_days === 1 ? 'day' : 'days'}`;
   return page.items.length === 0
@@ -216,6 +219,9 @@ export function ChannelActivityView({
       <p className="channel-activity__notice" role="status" aria-label="Activity history boundary">
         {activityHistoryBoundary(page)}
       </p>
+      {feed.history && page ? (
+        <ActivityHistory key={JSON.stringify(feed.history)} {...feed.history} />
+      ) : null}
       {page?.has_more ? (
         <p className="channel-field-hint">
           Showing {page.items.length} recent events (up to {page.limit}; retained for{' '}
@@ -223,5 +229,76 @@ export function ChannelActivityView({
         </p>
       ) : null}
     </div>
+  );
+}
+
+function ActivityHistory({ channelId, owner }: { channelId: string; owner: string }) {
+  const [range, setRange] = useState<ReturnType<typeof activityHistoryRange>>();
+  const history = useActivityHistory(channelId, owner, range);
+  const action = !range || history.expired ? () => setRange(activityHistoryRange()) : history.next;
+  const label = !range
+    ? 'Browse retained activity'
+    : history.expired
+      ? 'Start activity history again'
+      : history.error
+        ? 'Try activity history again'
+        : 'Load more retained activity';
+  const inactive = Boolean(
+    range && (history.busy || history.denied || (!history.hasMore && !history.error)),
+  );
+  return (
+    <section className="channel-activity__details" aria-label="Retained activity">
+      {history.error ? <AsyncStatus kind="error" message={history.error} /> : null}
+      {range && history.busy ? (
+        <AsyncStatus kind="loading" message="Loading retained activity…" />
+      ) : null}
+      {history.items ? (
+        <>
+          {history.items.length ? (
+            <ol className="channel-activity__events">
+              {history.items.map(
+                ({ history_event_id, activity, detail_incomplete, detail_truncated }) => (
+                  <li key={history_event_id}>
+                    <strong>{activityLabel(activity)}</strong>
+                    {' · '}
+                    <ActivityTimestamp value={activity.received_at} />
+                    <p>
+                      Original event · <code>{activity.event_id}</code>
+                    </p>
+                    {activity.consumers.map((consumer) => (
+                      <ChannelReceiptFacts
+                        key={consumer.consumer_id}
+                        consumer={consumer}
+                        eventId={shortActivityEventId(activity.event_id, true)}
+                        eventTime={formatActivityTimestamp(activity.received_at)}
+                      />
+                    ))}
+                    {detail_incomplete || detail_truncated ? (
+                      <p>Some receipt details are unavailable in this view.</p>
+                    ) : null}
+                  </li>
+                ),
+              )}
+            </ol>
+          ) : (
+            <AsyncStatus kind="empty" message="No retained activity was returned." />
+          )}
+          {history.complete === false || history.incomplete ? (
+            <p>This history may be incomplete.</p>
+          ) : null}
+          {!history.hasMore && !history.busy && !history.error && !history.incomplete ? (
+            <AsyncStatus kind="complete" message="End of retained results." />
+          ) : null}
+        </>
+      ) : null}
+      <Button
+        aria-disabled={inactive}
+        onClick={() => {
+          if (!inactive) action();
+        }}
+      >
+        {label}
+      </Button>
+    </section>
   );
 }
