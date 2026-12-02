@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { useContext, useEffect, useRef } from 'react';
 import type { HelpTopic } from '../routing/docsRoutes';
 import type { AppRoute } from '../routing/routes';
@@ -21,7 +22,7 @@ export function TaskDocs({
   const heading = useRef<HTMLHeadingElement>(null);
   const navigation = useContext(RouteNavigationContext);
   useEffect(() => {
-    if (!navigation) heading.current?.focus();
+    if (!navigation) focusTarget(heading.current);
   }, [navigation, view]);
   return (
     <section className="task-docs">
