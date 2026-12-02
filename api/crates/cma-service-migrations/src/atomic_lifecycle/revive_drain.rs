@@ -29,7 +29,7 @@ fn missing_predecessor_filter() -> Document {
 /// existing lifecycle manifest can inspect or converge any historical rows.
 pub(super) async fn bootstrap_manifest(db: &Database) -> crate::Result<crate::Manifest> {
     Ok(crate::Manifest {
-        id: "atomic-lifecycle-revive-drain-index-v1",
+        id: super::REVIVE_DRAIN_BOOTSTRAP_ID,
         prerequisites: &[],
         definition: "provision Sandbox status index for indexed Revive drain preflight",
         schema_fingerprint: crate::describe(register_index(db)).await?,

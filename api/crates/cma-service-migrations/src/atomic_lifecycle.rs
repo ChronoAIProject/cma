@@ -24,6 +24,7 @@ pub use revive_drain::{require_revive_predecessor_evidence, revive_drain_index, 
 pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
 pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
+pub const REVIVE_DRAIN_BOOTSTRAP_ID: &str = "atomic-lifecycle-revive-drain-index-v1";
 pub const SERVICE: &str = "cma-agent-manager";
 const MIGRATOR_ROLE: &str = "cma_am_lifecycle_migrator";
 /// The older Agent Manager ledger uses a different receipt and lock format.
