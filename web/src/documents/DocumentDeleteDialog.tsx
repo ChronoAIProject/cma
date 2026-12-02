@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { useState } from 'react';
+import {
+  DocumentError,
+  type DocumentsClient,
+  type DocumentView,
+  type DocumentDeletionReceipt,
+} from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 
 export function DocumentDeleteDialog({
   client,
@@ -18,20 +25,21 @@ export function DocumentDeleteDialog({
   readonly onDeleted: (id: string) => void;
 }) {
   const [key] = useState(() => crypto.randomUUID());
-  const request = useRef<AbortController | null>(null);
+  const request = useDocumentRequest(client, document.id);
   const [phase, setPhase] = useState<'idle' | 'pending' | 'uncertain' | 'refused'>('idle');
   const busy = phase === 'pending';
-  useEffect(() => () => request.current?.abort(), []);
+  const runDelete = useDocumentCommand<DocumentDeletionReceipt>();
   const remove = async () => {
-    if (request.current || phase === 'refused') return;
-    const controller = new AbortController();
-    request.current = controller;
+    if (phase === 'refused') return;
+    const controller = request.begin();
+    if (!controller) return;
     setPhase('pending');
     try {
-      const receipt = await client.delete(document.id, document.revision, {
-        idempotencyKey: key,
-        signal: controller.signal,
-      });
+      const receipt = await runDelete(
+        (options) => client.delete(document.id, document.revision, options),
+        controller.signal,
+        key,
+      );
       if (!controller.signal.aborted) onDeleted(receipt.id);
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -39,7 +47,7 @@ export function DocumentDeleteDialog({
       console.warn('Document deletion did not return a receipt.', { status });
       setPhase(status && status >= 400 && status < 500 && status !== 408 ? 'refused' : 'uncertain');
     } finally {
-      request.current = null;
+      controller.finish();
     }
   };
   return (

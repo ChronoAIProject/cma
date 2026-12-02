@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { DocumentView } from '../api/documents';
 import { client, id, page, view } from './DocumentPage.testFixture';
@@ -21,13 +21,14 @@ it.each(['metaKey', 'ctrlKey'])(
     expect(fireEvent.keyDown(title, { key: 's', [modifier]: true })).toBe(false);
     expect(title).toHaveFocus();
     expect(title).toHaveAttribute('readonly');
-    expect(update).toHaveBeenCalledExactlyOnceWith(
-      id,
-      { title: 'Updated title', markdown: '# Original', expected_revision: 3 },
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
     expect(fireEvent.keyDown(title, { key: 's', [modifier]: true })).toBe(false);
-    expect(update).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledExactlyOnceWith(
+        id,
+        { title: 'Updated title', markdown: '# Original', expected_revision: 3 },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      ),
+    );
     await act(async () =>
       finish({ ...view, title: 'Updated title', revision: 4, source_revision: 4 }),
     );
