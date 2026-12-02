@@ -66,7 +66,7 @@ impl MongoSandboxCredentialStore {
                     return Ok(false);
                 }
                 self.collection
-                    .insert_one(material.clone())
+                    .insert_one(&material)
                     .session(&mut session)
                     .await
                     .map_err(IssuanceWriteError::Driver)?;
