@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AgentFilesClient } from '../../api/agentFiles';
-import { useAgentFileReads } from '../agentFiles/reads';
+import { useResourceAuthority } from '../resourceQuery';
+import { useTransientRead } from '../transientRead';
 
 export function useMessageMedia(
   files: AgentFilesClient,
@@ -10,29 +11,35 @@ export function useMessageMedia(
   visible: boolean,
   attempt: number,
 ) {
-  const reads = useAgentFileReads(files, agentId, undefined, true);
-  const key = JSON.stringify([reads.key, path, type, attempt]);
-  const [result, setResult] = useState<{ reads: typeof reads; key: string; url?: string }>();
+  const start = useTransientRead();
+  const { enabled } = useResourceAuthority();
+  const scope = useMemo(
+    () => ({ start, files, agentId, path, type, visible, attempt }),
+    [start, files, agentId, path, type, visible, attempt],
+  );
+  const [result, setResult] = useState<{ scope: typeof scope; url?: string }>();
   useEffect(() => {
-    if (!visible || !reads.ready) return;
-    const request = new AbortController();
+    if (!scope.visible || !enabled) return;
+    const request = scope.start(undefined, (signal) =>
+      scope.files.download(scope.agentId, scope.path, { signal }),
+    );
+    let active = true;
     let url: string | undefined;
-    void reads
-      .download(path, request.signal)
+    void request.result
       .then((blob) => {
-        if (request.signal.aborted) return;
-        url = URL.createObjectURL(new Blob([blob], { type }));
-        setResult({ reads, key, url });
+        if (!active) return;
+        url = URL.createObjectURL(new Blob([blob], { type: scope.type }));
+        setResult({ scope, url });
       })
       .catch(() => {
-        if (!request.signal.aborted) setResult({ reads, key });
+        if (active) setResult({ scope });
       });
     return () => {
-      request.abort();
+      active = false;
+      request.cancel();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [key, path, reads, type, visible]);
-  const current =
-    visible && reads.ready && result?.reads === reads && result.key === key ? result : undefined;
+  }, [scope, enabled]);
+  const current = visible && enabled && result?.scope === scope ? result : undefined;
   return { url: current?.url, failed: current !== undefined && current.url === undefined };
 }
