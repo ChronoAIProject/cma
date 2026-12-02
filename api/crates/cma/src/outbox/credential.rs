@@ -169,6 +169,9 @@ fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialF
 impl CredentialRetirement<'_> {
     /// Called after the durable debt claim commits. The worker owns the
     /// guarded publication and the retry schedule for the returned disposition.
+    /// The worker always retires through `retire_with`; this entry without a
+    /// qualified token remains for direct effect tests.
+    #[cfg(test)]
     pub(crate) async fn retire_credential(
         &self,
         owner: &SubjectId,
