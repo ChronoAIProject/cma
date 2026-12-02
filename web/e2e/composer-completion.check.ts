@@ -172,7 +172,7 @@ for (const transport of ['agui', 'responses'] as const) {
             stream!.write(
               `event: cma.agent.event\nid: ${item.cursor}\ndata: ${JSON.stringify({ ...item, agent_id: 'agt_contract', incarnation: proof.completed.responses.incarnation })}\n\n`,
             );
-        await expect(page.locator('header').getByRole('status')).toHaveText('Done in 4m');
+        await expect(page.locator('.agent-toolbar__completion')).toHaveText('Done in 4m');
         expect(await field.evaluate((element, previous) => element === previous, original)).toBe(
           true,
         );
@@ -201,7 +201,7 @@ for (const transport of ['agui', 'responses'] as const) {
           fullPage: true,
         });
         await page.reload();
-        await expect(page.locator('header').getByRole('status')).toHaveText('Done in 4m');
+        await expect(page.locator('.agent-toolbar__completion')).toHaveText('Done in 4m');
         outcome = 'interrupted';
         await page.reload();
         await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();

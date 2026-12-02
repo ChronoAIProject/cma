@@ -42,9 +42,12 @@ for (const width of [390, 1600]) {
 
           const reply = page.locator('.message--assistant');
           await expect(reply).toHaveCount(1);
+          await expect(reply.getByText(notice, { exact: true })).toBeVisible();
           await expect(
-            reply.getByRole('status').and(reply.getByText(notice, { exact: true })),
-          ).toBeVisible();
+            page
+              .locator('[data-live-announcer] [aria-live="polite"]')
+              .getByRole('img', { name: notice, exact: true }),
+          ).toBeAttached();
           const content = reply.locator('.agent-content');
           const partial = content.locator('p');
           await expect(partial).toHaveCount(1);

@@ -152,8 +152,8 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
       );
       expect(screen.getByText('Agent run failed')).toBeVisible();
       expect(screen.getByText(failureMessage(category).detail)).toBeVisible();
-      expect(screen.getByRole('status')).toHaveTextContent('does not automatically replay');
-      expect(screen.getByRole('status')).toHaveTextContent('may repeat effects');
+      expect(screen.getByText(/does not automatically replay/)).toBeVisible();
+      expect(screen.getByText(/may repeat effects/)).toBeVisible();
       expect(notice.code).toBeUndefined();
       expect(JSON.stringify(notice)).not.toContain(sentinel);
       const details = view.container.querySelector('details');

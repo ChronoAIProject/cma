@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useContext, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -56,9 +57,10 @@ function AttachmentDialog({
       {image != null ? (
         <ImagePreview expanded name={file.name} source={image} onToggle={close} />
       ) : (
-        <p role="status">
-          {image === null ? 'Image preview unavailable.' : 'Loading image preview…'}
-        </p>
+        <AsyncStatus
+          kind={image === null ? 'error' : 'loading'}
+          message={image === null ? 'Image preview unavailable.' : 'Loading image preview…'}
+        />
       )}
     </Modal>
   );

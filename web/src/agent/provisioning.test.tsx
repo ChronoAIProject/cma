@@ -268,7 +268,8 @@ it('renders the own-account sign-in card with a safe link and copyable code', as
   );
   await user.click(screen.getByRole('button', { name: 'Copy sign-in code' }));
   expect(clipboard).toHaveBeenCalledWith('ABCD-EFGH');
-  expect(screen.getByRole('status')).toHaveTextContent('Copied');
+  expect(screen.getByText('Copied', { exact: true })).toBeVisible();
+  expect(await screen.findByRole('img', { name: 'Copied' })).toBeInTheDocument();
 });
 
 it.each(['javascript:alert(1)', 'https://user:password@example.test', 'invalid'])(
