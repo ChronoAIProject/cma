@@ -77,14 +77,19 @@ async fn disabled_and_grace_sweeps_finish_without_scanning_pause_candidates() {
     let at = now();
     assert!(reconciler.run_due(at).await.unwrap());
     assert!(!store.keys("authority").is_empty());
-    assert!(store.keys("candidates").is_empty());
+    // Explicit updates still use the candidate scan when inactivity is off.
+    assert_eq!(store.keys("candidates"), ["start", "sbx_001"]);
     assert!(store.keys("pause").is_empty());
     enable(&settings, at, 900);
     assert!(reconciler
         .run_due(at + Duration::from_secs(899))
         .await
         .unwrap());
-    assert!(store.keys("candidates").is_empty());
+    assert_eq!(
+        store.keys("candidates"),
+        ["start", "sbx_001", "start", "sbx_001"]
+    );
+    assert!(store.keys("pause").is_empty());
     assert!(reconciler.progress.lock().await.is_none());
 
     let eligible_at = at + Duration::from_secs(900);
@@ -279,10 +284,15 @@ async fn the_platform_spend_phase_pauses_keep_alive_and_agentless_sandboxes() {
         let decisions = InMemorySandboxStore::default();
         // sbx_000 keeps itself alive; none of the three has a live Agent.
         for index in 0..3 {
-            decisions
-                .create_sandbox(active(index, index == 0))
-                .await
-                .unwrap();
+            let mut row = active(index, index == 0);
+            row.last_activity_at = rfc3339_at(now() - Duration::from_secs(1));
+            row.created_at = row.last_activity_at.clone();
+            let binding = row.runtime.as_mut().unwrap();
+            binding.bound_at = row.last_activity_at.clone();
+            binding.boot_id = Some("b".repeat(32));
+            row.lifecycle.home = Some(Box::new(super::recovery_tests::home(&row.id)));
+            row.validate().unwrap();
+            decisions.create_sandbox(row).await.unwrap();
         }
         assert!(store.pause_decisions.set(decisions.clone()).is_ok());
         let reconciler = reconciler.with_platform_spend(Arc::new(Platform(Some(stopped))));

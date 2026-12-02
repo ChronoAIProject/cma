@@ -93,10 +93,9 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         "authority",
         "bindings",
         "runtime_cleanup",
-        "claim_cleanup",
-        "home_cleanup",
+        "home_inventory",
         "profiles",
-        "runtime_updates",
+        "manual_update",
         "idle_pause",
     ] {
         assert!(

@@ -47,8 +47,27 @@ async fn update_sweep(grace: bool) -> (Arc<fixtures::Store>, SandboxReconciler) 
 async fn queue(store: &impl SandboxStore, mut row: Sandbox, automatic: bool) -> Sandbox {
     store.create_sandbox(row.clone()).await.unwrap();
     let revision = row.revision;
-    row.request_runtime_update("image-v2".into(), automatic, rfc3339_at(now()))
+    let requested_at = rfc3339_at(now());
+    if automatic {
+        // The public admission refuses automatic updates. Preserve the old
+        // stored request as a historical row the scanner must leave untouched.
+        assert!(row
+            .request_runtime_update("image-v2".into(), true, requested_at.clone())
+            .is_err());
+    }
+    row.request_runtime_update("image-v2".into(), false, requested_at)
         .unwrap();
+    if automatic {
+        row.lifecycle
+            .runtime_update
+            .as_mut()
+            .unwrap()
+            .request
+            .as_mut()
+            .unwrap()
+            .automatic = true;
+        row.validate().unwrap();
+    }
     store.save_sandbox(revision, row.clone()).await.unwrap();
     row
 }
