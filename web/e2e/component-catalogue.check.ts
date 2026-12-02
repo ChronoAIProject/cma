@@ -108,12 +108,14 @@ for (const width of [390, 1600]) {
 
       const openAt = async (top: number) => {
         await trigger.evaluate(async (element, offset) => {
+          const scrollport = element.closest('main');
+          if (!scrollport) throw new Error('The Popover trigger must be inside the catalogue.');
           element.focus({ preventScroll: true });
-          window.scrollBy({
+          scrollport.scrollBy({
             top: element.getBoundingClientRect().top - offset,
             behavior: 'instant',
           });
-          // Let the document dispatch the scroll before opening a scroll-dismissable overlay.
+          // Let the scroll event settle before opening an overlay that dismisses on scroll.
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         }, top);
         await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
