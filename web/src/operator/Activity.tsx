@@ -7,6 +7,8 @@ import {
   type ActivitySummary,
 } from '@cma/client';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { Input } from '../ui/Input';
 import { IconSearchOutline16 } from '../ui/icons';
 import { ActivityRecords, CHANNELS, actorLabel } from './ActivityRecords';
@@ -120,7 +122,7 @@ export function Activity({
         onSubmit={(event) => {
           event.preventDefault();
           if (rangeError !== undefined) {
-            fromInput.current?.focus();
+            focusElement(fromInput.current);
             return;
           }
           const nextFilters: ActivityFilters = {
@@ -147,10 +149,14 @@ export function Activity({
             }}
           />
           {searching && (debounced !== text || directory.isPending) ? (
-            <span role="status">Finding actors…</span>
+            <AsyncStatus as="span" live="polite">
+              Finding actors…
+            </AsyncStatus>
           ) : null}
           {searching && debounced === text && directory.isError ? (
-            <span role="status">Actor search unavailable.</span>
+            <AsyncStatus as="span" live="polite">
+              Actor search unavailable.
+            </AsyncStatus>
           ) : null}
         </label>
         <label className="operator-field">
@@ -235,9 +241,9 @@ export function Activity({
       {filters.action === 'audit' ? (
         <p>Audit events hides successful reads. Choose All actions to include them.</p>
       ) : null}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" className="sr-only" live="polite" aria-atomic="true">
         {resultStatus}
-      </p>
+      </AsyncStatus>
       <ActivityRecords
         key={filterKey}
         client={client}
