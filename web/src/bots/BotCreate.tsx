@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { CreateBot } from '@cma/client';
@@ -10,7 +10,7 @@ import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
 import { admissionFor, definiteRefusal, problem, type BotClient } from './model';
 import { BotPolicy, type PolicyDraft } from './BotPolicy';
-import { useBotRead } from './useBotRead';
+import { useBotConnections } from '../data/bots';
 import { useProfileViewsClient } from '../api/context';
 import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import { SkillPicker } from '../profiles/pickers/SkillPicker';
@@ -31,6 +31,7 @@ export interface CreationIntent {
 }
 export function BotCreate({
   client,
+  viewer,
   profiles: _profiles,
   onNavigate,
   intent,
@@ -39,6 +40,7 @@ export function BotCreate({
   initialProfile: _initialProfile,
 }: {
   readonly client: BotClient;
+  readonly viewer: string;
   readonly profiles: CreationClient;
   readonly onNavigate: (route: AppRoute) => void;
   readonly intent?: CreationIntent;
@@ -76,11 +78,7 @@ export function BotCreate({
   const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget>();
   const active = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
-  const read = useMemo(
-    () => (signal: AbortSignal) => client.bots.connections({ signal }),
-    [client],
-  );
-  const choices = useBotRead(read);
+  const choices = useBotConnections(viewer, client);
   const selected = choices.value?.find((connection) => connection.connection_ref === botId);
   const historicalRevision =
     intent?.body.event_worker_profile?.revision ?? intent?.body.profile?.revision;

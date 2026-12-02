@@ -20,6 +20,7 @@ export default defineConfig({
     'task-help.check.ts',
     'command-search-selection.check.ts',
     'gateway-docs-fragment.check.ts',
+    'bot-query-identity.check.ts',
   ],
   workers: 1,
   retries: 0,
