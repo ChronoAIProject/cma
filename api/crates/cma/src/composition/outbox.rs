@@ -13,6 +13,7 @@
 use super::*;
 use tokio::sync::Notify;
 
+use super::agent_manager::ShardMembership;
 use crate::{
     agent_manager::shard_router::DispatchRouting,
     auth::keys::KeyIssuer,
@@ -24,8 +25,8 @@ use crate::{
         worker::{ChannelEffects, CredentialEffects, OutboxDependencies},
     },
     sandbox::OwnerTokenSource,
-    store::MongoSandboxStore,
-    worker_supervision::Activity,
+    store::{MongoSandboxStore, MongoStores},
+    worker_supervision::{Activity, Workers},
 };
 
 /// The external clients and owner authorities each effect family settles with.
@@ -79,11 +80,25 @@ pub(super) fn credential_effects(
     }
 }
 
+impl OutboxEffects {
+    /// The dependencies of this generation's Outbox worker on its shard lane.
+    pub(super) fn worker(
+        self,
+        stores: &MongoStores,
+        routing: DispatchRouting,
+        membership: &ShardMembership,
+        workers: &Workers,
+    ) -> OutboxDependencies {
+        let (wake, activity) = (membership.outbox_wake(), workers.get("outbox"));
+        dependencies(&stores.sandbox_model, routing, wake, activity, self)
+    }
+}
+
 /// Production effects from the deployment's NyxID and Event Gateway configuration.
-pub(super) fn production_effects(
+pub(super) fn effects(
     config: &Config,
     auth: &Arc<AuthState>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: &Arc<dyn layer3_adapter::SandboxAdapter>,
     credentials: Option<&credentials::ManagedCredentialAuthority>,
 ) -> Result<OutboxEffects, String> {
     let channels = match (&config.gateway, &config.auth_mode) {
@@ -95,7 +110,7 @@ pub(super) fn production_effects(
         _ => None,
     };
     Ok(OutboxEffects {
-        adapter,
+        adapter: adapter.clone(),
         credentials: credentials.map(|authority| {
             credential_effects(
                 authority.issuer.clone(),

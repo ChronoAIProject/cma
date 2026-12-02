@@ -369,12 +369,7 @@ async fn deliver_credentials(
         .credentials
         .as_ref()
         .ok_or(Failure::Retry(AttemptError::Unavailable))?;
-    let retirement = CredentialRetirement {
-        issuer: &credentials.issuer,
-        grants: credentials.grants.as_ref(),
-        exact_keys: credentials.exact_keys.as_deref(),
-        settlement: credentials.settlement,
-    };
+    let retirement = CredentialRetirement::from(credentials);
     let mut receipts = Vec::with_capacity(targets.len());
     for target in targets {
         let target_id = digest(target)?;

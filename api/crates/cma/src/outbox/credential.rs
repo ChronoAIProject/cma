@@ -85,6 +85,17 @@ pub(crate) struct CredentialRetirement<'a> {
     pub settlement: CredentialSettlement,
 }
 
+impl<'a> From<&'a super::worker::CredentialEffects> for CredentialRetirement<'a> {
+    fn from(effects: &'a super::worker::CredentialEffects) -> Self {
+        Self {
+            issuer: &effects.issuer,
+            grants: effects.grants.as_ref(),
+            exact_keys: effects.exact_keys.as_deref(),
+            settlement: effects.settlement,
+        }
+    }
+}
+
 impl CredentialRetirement<'_> {
     /// Called after the durable debt claim commits. The worker owns the
     /// guarded publication and the retry schedule for the returned disposition.
