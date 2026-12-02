@@ -91,7 +91,10 @@ impl Harness {
         );
         let actions = ActionLog::default();
         let credentials = MemoryCredentials::new(actions.clone());
-        let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+        let image = runtime_image();
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = image.clone();
+        let (adapter, backend) = CodexAdapter::in_memory(spec);
         let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
         let registry = Arc::new(LiveAgentRegistry::default());
         let dependencies = SandboxWorkerDependencies {
@@ -105,8 +108,7 @@ impl Harness {
             updates: DurableAgentUpdateRecorder::new(store.clone()),
             operations: AgentOperationService::new(store.clone(), registry.clone()),
         };
-        let mut config =
-            SandboxWorkerConfig::new("worker-a", "test", runtime_image(), policy.clone());
+        let mut config = SandboxWorkerConfig::new("worker-a", "test", image, policy.clone());
         config.lease_duration = Duration::from_secs(60);
         config.retry_delay = retry_delay;
         let worker = SandboxWorker::new(dependencies, config);
