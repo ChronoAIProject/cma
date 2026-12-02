@@ -74,7 +74,7 @@ export function useOwnerAllocations(
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useInfiniteQuery({
     queryKey,
-    queryFn: async ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, queryKey: activeKey, signal }) => {
       const page = await runQueryRead(authority, signal, (signal) =>
         usageRequest(api, signal, (signal) =>
           api.ownerAllocations(reportId, { metric, limit: 200, cursor: pageParam, signal }),
@@ -86,7 +86,7 @@ export function useOwnerAllocations(
           : cache.getQueryData<{
               pages: (typeof page)[];
               pageParams: (string | undefined)[];
-            }>(queryKey);
+            }>(activeKey);
       // An existing cursor is being revalidated, so only compare preceding pages.
       const existing = previous?.pageParams.indexOf(pageParam) ?? -1;
       const preceding = existing === -1 ? previous?.pages : previous?.pages.slice(0, existing);
