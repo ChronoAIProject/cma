@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { usePresence, presenceAttributes } from '../ui/Presence';
+import { usePresence } from '../ui/Presence';
+import { SuggestionList } from '../ui/SuggestionList';
 import {
   commandPrefix,
   commandQuery,
@@ -125,42 +126,33 @@ function ComposerCommands({
   }, [id, activeIndex, matches, open]);
   if (!present) return null;
   return createPortal(
-    <div
-      ref={panel}
+    <SuggestionList
       id={id}
-      role="listbox"
-      aria-label="Agent commands"
+      label="Agent commands"
       className="composer-commands"
-      style={{ visibility: 'hidden' }}
-      {...presenceAttributes(exiting)}
-    >
-      {matches.length === 0 ? (
+      itemClassName="composer-commands__item"
+      ref={panel}
+      exiting={exiting}
+      activeId={activeIndex < 0 ? undefined : String(activeIndex)}
+      empty={
         <p className="composer-commands__empty" role="status">
           {reported
             ? 'No matching commands.'
             : 'This session has not reported available commands yet.'}
         </p>
-      ) : (
-        matches.map((command, index) => (
-          <button
-            key={command.name}
-            id={`${id}-${index}`}
-            type="button"
-            role="option"
-            aria-selected={index === activeIndex}
-            tabIndex={-1}
-            className="composer-commands__item"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              if (!exiting) onChoose(command);
-            }}
-          >
+      }
+      items={matches.map((command, index) => ({
+        id: String(index),
+        text: commandPrefix(command),
+        content: (
+          <>
             <span className="composer-commands__name">{commandPrefix(command)}</span>{' '}
             <span className="composer-commands__description">{command.description}</span>
-          </button>
-        ))
-      )}
-    </div>,
+          </>
+        ),
+        onChoose: () => onChoose(command),
+      }))}
+    />,
     document.body,
   );
 }
