@@ -32,19 +32,6 @@ struct Completion {
     activity_at: String,
 }
 
-pub(super) fn record_schedule(
-    next: &Agent,
-    fields: &mut Document,
-) -> Result<(), SandboxStoreError> {
-    if let Some(schedule) = schedule(next) {
-        fields.insert(
-            SCHEDULED,
-            record_bson(&schedule).map_err(SandboxStoreError::Corrupt)?,
-        );
-    }
-    Ok(())
-}
-
 fn schedule(agent: &Agent) -> Option<Schedule> {
     let lease = agent.operation_lease()?;
     if agent.status != AgentStatus::Restarting
