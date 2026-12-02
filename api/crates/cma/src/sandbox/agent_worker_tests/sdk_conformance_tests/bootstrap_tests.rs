@@ -38,6 +38,17 @@ impl BootstrapHarness {
 
 impl<S: FixtureStore> BootstrapHarness<S> {
     async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
+        Self::with_worker_config(store, |config| match readiness {
+            Some(readiness) => config.with_parent_readiness(readiness),
+            None => config,
+        })
+        .await
+    }
+
+    async fn with_worker_config(
+        store: Arc<S>,
+        configure: impl FnOnce(AgentWorkerConfig) -> AgentWorkerConfig,
+    ) -> Self {
         let now = SystemTime::now();
         let original = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let mut ready_parent = original
@@ -105,9 +116,6 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         config.lease_duration = Duration::from_secs(3);
         config.retry_delay = Duration::from_secs(30);
         config.open_timeout = Duration::from_secs(2);
-        if let Some(readiness) = readiness {
-            config = config.with_parent_readiness(readiness);
-        }
         let worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: store.clone(),
@@ -117,7 +125,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
                 updates: updates.clone(),
                 operations,
             },
-            config,
+            configure(config),
         );
         Self {
             harness: Harness {

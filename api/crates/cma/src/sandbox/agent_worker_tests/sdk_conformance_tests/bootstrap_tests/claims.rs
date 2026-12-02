@@ -1,22 +1,144 @@
 use super::*;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
+use crate::store::{
+    agent_log_segments::startup_failure::MongoAgentStartupCustody, MongoSandboxStore,
+};
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, Authority, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
+    PROTOCOL_VERSION,
+};
+use layer2_core::sandbox::store::AgentStartupClaim;
+use mongodb::Client;
 
-#[tokio::test(start_paused = true)]
+pub(super) struct ScopedBootstrap {
+    pub(super) bootstrap: BootstrapHarness<MongoSandboxStore>,
+    pub(super) database: mongodb::Database,
+    coordinator: Arc<OwnershipCoordinator>,
+}
+
+impl ScopedBootstrap {
+    pub(super) async fn with_client(client: Client) -> Self {
+        const MEMBER: &str = "bootstrap-worker";
+        let name = format!("cma_bootstrap_controls_{}", uuid::Uuid::new_v4().simple());
+        let database = client.database(&name);
+        let store = Arc::new(
+            MongoSandboxStore::open(&client, &name)
+                .await
+                .unwrap()
+                .enable_agent_ownership(MEMBER.into())
+                .await
+                .unwrap(),
+        );
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let ownership = store.agent_ownership.as_ref().unwrap().clone();
+        let coordinator = OwnershipCoordinator::register(
+            ownership.clone(),
+            Member {
+                instance_id: MEMBER.into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://bootstrap-fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 8,
+            },
+        )
+        .await
+        .unwrap();
+        let bootstrap = BootstrapHarness::with_worker_config(store.clone(), |config| {
+            config
+                .with_ownership(Some(coordinator.clone()))
+                .with_parent_readiness(store.agent_parent_ready.clone())
+        })
+        .await;
+        let h = &bootstrap.harness;
+        h.registry.install_ownership(coordinator.clone());
+        h.worker
+            .install_scoped_operations(
+                ScopedAgentOperations {
+                    controls: h.worker.mongo_controls(store.clone()),
+                    connections: h.worker.scoped_connections(store.clone()),
+                },
+                AgentStartupWrites::new(
+                    client,
+                    database.collection("agents"),
+                    Arc::new(MongoAgentStartupCustody::new(store)),
+                    ownership,
+                ),
+                layer3_adapter::codex::CodexConfig::default(),
+            )
+            .unwrap();
+        Self {
+            bootstrap,
+            database,
+            coordinator,
+        }
+    }
+
+    pub(super) async fn authority(&self, agent: &Agent) -> Arc<Authority> {
+        self.coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: agent.id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn claim_startup(&self, agent: &Agent, owner: &Authority) -> Option<AgentStartupClaim> {
+        let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let scope = WorkScope {
+            member_instance_id: &owner.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard_id],
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id,
+            placement_revision: scope.placement_revision,
+        };
+        owner
+            .run(
+                self.bootstrap
+                    .harness
+                    .store
+                    .claim_in(&scope, &candidate, SystemTime::now(), None),
+            )
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("start claim failed: {}", error.store_error))
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn bootstrap_stop_preempts_the_workspace_readiness_lease() {
-    use super::super::super::startup_scheduling_tests::try_claim_memory_startup;
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = Client::with_uri_str(uri).await.unwrap();
     for reason in [AgentStopReason::Owner, AgentStopReason::SandboxRetired] {
-        let fixture = BootstrapHarness::new().await;
-        let h = &fixture.harness;
+        let fixture = ScopedBootstrap::with_client(client.clone()).await;
+        let h = &fixture.bootstrap.harness;
         h.backend.record_receiver_observations();
-        let agent = fixture.admit(None).await;
-        assert!(try_claim_memory_startup(h, &agent).await.is_none());
-        assert_eq!(h.stored(&agent.id).await, agent);
-        fixture.ready().await;
-        let claim = try_claim_memory_startup(h, &agent).await.unwrap();
+        let agent = fixture.bootstrap.admit(None).await;
+        let owner = fixture.authority(&agent).await;
+        let pending = h.stored(&agent.id).await;
+        assert_eq!(pending.status, AgentStatus::Starting);
+        assert!(pending.has_no_runtime_effects());
+        assert!(fixture.claim_startup(&agent, &owner).await.is_none());
+        assert_eq!(h.stored(&agent.id).await, pending);
+        fixture.bootstrap.ready().await;
+        let claim = fixture.claim_startup(&agent, &owner).await.unwrap();
         assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
         assert_eq!(
-            h.store.startup_custody(&claim, None).await.unwrap(),
+            owner
+                .run(h.store.startup_custody(&claim, None))
+                .await
+                .unwrap()
+                .unwrap(),
             Some(claim.lease.clone())
         );
         let stop_at = SystemTime::now();
@@ -32,30 +154,28 @@ async fn bootstrap_stop_preempts_the_workspace_readiness_lease() {
         let closing = h.stored(&agent.id).await;
         assert_eq!(closing.status, AgentStatus::Stopping);
         assert_eq!(closing.requested_stop_reason, Some(reason.clone()));
+        assert!(closing.operation_fence() > claim.lease.op_fence);
 
         // Even a live StartAgent lease loses custody when Stop wins the row.
-        assert!(h
-            .store
-            .startup_custody(&claim, None)
+        assert!(owner
+            .run(h.store.startup_custody(&claim, None))
             .await
             .unwrap()
+            .unwrap()
             .is_none());
-        assert!(try_claim_memory_startup(h, &agent).await.is_none());
+        assert!(fixture.claim_startup(&agent, &owner).await.is_none());
         assert_eq!(h.stored(&agent.id).await, closing);
         assert!(closing.has_no_runtime_effects());
 
-        for _ in 0..3 {
-            if h.stored(&agent.id).await.status == AgentStatus::Stopped {
-                break;
-            }
-            assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
-        }
+        h.worker.run_one(&agent.id, stop_at).await.unwrap();
         let stopped = h.stored(&agent.id).await;
         assert_eq!(stopped.status, AgentStatus::Stopped);
         assert_eq!(stopped.stop_reason, Some(reason));
         assert_eq!(stopped.stopped_at, Some(rfc3339_at(stop_at)));
+        assert!(stopped.has_no_runtime_effects());
         assert_eq!(h.backend.requests().await.len(), requests_before);
         assert!(h.backend.open_agent_complete_observations().is_empty());
+        fixture.database.drop().await.unwrap();
     }
 }
 
