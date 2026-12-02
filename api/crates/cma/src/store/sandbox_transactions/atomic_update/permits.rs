@@ -207,77 +207,18 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Superseded);
             }
         }
-        let generation = match effect {
-            ImageUpdateEffect::SuspendOriginal
-            | ImageUpdateEffect::SuspendRollbackSource
-            | ImageUpdateEffect::StartTarget => {
-                target.original.provision_generation.ok_or_else(conflict)?
-            }
-            ImageUpdateEffect::SuspendTarget => target.generation,
-            ImageUpdateEffect::StartAnchor => {
-                rollback
-                    .as_ref()
-                    .ok_or_else(conflict)?
-                    .target_finality
-                    .suspended_generation
-            }
-            ImageUpdateEffect::SuspendAnchor => rollback.as_ref().ok_or_else(conflict)?.generation,
-        };
         let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let uid = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.receipt.as_ref())
-            .and_then(|receipt| receipt.native_authority.as_ref())
-            .map(|authority| authority.sandbox_uid.as_str())
-            .ok_or_else(conflict)?;
-        let key = ctx.keys().supervisor_operation_key(effect.key());
-        let validate = |permit: &ImageUpdatePermit| {
-            let transition = &permit.transition;
-            if transition.operation_id != key.as_str()
-                || transition.action != effect.action()
-                || transition.runtime.0 != target.original.runtime_id
-                || transition.generation != generation
-                || transition.controller_uid != uid
-                || transition.resource_version.is_empty()
-            {
-                return Err(conflict());
-            }
-            match (&permit.predecessor, effect.action()) {
-                (None, RuntimeTransitionAction::Suspend) => Ok(()),
-                (Some(source), RuntimeTransitionAction::Resume) => {
-                    let identity = sandbox
-                        .lifecycle
-                        .home
-                        .as_ref()
-                        .and_then(|home| home.attachment())
-                        .ok_or_else(conflict)?
-                        .identity()
-                        .map_err(|error| corrupt(error.to_string()))?;
-                    let image = if generation == target.generation {
-                        &target.target_image
-                    } else {
-                        &target.original.runtime_version
-                    };
-                    if source.uid != uid
-                        || source.resource_version != transition.resource_version
-                        || source.generation != generation
-                        || source.home_identity != identity
-                        || &source.image != image
-                    {
-                        return Err(conflict());
-                    }
-                    Ok(())
-                }
-                _ => Err(conflict()),
-            }
-        };
         let field = effect.field();
-        if let Some(stored) = row.get(field) {
-            let permit = bson::deserialize_from_bson::<ImageUpdatePermit>(stored.clone())
-                .map_err(|error| corrupt(error.to_string()))?;
-            validate(&permit)?;
+        let stored = read_permit(&row, effect)?;
+        validate_permit(
+            ctx,
+            &sandbox,
+            &target,
+            rollback.as_ref(),
+            effect,
+            stored.as_ref().or(proposed),
+        )?;
+        if let Some(permit) = stored {
             if proposed.is_some_and(|candidate| candidate != &permit) {
                 return Ok(Confirmed::Superseded);
             }
@@ -286,7 +227,6 @@ impl MongoSandboxStore {
         let Some(permit) = proposed else {
             return Ok(Confirmed::Replayed(None));
         };
-        validate(permit)?;
         let mut condition = Document::new();
         condition.insert(field, doc! {"$exists": false});
         let mut update = Document::new();
@@ -310,6 +250,92 @@ impl MongoSandboxStore {
             TransitionOutcome::StaleFence => Confirmed::StaleFence,
             TransitionOutcome::Superseded => Confirmed::Superseded,
         })
+    }
+}
+
+pub(super) fn read_permit(
+    row: &Document,
+    effect: ImageUpdateEffect,
+) -> Result<Option<ImageUpdatePermit>, ApplyError> {
+    row.get(effect.field())
+        .map(|value| {
+            bson::deserialize_from_bson(value.clone()).map_err(|error| corrupt(error.to_string()))
+        })
+        .transpose()
+}
+
+pub(super) fn validate_permit(
+    ctx: &OperationContext,
+    sandbox: &layer2_core::sandbox::Sandbox,
+    target: &ImageUpdateTarget,
+    rollback: Option<&ImageUpdateRollback>,
+    effect: ImageUpdateEffect,
+    permit: Option<&ImageUpdatePermit>,
+) -> Result<(), ApplyError> {
+    let generation = match effect {
+        ImageUpdateEffect::SuspendOriginal
+        | ImageUpdateEffect::SuspendRollbackSource
+        | ImageUpdateEffect::StartTarget => {
+            target.original.provision_generation.ok_or_else(conflict)?
+        }
+        ImageUpdateEffect::SuspendTarget => target.generation,
+        ImageUpdateEffect::StartAnchor => {
+            rollback
+                .ok_or_else(conflict)?
+                .target_finality
+                .suspended_generation
+        }
+        ImageUpdateEffect::SuspendAnchor => rollback.ok_or_else(conflict)?.generation,
+    };
+    let uid = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .map(|authority| authority.sandbox_uid.as_str())
+        .ok_or_else(conflict)?;
+    let Some(permit) = permit else {
+        return Ok(());
+    };
+    let key = ctx.keys().supervisor_operation_key(effect.key());
+    let transition = &permit.transition;
+    if transition.operation_id != key.as_str()
+        || transition.action != effect.action()
+        || transition.runtime.0 != target.original.runtime_id
+        || transition.generation != generation
+        || transition.controller_uid != uid
+        || transition.resource_version.is_empty()
+    {
+        return Err(conflict());
+    }
+    match (&permit.predecessor, effect.action()) {
+        (None, RuntimeTransitionAction::Suspend) => Ok(()),
+        (Some(source), RuntimeTransitionAction::Resume) => {
+            let identity = sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .ok_or_else(conflict)?
+                .identity()
+                .map_err(|error| corrupt(error.to_string()))?;
+            let image = if generation == target.generation {
+                &target.target_image
+            } else {
+                &target.original.runtime_version
+            };
+            if source.uid != uid
+                || source.resource_version != transition.resource_version
+                || source.generation != generation
+                || source.home_identity != identity
+                || &source.image != image
+            {
+                return Err(conflict());
+            }
+            Ok(())
+        }
+        _ => Err(conflict()),
     }
 }
 

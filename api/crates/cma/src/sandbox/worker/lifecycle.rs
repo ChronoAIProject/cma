@@ -32,3 +32,5 @@ pub(in crate::sandbox) fn register_numbered_pause_revive_fixture(
         Arc::new(support::NumberedReviveFixture),
     );
 }
+
+pub(in crate::sandbox) use conversations::DispatchedRetainedReopen;

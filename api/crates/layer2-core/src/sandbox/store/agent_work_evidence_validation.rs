@@ -201,14 +201,6 @@ pub(super) fn validate_evidence(
                     ))
         }
         PublicationKind::Advance => mutation.agent_logs.is_empty(),
-        PublicationKind::Ready => matches!(
-            mutation.agent_logs.as_slice(),
-            [
-                AgentLogKind::ConversationOpened { conversation_id, runtime_generation },
-                AgentLogKind::StatusChanged { from: AgentStatus::Starting, to: AgentStatus::Ready }
-            ] if Some(conversation_id) == next.conversation.conversation_id.as_ref()
-                && Some(*runtime_generation) == next.conversation.runtime_generation
-        ),
         PublicationKind::StartupFailure => matches!(
             mutation.agent_logs.as_slice(),
             [AgentLogKind::InitialPreparationFailed { stage, failure }]
@@ -231,7 +223,7 @@ pub(super) fn validate_evidence(
         }
     };
     let event_matches = match kind {
-        PublicationKind::Ready | PublicationKind::StartupFailure | PublicationKind::Stop => {
+        PublicationKind::StartupFailure | PublicationKind::Stop => {
             matches!(
                 mutation.sandbox_event.as_ref(),
                 Some(SandboxEventKind::AgentStatusChanged { agent_id, from, to })
