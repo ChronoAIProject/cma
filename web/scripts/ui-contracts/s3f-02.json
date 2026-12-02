@@ -1,0 +1,11 @@
+[
+  {
+    "issue": 5471,
+    "source": "src/services/ChannelEditor.tsx",
+    "primitive": "form",
+    "status": "migrated",
+    "browserSpec": "migration/s3f-02.check.ts",
+    "scenario": "Channel form reveals nested errors and retains the request",
+    "cases": "viewport-in-color"
+  }
+]
