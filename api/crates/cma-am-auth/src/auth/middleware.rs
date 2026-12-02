@@ -17,6 +17,7 @@ use layer2_core::dependency_diagnostics::{
 };
 
 mod ambient_routes;
+mod create_refusal;
 mod failure_diagnostics;
 use ambient_routes::bypasses_ambient_auth;
 
@@ -182,7 +183,7 @@ async fn attach_subject_inner(
             {
                 return identity_failure();
             }
-            let mut response = store_failure();
+            let mut response = create_refusal::authentication_store_failure(&auth, &request);
             if request.uri().path().starts_with("/auth/") {
                 response.headers_mut().insert(
                     axum::http::header::CACHE_CONTROL,

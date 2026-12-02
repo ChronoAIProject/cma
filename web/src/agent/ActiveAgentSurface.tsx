@@ -95,7 +95,7 @@ export function ActiveAgentSurface({
     lifecycleClient,
     !readOnly && (state.status === 'ready' || (accessAuthorized && state.status !== 'error')),
   );
-  const verified = connection.verified;
+  const { verified, error: connectionError, discardPrepared } = connection;
   const draftJournal = visibleDraftJournal({
     accessAuthorized,
     ownerMismatch: connection.ownerMismatch,
@@ -104,7 +104,6 @@ export function ActiveAgentSurface({
     state,
     agentId,
   });
-  const connectionError = connection.error;
   const connections = useConnectionGate(!readOnly, connection.scope);
   const optimistic = useOptimisticMessages(
     connection.scope,
@@ -115,7 +114,6 @@ export function ActiveAgentSurface({
       : undefined,
     controller.readSuggestionRequest,
   );
-  const discardPrepared = connection.discardPrepared;
   const editing = useAgentSuggestions({
     conversation: state.status === 'ready' ? state.conversation : undefined,
     viewerId: viewerId ?? verified?.owner ?? '',
@@ -336,6 +334,7 @@ export function ActiveAgentSurface({
             turnAvailability={turnAvailability}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
+            pendingInput={controller.pending === 'send' || messageQueue.items.length > 0}
             arrivalsEnabled={!accessUncertain}
             approvalBusy={approvalBusy}
             approvalReadOnly={readOnly}
