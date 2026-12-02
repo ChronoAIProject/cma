@@ -464,6 +464,40 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .await
         .unwrap();
 
+    let (mut unopened_tree, mut unopened) = worktree_and_agent(&parent.id);
+    unopened.id = "agt_cascade_never_opened".into();
+    unopened.creation_key = "cascade-never-opened".into();
+    unopened_tree.id = "wkt_cascade_never_opened".into();
+    unopened_tree.agent_id = Some(unopened.id.clone());
+    unopened_tree.name = "wt-2".into();
+    unopened_tree.path = format!("{}/.worktrees/{}", removed.path, unopened_tree.name);
+    unopened_tree.branch = "cma/wt-2".into();
+    unopened_tree.status = WorktreeStatus::Creating;
+    unopened.worktree_id = unopened_tree.id.clone();
+    store.create_worktree(unopened_tree.clone()).await.unwrap();
+    store.create_agent(unopened.clone()).await.unwrap();
+    store
+        .append_agent_log(
+            &unopened.id,
+            at.clone(),
+            AgentLogKind::Created {
+                workspace_id: removed.id.clone(),
+                worktree_id: unopened_tree.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut startup_fields = Document::new();
+    let startup =
+        crate::store::agents::insert_startup_lease(&unopened, &mut startup_fields).unwrap();
+    let unopened_filter = doc! {"_id": unopened.id.as_str()};
+    let update = store
+        .agents
+        .update_one(unopened_filter.clone(), doc! {"$set": startup_fields})
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+
     let receipt = store
         .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
         .await
@@ -473,6 +507,41 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         store.get_agent(&agent.id).await.unwrap().unwrap().status,
         AgentStatus::Deleted
     );
+    assert_eq!(
+        store.get_agent(&unopened.id).await.unwrap().unwrap().status,
+        AgentStatus::Deleted
+    );
+    assert_eq!(
+        store
+            .get_worktree(&unopened_tree.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Removed
+    );
+    let unopened_row = store
+        .agents
+        .find_one(unopened_filter)
+        .await
+        .unwrap()
+        .unwrap();
+    let deleted_operation = unopened_row.get_document("op_lease").unwrap();
+    assert_eq!(
+        deleted_operation.get_str("op_kind").unwrap(),
+        "delete_agent"
+    );
+    assert_eq!(
+        deleted_operation.get_i64("op_fence").unwrap(),
+        i64::try_from(startup.op_fence + 1).unwrap()
+    );
+    let unopened_history = store.agent_log(&unopened.id, 0, 10).await.unwrap();
+    assert_eq!(unopened_history.len(), 2);
+    assert!(matches!(
+        unopened_history[0].kind,
+        AgentLogKind::Created { .. }
+    ));
+    assert!(matches!(unopened_history[1].kind, AgentLogKind::Deleted));
     let history = store.agent_log(&agent.id, 0, 10).await.unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].seq, 1);
