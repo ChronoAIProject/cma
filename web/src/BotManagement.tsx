@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useContext, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
 import type { BotRoute } from './bots/BotPage';
 import type { AppRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
 import { UnavailableView } from './ConsoleViews';
+import { QueryIdentityReady } from './data/queryIdentity';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {
   return (
@@ -30,6 +31,7 @@ export function BotManagement({
   const client = useCmaClient();
   const profiles = useCreationClient();
   const profileViews = useProfileViewsClient();
+  const identityReady = useContext(QueryIdentityReady);
   const [scope, setScope] = useState({ client, viewer: user.id, generation: 0 });
   if (scope.client !== client || scope.viewer !== user.id)
     setScope({ client, viewer: user.id, generation: scope.generation + 1 });
@@ -44,14 +46,14 @@ export function BotManagement({
         reason="Ask your CMA administrator if you need access to manage Bots."
       />
     );
+  const loading = (
+    <section className="console__empty" role="status">
+      Loading Bots
+    </section>
+  );
+  if (!identityReady) return loading;
   return (
-    <Suspense
-      fallback={
-        <section className="console__empty" role="status">
-          Loading Bots
-        </section>
-      }
-    >
+    <Suspense fallback={loading}>
       <BotPage
         key={scope.generation}
         client={client.botViews}

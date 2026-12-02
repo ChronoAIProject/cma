@@ -154,5 +154,26 @@
     "browserSpec": "operations-activity-refresh.check.ts",
     "scenario": "Operations Activity keeps keyboard focus through a failed refresh and retry",
     "status": "migrated"
+  },
+  {
+    "issue": 5367,
+    "source": "src/bots/BotsList.tsx",
+    "primitive": "data",
+    "scenario": "Consumer list refresh uses the shared query",
+    "status": "planned"
+  },
+  {
+    "issue": 5367,
+    "source": "src/bots/fatherDraft.ts",
+    "primitive": "state",
+    "scenario": "Consumer setup restores its draft after reload",
+    "status": "planned"
+  },
+  {
+    "issue": 5367,
+    "source": "src/bots/BotCreate.tsx",
+    "primitive": "form",
+    "scenario": "Consumer creation focuses the first invalid field",
+    "status": "planned"
   }
 ]
