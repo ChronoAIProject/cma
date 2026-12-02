@@ -19,6 +19,18 @@ pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
 
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct WorkspacePublicationGate {
+    pub(crate) entered: tokio::sync::Notify,
+    pub(crate) released: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static WORKSPACE_PUBLICATION_GATE: std::sync::Arc<WorkspacePublicationGate>;
+}
+
 type DueKey = (String, WorkspaceId);
 type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
 
@@ -98,6 +110,15 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         initialized: Workspace,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
+        // The publication race commits through a peer before this transaction
+        // opens any snapshot or acquires any authority locks.
+        #[cfg(test)]
+        if let Ok(gate) = WORKSPACE_PUBLICATION_GATE.try_with(Clone::clone) {
+            gate.entered.notify_one();
+            tokio::time::timeout(std::time::Duration::from_secs(15), gate.released.notified())
+                .await
+                .expect("publication gate must be released");
+        }
         let ready = commit_effect(
             self,
             claimed,

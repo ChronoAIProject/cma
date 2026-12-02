@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoSandboxStore, WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
 use futures_util::FutureExt as _;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
@@ -12,53 +12,12 @@ use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
 use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::RuntimeObservation;
 use mongodb::bson::{doc, Document};
-use mongodb::event::{command::CommandEvent, EventHandler};
-use mongodb::{options::ClientOptions, Client};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use mongodb::Client;
+use std::sync::Mutex;
 use tokio::sync::Notify;
 
 #[path = "mongo_publication/renewal.rs"]
 mod renewal;
-
-#[derive(Default)]
-struct PublicationGate {
-    held: AtomicBool,
-    entered: Notify,
-    released: Mutex<bool>,
-    release: Condvar,
-}
-
-impl PublicationGate {
-    fn observe(&self, event: CommandEvent) {
-        let CommandEvent::Started(event) = event else {
-            return;
-        };
-        // Hold the first read of the terminal transaction before it can
-        // establish its snapshot or take the parent write lock.
-        if event.command.get_str("find").ok() == Some("workspaces")
-            && event.command.get_str("comment").ok() == Some("lifecycle.read_fence")
-            && event.command.get_bool("startTransaction").ok() == Some(true)
-            && !self.held.swap(true, Ordering::SeqCst)
-        {
-            self.entered.notify_one();
-            let (released, _) = self
-                .release
-                .wait_timeout_while(
-                    self.released.lock().unwrap(),
-                    Duration::from_secs(15),
-                    |released| !*released,
-                )
-                .unwrap();
-            assert!(*released, "publication gate must be released");
-        }
-    }
-
-    fn release(&self) {
-        *self.released.lock().unwrap() = true;
-        self.release.notify_one();
-    }
-}
 
 struct RecordingBackend {
     backend: InMemoryHostedBackend,
@@ -186,12 +145,8 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     assert_eq!(generation, parent.lifecycle.runtime_generation_high_water);
 
     let name = format!("cma_worker_ready_{}", uuid::Uuid::new_v4().simple());
-    let gate = Arc::new(PublicationGate::default());
-    let observe = gate.clone();
-    let mut options = ClientOptions::parse(uri).await.unwrap();
-    options.command_event_handler =
-        Some(EventHandler::callback(move |event| observe.observe(event)));
-    let client = Client::with_options(options).unwrap();
+    let gate = Arc::new(WorkspacePublicationGate::default());
+    let client = Client::with_uri_str(uri).await.unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let peer = MongoSandboxStore::open(admin, &name)
         .await
@@ -268,7 +223,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         let worker = worker.clone();
         let store = store.clone();
         let parent = parent.clone();
-        tokio::spawn(async move {
+        tokio::spawn(WORKSPACE_PUBLICATION_GATE.scope(gate.clone(), async move {
             let authority = WorkAuthority::new(
                 ClaimedWork::Workspace(Box::new(claimed.clone())),
                 tokio::time::Instant::now(),
@@ -287,15 +242,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
                     },
                 )
                 .await
-        })
+        }))
     } else {
         let worker = worker.clone();
         let id = workspace.id.clone();
-        tokio::spawn(async move {
+        tokio::spawn(WORKSPACE_PUBLICATION_GATE.scope(gate.clone(), async move {
             let progressed = worker.run_one(&id, SystemTime::now()).await?;
             assert!(progressed, "Workspace must reach guarded publication");
             Ok(())
-        })
+        }))
     };
     let workspaces = database.collection::<Document>("workspaces");
     if let Some(gate) = initialization_gate {
@@ -363,7 +318,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             }
         }
     }
-    gate.release();
+    gate.released.notify_one();
     let result = pending.await.unwrap();
     let stored = peer.get_workspace(&workspace.id).await.unwrap().unwrap();
     let events = peer.sandbox_events(&parent.id, 0, 20).await.unwrap();
