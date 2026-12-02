@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ComponentPropsWithoutRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
-interface AsyncStatusProps {
+interface AnnouncedStatusProps {
+  readonly region?: false;
   readonly kind: 'loading' | 'error' | 'empty' | 'refresh' | 'complete';
   readonly message: string;
   /** A new completed result may have the same message as the previous one. */
@@ -10,7 +11,16 @@ interface AsyncStatusProps {
   readonly as?: 'p' | 'span';
 }
 
-export function AsyncStatus(props: AsyncStatusProps) {
+interface LiveStatusProps extends Omit<ComponentPropsWithoutRef<'p'>, 'role'> {
+  readonly region: 'p' | 'span' | 'div';
+}
+
+export function AsyncStatus(props: AnnouncedStatusProps | LiveStatusProps) {
+  if (props.region) {
+    const { region: Element, ...content } = props;
+    // A status that changes in place needs a stable live-region node.
+    return <Element {...content} role="status" />;
+  }
   // Each message gets its own reference so a deferred announcement cannot
   // accidentally read a later result.
   return (
@@ -18,7 +28,7 @@ export function AsyncStatus(props: AsyncStatusProps) {
   );
 }
 
-function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
+function StatusMessage({ kind, message, className, as: Element = 'p' }: AnnouncedStatusProps) {
   const id = useId();
   const source = useRef<HTMLElement>(null);
   useEffect(() => {

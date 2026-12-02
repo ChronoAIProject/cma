@@ -1,7 +1,12 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { useDocumentDetail } from '../data/documents/query';
-import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
@@ -31,18 +36,15 @@ interface Loaded {
   readonly markdown: string;
   readonly baseSourceRevision: number;
 }
-
 interface DocumentPageProps {
   readonly client: DocumentsClient;
   readonly id: string;
   readonly viewer: string;
   readonly onNavigate: (route: AppRoute) => void;
 }
-
 export function DocumentPage(props: DocumentPageProps) {
   return <DocumentPageContent key={`${props.viewer}/${props.id}`} {...props} />;
 }
-
 function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPageProps) {
   const [shareToken] = useState(() => readDocumentShareToken(id));
   const [loadedSnapshot, setLoaded] = useState<Loaded>();
@@ -63,7 +65,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [intent, setIntent] = useState<DocumentSaveIntent>();
   const mutation = useDocumentRequest(client, id, viewer);
   const runUpdate = useDocumentCommand<DocumentView>();
@@ -93,7 +95,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setMarkdown('');
     setIntent(undefined);
     setLimit(undefined);
-    setBusy(false);
     setShareOpen(false);
     setDiscardOpen(false);
   };
@@ -178,50 +179,50 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       body: { title: title.trim(), markdown, expected_revision: loaded.document.revision },
     };
     const submittedTitle = intent ? retained.body.title : title;
-    setBusy(true);
     setIntent(retained);
     setError(undefined);
     setLimit(undefined);
-    try {
-      const document = await runUpdate(
-        (options) => client.update(id, retained.body, options),
-        request.signal,
-        retained.key,
-      );
-      if (request.signal.aborted) return;
-      setLoaded({
-        generation: detailGeneration,
-        document,
-        markdown: retained.body.markdown,
-        baseSourceRevision: document.source_revision,
-      });
-      setTitle((current) => (current === submittedTitle ? document.title : current));
-      // FileReader may have inserted an image while this snapshot was saving.
-      // Keep that newer local source; the acknowledged snapshot is the new baseline.
-      setIntent(undefined);
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        if (cause instanceof DocumentError && [401, 403, 404].includes(cause.status)) revoke();
-        if (cause instanceof DocumentError && documentLimits.documentWriteRefused(cause.status)) {
-          setIntent(undefined);
-          if (cause.status === 409) setConflict(true);
+    await perform(async () => {
+      try {
+        const document = await runUpdate(
+          (options) => client.update(id, retained.body, options),
+          request.signal,
+          retained.key,
+        );
+        if (request.signal.aborted) return;
+        setLoaded({
+          generation: detailGeneration,
+          document,
+          markdown: retained.body.markdown,
+          baseSourceRevision: document.source_revision,
+        });
+        setTitle((current) => (current === submittedTitle ? document.title : current));
+        // FileReader may have inserted an image while this snapshot was saving.
+        // Keep that newer local source; the acknowledged snapshot is the new baseline.
+        setIntent(undefined);
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          if (cause instanceof DocumentError && [401, 403, 404].includes(cause.status)) revoke();
+          if (cause instanceof DocumentError && documentLimits.documentWriteRefused(cause.status)) {
+            setIntent(undefined);
+            if (cause.status === 409) setConflict(true);
+          }
+          const refusal = documentLimits.documentRefusal(cause);
+          if (refusal) {
+            console.warn('Document save refused by a limit.', { limit: refusal.limit });
+            setLimit(refusal);
+          } else {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : 'Save could not be confirmed. Retry the same save.',
+            );
+          }
         }
-        const refusal = documentLimits.documentRefusal(cause);
-        if (refusal) {
-          console.warn('Document save refused by a limit.', { limit: refusal.limit });
-          setLimit(refusal);
-        } else {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Save could not be confirmed. Retry the same save.',
-          );
-        }
+      } finally {
+        request.finish();
       }
-    } finally {
-      request.finish();
-      if (!request.signal.aborted) setBusy(false);
-    }
+    });
   };
   const updateMetadata = (document: DocumentView) => {
     if (loaded && document.source_revision !== loaded.document.source_revision) {
@@ -283,9 +284,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         ) : null}
         {loaded ? (
           <div className="document-page__controls">
-            <span
+            <AsyncStatus
+              region="span"
               className="document-workspace__save-status document-page__save-status"
-              role="status"
               data-dirty={dirty || undefined}
               data-unconfirmed={(intent !== undefined && !busy) || undefined}
             >
@@ -304,7 +305,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   <span>Switch to Edit to save</span>
                 </>
               ) : null}
-            </span>
+            </AsyncStatus>
             <div className="document-page__actions">
               {owner ? (
                 <div className="document-workspace__mode" role="group" aria-label="Document mode">
@@ -369,15 +370,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         ) : null}
       </header>
       {exportEnabled ? (
-        <p
+        <AsyncStatus
+          region="p"
           className="sr-only"
-          role="status"
           aria-label="Saved document export"
           aria-live="polite"
           aria-atomic="true"
         >
           {announcement}
-        </p>
+        </AsyncStatus>
       ) : null}
       {dirty && !intent && !conflict && visibleLimit ? (
         <DocumentLimitNotice {...visibleLimit} onDownload={download} />

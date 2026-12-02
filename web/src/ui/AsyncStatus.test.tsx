@@ -23,6 +23,20 @@ function channel(priority: 'polite' | 'assertive') {
   return within(region);
 }
 
+it('keeps a named region mounted while its contents change', () => {
+  const view = render(<AsyncStatus region="span" aria-label="Save progress" />);
+  const region = screen.getByRole('status', { name: 'Save progress' });
+  view.rerender(
+    <AsyncStatus region="span" aria-label="Save progress">
+      Saved
+    </AsyncStatus>,
+  );
+  expect(screen.getByRole('status', { name: 'Save progress' })).toBe(region);
+  expect(region).toHaveTextContent('Saved');
+  flushAnnouncements();
+  expect(document.querySelector('[data-live-announcer]')).toBeNull();
+});
+
 it('shares a single announcer, with polite loading and empty messages and assertive errors', () => {
   const view = render(
     <StrictMode>

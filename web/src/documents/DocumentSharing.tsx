@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useState } from 'react';
 import type { DocumentShareRecipient } from '@cma/client';
 import {
@@ -19,7 +20,11 @@ import { Picker } from '../ui/Picker';
 import { ShareRecipientSearch } from '../ui/ShareRecipientSearch';
 
 import { useDocumentQuery } from '../data/documents/query';
-import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 
 type Revocation = { kind: 'person' | 'link'; id: string };
 type Intent = {
@@ -53,7 +58,7 @@ export function DocumentSharing({
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [reload, setReload] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [inventoryReady, setInventoryReady] = useState(false);
   const [refreshTarget, setRefreshTarget] = useState<Revocation>();
   const [intent, setIntent] = useState<Intent>();
@@ -132,49 +137,52 @@ export function DocumentSharing({
     const mutation = request.begin();
     if (!mutation) return;
     setIntent(retained);
-    setBusy(true);
     setError(undefined);
     setNotice(undefined);
-    try {
-      const next = await runShare(retained.action, mutation.signal, retained.key);
-      if (mutation.signal.aborted) return;
-      onUpdated(next);
-      setIntent(undefined);
-      setInventoryReady(false);
-      setReload((value) => value + 1);
-      setNotice('Sharing updated.');
-    } catch (cause) {
-      if (!mutation.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500) {
-          setIntent(undefined);
-          if (retained.revocation && [404, 409].includes(cause.status)) {
-            setInventoryReady(false);
-            setRefreshTarget(retained.revocation);
-            try {
-              await readAccess(mutation.signal, retained.revocation);
-            } catch {
-              if (!mutation.signal.aborted)
-                setError('Sharing could not be confirmed. Refresh access to check the grant.');
+    await perform(async () => {
+      try {
+        const next = await runShare(retained.action, mutation.signal, retained.key);
+        if (mutation.signal.aborted) return;
+        onUpdated(next);
+        setIntent(undefined);
+        setInventoryReady(false);
+        setReload((value) => value + 1);
+        setNotice('Sharing updated.');
+      } catch (cause) {
+        if (!mutation.signal.aborted) {
+          if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500) {
+            setIntent(undefined);
+            if (retained.revocation && [404, 409].includes(cause.status)) {
+              setInventoryReady(false);
+              setRefreshTarget(retained.revocation);
+              try {
+                await readAccess(mutation.signal, retained.revocation);
+              } catch {
+                if (!mutation.signal.aborted)
+                  setError('Sharing could not be confirmed. Refresh access to check the grant.');
+              }
+              return;
             }
-            return;
+          }
+          if (retained.revocation) {
+            setError('Revocation has not been confirmed. The last confirmed access is shown.');
+          } else if (
+            cause instanceof DocumentError &&
+            cause.code === 'share_recipient_unavailable'
+          ) {
+            setError('This recipient is unavailable. Search for an eligible CMA user.');
+          } else {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : 'Sharing could not be confirmed. Retry the same change.',
+            );
           }
         }
-        if (retained.revocation) {
-          setError('Revocation has not been confirmed. The last confirmed access is shown.');
-        } else if (cause instanceof DocumentError && cause.code === 'share_recipient_unavailable') {
-          setError('This recipient is unavailable. Search for an eligible CMA user.');
-        } else {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Sharing could not be confirmed. Retry the same change.',
-          );
-        }
+      } finally {
+        mutation.finish();
       }
-    } finally {
-      mutation.finish();
-      if (!mutation.signal.aborted) setBusy(false);
-    }
+    });
   };
   const close = () => {
     setReload((value) => value + 1);
@@ -184,19 +192,19 @@ export function DocumentSharing({
   const refresh = async () => {
     const read = request.begin();
     if (!read) return;
-    setBusy(true);
     setInventoryReady(false);
     setNotice(undefined);
-    try {
-      await readAccess(read.signal, refreshTarget);
-      if (!read.signal.aborted) setError(undefined);
-    } catch (cause) {
-      if (!read.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'Sharing could not be refreshed.');
-    } finally {
-      read.finish();
-      if (!read.signal.aborted) setBusy(false);
-    }
+    await perform(async () => {
+      try {
+        await readAccess(read.signal, refreshTarget);
+        if (!read.signal.aborted) setError(undefined);
+      } catch (cause) {
+        if (!read.signal.aborted)
+          setError(cause instanceof Error ? cause.message : 'Sharing could not be refreshed.');
+      } finally {
+        read.finish();
+      }
+    });
   };
   const createLink = () => {
     const token = newDocumentShareToken();
@@ -335,8 +343,10 @@ export function DocumentSharing({
             ))}
           </ul>
         </section>
-        {!inventoryReady && !error ? <p role="status">Refreshing access…</p> : null}
-        {notice ? <p role="status">{notice}</p> : null}
+        {!inventoryReady && !error ? (
+          <AsyncStatus region="p">Refreshing access…</AsyncStatus>
+        ) : null}
+        {notice ? <AsyncStatus region="p">{notice}</AsyncStatus> : null}
         {error ? (
           <Alert
             tone="error"
