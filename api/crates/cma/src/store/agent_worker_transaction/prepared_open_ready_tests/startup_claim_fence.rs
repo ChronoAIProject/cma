@@ -8,7 +8,7 @@ use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
-use layer2_core::sandbox::store::{AgentStartupClaim, AgentWorkClaimError};
+use layer2_core::sandbox::store::AgentStartupClaim;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client};
 use std::{
     sync::{mpsc, Mutex},
@@ -109,12 +109,7 @@ async fn startup_claim_evidence_refuses_a_superseded_fence() {
     ];
     let after_successor = read_evidence(&evidence).await;
     resume.send(()).unwrap();
-    assert!(claim
-        .await
-        .unwrap()
-        .map_err(|error| error.store_error)
-        .unwrap()
-        .is_none());
+    assert!(claim.await.unwrap().unwrap().is_none());
 
     assert_eq!(command.get_str("comment").unwrap(), "lifecycle.transition");
     let update = command.get_array("updates").unwrap()[0]
@@ -260,7 +255,7 @@ async fn assert_increments_once_on_a_fresh_claim() {
 async fn scoped_claim(
     store: &MongoSandboxStore,
     agent: &Agent,
-) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+) -> Result<Option<AgentStartupClaim>, SandboxStoreError> {
     let candidate = ScopedCandidate {
         id: agent.id.clone(),
         sandbox_id: agent.sandbox_id.clone(),
@@ -277,6 +272,7 @@ async fn scoped_claim(
     store
         .claim_in(&scope, &candidate, SystemTime::now(), None)
         .await
+        .map_err(|error| error.store_error)
 }
 
 async fn advance_fence(store: &MongoSandboxStore, agent: &Agent, fence: i64, expiry: i64) {
