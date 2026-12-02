@@ -1,6 +1,10 @@
 import { DocumentError, type DocumentLimitReason } from '../api/documents';
 
 export const MAX_DOCUMENT_BYTES = 1024 * 1024;
+export function sourceExceedsLimit(markdown: string): boolean {
+  return new TextEncoder().encode(markdown).length > MAX_DOCUMENT_BYTES;
+}
+
 export type DocumentLimit = 'capacity' | 'request-size' | 'content-size';
 
 export interface DocumentRefusal {
@@ -24,4 +28,8 @@ export function documentRefusal(cause: unknown): DocumentRefusal | undefined {
   if (!(cause instanceof DocumentError)) return;
   const limit = documentLimit(cause);
   if (limit) return { limit, reasons: cause.limitReasons };
+}
+
+export function documentWriteRefused(status?: number): boolean {
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }

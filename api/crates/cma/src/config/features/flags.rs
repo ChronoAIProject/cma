@@ -95,6 +95,7 @@ pub(crate) struct FeatureFlags {
     pub agent_file_preview_peer_identity: bool,
     pub bounded_response_reads: bool,
     pub active_log_proofs: bool,
+    pub legacy_answer_proofs: bool,
     pub bounded_transcript_reads: bool,
     pub privacy_export_enabled: bool,
     pub bounded_usage_reads: bool,
@@ -108,6 +109,7 @@ pub(crate) struct FeatureFlags {
     pub github_connection_approval: bool,
     pub github_connection_recovery: bool,
     pub nyxid_resource_request: bool,
+    pub create_refusal_evidence: bool,
     pub nyxid_proxy: bool,
     pub nyxid_proxy_require_request_proof: bool,
     /// Gated writer for the stable proxy replay principal (reader floor landed first).
@@ -137,6 +139,7 @@ pub(crate) struct FeatureFlags {
     pub agent_log_scan_cooperative_enabled: bool,
     pub retained_context_lookup: bool,
     pub control_receipt_lookup: bool,
+    pub read_only_input_receipts: bool,
     pub context_diagnostics: bool,
     pub event_driven_reconciliation: bool,
     pub pace_idle_agent_reconciliation: bool,

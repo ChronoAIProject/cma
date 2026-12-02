@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { LocalDocuments, documentId } from './documents.fixture';
+import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
 
 async function layout(page: Page, width: number, theme: 'light' | 'dark') {
   await page.setViewportSize({ width, height: 900 });
@@ -9,66 +11,116 @@ async function layout(page: Page, width: number, theme: 'light' | 'dark') {
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`LOCAL skip link follows Agent switches at ${width}px in ${theme}`, async ({
-      page,
-      baseURL,
-    }) => {
-      const boundary = new LocalStartup();
-      const first = { ...boundary.agent, title: 'Example Agent A' };
-      boundary.agent = first;
-      const second = { ...first, id: 'agt_second', title: 'Example Agent B' };
-      const summary = boundary.workspace.agents.find(({ id }) => id === first.id)!;
-      boundary.otherAgents = [second];
-      boundary.workspace = {
-        ...boundary.workspace,
-        agents: [
-          ...boundary.workspace.agents.map((item) =>
-            item.id === first.id ? { ...item, title: first.title } : item,
-          ),
-          { ...summary, id: second.id, title: second.title },
-        ],
-        agent_count: boundary.workspace.agent_count + 1,
-      };
-      await boundary.route(page, baseURL!);
-      await layout(page, width, theme);
-      await page.goto(`/agents/${first.id}`);
-      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      // A marker confirms both switches happen in the same document.
-      await page.locator('body').evaluate((body) => body.setAttribute('data-local-navigation', ''));
-
-      const main = page.getByRole('main');
-      const skip = page.getByRole('link', { name: 'Skip to main content' });
-      const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
-      const brand = page.getByRole('link', { name: 'CMA home', exact: true });
-      const phone = width === 390;
-
-      for (const [index, agent] of [first, second, first].entries()) {
-        if (index > 0) {
-          if (phone) await navigation.press('Enter');
-          const row = page.getByRole('treeitem', { name: new RegExp(agent.title) });
-          await row.press('Enter');
+    for (const entry of ['direct', 'triggers', 'artifact'] as const) {
+      test(`LOCAL skip link follows ${entry} Agent navigation at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+        browserName,
+      }) => {
+        const documents = new LocalDocuments();
+        const boundary = documents.boundary;
+        const first = { ...boundary.agent, title: 'Example Agent A' };
+        boundary.agent = first;
+        const second = { ...first, id: 'agt_second', title: 'Example Agent B' };
+        const summary = boundary.workspace.agents.find(({ id }) => id === first.id)!;
+        boundary.otherAgents = [second];
+        boundary.workspace = {
+          ...boundary.workspace,
+          agents: [
+            ...boundary.workspace.agents.map((item) =>
+              item.id === first.id ? { ...item, title: first.title } : item,
+            ),
+            { ...summary, id: second.id, title: second.title },
+          ],
+          agent_count: boundary.workspace.agent_count + 1,
+        };
+        await documents.route(page, baseURL!);
+        if (entry !== 'direct') {
+          await page.route('**/auth/session', (route) =>
+            route.fulfill({
+              json: {
+                authenticated: true,
+                subject: 'local-owner',
+                capabilities: [...ADMIN_CAPABILITIES, 'publish_triggers'],
+              },
+            }),
+          );
+          await page.route('**/api/v1/triggers', (route) => route.fulfill({ json: { items: [] } }));
         }
-        const path = `/agents/${agent.id}`;
-        const target = `${path}#agent-manager-main`;
-        await expect(page).toHaveURL(new URL(path, baseURL).href);
-        await expect(page).toHaveTitle(new RegExp(agent.title));
-        await expect(page.locator('body')).toHaveAttribute('data-local-navigation', '');
+        await layout(page, width, theme);
+        const entryPath =
+          entry === 'triggers'
+            ? '/triggers/manage'
+            : entry === 'artifact'
+              ? `/artifacts/${documentId}`
+              : `/agents/${first.id}`;
+        await page.goto(entryPath);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        // A marker confirms both switches happen in the same document.
+        await page
+          .locator('body')
+          .evaluate((body) => body.setAttribute('data-local-navigation', ''));
 
-        if (phone) await navigation.press('Enter');
-        await brand.focus();
-        await page.keyboard.press('Shift+Tab');
-        await expect(skip).toBeFocused();
-        await expect(skip).toHaveAttribute('href', target);
-        const copiedURL = await skip.evaluate((link: HTMLAnchorElement) => link.href);
-        expect(copiedURL).toBe(new URL(target, baseURL).href);
-        await page.keyboard.press('Enter');
-        await expect(main).toBeFocused();
-        await expect(page).toHaveURL(new URL(path, baseURL).href);
-        await page.keyboard.press('Tab');
-        await expect(main.locator(':focus')).toBeVisible();
-      }
-      expect(boundary.errors).toEqual([]);
-    });
+        const main = page.getByRole('main');
+        const skip = page.getByRole('link', { name: 'Skip to main content' });
+        const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
+        const brand = page.getByRole('link', { name: 'CMA home', exact: true });
+        const phone = width === 390;
+        const ax =
+          browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined;
+        await ax?.send('Accessibility.enable');
+        const axURL = async () => {
+          const { nodes } = (await ax?.send('Accessibility.getFullAXTree')) ?? { nodes: [] };
+          return nodes
+            .find(
+              (node) => node.role?.value === 'link' && node.name?.value === 'Skip to main content',
+            )
+            ?.properties?.find((property) => property.name === 'url')?.value.value;
+        };
+        if (entry !== 'direct') {
+          if (phone) await navigation.press('Enter');
+          await expect(skip).toHaveAttribute('href');
+          if (ax)
+            await expect.poll(axURL).toBe(new URL(`${entryPath}#agent-manager-main`, baseURL).href);
+        }
+
+        for (const [index, agent] of [first, second, first].entries()) {
+          const navigating = index > 0 || entry !== 'direct';
+          // Desktop keeps the shell mounted. The old URL must leave with its link.
+          const previousLink = navigating && !phone ? await skip.elementHandle() : undefined;
+          if (navigating) {
+            if (phone && index > 0) await navigation.press('Enter');
+            const row = page.getByRole('treeitem', { name: new RegExp(agent.title) });
+            await row.press('Enter');
+          }
+          const path = `/agents/${agent.id}`;
+          const target = `${path}#agent-manager-main`;
+          await expect(page).toHaveURL(new URL(path, baseURL).href);
+          await expect(page).toHaveTitle(new RegExp(agent.title));
+          await expect(page.locator('body')).toHaveAttribute('data-local-navigation', '');
+          if (previousLink) {
+            expect(await previousLink.evaluate((link) => link.isConnected)).toBe(false);
+            await previousLink.dispose();
+          }
+
+          if (phone) await navigation.press('Enter');
+          await brand.focus();
+          await page.keyboard.press('Shift+Tab');
+          await expect(skip).toBeFocused();
+          await expect(skip).toHaveAttribute('href', target);
+          const copiedURL = await skip.evaluate((link: HTMLAnchorElement) => link.href);
+          expect(copiedURL).toBe(new URL(target, baseURL).href);
+          if (ax) await expect.poll(axURL).toBe(copiedURL);
+          await page.keyboard.press('Enter');
+          await expect(main).toBeFocused();
+          await expect(page).toHaveURL(new URL(path, baseURL).href);
+          await page.keyboard.press('Tab');
+          await expect(main.locator(':focus')).toBeVisible();
+        }
+        await ax?.detach();
+        expect(boundary.errors).toEqual([]);
+      });
+    }
 
     test(`LOCAL Files notice dismissal keeps focus at ${width}px in ${theme}`, async ({
       page,

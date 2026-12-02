@@ -64,13 +64,20 @@ export function ChannelPartitionRecovery({
   const [inspection, setInspection] = useState<Inspection>();
   const [confirmation, setConfirmation] = useState<Inspection>();
   const [message, setMessage] = useState<{ text: string; success?: boolean }>();
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'inspect' | 'reset'>();
+  const busy = operation !== undefined;
+  const resetting = operation === 'reset';
   const running = useRef(false);
   const consumer = consumers.find((item) => item.id === target.consumer);
   const canReset = useChannelWriteGuard(active && writable && can(session, 'channels:update'));
   const canInspect = useChannelWriteGuard(active && can(session, 'channels:read'));
   const resetAllowed = active && writable && can(session, 'channels:update') && !saved.unavailable;
   const advice = inspection?.reset_advice;
+  const assignedProfile = inspection?.assigned_profile_digest;
+  const currentProfile = inspection?.desired_profile_drift?.profile_digest;
+  const profileChanged =
+    !consumer?.borrowed &&
+    Boolean(assignedProfile && currentProfile && assignedProfile !== currentProfile);
   const canConfirm =
     advice?.eligible === true &&
     advice.reason === null &&
@@ -128,7 +135,7 @@ export function ChannelPartitionRecovery({
   async function inspect() {
     if (!canInspect() || running.current || !consumer || !validPartitionKey(target.key)) return;
     running.current = true;
-    setBusy(true);
+    setOperation('inspect');
     setConfirmation(undefined);
     setInspection(undefined);
     setMessage(undefined);
@@ -144,7 +151,7 @@ export function ChannelPartitionRecovery({
       });
     } finally {
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
     }
   }
 
@@ -153,8 +160,13 @@ export function ChannelPartitionRecovery({
       return;
     setConfirmation(undefined);
     resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
+    if (resetFocusOrigin.current) {
+      const inspect = inspectButton.current;
+      if (inspect && !inspect.disabled) inspect.focus();
+      else summary.current?.focus();
+    }
     running.current = true;
-    setBusy(true);
+    setOperation('reset');
     setMessage(undefined);
     let intent: Retained;
     let replay = false;
@@ -166,7 +178,7 @@ export function ChannelPartitionRecovery({
         setInspection(undefined);
         setMessage({ text: 'The saved reset request changed. Inspect the current mapping again.' });
         running.current = false;
-        setBusy(false);
+        setOperation(undefined);
         return;
       }
       if (!intent && inspection) {
@@ -187,7 +199,7 @@ export function ChannelPartitionRecovery({
     } catch {
       setMessage({ text: 'This browser could not retain the request. Reset was not sent.' });
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
       return;
     }
     try {
@@ -227,7 +239,7 @@ export function ChannelPartitionRecovery({
     } finally {
       setInspection(undefined);
       running.current = false;
-      setBusy(false);
+      setOperation(undefined);
     }
   }
 
@@ -262,7 +274,8 @@ export function ChannelPartitionRecovery({
         <div>
           <Button
             ref={inspectButton}
-            disabled={busy || !consumer || !validPartitionKey(target.key)}
+            disabled={!consumer || !validPartitionKey(target.key)}
+            aria-disabled={busy || undefined}
             onClick={() => void inspect()}
           >
             Inspect partition
@@ -273,6 +286,12 @@ export function ChannelPartitionRecovery({
             <p>
               Mapped Agent <code>{inspection.mapping.agent_id}</code>
             </p>
+            {profileChanged ? (
+              <p>
+                This partition is assigned to a different profile revision from the current channel
+                profile.
+              </p>
+            ) : null}
             {consumer?.borrowed ? (
               <p>
                 This consumer borrows an existing Agent. Manage that Agent or update the consumer
@@ -310,7 +329,10 @@ export function ChannelPartitionRecovery({
         {saved.unavailable ? (
           <Alert tone="warning">This browser could not read the saved reset request.</Alert>
         ) : null}
-        {retained ? (
+        <p role="status" className={resetting ? undefined : 'sr-only'}>
+          {resetting ? 'Resetting partition…' : null}
+        </p>
+        {!resetting && retained ? (
           <Alert tone="warning">
             A previous reset is awaiting confirmation. Retrying uses its original partition, Agent,
             version and key.
@@ -321,18 +343,22 @@ export function ChannelPartitionRecovery({
         ) : null}
         {reviewingReset ? (
           <InlineConfirm
-            question="Reserve a successor Agent for future events in this partition? Earlier events keep their original mapping."
+            question={
+              profileChanged
+                ? 'Reserve a successor Agent using the current channel profile? Earlier events keep their original mapping.'
+                : 'Reserve a successor Agent for future events in this partition? Earlier events keep their original mapping.'
+            }
             confirmLabel="Confirm reset"
             onCancel={cancelReset}
             onConfirm={(event) => void reset(event.currentTarget)}
             autoFocusCancel
           />
-        ) : resetAllowed && (retained || canConfirm) ? (
+        ) : !resetting && resetAllowed && (retained || canConfirm) ? (
           <div>
             <Button
               ref={resetButton}
               variant={retained ? 'outline' : 'danger'}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={(event) => {
                 if (retained) void reset(event.currentTarget);
                 else setConfirmation(inspection);

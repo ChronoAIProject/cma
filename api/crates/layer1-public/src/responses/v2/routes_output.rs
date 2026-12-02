@@ -1,5 +1,6 @@
 use super::super::{review, stream};
 use super::*;
+use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -8,7 +9,14 @@ pub(in crate::responses::v2) struct OutputQuery {
 }
 
 #[utoipa::path(get, path = "/api/v2/responses/{response_id}/output", tag = "responses v2",
-    params(("response_id" = String, Path), ("after" = Option<String>, Query)), responses((status = 200, body = Value)))]
+    params(("response_id" = String, Path), ("after" = Option<String>, Query)),
+    responses(
+        (status = 200, body = Value),
+        (status = 404, description = "Response is missing or current access cannot be established (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid output page cursor (invalid_output_cursor)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
+    ))]
 pub(in crate::responses::v2) async fn output_page(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -18,18 +26,22 @@ pub(in crate::responses::v2) async fn output_page(
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    let Ok(Query(query)) = query else {
-        return error::field(
-            "after",
-            "invalid_output_cursor",
-            "Use the returned output-page cursor.",
-        );
+    let query = match super::super::read_query::output(query) {
+        Ok(query) => query,
+        Err(error) => return *error,
     };
-    let (mut authorization, status) =
-        match authorize(&state, &auth, &AgentResponseId(id.clone()), None).await {
-            Ok(value) => value,
-            Err(value) => return *value,
-        };
+    let (mut authorization, status) = match authorize(
+        &state,
+        &auth,
+        &AgentResponseId(id.clone()),
+        None,
+        ReadPolicy::Concealed,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(value) => return *value,
+    };
     if query.after.as_deref().is_some_and(|cursor| {
         !cursor
             .split_once(':')

@@ -2,7 +2,7 @@
 use super::*;
 use layer2_core::{
     ActivityAction, ActivityChannel, ActivityDetail, ActivityQuery, ActivityRecord, ActivityResult,
-    ActivityTarget, DetailKey, DEFAULT_ACTIVITY_LIMIT,
+    ActivityRetention, ActivityTarget, DetailKey, DEFAULT_ACTIVITY_LIMIT,
 };
 use sha2::{Digest, Sha256};
 
@@ -139,15 +139,43 @@ pub(super) fn actor_reference(actor: &str) -> String {
 pub(crate) struct ActivityPageView {
     items: Vec<ActivityView>,
     next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<ActivityCoverageView>,
 }
 
-fn activity_views(
-    page: layer2_core::Page<impl Into<ActivityView>>,
-) -> layer2_core::Page<ActivityView> {
-    layer2_core::Page::new(
-        page.items.into_iter().map(Into::into).collect(),
-        page.next_cursor,
-    )
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ActivityCoverageView {
+    /// Coverage of recorded requests is currently unknown.
+    #[schema(example = "unknown")]
+    status: &'static str,
+    #[schema(example = "request_audit")]
+    scope: &'static str,
+    /// Configured window in days, independent of the effective storage TTL.
+    retention_days: u32,
+    /// Policy boundary computed at read time on the recorded-time axis.
+    #[schema(format = DateTime)]
+    policy_retained_from: String,
+    /// Whether effective storage retention has been verified for this response.
+    effective_retention_verified: bool,
+    gaps: Vec<&'static str>,
+}
+
+impl From<ActivityRetention> for ActivityCoverageView {
+    fn from(retention: ActivityRetention) -> Self {
+        let mut gaps = vec!["legacy_unknown"];
+        if retention.includes_older_history {
+            gaps.push("retention_boundary");
+        }
+        Self {
+            status: "unknown",
+            scope: "request_audit",
+            retention_days: retention.days,
+            policy_retained_from: retention.policy_retained_from,
+            // Startup index observations do not certify the current TTL.
+            effective_retention_verified: false,
+            gaps,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -260,11 +288,13 @@ pub(crate) async fn activity(
         .cursor
         .map(|cursor| activity_cursor(&query, &filter, cursor))
         .transpose()?;
-    let page = match params.view {
-        Some(ListView::Summary) => {
-            activity_views(state.activity.list_summaries(&caller, &query).await?)
-        }
-        None => activity_views(state.activity.list(&caller, &query).await?),
+    let page: layer2_core::ActivityPage<ActivityView> = match params.view {
+        Some(ListView::Summary) => state
+            .activity
+            .list_summaries(&caller, &query)
+            .await?
+            .map(Into::into),
+        None => state.activity.list(&caller, &query).await?.map(Into::into),
     };
     let mut subjects: Vec<_> = page
         .items
@@ -304,6 +334,7 @@ pub(crate) async fn activity(
             next: page
                 .next_cursor
                 .map(|cursor| format!("v2:{filter}:{cursor}")),
+            coverage: page.retention.map(Into::into),
         }),
     ))
 }
@@ -370,6 +401,24 @@ mod cursor_tests {
             .as_str()
             .unwrap()
             .contains("record ID descending"));
+    }
+
+    #[test]
+    fn activity_openapi_describes_optional_coverage_separately_from_rows() {
+        let api = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+        let schemas = &api["components"]["schemas"];
+        let page = &schemas["ActivityPageView"];
+        assert!(!page["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "coverage"));
+        assert!(page["properties"]["coverage"]
+            .to_string()
+            .contains("ActivityCoverageView"));
+        let coverage = &schemas["ActivityCoverageView"]["properties"];
+        assert_eq!(coverage["policy_retained_from"]["format"], "date-time");
+        assert_eq!(coverage["effective_retention_verified"]["type"], "boolean");
     }
 
     #[test]

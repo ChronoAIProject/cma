@@ -228,7 +228,7 @@ async function localStreams(page: Page) {
   });
 }
 
-export async function setupActivity(
+export async function setupChannelList(
   page: Page,
   baseURL: string,
   theme: 'dark' | 'light' = 'dark',
@@ -300,7 +300,17 @@ export async function setupActivity(
   await diagnostics.setPhase('opening navigation');
   const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
   if (await showNavigation.isVisible()) await showNavigation.click();
-  await diagnostics.setPhase('selecting channel');
+  return { state, boundary, ...diagnostics };
+}
+
+export async function setupActivity(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+) {
+  const fixture = await setupChannelList(page, baseURL, theme, snapshot);
+  await fixture.setPhase('selecting channel');
   await page
     .getByRole('region', { name: 'Channels', exact: true })
     .getByRole('treeitem', { name: /^Example team/ })
@@ -317,14 +327,14 @@ export async function setupActivity(
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
   );
-  await diagnostics.setPhase('opening Activity');
+  await fixture.setPhase('opening Activity');
   await page
     .getByRole('region', { name: 'Delivery map' })
     .getByRole('button', { name: 'Activity', exact: true })
     .click();
-  await diagnostics.setPhase('reading Activity');
+  await fixture.setPhase('reading Activity');
   const view = page.getByRole('dialog').locator('.channel-activity');
   await expect(view.getByText('demo-event-01')).toBeVisible();
   await expect(view.getByText('Live activity', { exact: true })).toBeVisible();
-  return { state, boundary, view, ...diagnostics };
+  return { ...fixture, view };
 }

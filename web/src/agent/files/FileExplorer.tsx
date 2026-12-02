@@ -13,14 +13,9 @@ import {
   type AgentFilesClient,
 } from '../../api/agentFiles';
 import { useFileAccessState } from './fileAccessState';
-import { FileCreateForm, fileNameIssue } from './FileCreateForm';
-import {
-  FileExplorerAlerts,
-  FileExplorerFrame,
-  FileLocation,
-  UploadRecoveryAlert,
-} from './FileExplorerFrame';
-import { FileToolbar, type FileToolbarFocus } from './FileToolbar';
+import { fileNameIssue } from './FileCreateForm';
+import { FileExplorerControls } from './FileExplorerControls';
+import { FileExplorerFrame, FileLocation, UploadRecoveryAlert } from './FileExplorerFrame';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
@@ -91,7 +86,6 @@ export function FileExplorer({
     text: string;
     action: (currentFile?: AgentFileEntry) => void;
   }>();
-  const toolbar = useRef<FileToolbarFocus>(null);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
@@ -390,60 +384,62 @@ export function FileExplorer({
         onError={failure}
         onSelect={(file) => guardDraft(() => void openFile(file))}
       />
-      <FileToolbar
-        ref={toolbar}
-        hidden={hidden}
-        onHidden={setHidden}
-        busy={busy}
-        blockReason={blockReason}
-        denied={denied}
-        onRefresh={() => {
-          const signal = lifetime.current?.signal;
-          const path = renameRefreshPath ?? directory;
-          if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
+      <FileExplorerControls
+        toolbar={{
+          hidden,
+          onHidden: setHidden,
+          busy,
+          blockReason,
+          denied,
+          onRefresh: () => {
+            const signal = lifetime.current?.signal;
+            const path = renameRefreshPath ?? directory;
+            if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
+          },
+          onCreate: (kind) =>
+            guardDraft(() => {
+              setCreate(kind);
+              setName('');
+            }),
+          onUpload: uploadFiles,
         }}
-        onCreate={(kind) =>
-          guardDraft(() => {
-            setCreate(kind);
-            setName('');
-          })
+        alerts={{
+          error,
+          renameRefreshFailed: renameRefreshPath !== undefined,
+          notice,
+          downloading,
+          confirm: confirm?.text,
+          onDismissError: () => setError(undefined),
+          onDismissNotice: () => setNotice(undefined),
+          onCancel: () => setConfirm(undefined),
+          onConfirm: () => {
+            setConfirm(undefined);
+            confirm?.action(selected);
+          },
+        }}
+        creation={
+          create && !blocked
+            ? {
+                kind: create,
+                name,
+                busy,
+                onName: setName,
+                onCancel: () => setCreate(undefined),
+                onCreate: createFile,
+              }
+            : undefined
         }
-        onUpload={uploadFiles}
-      />
-      <FileExplorerAlerts
-        error={error}
-        renameRefreshFailed={renameRefreshPath !== undefined}
-        notice={notice}
-        downloading={downloading}
-        confirm={confirm?.text}
-        restoreFocus={() => toolbar.current?.focusAfterDismiss()}
-        onDismissError={() => setError(undefined)}
-        onDismissNotice={() => setNotice(undefined)}
-        onCancel={() => setConfirm(undefined)}
-        onConfirm={() => {
-          setConfirm(undefined);
-          confirm?.action(selected);
-        }}
-      />
-      {recovery && !busy && !blocked ? (
-        <UploadRecoveryAlert
-          directory={recovery.directory}
-          onCheck={() =>
-            void run((signal) => navigate(recovery.directory, true, signal, false, load))
-          }
-          onDismiss={() => dismissRecovery(recovery.id)}
-        />
-      ) : null}
-      {create && !blocked ? (
-        <FileCreateForm
-          kind={create}
-          name={name}
-          busy={busy}
-          onName={setName}
-          onCancel={() => setCreate(undefined)}
-          onCreate={createFile}
-        />
-      ) : null}
+      >
+        {recovery && !busy && !blocked ? (
+          <UploadRecoveryAlert
+            directory={recovery.directory}
+            onCheck={() =>
+              void run((signal) => navigate(recovery.directory, true, signal, false, load))
+            }
+            onDismiss={() => dismissRecovery(recovery.id)}
+          />
+        ) : null}
+      </FileExplorerControls>
       <div
         className="agent-files__layout"
         onDragOver={(event) => {
