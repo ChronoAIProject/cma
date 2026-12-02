@@ -259,8 +259,9 @@ impl MongoSandboxStore {
         require_dispatch(&row, field, Some(publication.dispatch))?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
         let rows = self
-            .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
-            .await?;
+            .try_retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
+            .await?
+            .ok_or_else(conflict)?;
         let agents = rows
             .iter()
             .map(read_agent)
