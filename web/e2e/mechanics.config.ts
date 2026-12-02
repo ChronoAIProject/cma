@@ -9,6 +9,7 @@ export default defineConfig({
   testMatch: [
     'mechanics.check.ts',
     'staging-smoke-guard.check.ts',
+    'staging-smoke-journey.check.ts',
     'connection-journey.check.ts',
     'ready-observation.check.ts',
     'public-badge-artwork.check.ts',
