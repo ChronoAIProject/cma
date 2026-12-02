@@ -317,14 +317,18 @@ async fn unusable_mongo_configuration_returns_a_terminal_error() {
 
 #[tokio::test]
 async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
-    for (startup_health, containment) in [
-        ("false", "false"),
-        ("false", "true"),
-        ("true", "false"),
-        ("true", "true"),
-    ] {
-        assert_cold_start(startup_health, containment).await;
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (startup_health, containment) in [
+                ("false", "false"),
+                ("false", "true"),
+                ("true", "false"),
+                ("true", "true"),
+            ] {
+                assert_cold_start(startup_health, containment).await;
+            }
+        })
+        .await;
 }
 
 async fn assert_cold_start(startup_health: &str, containment: &str) {
@@ -351,7 +355,7 @@ async fn assert_cold_start(startup_health: &str, containment: &str) {
     let key = config
         .auth_encryption_key
         .agent_manager_signing_key(&config.deployment_id);
-    let app = tokio::spawn(super::super::serve_on(
+    let app = tokio::task::spawn_local(super::super::serve_on(
         listener,
         config,
         telemetry::task_cohort::Cache::default(),
