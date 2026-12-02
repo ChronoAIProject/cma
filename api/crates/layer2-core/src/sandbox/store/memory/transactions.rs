@@ -4,6 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::super::lifecycle_command::memory_lifecycle_lease_at;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::store::SandboxLifecycleExecutionStore;
+
+mod numbered_pause;
 
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
@@ -57,40 +60,57 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         if current.id != command.sandbox_id || current.owner != command.owner {
             return Err(SandboxStoreError::NotFound);
         }
-        let mut state = self.lock();
-        require_current(&state, current)?;
-        let kind = match (&command.kind, current.status) {
-            (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
-                Some(MajorOpKind::PauseSandbox)
-            }
-            (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
-                Some(MajorOpKind::ReviveSandbox)
-            }
-            _ => None,
-        };
-        let lease = kind
-            .map(|kind| memory_lifecycle_lease_at(current, kind, store_clock_ms()?))
-            .transpose()?;
-        let application = apply_sandbox_lifecycle_command(current.clone(), command, lease)?;
-        let SandboxLifecycleCommandApplication::Commit {
-            expected_revision,
-            sandbox,
-            event,
-        } = application
-        else {
-            return Ok(application.result());
-        };
-        self.apply_transaction(
-            &mut state,
-            SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
+        let (sandbox, pause) = {
+            let mut state = self.lock();
+            require_current(&state, current)?;
+            let kind = match (&command.kind, current.status) {
+                (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
+                    Some(MajorOpKind::PauseSandbox)
+                }
+                (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
+                    Some(MajorOpKind::ReviveSandbox)
+                }
+                _ => None,
+            };
+            let lease = kind
+                .map(|kind| memory_lifecycle_lease_at(current, kind, store_clock_ms()?))
+                .transpose()?;
+            let application = apply_sandbox_lifecycle_command(current.clone(), command, lease)?;
+            let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
-                sandbox: Box::new(sandbox.clone()),
-                event_at: command.requested_at.clone(),
+                sandbox,
                 event,
-            },
-        )?;
+            } = application
+            else {
+                return Ok(application.result());
+            };
+            let pause = if kind == Some(MajorOpKind::PauseSandbox) {
+                Some(numbered_pause::prepare(
+                    &state,
+                    current,
+                    sandbox.clone(),
+                    event,
+                    &command.requested_at,
+                )?)
+            } else {
+                self.apply_transaction(
+                    &mut state,
+                    SandboxTransaction::SaveSandboxAndAppend {
+                        command_revival: None,
+                        released_runtime: None,
+                        expected_revision,
+                        sandbox: Box::new(sandbox.clone()),
+                        event_at: command.requested_at.clone(),
+                        event,
+                    },
+                )?;
+                None
+            };
+            (sandbox, pause)
+        };
+        if let Some(pause) = pause {
+            self.commit_sandbox_lifecycle(pause).await?;
+        }
         Ok(SandboxLifecycleCommandResult::Accepted(
             SandboxLifecycleCommandOutcome {
                 sandbox,
