@@ -122,7 +122,9 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn complete_runtime_update_publication(
+    /// Complete the request after binding the verified target and before leaving Rotating.
+    #[doc(hidden)]
+    pub fn complete_runtime_update_publication(
         &mut self,
         at: &str,
     ) -> Result<(), SandboxModelError> {

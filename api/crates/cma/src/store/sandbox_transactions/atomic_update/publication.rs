@@ -118,7 +118,7 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?;
             next.validate().map_err(|error| corrupt(error.to_string()))?;
             let (write, _) = self.prepare_image_update_terminal(ctx, &row, &current, ImageUpdateTerminal {
-                next: &next,
+                next: &mut next,
                 dispatch: None,
                 receipt_sha256: &receipt_sha256,
                 companions: doc! {"suspended_generation": super::signed(generation, "suspended generation").map_err(corrupt)?},
@@ -285,7 +285,7 @@ impl MongoSandboxStore {
                 output_streams.insert(agent.id.clone(), stream);
             }
         }
-        let changes = verify(ImageUpdateReopenSnapshot {
+        let mut changes = verify(ImageUpdateReopenSnapshot {
             sandbox: sandbox.clone(),
             agents: agents.clone(),
             output_streams,
@@ -321,7 +321,7 @@ impl MongoSandboxStore {
             &row,
             &sandbox,
             ImageUpdateTerminal {
-                next: &changes.next,
+                next: &mut changes.next,
                 dispatch: Some(publication.dispatch),
                 receipt_sha256: publication.receipt_sha256,
                 companions,
