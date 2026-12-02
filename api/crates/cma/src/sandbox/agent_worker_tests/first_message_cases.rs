@@ -133,8 +133,13 @@ async fn restart_reattaches_without_overwriting_first_message_work() {
     let worker =
         super::sdk_conformance_tests::command_worker_for_startup(&harness, "waiting-worker").await;
     worker.run_scheduled(id).await.unwrap();
+    let released = harness.store.get_command(id).await.unwrap().unwrap();
+    assert!(released.revision > initial.revision);
     assert_eq!(
-        harness.store.get_command(id).await.unwrap().unwrap(),
+        layer2_core::sandbox::agent_io::AdmittedAgentCommand {
+            revision: initial.revision,
+            ..released
+        },
         initial
     );
     assert_eq!(harness.stored(&ready.id).await, ready);

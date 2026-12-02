@@ -262,9 +262,12 @@ fn channel(id: &str, edit: impl FnOnce(&mut Value)) -> Arc<ResolvedChannel> {
         "../../../cmaeg-core/tests/fixtures/channel.json"
     ))
     .unwrap();
-    value["secrets"]["provider_credential"] = "provider-bearer".into();
     edit(&mut value);
-    let definition: ChannelDefinition = serde_json::from_value(value).unwrap();
+    let mut definition: ChannelDefinition = serde_json::from_value(value).unwrap();
+    crate::channels::definition::fixture::replace_default_credential(
+        &mut definition,
+        Some("provider-bearer"),
+    );
     Arc::new(ResolvedChannel {
         id: ChannelId::new(id).unwrap(),
         pointer: ChannelPointer {
