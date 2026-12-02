@@ -171,7 +171,7 @@ impl NumberedRetry {
                 .run(
                     &self.cold.context,
                     async {
-                        let result = self.cold.execute(&worker, store, &self.cold.context).await;
+                        let result = self.cold.execute(&worker).await;
                         let Err(PhaseBError::RetryNativeHomeAt { ready_at, class }) = &result
                         else {
                             panic!("expected a typed native Home observation deadline");
@@ -262,13 +262,9 @@ impl NumberedRetry {
             assert_eq!(successor.attempt, original.attempt);
             claim = successor;
         }
-        self.cold.context = claim;
+        self.cold.context = self.cold.stage_execution_lease(&claim).await;
         let worker = self.worker();
-        let receipt = self
-            .cold
-            .execute(&worker, store, &self.cold.context)
-            .await
-            .unwrap();
+        let receipt = self.cold.execute(&worker).await.unwrap();
         assert_eq!(
             store
                 .commit_cold_create(
