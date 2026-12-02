@@ -1,9 +1,6 @@
 //! A retained browser observation never grants runtime input authority (#1801).
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{
-    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
-};
 
 async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str) {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
@@ -20,7 +17,12 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     let at = crate::now_rfc3339();
     let mut next = parent.clone();
     match state {
-        "checkpoint" => next.begin_checkpoint_capture(at.clone()).unwrap(),
+        "checkpoint" => {
+            store
+                .load_historical_capture_for_test(&parent.id, parent.revision, &at)
+                .unwrap();
+            return;
+        }
         "lifecycle" => {
             let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
             let lease = ActiveOpLease::successor(
@@ -50,21 +52,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     }
     next.updated_at = at.clone();
     next.validate().unwrap();
-    if state != "checkpoint" {
-        store.save_sandbox(parent.revision, next).await.unwrap();
-        return;
-    }
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&parent),
-            sandbox: next,
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: at,
-            events: Vec::new(),
-        })
-        .await
-        .unwrap();
+    store.save_sandbox(parent.revision, next).await.unwrap();
 }
 
 #[tokio::test]
