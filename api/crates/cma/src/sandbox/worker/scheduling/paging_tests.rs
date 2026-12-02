@@ -16,6 +16,7 @@ struct Pages {
     first_row_error: bool,
     first_row_delay: Option<Duration>,
     ready_claim_at: Mutex<Option<tokio::time::Instant>>,
+    expected_now: Option<SystemTime>,
 }
 
 #[async_trait::async_trait]
@@ -57,7 +58,11 @@ impl ScopedSandboxOperations for Pages {
         _: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        now: SystemTime,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
+        if let Some(expected) = self.expected_now {
+            assert_eq!(now, expected);
+        }
         if self.claim_error {
             return Err(SandboxStoreError::Corrupt("stored claim is invalid".into()));
         }
@@ -104,7 +109,11 @@ impl ScopedSandboxOperations for Pages {
         &self,
         _: &SandboxWorker,
         claim: &ScopedSandboxClaim,
+        now: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
+        if let Some(expected) = self.expected_now {
+            assert_eq!(now, expected);
+        }
         assert_eq!(claim.context.sandbox_id.as_str(), "sandbox-ready");
         self.executed.fetch_add(1, Ordering::Relaxed);
         if self.execution_error {
@@ -173,15 +182,17 @@ async fn diagnostics_preserve_errors_at_the_scoped_claim_and_execution_boundarie
         ),
     ] {
         let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let pages = Arc::new(Pages {
             claim_error,
             execution_error,
+            expected_now: Some(now),
             ..Pages::default()
         });
         assert!(harness.worker.scoped_operations.set(pages.clone()).is_ok());
         let failure = harness
             .worker
-            .run_one_diagnostic(&SandboxId("sandbox-ready".into()), SystemTime::now())
+            .run_one_diagnostic(&SandboxId("sandbox-ready".into()), now)
             .await
             .unwrap_err();
         assert_eq!(failure.observation.origin, origin);
