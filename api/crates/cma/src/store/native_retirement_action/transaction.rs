@@ -2,7 +2,9 @@ use super::*;
 use crate::sandbox::native_retire::{
     original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
 };
-use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
+use crate::store::outbox_debts::{
+    decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget, Origin,
+};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -338,6 +340,7 @@ pub(super) struct HistoricalObligations {
     keys: BTreeSet<String>,
     pub(super) credential: Vec<CredentialTarget>,
     pub(super) unobserved_mint: bool,
+    pub(super) original_mint: bool,
     homes: Vec<Document>,
 }
 
@@ -382,29 +385,20 @@ impl HistoricalObligations {
                     self.credential.extend(targets);
                     return Ok(());
                 }
-                if let Some(keys) = payload
-                    .get("legacy_provider_key_ids")
-                    .filter(|_| original_migrated_release)
-                {
-                    let keys: Vec<String> =
-                        mongodb::bson::deserialize_from_bson(keys.clone()).map_err(child_error)?;
-                    self.keys.extend(keys);
+                let DebtPayload::MigratedCredential {
+                    mint,
+                    key_ids,
+                    unobserved,
+                } = decode_migrated_credential(row).map_err(child_error)?
+                else {
+                    return Err(child_error("expected migrated credential debt"));
+                };
+                if original_migrated_release {
+                    self.keys.extend(key_ids);
+                    self.unobserved_mint |= unobserved;
+                    self.original_mint |= unobserved || mint.is_some();
                 }
-                self.unobserved_mint |= original_migrated_release
-                    && payload.get_bool("legacy_unobserved").ok() == Some(true);
-                if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
-                    self.credential.push(CredentialTarget::Mint {
-                        mint_op_id: mint_op_id.into(),
-                        provider_identity: payload
-                            .get_str("provider_identity")
-                            .map_err(child_error)?
-                            .into(),
-                        request_digest: payload
-                            .get_str("request_digest")
-                            .map_err(child_error)?
-                            .into(),
-                    });
-                }
+                self.credential.extend(mint);
             }
         }
         Ok(())

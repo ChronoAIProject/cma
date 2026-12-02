@@ -22,6 +22,9 @@ pub(in crate::sandbox) use super::pause::cancelled_pause_snapshot;
 pub(in crate::sandbox) use super::pause::RetainedPauseReceipt;
 pub(in crate::sandbox) use super::unpublished_recovery::RetainedReviveRollback;
 
+#[cfg(test)]
+#[path = "native_pause_revive/replay_fixture.rs"]
+mod replay_fixture;
 pub(in crate::sandbox) struct RetainedReviveBatch {
     payload_sha256: String,
     credential: SandboxCredentialState,
