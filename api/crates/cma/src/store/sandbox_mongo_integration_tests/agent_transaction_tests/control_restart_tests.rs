@@ -273,16 +273,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     let mut restart = request(&stopped, &source, "dispatch", [1; 32]);
     restart.requested_at.clone_from(&timestamp);
     let accepted = store.schedule_agent_restart(restart).await.unwrap();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            timestamp.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let claimed = cancellation::claim_restart(&store, &stopped, "restart-worker", now).await;
     let work = store.agent_restart_work(&claimed).await.unwrap();
     assert_eq!(work.acceptance, accepted);
     assert!(work.dispatched_open.is_none());

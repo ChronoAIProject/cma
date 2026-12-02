@@ -4,8 +4,56 @@ use crate::store::{
     agent_log_segments::{self as segments, publication, writer_gate as gate},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
 };
+use layer2_core::agent_ownership::{
+    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentRestartDispatch};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
+
+pub(super) async fn claim_restart(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    member: &str,
+    now: SystemTime,
+) -> Agent {
+    let authority = Authority::new(
+        OwnershipToken {
+            agent_id: agent.id.clone(),
+            instance_id: member.into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + Duration::from_secs(120),
+    );
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        placement_revision: 1,
+    };
+    let scope = WorkScope {
+        member_instance_id: member,
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&candidate.shard_id),
+        placement_revision: candidate.placement_revision,
+    };
+    let (claimed, _, _, _, lease, status, epoch) = authority
+        .run(store.claim_scoped_agent_control(&scope, &candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the numbered Restart must be available to its shard owner");
+    assert_eq!(epoch, authority.token.epoch);
+    assert_eq!(status, AgentStatus::Restarting);
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.owner_member, member);
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    assert_eq!(
+        store.get_agent(&claimed.id).await.unwrap().as_ref(),
+        Some(&claimed)
+    );
+    claimed
+}
 
 pub(super) async fn exercise_dispatched_teardown(
     store: &MongoSandboxStore,
@@ -173,16 +221,7 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
         .schedule_agent_restart(original.clone())
         .await
         .unwrap();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            timestamp.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let claimed = claim_restart(&store, &stopped, "restart-worker", now).await;
     let work = store.agent_restart_work(&claimed).await.unwrap();
     let sandbox = store
         .get_sandbox(&claimed.sandbox_id)
