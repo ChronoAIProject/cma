@@ -172,6 +172,7 @@ pub async fn run_configured(
 }
 
 async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let readback = effective_config::readback::configure(std::time::Instant::now())?;
     let commonmark_relay = config::CommonmarkRelay::from_env()?;
     let complete_replies = config::nyxid_complete_replies_from_env()?;
     let native_media = config::nyxid_native_media_from_env()?;
@@ -185,6 +186,7 @@ async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config = Config::from_env()?;
     serve::serve(
         config,
+        readback,
         complete_replies,
         commonmark_relay,
         native_media,

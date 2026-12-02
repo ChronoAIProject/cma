@@ -1,0 +1,140 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED",
+      "key": "CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {
+        "literal": false
+      },
+      "definition": {
+        "path": "api/crates/cmaeg/src/effective_config/registry.rs",
+        "symbol": "CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED"
+      },
+      "read_sites": [
+        {
+          "path": "api/crates/cmaeg/src/effective_config/registry.rs",
+          "symbol": "CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED"
+        },
+        {
+          "path": "api/crates/cmaeg/src/effective_config/registry.rs",
+          "symbol": "settings"
+        }
+      ],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": [
+        false,
+        true
+      ],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [
+        4836
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [
+          "parser-default"
+        ],
+        "boundary": "read"
+      },
+      "status": "active",
+      "default_test": {
+        "path": "api/crates/cmaeg/tests/management/effective_config.rs",
+        "symbol": "boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_on_or_off"
+      }
+    },
+    {
+      "id": "event_gateway:CMA_SWITCH_CATALOG_DIGEST",
+      "key": "CMA_SWITCH_CATALOG_DIGEST",
+      "service": "event_gateway",
+      "kind": "derived",
+      "default": {
+        "dependent_rule": "build_input"
+      },
+      "definition": {
+        "path": "api/crates/cma-effective-config/src/readback/catalog.rs",
+        "symbol": "env"
+      },
+      "read_sites": [
+        {
+          "path": "api/crates/cma-effective-config/src/readback/catalog.rs",
+          "symbol": "env"
+        }
+      ],
+      "owner_role": "application",
+      "lifecycle": "build",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "metadata",
+      "issues": [
+        4836
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [],
+        "boundary": "build"
+      },
+      "status": "active"
+    },
+    {
+      "id": "event_gateway:CMA_SWITCH_CATALOG_VERSION",
+      "key": "CMA_SWITCH_CATALOG_VERSION",
+      "service": "event_gateway",
+      "kind": "derived",
+      "default": {
+        "dependent_rule": "build_input"
+      },
+      "definition": {
+        "path": "api/crates/cma-effective-config/src/readback/catalog.rs",
+        "symbol": "env"
+      },
+      "read_sites": [
+        {
+          "path": "api/crates/cma-effective-config/src/readback/catalog.rs",
+          "symbol": "env"
+        }
+      ],
+      "owner_role": "application",
+      "lifecycle": "build",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "metadata",
+      "issues": [
+        4836
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [],
+        "boundary": "build"
+      },
+      "status": "active"
+    }
+  ]
+}

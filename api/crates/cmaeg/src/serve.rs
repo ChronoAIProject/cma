@@ -14,6 +14,7 @@ use crate::{
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve(
     mut config: Config,
+    readback: Option<cma_effective_config::readback::ReadbackProcess>,
     complete_replies: bool,
     commonmark_relay: crate::config::CommonmarkRelay,
     native_media: bool,
@@ -50,7 +51,8 @@ pub(crate) async fn serve(
         config.management.clone(),
         config.channel_cache.clone(),
         observers.index.clone(),
-    );
+    )
+    .with_effective_config(Arc::default(), readback);
     crate::channels::profile_revision::configure(&config, &mut state)?;
     state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;

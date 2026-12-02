@@ -22,6 +22,7 @@ FROM rust:1.96.1-alpine AS build
 RUN apk add --no-cache binutils musl-dev
 WORKDIR /build
 COPY api/ ./
+COPY config/switch-registry/ /config/switch-registry/
 ARG TARGETARCH
 ARG CHRONO_BUILD=development
 ARG CHRONO_BUILD_SHA=development

@@ -10,7 +10,7 @@
     "cargo_root": "cma",
     "broad_copy": "cargo-production",
     "component": "api",
-    "dockerfile_sha256": "0cbdf9cfbea529985a4e1627c014633cb0b13b25487782ad8c34013258de5c58",
+    "dockerfile_sha256": "5b78d37100b81f14496d4af0eddbac0347aeab5fc2031f48f60a4658db922f17",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -35,7 +35,7 @@
     "cargo_root": "cmaeg",
     "broad_copy": "cargo-production",
     "component": "cmaeg",
-    "dockerfile_sha256": "b2b2b43c37ba1d70967d51f8649e8d1d952c0b5cedf2c686e00623443d699341",
+    "dockerfile_sha256": "13487bec53015360c5c94d3f0b871fa2032e360a57528564caeef8232daad9e5",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
