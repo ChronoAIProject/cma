@@ -2,8 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::operation_keys::DeterministicKeyTree;
-
 use super::{
     RuntimeBinding, Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError,
     SandboxStatus, SandboxWorkLease,
@@ -41,15 +39,6 @@ pub struct CheckpointCaptureWork {
 }
 
 impl CheckpointCaptureWork {
-    fn new(ready_at: String) -> Self {
-        Self {
-            ready_at,
-            next_fence: 1,
-            attempts: 0,
-            lease: None,
-        }
-    }
-
     pub fn is_due(&self, now: &str) -> bool {
         self.ready_at.as_str() <= now
             && self
@@ -138,58 +127,9 @@ impl Sandbox {
         Ok(())
     }
 
-    pub fn begin_checkpoint_capture(&mut self, at: String) -> Result<(), SandboxModelError> {
-        self.validate()?;
-        if !self.checkpoint_capture_cooldown_elapsed(&at)
-            || self.status != SandboxStatus::Active
-            || self.lifecycle.checkpoint_capture.is_some()
-            || self.lifecycle.background_checkpoint.is_some()
-            || self.work.lease.is_some()
-            || self.in_flight_operation().is_some()
-            || self.credential.pending.is_some()
-            || self.managed_credential_rotation_due(&at)
-        {
-            return Err(invalid_capture());
-        }
-        let runtime = self.runtime.clone().ok_or_else(invalid_capture)?;
-        if runtime.provision_generation.is_none() {
-            return Err(invalid_capture());
-        }
-        let checkpoint_epoch = self.next_checkpoint_epoch()?;
-        let mut next = self.clone();
-        let admission_fence = self.revision.checked_add(1).ok_or_else(invalid_capture)?;
-        let capture_id =
-            DeterministicKeyTree::new(self.id.as_str(), "checkpoint_capture", admission_fence)
-                .supervisor_operation_key("release_writers")
-                .as_str()
-                .to_owned();
-        next.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-            capture_id,
-            started_at: at.clone(),
-            runtime,
-            checkpoint_epoch,
-            phase: SandboxCheckpointCapturePhase::Capture,
-            work: CheckpointCaptureWork::new(at.clone()),
-        });
-        self.publish_capture_change(next, at)
-    }
-
-    fn managed_credential_rotation_due(&self, at: &str) -> bool {
-        if !self.credential.source.is_managed() {
-            return false;
-        }
-        let Some(now) = crate::seconds_from_rfc3339(at) else {
-            return true;
-        };
-        self.credential.current.as_ref().is_some_and(|credential| {
-            let issued = crate::seconds_from_rfc3339(&credential.issued_at);
-            let expires = crate::seconds_from_rfc3339(&credential.expires_at);
-            issued.zip(expires).is_none_or(|(issued, expires)| {
-                let age_due = issued.saturating_add(12 * 60 * 60);
-                let expiry_due = expires.saturating_sub(5 * 60);
-                now >= age_due.min(expiry_due)
-            })
-        })
+    /// Online capture admission is retired. Stored writer debt can still be settled.
+    pub fn begin_checkpoint_capture(&mut self, _at: String) -> Result<(), SandboxModelError> {
+        Err(invalid_capture())
     }
 
     pub fn claim_checkpoint_capture(
@@ -240,29 +180,15 @@ impl Sandbox {
         self.publish_capture_change(next, at)
     }
 
-    /// Publication keeps the exact writer token until resumption is confirmed.
+    /// Online checkpoint publication is retired with live capture.
     pub fn publish_captured_checkpoint(
         &mut self,
-        checkpoint: SandboxCheckpointRef,
-        holder: &str,
-        fence: u64,
-        at: String,
+        _checkpoint: SandboxCheckpointRef,
+        _holder: &str,
+        _fence: u64,
+        _at: String,
     ) -> Result<SandboxCheckpointPublication, SandboxModelError> {
-        let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
-        if self.status != SandboxStatus::Active
-            || capture.phase != SandboxCheckpointCapturePhase::Capture
-            || checkpoint.epoch != capture.checkpoint_epoch
-        {
-            return Err(invalid_capture());
-        }
-        let mut next = self.clone();
-        let publication = next.lifecycle.checkpoints.publish(checkpoint)?;
-        if !matches!(publication, SandboxCheckpointPublication::Published { .. }) {
-            return Err(invalid_capture());
-        }
-        next.resume_checkpoint_capture(holder, fence, at.clone())?;
-        self.publish_capture_change(next, at)?;
-        Ok(publication)
+        Err(invalid_capture())
     }
 
     /// Persist the abort/release phase before sending the writer-resume request.
@@ -417,6 +343,28 @@ impl Sandbox {
 
 const fn invalid_capture() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.checkpoint_capture")
+}
+
+#[cfg(test)]
+/// Reconstruct a row written before online capture admission was retired.
+pub(super) fn seed_historical_capture(value: &mut Sandbox, at: &str) {
+    assert!(value.lifecycle.checkpoint_capture.is_none());
+    value.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
+        capture_id: "a".repeat(64),
+        started_at: at.into(),
+        runtime: value.runtime.clone().unwrap(),
+        checkpoint_epoch: value.next_checkpoint_epoch().unwrap(),
+        phase: SandboxCheckpointCapturePhase::Capture,
+        work: CheckpointCaptureWork {
+            ready_at: at.into(),
+            next_fence: 1,
+            attempts: 0,
+            lease: None,
+        },
+    });
+    value.revision += 1;
+    value.updated_at = at.into();
+    value.validate().unwrap();
 }
 
 #[cfg(test)]
