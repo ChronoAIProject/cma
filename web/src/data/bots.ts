@@ -65,7 +65,7 @@ function useBotQuery<T>(
             (error.status === 429 || error.retryAfterMs)
           ) {
             // A polling or user-triggered fetch can start a new Query retryer.
-            const failures = (retryFloor(cache, retryScope)?.failures ?? 0) + 1;
+            const failures = (observedFloor?.failures ?? 0) + 1;
             rememberRetryFloor(cache, retryScope, {
               retryAt: Date.now() + readRetryDelay(error, failures),
               failures,
