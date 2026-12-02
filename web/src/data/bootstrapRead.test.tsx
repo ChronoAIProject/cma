@@ -1,3 +1,4 @@
+import { isCancelledError } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useBootstrapRead } from './bootstrapRead';
@@ -31,9 +32,9 @@ it('cancels the caller-owned read and discards a late response after unmount', a
   const pending = new Promise<string>((resolve) => {
     respond = resolve;
   });
-  const read = vi.fn((_signal: AbortSignal) => pending);
+  const read = vi.fn<(signal: AbortSignal) => Promise<string>>(() => pending);
   const request = hook.result.current(read);
-  const rejected = expect(request.result).rejects.toBeDefined();
+  const rejected = expect(request.result).rejects.toSatisfy(isCancelledError);
 
   request.cancel();
   hook.unmount();

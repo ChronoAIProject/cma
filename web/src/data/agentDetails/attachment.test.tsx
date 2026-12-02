@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import { act, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { AgentFilesClient } from '../../api/agentFiles';
 import { renderHookWithQueryClient } from '../../test/query';
@@ -87,7 +87,6 @@ it('clears a preview on authorization epoch changes', async () => {
         }),
     );
   const files = { download } as unknown as AgentFilesClient;
-  const { render, screen } = await import('@testing-library/react');
   function Preview() {
     const preview = useAttachmentPreview(files, 'agent', 'file', 'image/png', 5);
     return <output>{preview?.type ?? 'loading'}</output>;

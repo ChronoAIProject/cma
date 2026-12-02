@@ -88,7 +88,9 @@ it('surfaces a command refusal without retrying or invalidating, then runs a new
   const queryClient = new QueryClient();
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
   const refused = Object.assign(new Error('Fixture forbidden'), { status: 403 });
-  const send = vi.fn(async (_input: string) => undefined).mockRejectedValueOnce(refused);
+  const send = vi
+    .fn<(input: string) => Promise<void>>(async () => undefined)
+    .mockRejectedValueOnce(refused);
   const filter = { queryKey: ['fixture-resource'] };
   const hook = renderHook(() => useCommand({ send, invalidate: [filter] }), {
     wrapper: ({ children }) => (

@@ -1,7 +1,7 @@
 import { ApiError } from '@cma/client';
 import { act, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import type { AgentModelOption, CmaWebClient, ReadOptions } from '../../api/client';
+import type { AgentModelOption, CmaWebClient } from '../../api/client';
 import { renderHookWithQueryClient } from '../../test/query';
 import { useAgentModels } from './models';
 
@@ -64,7 +64,7 @@ it('clears the catalog on an account change and ignores late replies after unmou
     respond = resolve;
   });
   const readAgentModels = vi
-    .fn((_id: string, _options?: ReadOptions) => pending)
+    .fn<NonNullable<CmaWebClient['readAgentModels']>>(() => pending)
     .mockResolvedValueOnce(models);
   const client = { readAgentModels };
   const hook = renderHookWithQueryClient(
