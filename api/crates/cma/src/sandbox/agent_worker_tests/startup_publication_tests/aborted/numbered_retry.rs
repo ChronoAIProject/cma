@@ -1,8 +1,12 @@
 use super::*;
 use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::StartupOnly;
+use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
+use layer2_core::sandbox::{
+    AgentLogEntry, AgentTitle, AgentTitleSource, AgentTitleStore, SetAgentTitleOutcome,
+};
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, RuntimeIdentity, WorktreeTarget,
@@ -223,6 +227,41 @@ async fn expire(database: &mongodb::Database, claim: &AgentStartupClaim, expecte
     expected.hydrate_operation_lease(Some(expired));
 }
 
+async fn apply_owner_title(store: &MongoSandboxStore, expected: &mut Agent, attempt: usize) {
+    let title = AgentTitle::new(format!("Owner title {attempt}")).unwrap();
+    let set_at = rfc3339_at(SystemTime::now());
+    let previous_log_head = expected.conversation.last_seq;
+    assert_eq!(
+        store
+            .set_user_agent_title(&expected.id, &title, set_at.clone())
+            .await
+            .unwrap(),
+        SetAgentTitleOutcome::Set
+    );
+
+    expected.title = Some(title.as_str().to_owned());
+    expected.updated_at.clone_from(&set_at);
+    expected.revision += 1;
+    expected.conversation.last_seq += 1;
+    let current = store.get_agent(&expected.id).await.unwrap().unwrap();
+    assert_eq!(&current, &*expected);
+    assert_eq!(
+        store
+            .agent_log(&expected.id, previous_log_head, 2)
+            .await
+            .unwrap(),
+        vec![AgentLogEntry {
+            agent_id: expected.id.clone(),
+            seq: expected.conversation.last_seq,
+            appended_at: set_at,
+            kind: AgentLogKind::TitleSet {
+                title: title.as_str().to_owned(),
+                source: AgentTitleSource::User.as_str().into(),
+            },
+        }]
+    );
+}
+
 pub(super) async fn exercise(failure: Failure) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
     let outside = Client::with_uri_str(&uri).await.unwrap();
@@ -238,6 +277,16 @@ pub(super) async fn exercise(failure: Failure) {
     ));
     let client = Client::with_options(options).unwrap();
     let fixture = Fixture::new(client.clone()).await;
+    // The title edit must commit while the Ready writer's failpoint client is paused.
+    let title_store = if matches!(failure, Failure::MetadataConflict) {
+        Some(
+            MongoSandboxStore::open(&outside, fixture.database.name())
+                .await
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     let agent = fixture
         .admit("numbered-ready-retry", Some("Keep the admitted input"))
         .await;
@@ -299,14 +348,8 @@ pub(super) async fn exercise(failure: Failure) {
             .unwrap();
         match failure {
             Failure::MetadataConflict => {
-                let title = format!("Owner title {attempt}");
-                assert_eq!(database.collection::<Document>("agents").update_one(
-                    doc! {"_id": agent.id.as_str(), "revision": i64::try_from(expected.revision).unwrap()},
-                    doc! {"$set": {"record.title": &title},
-                        "$inc": {"revision": 1_i64, "record.revision": 1_i64}},
-                ).await.unwrap().matched_count, 1);
-                expected.title = Some(title);
-                expected.revision += 1;
+                let store = title_store.as_ref().expect("outside title store");
+                apply_owner_title(store, &mut expected, attempt).await;
             }
             Failure::ParentRetirement => {
                 assert_eq!(

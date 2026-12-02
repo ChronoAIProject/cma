@@ -251,7 +251,8 @@ async fn uncertain_external_deletion_retains_durable_work_for_retry() {
 async fn publication_keeps_latest_archive_and_prunes_all_parts_of_evicted_generations() {
     let (client, _, database) = test_store("retention").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let mut current = active_sandbox("sbx_checkpoint_retention");
+    let mut current =
+        frozen_publication::checkpoint_publication_sandbox("sbx_checkpoint_retention");
     store.create_sandbox(current.clone()).await.unwrap();
 
     let first = stored_checkpoint(&store, &current, 1, b"shared generation").await;

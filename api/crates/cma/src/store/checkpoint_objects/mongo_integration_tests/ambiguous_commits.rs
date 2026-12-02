@@ -11,7 +11,8 @@ async fn ambiguous_publication_reconciles_without_losing_the_new_archive() {
     options.app_name = Some(app_name.clone());
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let mut current = active_sandbox("sbx_checkpoint_ambiguous");
+    let mut current =
+        frozen_publication::checkpoint_publication_sandbox("sbx_checkpoint_ambiguous");
     store.create_sandbox(current.clone()).await.unwrap();
 
     let first = stored_checkpoint(&store, &current, 1, b"first generation").await;
@@ -22,10 +23,14 @@ async fn ambiguous_publication_reconciles_without_losing_the_new_archive() {
     let second_key = object_key(&store, &current, &second.object_reference).await;
     let third = stored_checkpoint(&store, &current, 3, b"just published generation").await;
 
+    let mutation = frozen_publication::prepare(&store, &current, third.clone()).await;
+    let expected = mutation.sandbox.clone();
     configure_commit_ambiguity(&admin, &app_name).await;
-    let result = publish_result(&store, &current, third.clone()).await;
+    let result = store.publish_sandbox_checkpoint(mutation).await;
     disable_failpoint(&admin).await;
-    current = result.unwrap();
+    result.unwrap();
+    current = store.get_sandbox(&current.id).await.unwrap().unwrap();
+    assert_eq!(current, expected);
 
     store
         .checkpoint_objects
