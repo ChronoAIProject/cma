@@ -251,7 +251,10 @@ async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &S
         .attachment()
         .unwrap();
     assert_eq!(original.request.home, attachment.request);
-    assert_eq!(pools.inventory().await.unwrap(), vec![attachment]);
+    assert_eq!(
+        HomeVolumeStore::inventory(pools.as_ref()).await.unwrap(),
+        vec![attachment]
+    );
 
     let writer = fixture.store.outbox_debts();
     let now = mongodb::bson::DateTime::now().timestamp_millis();
@@ -278,7 +281,10 @@ async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &S
         .await
         .unwrap();
     assert!(pools.inventory_claims().await.unwrap().is_empty());
-    assert!(pools.inventory().await.unwrap().is_empty());
+    assert!(HomeVolumeStore::inventory(pools.as_ref())
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         writer
             .finish_claim(
