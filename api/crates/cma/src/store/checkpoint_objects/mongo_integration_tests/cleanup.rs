@@ -70,7 +70,7 @@ async fn cleanup_respects_extended_and_legacy_recorded_upload_deadlines() {
                     .await
                     .unwrap()
                     .is_some());
-                            }
+            }
         }
     }
     client.database(&database).drop().await.unwrap();
@@ -99,7 +99,12 @@ async fn purge_preserves_early_deletion_intent_and_reclaims_a_late_upload() {
         .upload(&manifest.object_key, upload(archive.to_vec()))
         .await
         .unwrap();
-        assert!(store.for_sandbox("sbx_orphan").unwrap().download(&object_reference).await.is_err());
+    assert!(store
+        .for_sandbox("sbx_orphan")
+        .unwrap()
+        .download(&object_reference)
+        .await
+        .is_err());
     let after_client_deadline =
         manifest.cleanup_after.to_system_time() + std::time::Duration::from_secs(3_600);
     store.cleanup_due(after_client_deadline).await.unwrap();
@@ -276,6 +281,17 @@ async fn publication_keeps_latest_archive_and_prunes_all_parts_of_evicted_genera
         downloaded.extend(chunk.unwrap());
     }
     assert_eq!(downloaded, b"fourth generation");
+    let mut mismatched = fourth.clone();
+    mismatched.sha256 = "0".repeat(64);
+    assert!(matches!(
+        layer2_core::sandbox::HierarchyReadStore::read_snapshot_archive(
+            &store,
+            &current.id,
+            &mismatched
+        )
+        .await,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(_)),
+    ));
     store
         .checkpoint_objects
         .cleanup_due(std::time::SystemTime::now())
@@ -313,7 +329,8 @@ async fn cleanup_reclaims_legacy_deleted_snapshots_without_purging_retained_reco
         &store.checkpoint_objects,
         "sbx_missing_parent",
         b"unclassified archive",
-    ).await;
+    )
+    .await;
     let now = std::time::SystemTime::now();
     assert_eq!(store.checkpoint_objects.cleanup_due(now).await.unwrap(), 3);
     assert_archive_absent(&store, &retired, &first.object_reference, &old_key).await;
@@ -339,8 +356,17 @@ async fn cleanup_reclaims_legacy_deleted_snapshots_without_purging_retained_reco
         .unwrap()
         .is_none());
     assert_eq!(
-        bytes(store.checkpoint_objects.for_sandbox("sbx_missing_parent").unwrap()
-            .download(&missing.object_reference).await.unwrap()).await.unwrap(),
+        bytes(
+            store
+                .checkpoint_objects
+                .for_sandbox("sbx_missing_parent")
+                .unwrap()
+                .download(&missing.object_reference)
+                .await
+                .unwrap()
+        )
+        .await
+        .unwrap(),
         b"unclassified archive"
     );
     assert_eq!(store.checkpoint_objects.cleanup_due(now).await.unwrap(), 0);

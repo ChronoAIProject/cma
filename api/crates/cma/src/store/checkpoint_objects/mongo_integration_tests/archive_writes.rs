@@ -16,11 +16,17 @@ async fn historical_archive_survives_reopening_and_remains_read_only() {
             Err(AdapterError::Rejected(_))
         ));
     }
-    let downloaded = authority.download(&manifest.object_reference).await.unwrap();
+    let downloaded = authority
+        .download(&manifest.object_reference)
+        .await
+        .unwrap();
     assert_eq!(downloaded.sha256, manifest.sha256);
     assert_eq!(downloaded.size_bytes, original.len() as u64);
     assert_eq!(bytes(downloaded).await.unwrap(), original);
-    assert_eq!(reopened.manifests.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(
+        reopened.manifests.count_documents(doc! {}).await.unwrap(),
+        1
+    );
     client.database(&database).drop().await.unwrap();
 }
 
@@ -76,7 +82,12 @@ async fn corrupt_manifest_and_external_object_keys_are_rejected() {
         Err(AdapterError::Unavailable(_))
     ));
 
-    let second = seed_legacy_archive(&store, "sbx_corrupt", b"external object key corruption target").await;
+    let second = seed_legacy_archive(
+        &store,
+        "sbx_corrupt",
+        b"external object key corruption target",
+    )
+    .await;
     store
         .manifests
         .update_one(
