@@ -43,8 +43,6 @@ struct Fixture {
     harness: Harness,
     homes: Arc<home_tests::Homes>,
     backend: NativeBackend,
-    /// Native retirement admission; the production default is off.
-    retirement_admission: std::sync::atomic::AtomicBool,
     reopen_output_refusal: bool,
     publisher_reopen_fallback: bool,
     park_runtime_update_sandbox: Option<SandboxId>,
@@ -65,18 +63,13 @@ impl Fixture {
             harness,
             homes,
             backend,
-            retirement_admission: std::sync::atomic::AtomicBool::new(true),
             reopen_output_refusal: false,
             publisher_reopen_fallback: false,
             park_runtime_update_sandbox: None,
             retry_delay: Duration::from_secs(5),
         }
     }
-    /// Exercise the production default, where finality admission is off.
-    fn without_retirement_admission(self) -> Self {
-        self.retirement_admission.store(false, Ordering::SeqCst);
-        self
-    }
+
     async fn native() -> Self {
         let mut fixture = Self::new().await;
         fixture.backend.pools = Some(super::native_pool_tests::pools(&fixture.harness, &[]));
