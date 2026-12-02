@@ -51,6 +51,9 @@ export function useAuthorizedQuery<Value>(
   ];
   const hash = hashKey(queryKey);
   useQuery(
+    // Caller keys encode the reader's inputs. The function, cancellation signal,
+    // client, and retry policy are runtime controls for the same read.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
       queryKey,
       queryKeyHashFn: hashKey,
