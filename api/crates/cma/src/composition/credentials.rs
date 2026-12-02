@@ -124,6 +124,12 @@ pub(super) struct SandboxCredentials {
     pub managed: Option<Arc<crate::sandbox::ManagedSandboxCredentials>>,
 }
 
+/// Whether an owner's reauthorization may automatically recover credential
+/// retirement that is waiting for it.
+pub(super) fn retirement_reauthorization(config: &Config, auth: &crate::auth::AuthState) -> bool {
+    config.features.retirement_reauthorization && auth.service_authorization_recovery_available()
+}
+
 pub(super) fn sandbox_credentials(
     config: &Config,
     auth: &crate::auth::AuthState,
@@ -135,8 +141,7 @@ pub(super) fn sandbox_credentials(
         ManagedSandboxCredentials, SandboxCredentialController, UnavailableSandboxCredentials,
     };
     let managed = authority.map(|authority| {
-        let retirement_reauthorization = config.features.retirement_reauthorization
-            && auth.service_authorization_recovery_available();
+        let retirement_reauthorization = retirement_reauthorization(config, auth);
         ManagedSandboxCredentials::new(
             authority.issuer.clone(),
             authority.tokens.clone(),

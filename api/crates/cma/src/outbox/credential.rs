@@ -3,7 +3,7 @@
 use crate::{
     auth::{keys::KeyIssuer, persistence::SecretValue},
     sandbox::OwnerTokenSource,
-    store::outbox_debts::{AttemptError, CredentialTarget},
+    store::outbox_debts::{AttemptError, AttemptResult, CredentialTarget, DebtCandidate},
 };
 use cma_am_auth::auth::keys::{
     valid_provider_key_id, KeyIssuerError, OwnedKey, ProviderKeyListingError,
@@ -94,6 +94,55 @@ impl<'a> From<&'a super::worker::CredentialEffects> for CredentialRetirement<'a>
             settlement: effects.settlement,
         }
     }
+}
+
+/// Retire every target of one claimed credential debt. Without automated
+/// owner reauthorization recovery, a debt parked for reauthorization is held
+/// before any grant or issuer request, and one that newly needs it is held
+/// instead of retried, so only an explicit operator resume reopens it.
+pub(crate) async fn deliver(
+    effects: Option<&super::worker::CredentialEffects>,
+    row: &DebtCandidate,
+    targets: &[CredentialTarget],
+    current: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<AttemptResult, CredentialFailure> {
+    use CredentialFailure::{Permanent, Retry};
+
+    if targets.is_empty() {
+        return Err(Permanent(AttemptError::InvalidPayload));
+    }
+    let effects = effects.ok_or(Retry(AttemptError::Unavailable))?;
+    let hold = AttemptResult::Hold {
+        error: AttemptError::ReauthorizationRequired,
+    };
+    if row.reauthorization_parked && !effects.reauthorization_recovery {
+        return Ok(hold);
+    }
+    let retirement = CredentialRetirement::from(effects);
+    let mut receipts = Vec::with_capacity(targets.len());
+    for target in targets {
+        let key = row.effect_key("revoke", &digest(target)?);
+        match retirement
+            .retire_credential(&row.owner_id, target, key.as_ref(), current)
+            .await
+        {
+            Ok(receipt) => receipts.push(receipt),
+            Err(Retry(AttemptError::ReauthorizationRequired))
+                if !effects.reauthorization_recovery =>
+            {
+                return Ok(hold)
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(AttemptResult::Settled {
+        evidence_id: digest(&receipts)?,
+    })
+}
+
+fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialFailure> {
+    layer3_adapter::provider_request_digest(&value)
+        .map_err(|_| CredentialFailure::Permanent(AttemptError::InvalidPayload))
 }
 
 impl CredentialRetirement<'_> {

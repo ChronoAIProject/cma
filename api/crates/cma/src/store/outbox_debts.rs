@@ -164,6 +164,7 @@ pub(crate) struct DebtCandidate {
     pub owner_id: SubjectId,
     pub origin: Option<Origin>,
     pub payload: DebtPayload,
+    pub reauthorization_parked: bool,
     stored_origin_fence: Option<Bson>,
     stored_claim: Option<Bson>,
     stored_claim_revision: Option<Bson>,
@@ -236,6 +237,9 @@ pub(crate) enum AttemptResult {
         error: AttemptError,
     },
     DeadLetter {
+        error: AttemptError,
+    },
+    Hold {
         error: AttemptError,
     },
 }
@@ -424,6 +428,7 @@ pub(crate) trait DebtWriter {
 
 mod authority;
 mod claim_metadata;
+mod fields;
 mod identity;
 mod quota;
 mod row_state;
@@ -432,6 +437,7 @@ mod worker;
 mod writer;
 
 pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
+use fields::{decode, encode, integer, optional_document, same_identity, status, string};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
@@ -442,58 +448,4 @@ pub(crate) use credential_authority::*;
 
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))
-}
-
-fn integer(row: &Document, field: &str) -> Result<i64, WriterError> {
-    match row.get(field) {
-        Some(Bson::Int32(value)) => Ok(i64::from(*value)),
-        Some(Bson::Int64(value)) => Ok(*value),
-        _ => Err(WriterError::Invalid("stored integer")),
-    }
-}
-
-fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, WriterError> {
-    let value = row
-        .get_str(field)
-        .map_err(|_| WriterError::Invalid("stored string"))?;
-    nonempty(value)?;
-    Ok(value)
-}
-
-fn status(row: &Document) -> Result<OutboxStatus, WriterError> {
-    match string(row, "status")? {
-        "guard_pending" => Ok(GUARD),
-        "pending" => Ok(PENDING),
-        "settled" => Ok(SETTLED),
-        "dead_letter" => Ok(OutboxStatus::DeadLetter),
-        _ => Err(WriterError::Invalid("stored status")),
-    }
-}
-
-fn encode<T: Serialize>(value: &T) -> Result<Document, WriterError> {
-    mongodb::bson::serialize_to_document(value).map_err(|_| WriterError::Invalid("outbox BSON"))
-}
-
-fn decode<T: serde::de::DeserializeOwned>(value: &Document) -> Result<T, WriterError> {
-    mongodb::bson::deserialize_from_document(value.clone())
-        .map_err(|_| WriterError::Invalid("stored outbox payload"))
-}
-
-fn same_identity(row: &Document, envelope: &Document) -> bool {
-    envelope
-        .iter()
-        .all(|(field, value)| row.get(field) == Some(value))
-}
-
-fn optional_document<'a>(
-    row: &'a Document,
-    field: &str,
-) -> Result<Option<&'a Document>, WriterError> {
-    row.get(field)
-        .map(|value| {
-            value
-                .as_document()
-                .ok_or(WriterError::Invalid("stored document"))
-        })
-        .transpose()
 }
