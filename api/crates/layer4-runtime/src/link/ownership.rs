@@ -164,6 +164,7 @@ impl MutationOwner {
         headers: &HeaderMap,
         provenance: &MutationProvenance,
         slot: Option<String>,
+        sandbox_owner_for_slot: bool,
     ) -> Result<Self, RuntimeError> {
         let agent = super::conversation::ownership_header(headers)?;
         let mut values = headers.get_all(SANDBOX_OWNER_HEADER).iter();
@@ -183,14 +184,17 @@ impl MutationOwner {
                     .map_err(|_| invalid())
             })
             .transpose()?;
+        let slotless = slot.is_none();
         if let Some(slot) = slot {
-            if sandbox.is_some() {
+            if sandbox.is_none() {
+                return Ok(Self::Agent(slot, agent));
+            }
+            if !sandbox_owner_for_slot {
                 return Err(invalid_target());
             }
-            return Ok(Self::Agent(slot, agent));
         }
         if agent.is_some()
-            || provenance.workspace_id.is_some()
+            || (slotless && provenance.workspace_id.is_some())
             || sandbox
                 .as_ref()
                 .is_some_and(|owner| owner.runtime != provenance.runtime)

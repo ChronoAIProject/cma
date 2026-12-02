@@ -55,6 +55,7 @@ pub(super) async fn dispatch<P, R>(
         name: action,
         descendants,
         home_bound,
+        sandbox_owner_for_slot,
         effect,
         checks,
     }: Action<P, R>,
@@ -73,7 +74,13 @@ where
         let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
         supervisor.verify_mutation_runtime(&provenance.runtime)?;
         let target = target.resolve(&supervisor, provenance)?;
-        let owner = MutationOwner::from_headers(&headers, provenance, target.slot)?;
+        let owner =
+            MutationOwner::from_headers(&headers, provenance, target.slot, sandbox_owner_for_slot)?;
+        // A prepared slot can be unowned before adoption. Once the Sandbox
+        // has confirmed custody, a headerless request must also pass its gate.
+        let unowned_sandbox = (sandbox_owner_for_slot
+            && matches!(owner, MutationOwner::Agent(_, None)))
+        .then(|| provenance.runtime.sandbox_id.clone());
         observation.presented_owner_epoch = match &owner {
             MutationOwner::Agent(_, owner) => owner.as_ref().map(|owner| owner.epoch),
             MutationOwner::Sandbox(_, owner) => owner.as_ref().map(|owner| owner.epoch),
@@ -95,9 +102,9 @@ where
             historical_workspace: target.workspace,
             historical_worktree: target.worktree,
         };
-        Ok((owner, mutation))
+        Ok((owner, unowned_sandbox, mutation))
     })();
-    let (owner, mutation) = match validated {
+    let (owner, unowned_sandbox, mutation) = match validated {
         Ok(ready) => ready,
         Err(error) => {
             let result = Err(error);
@@ -112,6 +119,17 @@ where
     let result = tokio::spawn(async move {
         let result = STARTUP_ACCESS_TOOL
             .scope(request.startup_access_tool, async {
+                let _sandbox_permit = match unowned_sandbox {
+                    Some(id) => Some(
+                        supervisor
+                            .manager_ownership
+                            .sandbox_session(&id, None)
+                            .await?
+                            .permit()
+                            .await?,
+                    ),
+                    None => None,
+                };
                 let session = owner.session(&supervisor).await?;
                 observation.confirmed_owner_epoch = observation.presented_owner_epoch;
                 let payload = request.request;
