@@ -33,8 +33,6 @@ async fn retained_worker_for(
                 actions: harness.actions.clone(),
             }),
             registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store, registry),
         },
         SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
     )

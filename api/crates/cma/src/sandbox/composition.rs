@@ -338,8 +338,6 @@ impl SandboxLifecycleComposition {
                     Arc::clone(&workspace_worker),
                 )),
                 registry,
-                updates: updates.clone(),
-                operations: dependencies.operations,
             },
             sandbox_config,
             dependencies.funding,

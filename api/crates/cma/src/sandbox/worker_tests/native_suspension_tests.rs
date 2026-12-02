@@ -132,11 +132,6 @@ impl Fixture {
                     actions: self.harness.actions.clone(),
                 }),
                 registry: self.harness.registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
-                operations: AgentOperationService::new(
-                    self.harness.store.clone(),
-                    self.harness.registry.clone(),
-                ),
             },
             config,
         );

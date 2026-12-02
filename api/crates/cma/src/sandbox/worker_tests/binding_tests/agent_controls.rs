@@ -128,8 +128,6 @@ impl Fixture {
                     workspace_worker,
                 )),
                 registry: registry.clone(),
-                updates: updates.clone(),
-                operations: operations.clone(),
             },
             SandboxWorkerConfig::new(MEMBER, DEPLOYMENT, image, policy.clone()).with_home_policy(
                 Some(HomeVolumePolicy {

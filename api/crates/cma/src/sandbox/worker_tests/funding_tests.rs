@@ -45,8 +45,6 @@ pub(super) fn worker_with_funding(
             actions: h.actions.clone(),
         }),
         registry: h.registry.clone(),
-        updates: DurableAgentUpdateRecorder::new(h.store.clone()),
-        operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
     };
     let mut config =
         SandboxWorkerConfig::new("funding-test", "test", runtime_image(), h.policy.clone());

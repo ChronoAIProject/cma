@@ -139,8 +139,6 @@ impl Fixture {
                     workspace_worker.clone(),
                 )),
                 registry: registry.clone(),
-                updates: updates.clone(),
-                operations: operations.clone(),
             },
             sandbox_config,
         );

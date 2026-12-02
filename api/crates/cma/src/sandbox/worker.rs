@@ -12,9 +12,7 @@ use layer2_core::agent_ownership::WorkScope;
 #[cfg(test)]
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
-use layer2_core::sandbox::{
-    AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
-};
+use layer2_core::sandbox::{Sandbox, SandboxPolicySource};
 use layer2_core::SandboxId;
 #[cfg(test)]
 use layer3_adapter::RuntimeHandle;
@@ -132,8 +130,6 @@ pub(crate) struct SandboxWorkerDependencies {
     #[cfg(test)]
     pub workspaces: Arc<dyn ProfileWorkspaceProvisioner>,
     pub registry: Arc<LiveAgentRegistry>,
-    pub updates: Arc<dyn AgentUpdateRecorder>,
-    pub operations: Arc<AgentOperationService>,
 }
 
 #[derive(Clone)]

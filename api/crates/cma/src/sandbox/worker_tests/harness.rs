@@ -85,8 +85,6 @@ impl Harness {
                 actions: actions.clone(),
             }),
             registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry.clone()),
         };
         let mut config =
             SandboxWorkerConfig::new("worker-a", "test", runtime_image(), policy.clone());
@@ -235,8 +233,6 @@ impl Harness {
                 actions: self.actions.clone(),
             }),
             registry: self.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store, self.registry.clone()),
         }
     }
 }

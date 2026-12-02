@@ -21,8 +21,6 @@ async fn startup_hold_backoff_applies_with_retry_policy_on_or_off_and_preserves_
                         actions: h.actions.clone(),
                     }),
                     registry: h.registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(h.store.clone()),
-                    operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
                 },
                 config,
             );
