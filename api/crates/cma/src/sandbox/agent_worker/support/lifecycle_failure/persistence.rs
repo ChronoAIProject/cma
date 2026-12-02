@@ -210,6 +210,10 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
         let _ = self.startup_hold.set(retry_not_before_ms);
     }
 
+    fn observe_startup_skill_failure(&self, failure: StartupSkillFailure) {
+        let _ = self.startup_skill_failure.set(failure);
+    }
+
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError> {
         self.writes.server_time_ms(self.claim).await
     }
@@ -356,16 +360,23 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         };
         let encoded = serialize_to_bson(&cause)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut marker = doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded};
+        if cause == RollbackCause::EffectRefused {
+            if let Some(failure) = self.startup_skill_failure.get() {
+                marker.insert(
+                    SKILL_FAILURE,
+                    serialize_to_bson(failure)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                );
+            }
+        }
         let outcome = self
             .update(
                 context,
                 &mut session,
                 self.filter(timing)?,
-                doc! {"$set": {
-                    "op_lease.phase": "fencing_rollback",
-                    "op_rollback_cause": &encoded,
-                }},
-                doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded},
+                doc! {"$set": &marker},
+                marker,
             )
             .await?;
         Ok(match outcome {

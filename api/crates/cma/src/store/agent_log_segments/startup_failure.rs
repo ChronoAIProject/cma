@@ -23,6 +23,7 @@ use crate::store::agents::read_agent;
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
+use crate::store::startup_open::{RESOLVED_SKILLS, SKILL_FAILURE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxStore;
 
@@ -262,7 +263,7 @@ impl Failure<'_> {
         self.rollback
             .check_startup_command(store, scope, &row, &current)
             .await?;
-        let projection = FailedProjection::new(&current, &claim.worktree, self)?;
+        let projection = FailedProjection::new(&current, &claim.worktree, self, &reservation)?;
         let witness = projection.witness(self, &reservation)?;
 
         let guarded = transition_with_fence_where(
@@ -313,7 +314,7 @@ impl Failure<'_> {
                     "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
                     "op_lease.phase": "", "op_lease.admitted_fence": "",
                     "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
-                    (crate::store::startup_open::RESOLVED_SKILLS): "",
+                    (RESOLVED_SKILLS): "", (SKILL_FAILURE): "",
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },

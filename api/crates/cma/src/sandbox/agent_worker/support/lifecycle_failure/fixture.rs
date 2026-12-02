@@ -14,6 +14,7 @@ impl AgentStartupWrites {
             claim,
             scope_is_current,
             startup_hold: std::sync::OnceLock::new(),
+            startup_skill_failure: std::sync::OnceLock::new(),
         }
         .reconcile_update(context, witness)
         .await

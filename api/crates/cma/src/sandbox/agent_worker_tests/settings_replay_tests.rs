@@ -123,7 +123,7 @@ pub(super) async fn exercise_corrupt_attachment() {
     fixture.database.drop().await.unwrap();
 }
 
-async fn test_client() -> Client {
+pub(super) async fn test_client() -> Client {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("C3 requires a disposable MongoDB replica set");
     Client::with_uri_str(&uri).await.unwrap()
@@ -184,6 +184,15 @@ pub(super) async fn exercise_lost_open_reply() {
     assert_eq!(
         &pending[RESOLVED_SKILLS],
         &mongodb::bson::serialize_to_bson(&selected_material).unwrap()
+    );
+    assert_eq!(
+        harness
+            .stored(&agent.id)
+            .await
+            .work
+            .resolved_skills
+            .as_ref(),
+        Some(&selected_material)
     );
     let pinned: OpenAgentCompletePayload = mongodb::bson::deserialize_from_document(
         pending
@@ -398,33 +407,7 @@ pub(super) async fn exercise_unowned_recording() {
 }
 
 pub(super) fn install_mongo_worker(fixture: &mut Fixture) {
-    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
-
-    let store = fixture.harness.store.clone();
-    let startup_writes = store.scoped_agent_startup_writes().unwrap();
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: fixture.harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: fixture.harness.registry.clone(),
-            updates: fixture.harness.updates.clone(),
-            operations: AgentOperationService::new(store.clone(), fixture.harness.registry.clone()),
-        },
-        AgentWorkerConfig::new(fixture.coordinator.instance_id.clone(), DEPLOYMENT_ID)
-            .with_ownership(Some(fixture.coordinator.clone())),
-    );
-    worker
-        .install_scoped_operations(
-            ScopedAgentOperations {
-                controls: worker.mongo_controls(store.clone()),
-                connections: worker.scoped_connections(store.clone()),
-            },
-            startup_writes,
-            layer3_adapter::codex::CodexConfig::default(),
-        )
-        .unwrap();
-    fixture.harness.worker = worker;
+    super::lifecycle_mongo::install_mongo_worker(fixture, Arc::new(EmptyAgentSkillResolver));
 }
 
 pub(super) async fn exercise_delete_during_open() {

@@ -44,6 +44,7 @@ pub(crate) struct AgentPurgePlan {
 pub(crate) enum AgentOpenError {
     Effect(PhaseBError),
     StartupHold,
+    Skill(crate::store::startup_open::StartupSkillFailure),
     Write(SandboxStoreError),
     StaleFence,
     Superseded,
@@ -317,6 +318,10 @@ impl AgentOperationClaim {
                 match opened {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
+                    Err(AgentOpenError::Skill(failure)) => {
+                        persistence.observe_startup_skill_failure(failure);
+                        Err(PhaseBError::Fatal)
+                    }
                     Err(AgentOpenError::StartupHold) => {
                         use layer2_core::sandbox::store::{
                             AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
