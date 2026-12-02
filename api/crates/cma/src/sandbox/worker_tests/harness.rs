@@ -29,23 +29,6 @@ impl ProfileWorkspaceProvisioner for WorkspaceRecorder {
     }
 }
 
-pub(crate) struct AgentStopRecorder {
-    pub(crate) actions: ActionLog,
-}
-
-#[async_trait::async_trait]
-impl LiveAgentStopper for AgentStopRecorder {
-    async fn stop_live_agents(
-        &self,
-        _sandbox: &Sandbox,
-        _runtime: Option<&RuntimeHandle>,
-        _operation_id: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        self.actions.push("stop-agents");
-        Ok(())
-    }
-}
-
 struct FixtureRuntimeRoute;
 
 #[async_trait::async_trait]

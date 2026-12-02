@@ -247,6 +247,7 @@ impl MongoSandboxStore {
         kind: MajorOpKind,
         id: &str,
         member: &str,
+        admitted_at_ms: Option<i64>,
     ) -> Result<ActiveOpLease, RetainedApplyError> {
         let previous = match row.get("op_lease") {
             None | Some(Bson::Null) => None,
@@ -255,15 +256,18 @@ impl MongoSandboxStore {
                     .map_err(|error| corrupt(error.to_string()))?,
             ),
         };
-        let now = self
-            .client
-            .database("admin")
-            .run_command(doc! { "hello": 1 })
-            .await
-            .map_err(RetainedApplyError::Driver)?
-            .get_datetime("localTime")
-            .map_err(|error| corrupt(error.to_string()))?
-            .timestamp_millis();
+        let now = match admitted_at_ms {
+            Some(admitted_at_ms) => admitted_at_ms,
+            None => self
+                .client
+                .database("admin")
+                .run_command(doc! { "hello": 1 })
+                .await
+                .map_err(RetainedApplyError::Driver)?
+                .get_datetime("localTime")
+                .map_err(|error| corrupt(error.to_string()))?
+                .timestamp_millis(),
+        };
         ActiveOpLease::successor(previous.as_ref(), id.into(), kind, member.into(), now)
             .ok_or_else(conflict)
     }

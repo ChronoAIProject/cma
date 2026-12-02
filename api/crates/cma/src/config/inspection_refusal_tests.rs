@@ -34,26 +34,17 @@ fn inspection_control_defaults_off_and_requires_staging() {
 }
 
 #[test]
-fn inspection_control_selects_one_sandbox_and_one_observation() {
-    type Expiry = fn(&InspectionRefusalControl, &SandboxId) -> Option<SystemTime>;
-    let close: Expiry = InspectionRefusalControl::process_close_expiry;
-    let publish: Expiry = InspectionRefusalControl::connection_publication_expiry;
+fn inspection_control_selects_process_close_for_one_sandbox() {
     let target = SandboxId(TARGET.into());
     let foreign = SandboxId(OTHER.into());
-    for (name, expiry, other_expiry) in [
-        ("CloseProcess", close, publish),
-        ("PublishConnection", publish, close),
-    ] {
-        let control = load(Some("staging"), Some(&format!("{TARGET}:{name}:200")))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            expiry(&control, &target),
-            Some(UNIX_EPOCH + Duration::from_secs(200)),
-        );
-        assert_eq!(expiry(&control, &foreign), None);
-        assert_eq!(other_expiry(&control, &target), None);
-    }
+    let control = load(Some("staging"), Some(&format!("{TARGET}:CloseProcess:200")))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        control.process_close_expiry(&target),
+        Some(UNIX_EPOCH + Duration::from_secs(200)),
+    );
+    assert_eq!(control.process_close_expiry(&foreign), None);
 }
 
 #[test]
@@ -62,7 +53,8 @@ fn inspection_control_requires_a_canonical_sandbox_and_bounded_expiry() {
         "*:CloseProcess:200".to_owned(),
         format!("{TARGET},{OTHER}:CloseProcess:200"),
         format!("{TARGET}:OpenConversation:200"),
-        format!("{TARGET}:PublishConnection"),
+        format!("{TARGET}:PublishConnection:200"),
+        format!("{TARGET}:CloseProcess"),
         format!("{TARGET}:CloseProcess:2801"),
         format!("{TARGET}:CloseProcess:200:extra"),
     ] {

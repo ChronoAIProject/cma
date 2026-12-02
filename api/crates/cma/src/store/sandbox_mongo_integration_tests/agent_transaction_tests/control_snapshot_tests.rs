@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -12,27 +11,15 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         reason: AgentStopReason::Owner,
         requested_at: NOW.into(),
     };
-    let operation = ControlOperation::new(ControlRequest::Stop(request));
-    let scheduled = operation
-        .request
-        .plan(claimed.clone())
+    let operation =
+        ControlOperation::for_owner_request(ControlRequest::Stop(request.clone())).unwrap();
+    let scheduled = store
+        .schedule_agent_stop(request)
+        .await
         .unwrap()
         .into_agent();
-    let stop_lease = control_lease(None, &operation, MajorOpKind::StopAgent, NOW);
-    let mut fields = agent_replacement_fields(&scheduled).unwrap();
-    fields.extend(operation.receipt_update(&scheduled).unwrap());
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_document(&stop_lease).unwrap(),
-    );
-    store
-        .agents
-        .update_one(
-            doc! { "_id": claimed.id.as_str(), "revision": i64::try_from(claimed.revision).unwrap() },
-            doc! { "$set": fields },
-        )
-        .await
-        .unwrap();
+    assert_eq!(scheduled.status, AgentStatus::Stopping);
+    assert!(scheduled.operation_fence() > claimed.operation_fence());
 
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let snapshot = load_control_snapshot(&store, operation.request.target(), &mut session, true)
@@ -40,19 +27,8 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         .unwrap();
     assert!(control_snapshot_matches(&operation, &scheduled, &snapshot));
 
-    let mut stopped = scheduled.clone();
-    stopped.work.settle(MINUTE.into());
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            MINUTE.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    store
-        .save_agent(scheduled.revision, stopped.clone())
-        .await
-        .unwrap();
+    let stopped = settle_stopped_snapshot(&store, &scheduled).await;
+
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let stopped_snapshot =
         load_control_snapshot(&store, operation.request.target(), &mut session, true)
@@ -63,34 +39,21 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         &scheduled,
         &stopped_snapshot
     ));
-    let delete_operation = ControlOperation::new(ControlRequest::Delete(AgentDeleteRequest {
+    let delete_request = AgentDeleteRequest {
         target: AgentControlTarget::from(&stopped),
         requested_at: TWO_MINUTES.into(),
-    }));
-    let deleting = delete_operation.request.plan(stopped).unwrap().into_agent();
-    let mut fields = agent_replacement_fields(&deleting).unwrap();
-    fields.extend(delete_operation.receipt_update(&deleting).unwrap());
-    let delete_lease = control_lease(
-        Some(&stop_lease),
-        &delete_operation,
-        MajorOpKind::DeleteAgent,
-        TWO_MINUTES,
-    );
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_document(&delete_lease).unwrap(),
-    );
-    store
-        .agents
-        .update_one(
-            doc! {
-                "_id": claimed.id.as_str(),
-                "revision": i64::try_from(deleting.revision - 1).unwrap(),
-            },
-            doc! { "$set": fields },
-        )
+    };
+    let delete_operation =
+        ControlOperation::for_owner_request(ControlRequest::Delete(delete_request.clone()))
+            .unwrap();
+    let deleting = store
+        .schedule_agent_delete(delete_request)
         .await
-        .unwrap();
+        .unwrap()
+        .into_agent();
+    assert_eq!(deleting.status, AgentStatus::Deleting);
+    assert!(deleting.operation_fence() > stopped.operation_fence());
+    let delete_lease = deleting.operation_lease().unwrap().clone();
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let deleting_snapshot =
         load_control_snapshot(&store, operation.request.target(), &mut session, true)
@@ -266,19 +229,30 @@ async fn agent_control_parent_fence_conflicts_with_a_concurrent_replacement() {
     client.database(&name).drop().await.unwrap();
 }
 
-fn control_lease(
-    previous: Option<&ActiveOpLease>,
-    operation: &ControlOperation,
-    kind: MajorOpKind,
-    at: &str,
-) -> ActiveOpLease {
-    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
-    ActiveOpLease::successor(
-        previous,
-        operation.id().into(),
-        kind,
-        "worker".into(),
-        now_ms,
-    )
-    .unwrap()
+pub(super) async fn settle_stopped_snapshot(store: &MongoSandboxStore, scheduled: &Agent) -> Agent {
+    // Snapshot tests begin from a recorded Stop and examine its terminal descendant.
+    let lease = scheduled.operation_lease().unwrap();
+    let mut stopped = scheduled.clone();
+    stopped.work.settle(MINUTE.into());
+    stopped
+        .transition(
+            AgentStatus::Stopped,
+            MINUTE.into(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+    store
+        .save_agent(scheduled.revision, stopped.clone())
+        .await
+        .unwrap();
+    let changed = store.agents.update_one(
+        doc! {"_id": stopped.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap(), "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap()},
+        doc! {"$set": {"agent_settled_operation": {"operation_id": &lease.op_id, "op_fence": i64::try_from(lease.op_fence).unwrap(), "observation_generation": i64::try_from(stopped.revision).unwrap()}}},
+    ).await.unwrap();
+    assert_eq!(changed.modified_count, 1);
+    assert_eq!(
+        store.get_agent(&stopped.id).await.unwrap(),
+        Some(stopped.clone())
+    );
+    stopped
 }
