@@ -3,7 +3,7 @@ use super::*;
 impl ManagedSandboxCredentials {
     pub(super) async fn reconcile_mint_result(
         &self,
-        custody: &dyn SandboxCredentialCustody,
+        grant: &IssuanceGrant<'_>,
         intent: &CredentialIssuance,
         material: CredentialMaterial,
         token: &SecretValue,
@@ -17,6 +17,11 @@ impl ManagedSandboxCredentials {
                 "credential result persistence requires exact reconciliation");
         }
 
+        let custody: &dyn SandboxCredentialCustody = match grant {
+            IssuanceGrant::Admitted { custody, .. } => *custody,
+            #[cfg(test)]
+            IssuanceGrant::Legacy { .. } => self.custody.as_ref(),
+        };
         let stored = custody
             .get(&intent.sandbox_id, intent.generation)
             .await
@@ -34,6 +39,18 @@ impl ManagedSandboxCredentials {
             None if matches!(accepted, Ok(false)) => {
                 // The guarded write refused this result and a fresh read found
                 // no custody. Revoke only the exact key returned by this mint.
+                let retained = match grant {
+                    IssuanceGrant::Admitted { custody, .. } => {
+                        custody.retain_rejected_mint(intent, &material).await
+                    }
+                    #[cfg(test)]
+                    IssuanceGrant::Legacy { .. } => Ok(()),
+                };
+                if let Err(error) = retained {
+                    tracing::warn!(sandbox_id = %intent.sandbox_id, operation_id = %intent.operation_id, error = %error,
+                        "rejected credential mint could not be durably handed off");
+                    return Err(CredentialError::Uncertain);
+                }
                 if let Err(error) = self
                     .revoke_rejected_mint(&material.authority.provider_key_id, token.expose())
                     .await

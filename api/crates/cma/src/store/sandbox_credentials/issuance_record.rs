@@ -20,6 +20,7 @@ use super::MongoSandboxCredentialStore;
 
 mod acceptance;
 mod create;
+mod rejected_mint;
 mod revive;
 
 enum IssuanceWriteError {
