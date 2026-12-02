@@ -4,6 +4,8 @@ import {
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
+import { lazyRoute } from '../routing/lazyRoute';
+import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import {
   connectionClient,
   connectionUrl,
@@ -13,7 +15,6 @@ import {
   type ConnectionTarget,
   type StartedConnection,
 } from './client';
-import { ConnectionWizardView } from './ConnectionWizardView';
 import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
@@ -22,6 +23,9 @@ import './Connections.css';
 export { RepositoryConnectionRepair } from './RepositoryConnectionRepair';
 
 const POLL_MS = 2000;
+const ConnectionWizardView = lazyRoute(() =>
+  import('./ConnectionWizardView').then((module) => ({ default: module.ConnectionWizardView })),
+);
 
 interface WizardProps {
   readonly target: ConnectionTarget;
@@ -463,30 +467,33 @@ function ConnectionSequence({
     setError('Your return to CMA could not be saved. Allow pop-ups or try again.');
     return false;
   };
+  const loading = <RouteLoading label="Loading connection options" />;
   return (
-    <ConnectionWizardView
-      {...{
-        report,
-        handoff,
-        running,
-        busy,
-        blocked,
-        sameTabUrl,
-        continueInSameTab,
-        error,
-        done,
-        forceSubscription,
-        description,
-        presentation,
-        dialogTitle,
-        onCancel,
-        onRetry,
-        connect,
-        cancel,
-        authorize,
-        repositoryRepair: repositoryRecovery ? target : undefined,
-        resumeRequired: intentRecovery.needsResume,
-      }}
-    />
+    <RouteContentBoundary resetKey={presentation} fallback={loading}>
+      <ConnectionWizardView
+        {...{
+          report,
+          handoff,
+          running,
+          busy,
+          blocked,
+          sameTabUrl,
+          continueInSameTab,
+          error,
+          done,
+          forceSubscription,
+          description,
+          presentation,
+          dialogTitle,
+          onCancel,
+          onRetry,
+          connect,
+          cancel,
+          authorize,
+          repositoryRepair: repositoryRecovery ? target : undefined,
+          resumeRequired: intentRecovery.needsResume,
+        }}
+      />
+    </RouteContentBoundary>
   );
 }

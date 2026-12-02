@@ -1,9 +1,8 @@
 import { Suspense, useContext, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
-import type { BotRoute } from './bots/BotPage';
 import { lazyRoute } from './routing/lazyRoute';
-import type { AppRoute } from './routing/routes';
+import type { AppRoute, BotRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
 import { UnavailableView } from './ConsoleViews';
 import { QueryIdentity } from './data/queryIdentity';
@@ -17,9 +16,6 @@ export function canManageBots(user: User, client: CmaWebClient): boolean {
 const BotPage = lazyRoute(() =>
   import('./bots/BotPage').then((module) => ({ default: module.BotPage })),
 );
-export function isBotRoute(route: AppRoute): route is BotRoute {
-  return ['bots', 'bot', 'bot_new'].includes(route.kind);
-}
 export function BotManagement({
   user,
   route,

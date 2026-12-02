@@ -24,6 +24,15 @@ export default defineConfig(({ command, mode }) => {
       recoveryEvidence(identity, recovery, inputRefusal),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          // Let Rollup combine small chunks with compatible importers to keep
+          // the route split from inflating the total compressed output.
+          experimentalMinChunkSize: 15_000,
+        },
+      },
+    },
     css: { postcss: { plugins: [systemText()] } },
     server: {
       fs: {

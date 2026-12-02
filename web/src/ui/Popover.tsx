@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { Popover as AriaPopover } from 'react-aria-components';
+import { Popover as AriaPopover } from 'react-aria-components/Popover';
 import type { MenuAlign, MenuSide } from './menuPlacement';
 import { usePresenceExiting } from './Presence';
 import { focusable } from './plate';
