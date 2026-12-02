@@ -640,3 +640,72 @@ async fn verify_provider_permit_readback(
         .unwrap();
     assert_eq!(read(store, &rollback, action).await.unwrap(), None);
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::agents::agent_document;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+    use mongodb::bson::{doc, oid::ObjectId, Bson};
+
+    let (client, name, store) = database().await;
+    let sandbox = active_sandbox("sbx_retained_page");
+    let make_row = |index| {
+        agent_document(&ready_agent(
+            &sandbox,
+            &format!("agt_retained_page_{index:03}"),
+        ))
+        .unwrap()
+    };
+    let expected: Vec<_> = (0..MAX_SANDBOX_LIFECYCLE_AGENTS).map(make_row).collect();
+    store.agents.insert_many(expected.clone()).await.unwrap();
+    let filter = doc! {"sandbox_id": sandbox.id.as_str(), "status": "ready"};
+    let mut session = client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    assert_eq!(
+        store
+            .retained_agents_in_scope(&mut scope, filter.clone())
+            .await
+            .unwrap(),
+        expected
+    );
+    scope.release().abort_guarded().await.unwrap();
+
+    for overflow_id in [
+        Bson::String("agt_retained_page_overflow".into()),
+        Bson::ObjectId(ObjectId::new()),
+        Bson::Int32(42),
+    ] {
+        let mut extra = make_row(MAX_SANDBOX_LIFECYCLE_AGENTS);
+        extra.insert("_id", overflow_id.clone());
+        store.agents.insert_one(extra).await.unwrap();
+        let mut scope = TransactionScope::start(&mut session).await.unwrap();
+        let outcome = store
+            .retained_agents_in_scope(&mut scope, filter.clone())
+            .await;
+        match overflow_id {
+            Bson::String(_) => assert!(matches!(
+                outcome,
+                Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            )),
+            _ => assert!(matches!(
+                outcome,
+                Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+            )),
+        }
+        scope.release().abort_guarded().await.unwrap();
+        assert_eq!(
+            store
+                .agents
+                .delete_one(doc! {"_id": overflow_id})
+                .await
+                .unwrap()
+                .deleted_count,
+            1
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}

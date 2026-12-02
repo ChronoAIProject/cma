@@ -28,24 +28,30 @@ impl MongoSandboxStore {
             )
             .await
             .map_err(ApplyError::Driver)?;
+        let captured_ids = rows
+            .iter()
+            .map(|row| {
+                row.get_str("_id")
+                    .map_err(|error| corrupt(error.to_string()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if rows.len() < MAX_SANDBOX_LIFECYCLE_AGENTS {
             return Ok(rows);
         }
-        let last_id = rows[MAX_SANDBOX_LIFECYCLE_AGENTS - 1]
-            .get_str("_id")
-            .map_err(|error| corrupt(error.to_string()))?;
+        // Exclude the exact captured identities. Mongo field range predicates
+        // type-bracket their comparison and can miss an extra malformed ID.
         let overflow = scope
             .find_projected(
                 &self.agents,
-                doc! {"$and": [filter, doc! {"_id": {"$gt": last_id}}]},
+                doc! {"$and": [filter, doc! {"_id": {"$nin": captured_ids}}]},
                 doc! {"_id": 1},
             )
             .await
             .map_err(ApplyError::Driver)?;
-        if overflow.is_some() {
-            return Err(corrupt(
-                "too many Agents for a retained Sandbox operation".into(),
-            ));
+        if let Some(row) = overflow {
+            row.get_str("_id")
+                .map_err(|error| corrupt(error.to_string()))?;
+            return Err(conflict());
         }
         Ok(rows)
     }
