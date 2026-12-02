@@ -64,7 +64,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn seed_acce
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
-            "_id": sandbox.id.as_str(), "record": {
+            "_id": sandbox.id.as_str(), "document_schema_version": 1_i64, "record": {
                 "operation_id": op_id, "sandbox_id": sandbox.id.as_str(),
                 "owner": sandbox.owner.as_str(), "generation": 1_i64,
                 "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),

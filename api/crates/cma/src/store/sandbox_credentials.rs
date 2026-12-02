@@ -1,7 +1,7 @@
 //! Encrypted custody for one-time NyxID values awaiting sandbox delivery.
 
 mod binding;
-mod custody;
+pub(super) mod custody;
 #[cfg(test)]
 mod fixtures;
 pub(super) mod issuance;
@@ -9,6 +9,7 @@ mod issuance_record;
 #[cfg(test)]
 mod provided_tests;
 pub(super) mod purge;
+pub(super) mod retirement_identity;
 
 use layer2_core::{seconds_from_rfc3339, SandboxId, StoreError, SubjectId};
 use mongodb::bson::{doc, Document};
@@ -27,6 +28,12 @@ use super::schema::{ensure_collections, DOCUMENT_SCHEMA_VERSION};
 pub(super) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
 pub(super) const SANDBOX_CREDENTIAL_REVOCATIONS: &str = "sandbox_credential_revocations";
 const CREDENTIAL_KIND: &str = "sandbox-credential";
+
+pub(in crate::store) fn decode_issuance_record(
+    row: Document,
+) -> Result<crate::sandbox::CredentialIssuance, CredentialCustodyError> {
+    issuance_record::decode(row)
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

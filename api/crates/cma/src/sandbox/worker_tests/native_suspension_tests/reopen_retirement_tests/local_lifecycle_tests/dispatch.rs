@@ -125,7 +125,12 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
         );
         let at = layer2_core::now_rfc3339();
         let (reviving, _, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
-        seed_accepted_mint(&database, &reviving, "fixture-reopen-mint").await;
+        seed_accepted_mint(
+            &database,
+            &reviving,
+            "mint_00000000-0000-4000-8000-000000000036",
+        )
+        .await;
         let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
         let ctx = readback
             .read_admitted_sandbox_operation(&reviving.id, shard)

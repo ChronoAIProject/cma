@@ -310,7 +310,9 @@ pub(crate) use encryption::AuthEncryptionKey;
 pub use mongo::MongoStores;
 pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
-pub(crate) use sandbox_credentials::MongoSandboxCredentialStore;
+pub(crate) use sandbox_credentials::{
+    custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
+};
 pub(crate) use sandbox_mongo::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
 };

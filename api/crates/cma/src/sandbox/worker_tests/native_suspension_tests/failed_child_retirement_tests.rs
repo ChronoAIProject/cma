@@ -84,13 +84,13 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
                 "_id": parent.id.as_str(),
                 "document_schema_version": 1_i64,
                 "record": {
-                    "operation_id": "synthetic-original-mint",
+                    "operation_id": "mint_00000000-0000-4000-8000-000000000024",
                     "sandbox_id": parent.id.as_str(),
                     "owner": parent.owner.as_str(),
                     "generation": 1_i64,
                     "identity": {
                         "kind": "prepared",
-                        "provider_identity": "test-issuer",
+                        "provider_identity": "a".repeat(64),
                         "request_digest": "b".repeat(64),
                     },
                     "original_holder": "test-manager",

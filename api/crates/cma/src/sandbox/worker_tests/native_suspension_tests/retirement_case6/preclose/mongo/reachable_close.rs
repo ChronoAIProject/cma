@@ -96,7 +96,12 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     let parent = seed.get_sandbox(&member.sandbox_id).await.unwrap().unwrap();
     seed.seed_b5_owned_route(&database, &parent, "capacity", "e")
         .await;
-    seed_accepted_mint(&database, &parent, "fixture-capacity-mint").await;
+    seed_accepted_mint(
+        &database,
+        &parent,
+        "mint_00000000-0000-4000-8000-000000000032",
+    )
+    .await;
     let fixture = Fixture::new().await;
     let build_admission = async |name: &str| {
         let mut sandbox = fixture.harness.create().await;

@@ -1,7 +1,11 @@
 use super::*;
-use layer3_adapter::hosted::HostedAgentOpenSettings;
-use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate};
-use tokio::sync::mpsc;
+use layer3_adapter::hosted::{HostedBackend, HostedMutationReceipt};
+
+#[derive(Clone)]
+pub(super) struct Backend {
+    pub(super) pools: Arc<Pools>,
+    pub(super) backend: InMemoryHostedBackend,
+}
 
 #[async_trait::async_trait]
 impl HostedBackend for Backend {
@@ -71,29 +75,6 @@ impl HostedBackend for Backend {
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
         self.backend.exchange_mutation(handle, request).await
     }
-    async fn attach_agent(
-        &self,
-        handle: &RuntimeHandle,
-        slot: &AgentSlot,
-        authority_fence: u64,
-        conversation_id: &str,
-        cwd: &str,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        self.backend
-            .attach_agent(
-                handle,
-                slot,
-                authority_fence,
-                conversation_id,
-                cwd,
-                settings,
-                updates,
-            )
-            .await
-    }
-
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await
     }

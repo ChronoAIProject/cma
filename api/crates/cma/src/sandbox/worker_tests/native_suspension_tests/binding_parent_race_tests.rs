@@ -1,28 +1,34 @@
 //! The parent changes inside the current reserved adoption/status attempt.
 use super::*;
-use layer3_adapter::HomeVolumeStore;
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn due_reserved_status_proof_preserves_concurrent_parent_revision_and_children() {
     let mut unprotected = Vec::new();
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     for boundary in [false, true] {
-        let (fixture, active, now) = active_fixture().await;
-        let agent =
-            lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-        let homes = fixture.homes.inventory().await.unwrap();
-        let calls = fixture.backend.calls.snapshot();
-        let actions = fixture.harness.actions.snapshot();
+        let clock = Arc::new(ProviderClock::default());
+        clock.freeze();
+        let (client, name, store) = database().await;
+        let store = Arc::new(store);
+        let now = SystemTime::now();
+        let (active, provider, homes, config) = seed_binding(&store, now).await;
+        let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
+        agent.conversation.runtime_generation = Some(1);
+        store.create_agent(agent.clone()).await.unwrap();
+        let original_homes = homes.inventory().await.unwrap();
+        let calls = provider.calls.snapshot();
         let permits = Arc::new(Semaphore::new(1));
         let fired = Arc::new(AtomicBool::new(false));
         let observed = fired.clone();
-        let store = fixture.harness.store.clone();
         let mut changed = active.clone();
         changed.revision += 1;
         changed.name = "concurrent parent revision".into();
         let newer = changed.clone();
         let expected_revision = active.revision;
+        let writer = store.clone();
         let hook: StatusHook = Arc::new(move |point| {
-            let store = store.clone();
+            let store = writer.clone();
             let newer = newer.clone();
             let observed = observed.clone();
             Box::pin(async move {
@@ -32,50 +38,49 @@ async fn due_reserved_status_proof_preserves_concurrent_parent_revision_and_chil
             })
         });
         let backend = SlowBackend {
-            inner: fixture.backend.clone(),
+            inner: provider.clone(),
             adoption: Duration::from_secs(3),
             status: Duration::from_secs(3),
+            clock: clock.clone(),
             permits: permits.clone(),
             status_hook: Some(hook),
         };
-        let mut config = CodexSandboxSpec::default();
-        config.deployment.image.uri = runtime_image();
-        let adapter = Arc::new(
-            CodexAdapter::with_backend(backend, config).with_home_volumes(fixture.homes.clone()),
-        );
+        let adapter =
+            Arc::new(CodexAdapter::with_backend(backend, config).with_home_volumes(homes.clone()));
         let reconciler = SandboxReconciler::new(
-            fixture.harness.store.clone(),
+            store.clone(),
             adapter,
-            Arc::new(fixture.harness.policy.clone()),
+            Arc::new(harness.policy.clone()),
             "test".into(),
         );
         // The first five-second attempt expires before either fault hook.
         assert!(reconciler.run_due(now).await.unwrap());
         assert!(!fired.load(Ordering::SeqCst));
         assert!(reconciler.binding_is_held(&active.id));
-        tokio::time::advance(Duration::from_secs(30)).await;
+        advance_retry_backoff().await;
         assert!(!reconciler.run_due(now).await.unwrap());
         assert!(!fired.load(Ordering::SeqCst));
         let started = tokio::time::Instant::now();
         assert!(!reconciler.run_due(now).await.unwrap());
-        assert_eq!(started.elapsed(), Duration::from_secs(6));
+        assert_elapsed(started, 6);
         assert!(fired.load(Ordering::SeqCst));
         assert_eq!(permits.available_permits(), 1);
-        assert_eq!(fixture.harness.stored(&active.id).await, changed);
+        assert_eq!(
+            store.get_sandbox(&active.id).await.unwrap(),
+            Some(changed.clone())
+        );
         let held = reconciler.binding_is_held(&active.id);
         // Finish the retained cleanup tail while the raced binding is held.
         assert!(reconciler.run_due(now).await.unwrap());
-        assert_eq!(fixture.homes.inventory().await.unwrap(), homes);
-        assert_eq!(fixture.backend.calls.snapshot(), calls);
-        assert_eq!(fixture.harness.actions.snapshot(), actions);
-        assert_eq!(
-            fixture.harness.store.get_agent(&agent.id).await.unwrap(),
-            Some(agent)
-        );
-        assert_eq!(fixture.harness.stored(&active.id).await, changed);
+        assert_eq!(homes.inventory().await.unwrap(), original_homes);
+        assert_eq!(provider.calls.snapshot(), calls);
+        assert!(harness.actions.snapshot().is_empty());
+        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(changed));
         if !held || !reconciler.binding_is_held(&active.id) {
             unprotected.push(boundary);
         }
+        client.database(&name).drop().await.unwrap();
     }
     assert!(
         unprotected.is_empty(),

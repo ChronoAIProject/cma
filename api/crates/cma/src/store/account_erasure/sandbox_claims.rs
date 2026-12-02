@@ -178,6 +178,13 @@ pub(super) async fn acknowledge_owner_release(
 }
 
 pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Result<u64, Error> {
+    use super::retirement_deferral::{erasure_error, qualify, Removal};
+
+    enum Page {
+        Removed(u64),
+        Deferred,
+        Blocked,
+    }
     let mut session = db.client().start_session().await?;
     start_transaction(&mut session).await?;
     let sandboxes = majority_collection::<Document>(db, "sandboxes");
@@ -201,9 +208,9 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
                 })?;
             let sandbox = read_sandbox(&row).map_err(|_| Error::InvalidRecord("sandboxes"))?;
             if sandbox.status != SandboxStatus::Retired || archive_holds(&row) {
-                return Ok(None);
+                return Ok(Page::Blocked);
             }
-            let owner = sandbox.owner;
+            let owner = &sandbox.owner;
             let lease =
                 guards::retirement_lease(&row).map_err(|error| error.attribute(owner.as_str()))?;
             let quota_required = lease.is_some()
@@ -214,21 +221,24 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
                 && !OutboxDebtStore::verify_quota_release_acknowledgement(&row)
                     .map_err(guards::debt_error)?
             {
-                return Ok(None);
+                return Ok(Page::Blocked);
             }
             if owners.insert(owner.clone())
                 && !debts
-                    .settled_for_owner(&mut session, &owner)
+                    .settled_for_owner(&mut session, owner)
                     .await
                     .map_err(guards::debt_error)?
                     .is_closed()
             {
-                return Ok(None);
+                return Ok(Page::Blocked);
             }
-            if let Some(lease) = lease {
-                if !guards::settled_retirement(db, &mut session, &owner, &row, &lease).await? {
-                    return Ok(None);
-                }
+            match qualify(db, &mut session, &row, &sandbox)
+                .await
+                .map_err(|error| erasure_error(error).attribute(owner.as_str()))?
+            {
+                Removal::Ready => {}
+                Removal::Deferred => return Ok(Page::Deferred),
+                Removal::Blocked => return Ok(Page::Blocked),
             }
         }
         let count = sandboxes
@@ -236,19 +246,24 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             .session(&mut session)
             .await?
             .deleted_count;
-        Ok(Some(count))
+        Ok(Page::Removed(count))
     }
     .await;
     match result {
-        Ok(Some(count)) => match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(count),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => Err(error.into()),
-        },
+        Ok(page @ (Page::Removed(_) | Page::Deferred)) => {
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(match page {
+                    Page::Removed(count) => count,
+                    Page::Deferred | Page::Blocked => 0,
+                }),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(error.into()),
+            }
+        }
         refused => {
             session.abort_guarded().await?;
-            refused.map(|count| count.unwrap_or_default())
+            refused.map(|_| 0)
         }
     }
 }
