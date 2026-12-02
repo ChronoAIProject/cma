@@ -167,13 +167,12 @@ async fn child_publication_between_snapshot_and_retirement_prevents_admission() 
     child.revision += 1;
     child.updated_at = NOW.into();
     store.save_agent(prior, child).await.unwrap();
-    let session = scope.release();
-    let result = apply_after_snapshot(&store, &member, NOW, &sources, &mut *session).await;
+    let result = scoped::apply_after_snapshot(&store, &member, NOW, &sources, &mut scope).await;
     assert!(matches!(
         result,
         Err(ApplyError::Driver(_)) | Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
-    session.abort_transaction().await.unwrap();
+    scope.release().abort_transaction().await.unwrap();
     assert_eq!(
         store.get_sandbox(&member.sandbox_id).await.unwrap(),
         Some(original)

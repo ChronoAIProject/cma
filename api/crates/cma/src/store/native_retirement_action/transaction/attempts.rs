@@ -1,0 +1,81 @@
+use super::*;
+
+pub(in crate::store::native_retirement_action) enum RetirementTransactionStart {
+    Runner,
+    CallerScope,
+}
+
+pub(in crate::store::native_retirement_action) enum RetirementAttemptError {
+    Start(mongodb::error::Error),
+    Body(ApplyError),
+}
+
+impl From<ApplyError> for RetirementAttemptError {
+    fn from(error: ApplyError) -> Self {
+        Self::Body(error)
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn retirement_transaction<T>(
+        &self,
+        apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
+        confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
+    ) -> Result<T, SandboxStoreError> {
+        self.retirement_transaction_attempts(RetirementTransactionStart::Runner, apply, confirm)
+            .await
+    }
+
+    pub(in crate::store::native_retirement_action) async fn retirement_transaction_attempts<T, E>(
+        &self,
+        start: RetirementTransactionStart,
+        apply: impl AsyncFn(&mut ClientSession) -> Result<T, E>,
+        confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
+    ) -> Result<T, SandboxStoreError>
+    where
+        E: Into<RetirementAttemptError>,
+    {
+        let mut tx = self.client.start_session().await.map_err(unavailable)?;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            crate::store::contention::backoff(attempt).await;
+            if matches!(start, RetirementTransactionStart::Runner) {
+                start_transaction(&mut tx).await.map_err(unavailable)?;
+            }
+            let result = match apply(&mut tx).await.map_err(Into::into) {
+                Ok(result) => result,
+                // The starter owns cleanup for a failed snapshot barrier.
+                Err(RetirementAttemptError::Start(error)) => return Err(unavailable(error)),
+                Err(RetirementAttemptError::Body(error)) => {
+                    let aborted = tx.abort_guarded().await;
+                    match error {
+                        ApplyError::Driver(error)
+                            if retryable_body_error(&error)
+                                && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                        {
+                            aborted.map_err(unavailable)?;
+                            continue;
+                        }
+                        ApplyError::Driver(error) => {
+                            let original = error
+                                .get_custom::<super::OutboxIdentityCollision>()
+                                .map_or(&error, |collision| &collision.0);
+                            return Err(unavailable(original));
+                        }
+                        ApplyError::Domain(error) => return Err(error),
+                    }
+                }
+            };
+            match commit_transaction(&mut tx).await {
+                CommitOutcome::Committed => return Ok(result),
+                CommitOutcome::Retry(_) => continue,
+                CommitOutcome::Unknown(error) => {
+                    return confirm(result).await?.ok_or_else(|| unavailable(error));
+                }
+                CommitOutcome::Failed(error) => return Err(unavailable(error)),
+            }
+        }
+        Err(SandboxStoreError::Unavailable(
+            "retirement commit could not be confirmed".into(),
+        ))
+    }
+}

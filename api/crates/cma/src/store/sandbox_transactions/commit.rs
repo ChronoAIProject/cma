@@ -262,14 +262,15 @@ impl MongoSandboxStore {
                 }
                 Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string()).into()),
             };
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
+            let scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
                     last_transient = Some(error.to_string());
                     continue;
                 }
-                return Err(SandboxStoreError::Unavailable(error.to_string()).into());
-            }
-            let receipt = match apply_transaction(self, &mut session, &transaction).await {
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string()).into()),
+            };
+            let receipt = match apply_transaction(self, scope, &transaction).await {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
                     let _ = session.abort_guarded().await;
