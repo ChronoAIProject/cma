@@ -141,8 +141,21 @@ async fn prepared_open_ready_preserves_an_independent_parent_renewal() {
     let open_proof = proof(&agent, &observed.worktree);
     let now = layer2_core::now_rfc3339();
     let until = crate::store::sandbox_mongo_integration_tests::work_lease_deadline();
+    // Active parents have no queued ordinary work under numbered admission.
+    // Establish the retained ordinary claim that this renewal must preserve.
+    let previous = observed.sandbox.revision;
+    observed
+        .sandbox
+        .work
+        .claim("parent-worker".into(), &now, until)
+        .unwrap();
+    observed.sandbox.revision += 1;
+    store
+        .save_sandbox(previous, observed.sandbox.clone())
+        .await
+        .unwrap();
     observed.sandbox = store
-        .claim_sandbox_work(&observed.sandbox.id, "parent-worker", now.clone(), until)
+        .get_sandbox(&observed.sandbox.id)
         .await
         .unwrap()
         .unwrap();
