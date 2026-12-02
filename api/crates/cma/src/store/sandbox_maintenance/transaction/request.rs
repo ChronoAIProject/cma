@@ -82,6 +82,23 @@ impl MaintenanceRequest {
 }
 
 impl MongoSandboxStore {
+    /// The current placement owner of the Sandbox's shard owns the operations
+    /// that maintenance admits for it.
+    pub(in crate::store) fn sandbox_admission_member(
+        &self,
+        id: &SandboxId,
+    ) -> Result<String, SandboxStoreError> {
+        let shard = layer2_core::sandbox_shard_id(id.as_str());
+        self.sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+            .and_then(|view| view.owner_of(shard).map(|owner| owner.instance_id.clone()))
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable(
+                    "Sandbox maintenance placement is unavailable".into(),
+                )
+            })
+    }
+
     /// Use the same participant writes as maintenance admission so a turn
     /// committed after the snapshot forces the image-update attempt to retry.
     pub(in crate::store) async fn fence_image_update_idle(
@@ -219,16 +236,7 @@ impl Admission {
             }
             _ => return Err(SandboxStoreError::Conflict),
         };
-        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
-        let member = store
-            .sandbox_admission_routing()
-            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-            .and_then(|view| view.owner_of(shard).map(|owner| owner.instance_id.clone()))
-            .ok_or_else(|| {
-                SandboxStoreError::Unavailable(
-                    "Sandbox maintenance placement is unavailable".into(),
-                )
-            })?;
+        let member = store.sandbox_admission_member(&sandbox.id)?;
         let epoch = match row.get("owner_epoch") {
             Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
             Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,

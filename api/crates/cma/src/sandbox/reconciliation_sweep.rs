@@ -458,6 +458,12 @@ mod b6_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn image_update_followup_lost_after_original_revive_is_admitted_once_work_settles() {
+        super::tests::policy_tests::explicit_updates::mongo_followup_recovery().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn two_daily_boundaries_and_release_drift_never_start_update() {
         super::tests::policy_tests::explicit_updates::mongo_release_drift().await;
     }

@@ -125,7 +125,10 @@ impl RetainedReviveBatch {
         let encoded = serde_json::to_vec(self.dispatched.receipt())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let result = format!("{:x}", Sha256::digest(encoded));
-        store
+        // A replayed publication does not rebuild the mutation, so it checks
+        // the committed row for a retained follow-up instead.
+        let mut followup = None;
+        let published = store
             .publish_retained_revive(
                 ctx,
                 &self.payload_sha256,
@@ -164,6 +167,7 @@ impl RetainedReviveBatch {
                         verified,
                     };
                     let mutation = reopen.prepare_publication(at)?;
+                    followup = Some(mutation.sandbox.pending_followup_update().is_some());
                     let attachments = reopen
                         .agents
                         .iter()
@@ -182,7 +186,30 @@ impl RetainedReviveBatch {
                     ))
                 },
             )
-            .await
+            .await?;
+        if matches!(published, Confirmed::Applied(()) | Confirmed::Replayed(()))
+            && followup != Some(false)
+        {
+            continue_image_update(store, ctx).await;
+        }
+        Ok(published)
+    }
+}
+
+/// Op 7 is committed. Admit its retained Op 8 target in a separate
+/// transaction and wake the dispatcher. A deferred or failed attempt keeps the
+/// target on the Active row, and the reconciler continues it.
+async fn continue_image_update(store: &MongoSandboxStore, ctx: &OperationContext) {
+    if let Err(error) = store
+        .continue_image_update_followup(&ctx.sandbox_id, &ctx.lease.owner_member)
+        .await
+    {
+        tracing::warn!(
+            sandbox_id = %ctx.sandbox_id,
+            revive_operation_id = %ctx.lease.op_id,
+            error = %error,
+            "image update follow-up admission failed; the reconciler continues it"
+        );
     }
 }
 

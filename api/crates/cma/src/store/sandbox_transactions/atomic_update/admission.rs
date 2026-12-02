@@ -12,7 +12,6 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
-use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{self, doc, Bson};
 use mongodb::ClientSession;
 
@@ -75,12 +74,14 @@ impl MongoSandboxStore {
     }
 
     /// Check the accepted request before resolving a current release or trying
-    /// to admit another Revive. The caller joins its ingress receipt in this session.
+    /// to admit another Revive. Only the contracts replay an accepted request
+    /// directly; production replays it through Sandbox maintenance.
+    #[cfg(test)]
     pub(in crate::store) async fn replay_paused_image_update(
         &self,
         session: &mut ClientSession,
-        sandbox: &SandboxId,
-        owner: &SubjectId,
+        sandbox: &layer2_core::SandboxId,
+        owner: &layer2_core::SubjectId,
         request_id: &str,
         target_image: &str,
     ) -> Result<Option<(Sandbox, ImageUpdateIntent)>, ApplyError> {

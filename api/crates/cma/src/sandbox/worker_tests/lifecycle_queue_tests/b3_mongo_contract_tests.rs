@@ -86,6 +86,18 @@ pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
     ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
     reviving: &Sandbox,
 ) -> Sandbox {
+    complete_retained_revive_on_boot(store, ctx, reviving, &"b".repeat(32)).await
+}
+
+/// Publish the original-image Revive through the production receipt, with the
+/// replacement Pod reporting `boot`. Publication continues any admitted image
+/// update follow-up, so the returned row is the committed successor state.
+pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
+    store: Arc<MongoSandboxStore>,
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    reviving: &Sandbox,
+    boot: &str,
+) -> Sandbox {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::sandbox::worker::lifecycle::reopen_owned::{
         ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
@@ -95,12 +107,11 @@ pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
 
     let source = reviving.retained_runtime_binding().unwrap();
     let home = &reviving.retained_home_recovery().unwrap().home_identity;
-    let boot = "b".repeat(32);
     let status: RuntimeStatus = serde_json::from_value(serde_json::json!({
         "sandbox_id": reviving.id.as_str(),
         "generation": ctx.runtime_generation,
         "home_identity": home,
-        "boot_id": &boot,
+        "boot_id": boot,
         "installation_ready": true,
         "credential_ready": true,
         "restore_pending": false,
@@ -142,7 +153,7 @@ pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
                 sandbox_id: reviving.id.to_string(),
                 generation: ctx.runtime_generation,
                 home_identity: home.clone(),
-                boot_id: boot,
+                boot_id: boot.to_owned(),
             },
             attempt: ReopenAttempt::Revive,
             now_ms: now,

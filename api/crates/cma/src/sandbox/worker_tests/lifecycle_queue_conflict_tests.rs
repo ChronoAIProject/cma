@@ -456,13 +456,38 @@ pub(super) async fn verify_c1b_paused_update_replay() {
         .await
         .unwrap();
     assert_eq!(denied.status(), StatusCode::NOT_FOUND);
-    let active = complete_c1b_retained_revive(restarted_store, &replay, &admitted).await;
-    assert_eq!(active.status, SandboxStatus::Active);
+    // The original-image Revive commits and its publisher admits the pinned
+    // target under the same request, even after the owner route restarted.
+    let rotating = complete_c1b_retained_revive(restarted_store.clone(), &replay, &admitted).await;
+    let update = restarted_store
+        .read_admitted_sandbox_operation(&paused.id, shard)
+        .await
+        .unwrap()
+        .expect("Op 7 publication must admit the pinned target");
     assert_eq!(
-        active.runtime.as_ref().unwrap().runtime_version,
-        original.runtime_version
+        update.lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage
     );
-    assert_eq!(active.lifecycle.home, paused.lifecycle.home);
-    assert_eq!(active.pending_followup_update(), Some(target.as_str()));
+    assert_eq!(update.lease.op_fence, replay.lease.op_fence + 1);
+    assert_eq!(rotating.status, SandboxStatus::Rotating);
+    assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
+    assert_eq!(rotating.pending_followup_update(), None);
+    assert_eq!(
+        rotating.admitted_runtime_update_target(),
+        Some(target.as_str())
+    );
+    assert_eq!(
+        rotating.lifecycle.rollback_image.as_deref(),
+        Some(original.runtime_version.as_str())
+    );
+    assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
+    let (_, pinned) = restarted_store
+        .read_image_update_target(&update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pinned.target_image, target);
+    assert_eq!(pinned.original.runtime_version, original.runtime_version);
+    assert_eq!(rotating.runtime.as_ref(), Some(&pinned.original));
     client.database(&name).drop().await.unwrap();
 }

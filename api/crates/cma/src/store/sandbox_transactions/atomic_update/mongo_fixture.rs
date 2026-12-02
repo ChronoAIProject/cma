@@ -80,6 +80,58 @@ impl MongoSandboxStore {
         self.get_sandbox(&reviving.id).await.unwrap().unwrap()
     }
 
+    /// Commit Op 7 without its publisher's continuation: the process stopped
+    /// after Active committed and before Op 8 was admitted.
+    pub(crate) async fn publish_original_image_without_followup_fixture(
+        &self,
+        ctx: &OperationContext,
+        reviving: &Sandbox,
+    ) -> Sandbox {
+        let source = reviving.retained_runtime_binding().unwrap();
+        let runtime = layer3_adapter::RuntimeHandle::new(source.runtime_id.clone());
+        let observation: layer3_adapter::RuntimeStatus =
+            serde_json::from_value(serde_json::json!({
+                "sandbox_id": reviving.id.as_str(),
+                "generation": ctx.runtime_generation,
+                "home_identity": &reviving.retained_home_recovery().unwrap().home_identity,
+                "boot_id": "c".repeat(32),
+                "installation_ready": true,
+                "credential_ready": true,
+                "restore_pending": false,
+                "agent_processes": 0,
+            }))
+            .unwrap();
+        self.publish_original_image_fixture(ctx, reviving, &runtime, &observation)
+            .await
+    }
+
+    /// Hold an Active follow-up behind one Agent whose turn has not settled.
+    pub(crate) async fn seed_working_followup_agent(&self, sandbox: &Sandbox) -> Agent {
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            insert_agent, ready_agent,
+        };
+        let mut agent = ready_agent(sandbox, "agt-b4-followup-working");
+        agent.status = AgentStatus::Working;
+        insert_agent(self, &agent, &sandbox.updated_at).await;
+        agent
+    }
+
+    /// Settle the held Agent's turn so the follow-up may fence and park it.
+    pub(crate) async fn settle_followup_agent_fixture(&self, working: &Agent) -> Agent {
+        let mut ready = working.clone();
+        ready.status = AgentStatus::Ready;
+        let result = self
+            .agents
+            .replace_one(
+                doc! {"_id": working.id.as_str()},
+                crate::store::agents::agent_document(&ready).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+        ready
+    }
+
     pub(crate) async fn admit_image_update_followup_fixture(
         &self,
         expected: &Sandbox,
