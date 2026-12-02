@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import type { TaskAcceptance } from '@cma/client';
-import type { AgentStatus, SandboxStatus } from '../api/types';
+import type { AgentStatus, SandboxStatus, SandboxSummary } from '../api/types';
 import { observedActivity } from '../agent/activityStatus';
 import { currentAgentStatus } from '../agent/status';
 import { observedTaskStatus, type TaskStatus } from '../shell/taskStatus';
 import { AGENT_DETAIL } from '../test/agent';
-import { workspaceFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { taskPresentation } from '../shell/taskPresentation';
+import { agentListAction } from '../shell/treePresentation';
 import { conversationFromTranscript } from '../agent/conversation';
 import { agentVisual, type AgentVisualAction } from './agentVisual';
 
@@ -156,26 +158,52 @@ it('uses the observed parent operation and preserves a terminal child', () => {
   expect(agentVisual({ status: 'working', sandbox: { status: 'active' } }).action).toBe('working');
 });
 
-it('shows a parked parent update as static attention', () => {
-  const sandbox = {
-    status: 'active',
-    lifecycle: {
-      result: {
-        operationId: 'update-operation',
-        state: 'failed',
-        code: 'runtime_update_parked',
-        continuing: false,
-        actions: ['observe'],
-      },
-    },
-  } as const;
-  // Task presentation reports the settled parked parent as needing attention.
-  expect(agentVisual({ status: 'working', task: 'needs_attention', sandbox })).toEqual({
-    action: 'question',
-    label: 'Needs attention',
-    canAnimate: false,
-  });
-});
+// Rows derive task attention from the parent through task presentation, then draw it.
+function parentVisual(sandbox: SandboxSummary) {
+  const agent = workspaceFixture('working').agents[0]!;
+  const task = taskPresentation(agent, sandbox, 'fresh');
+  return {
+    task,
+    visual: agentVisual({ status: agent.status, sandbox, task: task?.status }),
+    listAction: agentListAction(agent.status, sandbox, task),
+  };
+}
+
+// An Active parked parent stays Active, so its attention reaches the Agent through
+// task presentation; a Paused parked parent governs its child and reports itself.
+it.each([
+  ['active', { action: 'question', label: 'Needs attention', canAnimate: false }, 'question'],
+  [
+    'paused',
+    { action: 'failed', label: 'Runtime update needs attention', canAnimate: false },
+    'failed',
+  ],
+] as const)(
+  'shows a working Agent under a settled %s parked update as static attention',
+  (status, expected, action) => {
+    const { task, visual, listAction } = parentVisual(parkedRuntimeResultFixture(status));
+    expect(task).toMatchObject({
+      status: 'needs_attention',
+      parentNotice: 'Runtime update failed',
+    });
+    expect(visual).toEqual(expected);
+    expect(listAction).toBe(action);
+  },
+);
+
+it.each([
+  ['active', { action: 'working', label: 'Working', canAnimate: true }, 'working'],
+  ['paused', { action: 'rest', label: 'Paused', canAnimate: false }, 'rest'],
+] as const)(
+  'shows no attention for the same working Agent under a healthy %s parent',
+  (status, expected, action) => {
+    const { task, visual, listAction } = parentVisual(sandboxFixture(status));
+    expect(task?.status).not.toBe('needs_attention');
+    expect(task?.parentNotice).toBeUndefined();
+    expect(visual).toEqual(expected);
+    expect(listAction).toBe(action);
+  },
+);
 
 it('preserves the distinction between a stopped turn and a stopped Agent', () => {
   const row = { ...workspaceFixture().agents[0]!, taskStatus: 'stopped' as const };
