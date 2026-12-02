@@ -1,12 +1,16 @@
+import { subscribeToPageFocus } from './pageFocus';
+
 /** Revalidate on a foreground return while leaving hidden tabs idle. */
 export function subscribeForeground(refresh: () => void) {
   const foreground = () => {
     if (document.visibilityState !== 'hidden') refresh();
   };
-  document.addEventListener('visibilitychange', foreground);
+  const unsubscribe = subscribeToPageFocus((focused) => {
+    if (focused) foreground();
+  });
   window.addEventListener('focus', foreground);
   return () => {
-    document.removeEventListener('visibilitychange', foreground);
+    unsubscribe();
     window.removeEventListener('focus', foreground);
   };
 }
