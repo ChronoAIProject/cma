@@ -78,16 +78,19 @@ it('does not open a late Agent observation after the owner closes creation', asy
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toContain('same-key');
 });
 
-it('opens the admitted bootstrap Agent during provisioning with its actual Starting status', async () => {
-  const client = clientFor({
-    readAgent: async () => BOOTSTRAP_AGENT,
-    readSandbox: async () => ({ ...bootstrapSandbox(), owner: 'owner' }),
-  });
-  const view = show(client, 'wsp_1', 'sbx_1');
-  await advance();
-  expect(view.onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
-  expect(client.createAgentLifecycle).not.toHaveBeenCalled();
-});
+it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
+  'opens the admitted bootstrap Agent during %s with its actual Starting status',
+  async (opKind) => {
+    const client = clientFor({
+      readAgent: async () => BOOTSTRAP_AGENT,
+      readSandbox: async () => ({ ...bootstrapSandbox(opKind), owner: 'owner' }),
+    });
+    const view = show(client, 'wsp_1', 'sbx_1');
+    await advance();
+    expect(view.onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
+    expect(client.createAgentLifecycle).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [
@@ -130,6 +133,27 @@ it.each([
     'no lifecycle',
     BOOTSTRAP_AGENT,
     { ...bootstrapSandbox(), owner: 'owner', lifecycle: undefined },
+  ],
+  [
+    'missing parent operation',
+    BOOTSTRAP_AGENT,
+    {
+      ...bootstrapSandbox(),
+      owner: 'owner',
+      lifecycle: { ...bootstrapSandbox().lifecycle!, operation: undefined },
+    },
+  ],
+  [
+    'parent operation is rolling back',
+    BOOTSTRAP_AGENT,
+    {
+      ...bootstrapSandbox(),
+      owner: 'owner',
+      lifecycle: {
+        ...bootstrapSandbox().lifecycle!,
+        operation: { ...bootstrapSandbox().lifecycle!.operation!, phase: 'fencing_rollback' },
+      },
+    },
   ],
 ] as const)('does not open bootstrap creation with %s', async (_reason, agent, parent) => {
   const view = show(clientFor({ readAgent: async () => agent, readSandbox: async () => parent }));

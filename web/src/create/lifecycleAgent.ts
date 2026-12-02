@@ -46,11 +46,10 @@ export function useLifecycleAgent(
               signal.aborted ||
               parent.id !== detail.sandbox.id ||
               parent.owner !== viewerId ||
-              (parent.status !== 'active' &&
-                !bootstrapInputAllowed(detail, parent, viewerId, operationId)) ||
               parent.lifecycle === undefined ||
-              parent.lifecycle.operation !== undefined ||
-              parent.lifecycle.checkpoint !== undefined
+              (parent.status === 'active'
+                ? parent.lifecycle.operation !== undefined
+                : !bootstrapInputAllowed(detail, parent, viewerId, operationId))
             )
               return undefined;
             return detail;

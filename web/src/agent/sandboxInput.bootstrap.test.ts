@@ -160,7 +160,11 @@ it.each([
       ...bootstrapSandbox('claim_prepared_sandbox'),
       lifecycle: {
         ...bootstrapSandbox('claim_prepared_sandbox').lifecycle!,
-        operation: { opId: 'claim-prepared', opKind: 'claim_prepared_sandbox', phase: 'fencing_rollback' },
+        operation: {
+          opId: 'claim-prepared',
+          opKind: 'claim_prepared_sandbox',
+          phase: 'fencing_rollback',
+        },
       },
     },
     'alice',
