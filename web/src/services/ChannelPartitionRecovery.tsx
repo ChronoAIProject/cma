@@ -1,3 +1,5 @@
+import { focusTarget } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PartitionInspection } from '../api-client/cmaeg/types';
 import { usePartitionRead } from '../data/services/partitions';
@@ -112,7 +114,7 @@ export function ChannelPartitionRecovery({
   useEffect(() => {
     if (requested && active && details.current) {
       details.current.open = true;
-      summary.current?.focus();
+      focusTarget(summary.current);
     }
   }, [requested, active]);
 
@@ -126,15 +128,14 @@ export function ChannelPartitionRecovery({
     const focused = document.activeElement;
     if (active && details.current?.open && (focused === origin || focused === document.body)) {
       const inspect = inspectButton.current;
-      if (inspect && !inspect.disabled) inspect.focus();
-      else summary.current?.focus();
+      focusTarget(inspect && !inspect.disabled ? inspect : summary.current);
     }
   }, [active, busy, message]);
 
   useLayoutEffect(() => {
     if (reviewingReset || !restoreResetButton.current) return;
     restoreResetButton.current = false;
-    if (active && details.current?.open) resetButton.current?.focus();
+    if (active && details.current?.open) focusTarget(resetButton.current);
   }, [active, reviewingReset]);
 
   function cancelReset() {
@@ -192,8 +193,7 @@ export function ChannelPartitionRecovery({
     resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
     if (resetFocusOrigin.current) {
       const inspect = inspectButton.current;
-      if (inspect && !inspect.disabled) inspect.focus();
-      else summary.current?.focus();
+      focusTarget(inspect && !inspect.disabled ? inspect : summary.current);
     }
     running.current = true;
     setOperation('reset');
@@ -359,9 +359,9 @@ export function ChannelPartitionRecovery({
         {saved.unavailable ? (
           <Alert tone="warning">This browser could not read the saved reset request.</Alert>
         ) : null}
-        <p role="status" className={resetting ? undefined : 'sr-only'}>
+        <AsyncStatus as="p" live="polite" className={resetting ? undefined : 'sr-only'}>
           {resetting ? 'Resetting partition…' : null}
-        </p>
+        </AsyncStatus>
         {!resetting && retained ? (
           <Alert tone="warning">
             A previous reset is awaiting confirmation. Retrying uses its original partition, Agent,
