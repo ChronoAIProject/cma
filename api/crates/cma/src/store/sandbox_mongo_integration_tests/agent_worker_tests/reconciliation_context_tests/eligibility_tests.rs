@@ -80,6 +80,7 @@ async fn eligibility_contract(reuse: bool) {
         buckets: &buckets,
         placement_revision: 1,
     };
+    closed_reads.lock().unwrap().clear();
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
         connections
@@ -109,6 +110,7 @@ async fn eligibility_contract(reuse: bool) {
     closing.requested_stop_reason = None;
     closing.revision += 1;
     replace_agent_fixture(&store, &closing).await;
+    closed_reads.lock().unwrap().clear();
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
         connections
