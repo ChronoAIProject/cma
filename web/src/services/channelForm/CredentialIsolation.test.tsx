@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelCredentials, channelRequest, defaultSource } from './model';
+import { enterChannelField } from './fields.test-support';
 import { validateRelayAuthoring } from './relayAuthoring';
 
 const available: RelayDiscovery = {
@@ -206,23 +207,24 @@ it('creates from the visible producer after switching types without submitting h
       <ChannelEditor ownerSubject="owner" onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
-  enter('Channel name', 'Fresh Discord');
-  enter('Provider agent key', 'provider-private');
+  enterChannelField('Channel name', 'Fresh Discord');
+  enterChannelField('Provider agent key', 'provider-private');
   const select = (label: string) => {
     fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
     fireEvent.click(screen.getByRole('option', { name: label }));
   };
   select('Direct Telegram bot');
-  enter('Telegram bot token', 'hidden-telegram-private');
-  enter('Telegram webhook secret', 'hidden-webhook-private');
+  enterChannelField('Telegram bot token', 'hidden-telegram-private');
+  enterChannelField('Telegram webhook secret', 'hidden-webhook-private');
   select('Direct WhatsApp Business');
-  enter('Meta access token', bundle.access_token);
+  enterChannelField('Meta access token', bundle.access_token);
   select('Direct Discord bot');
-  enter('Discord bot user ID', '77');
-  enter('Model', 'gpt-fixture');
-  enter('Discord bot token', 'visible-discord-private');
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  enterChannelField('Discord bot user ID', '77');
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Discord bot token', 'visible-discord-private');
+  const create = screen.getByRole('button', { name: 'Create channel' });
+  await act(async () => fireEvent.click(create));
+  expect(done).toHaveBeenCalledOnce();
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.credentials).toEqual({
     agent_key: 'provider-private',

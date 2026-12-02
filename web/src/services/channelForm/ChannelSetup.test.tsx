@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { ChannelEditor } from '../ChannelEditor';
+import { enterChannelField } from './fields.test-support';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,10 +33,10 @@ it('focuses a blank channel name before other required fields and submits a trim
     ['NyxID channel key', 'fixture-channel-key'],
     ['Provider agent key', 'fixture-agent-key'],
   ] as const) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    enterChannelField(label, value);
   }
-  fireEvent.click(create);
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await act(async () => fireEvent.click(create));
+  expect(fetcher).toHaveBeenCalledOnce();
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).name).toBe('Relay updates');
 });
 
