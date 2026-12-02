@@ -10,6 +10,7 @@ use layer2_core::sandbox::{RuntimeBinding, SandboxCheckpointRef};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
+mod admission_replay;
 mod channel_route;
 
 fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
@@ -826,23 +827,38 @@ async fn workspace_removal_requires_historical_deleted_agent_worktree() {
             .await
             .unwrap();
     }
+    let workspace_filter = doc! {"_id": workspace.id.as_str()};
+    let before = store
+        .workspaces
+        .find_one(workspace_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!before.contains_key("workspace_removal_victims"));
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, at.clone());
+    assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
+
+    let mut unlinked = worktree.clone();
+    unlinked.agent_id = None;
+    store.create_worktree(unlinked.clone()).await.unwrap();
+    assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
     assert_eq!(
-        store
-            .begin_workspace_removal(&workspace.id, &workspace.owner, at.clone())
-            .await,
-        Err(SandboxStoreError::Conflict),
+        store.workspaces.find_one(workspace_filter).await.unwrap(),
+        Some(before)
     );
     assert_eq!(
-        store.get_workspace(&workspace.id).await.unwrap(),
-        Some(workspace.clone())
+        store.get_worktree(&unlinked.id).await.unwrap(),
+        Some(unlinked)
     );
     assert_eq!(
         store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
         events
     );
 
-    store.create_worktree(worktree).await.unwrap();
+    let revision = worktree.revision;
+    worktree.revision += 1;
+    store.save_worktree(revision, worktree).await.unwrap();
     let removal = store
         .begin_workspace_removal(&workspace.id, &workspace.owner, at)
         .await

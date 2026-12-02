@@ -216,3 +216,175 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         .is_none());
     assert_eq!(state.sandbox_events[&parent.id].len(), 1);
 }
+
+#[tokio::test]
+async fn workspace_removal_admission_requires_a_linked_deleted_child() {
+    let store = InMemorySandboxStore::default();
+    let parent = sandbox();
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_removal_finality".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Ready;
+    workspace.ready_at = Some(NOW.into());
+    let mut child = agent("agt_historical_delete", "historical-conversation", 2);
+    child.workspace_id = workspace.id.clone();
+    child.status = AgentStatus::Deleted;
+    child.deleted_at = Some(NOW.into());
+    child.work.settle(NOW.into());
+    let mut tree = Worktree {
+        id: child.worktree_id.clone(),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Removed,
+        agent_id: None,
+        revision: 1,
+    };
+    {
+        let mut state = store.lock();
+        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        state
+            .workspaces
+            .insert(workspace.id.clone(), workspace.clone());
+        state.agents.insert(child.id.clone(), child.clone());
+        state.worktrees.insert(tree.id.clone(), tree.clone());
+        state.agent_logs.insert(
+            child.id.clone(),
+            vec![AgentLogEntry {
+                agent_id: child.id.clone(),
+                seq: child.conversation.last_seq,
+                appended_at: NOW.into(),
+                kind: AgentLogKind::Deleted,
+            }],
+        );
+    }
+    let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
+    assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
+    {
+        let mut state = store.lock();
+        assert_eq!(state.workspaces.get(&workspace.id), Some(&workspace));
+        assert!(!state.workspace_effects.contains_key(&workspace.id));
+        assert!(!state.sandbox_events.contains_key(&parent.id));
+        assert_eq!(state.agents.get(&child.id), Some(&child));
+        assert_eq!(state.worktrees.get(&tree.id), Some(&tree));
+        tree.agent_id = Some(child.id);
+        state.worktrees.insert(tree.id.clone(), tree);
+    }
+    assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
+}
+
+#[tokio::test]
+async fn workspace_removal_replay_preserves_an_admission_after_guarded_pause() {
+    use crate::sandbox::lifecycle_test_support::retained_launch_home;
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = sandbox();
+    parent.revision = 1;
+    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water = 1;
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.boot_id = Some("a".repeat(32));
+    runtime.provision_generation = Some(1);
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_removal_replay".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Ready;
+    workspace.ready_at = Some(NOW.into());
+    let tree = Worktree {
+        id: WorktreeId("wkt_paused_orphan".into()),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Ready,
+        agent_id: None,
+        revision: 1,
+    };
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    store.create_worktree(tree.clone()).await.unwrap();
+    let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
+    let removing = remove().await.unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    let before = store.lock().workspace_effects[&workspace.id].clone();
+    assert!(before.agents.is_empty());
+    assert_eq!(before.worktrees, [tree.id.clone()]);
+    assert_eq!(before.lease.op_kind, MajorOpKind::RemoveWorkspace);
+
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        workspace_timestamp_ms(NOW).unwrap(),
+    )
+    .unwrap();
+    let mut pausing = parent.clone();
+    pausing
+        .begin_pause(NOW.into(), None, lease.clone())
+        .unwrap();
+    store
+        .save_sandbox(parent.revision, pausing.clone())
+        .await
+        .unwrap();
+    let mut paused = pausing.clone();
+    paused
+        .complete_lifecycle_runtime_suspension(&lease.owner_member, lease.op_fence, NOW.into())
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&pausing),
+            sandbox: paused.clone(),
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: NOW.into(),
+            events: vec![SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Paused,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
+
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(remove().await, Ok(removing.clone()));
+    assert_eq!(
+        store.get_workspace(&workspace.id).await.unwrap(),
+        Some(removing)
+    );
+    assert_eq!(store.get_worktree(&tree.id).await.unwrap(), Some(tree));
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+    {
+        let state = store.lock();
+        let after = &state.workspace_effects[&workspace.id];
+        assert_eq!(after.lease, before.lease);
+        assert_eq!(after.originating_fence, before.originating_fence);
+        assert_eq!(after.agents, before.agents);
+        assert_eq!(after.worktrees, before.worktrees);
+        assert!(after.target.is_none());
+        assert!(after.directory_removal.is_none());
+    }
+    assert!(store
+        .pending_workspace_removal_paths(&paused)
+        .unwrap()
+        .is_empty());
+}

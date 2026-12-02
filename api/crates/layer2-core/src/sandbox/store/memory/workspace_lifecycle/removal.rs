@@ -83,21 +83,15 @@ pub(super) fn advance_active_removal(
         || parent.owner != claimed.owner
         || parent.lifecycle.checkpoint_capture.is_some()
         || state.sandboxes.get(&parent.id) != Some(parent)
-        || !victims_match(state, claimed, effect)
     {
         return Err(SandboxStoreError::Conflict);
     }
+    validate_removal_victims(state, claimed, effect)?;
     let children: Vec<_> = effect
         .agents
         .iter()
         .map(|id| state.agents[id].clone())
         .collect();
-    if children
-        .iter()
-        .any(|agent| agent.status == AgentStatus::Deleted && !qualified_child_delete(state, agent))
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
     if victims_are_terminal(state, claimed, effect) {
         return Ok(Some(children));
     }
@@ -167,6 +161,33 @@ pub(super) fn victims_are_terminal(
             .worktrees
             .iter()
             .all(|id| state.worktrees[id].status == WorktreeStatus::Removed)
+}
+
+pub(super) fn validate_removal_victims(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<(), SandboxStoreError> {
+    if !victims_match(state, workspace, effect)
+        || effect.agents.iter().any(|id| {
+            let agent = &state.agents[id];
+            agent.status == AgentStatus::Deleted && !qualified_child_delete(state, agent)
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
+    effect.worktrees.iter().all(|id| {
+        let tree = &state.worktrees[id];
+        tree.status == WorktreeStatus::Removed
+            || tree
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| state.agents[agent].status != AgentStatus::Deleted)
+    })
 }
 
 fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectState) -> bool {
@@ -324,15 +345,18 @@ pub(super) fn settle_offline_memory(
         .ok_or(SandboxStoreError::Conflict)?;
     if workspace.status != WorkspaceStatus::Removing
         || effect.lease.op_kind != MajorOpKind::RemoveWorkspace
-        || !victims_match(state, workspace, effect)
     {
         return Err(SandboxStoreError::Conflict);
     }
+    validate_removal_victims(state, workspace, effect)?;
     if parent.status == SandboxStatus::Retired {
         if !victims_are_terminal(state, workspace, effect) {
             return Err(SandboxStoreError::SandboxNotReady);
         }
         return finish_memory_removal(state, workspace, at);
+    }
+    if !can_settle_offline(state, effect) {
+        return Ok(workspace.clone());
     }
 
     let mut candidate = state.clone();

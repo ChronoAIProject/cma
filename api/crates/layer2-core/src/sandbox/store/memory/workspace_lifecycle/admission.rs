@@ -1,6 +1,6 @@
 //! In-memory Workspace and removal admission.
 
-use super::removal::workspace_victims;
+use super::removal::{can_settle_offline, validate_removal_victims, workspace_victims};
 use super::*;
 
 #[async_trait]
@@ -253,8 +253,10 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             workspace_timestamp_ms(&now)?,
         )?;
         (effect.agents, effect.worktrees) = workspace_victims(&state, &next);
+        validate_removal_victims(&state, &next, &effect)?;
         if offline
             && (!offline_parent(parent)
+                || (parent.status == SandboxStatus::Paused && !can_settle_offline(&state, &effect))
                 || (parent.status == SandboxStatus::Retired
                     && !victims_are_terminal(&state, &next, &effect)))
         {
