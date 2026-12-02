@@ -7,6 +7,8 @@ use super::{
     bind_test_address, doc, get, Document, Fixture, Instant, Router, StatusCode, TcpListener,
 };
 
+mod identity;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn composed_http_create_and_get_use_default_tokio_stack() {
@@ -23,6 +25,9 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
 
     // Keep recovery work from claiming the newly admitted Sandbox while its
     // initial operation and Created event are being checked.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let inventory_addr = listener.local_addr().unwrap().to_string();
+    let identity_origin = format!("http://{inventory_addr}");
     let inventory =
         Router::new().fallback_service(get(|path: axum::extract::OriginalUri| async move {
             assert!(path.path().starts_with("/apis/"));
@@ -33,9 +38,8 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
                 "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
             }))
         }));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let inventory_addr = listener.local_addr().unwrap().to_string();
-    let provider = tokio::spawn(async move { axum::serve(listener, inventory).await.unwrap() });
+    let upstream = identity::routes(&identity_origin).merge(inventory);
+    let provider = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
     let bind = bind_test_address();
     let origin = format!("http://{bind}");
@@ -48,6 +52,14 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
         .args(["--exact", &selector, "--ignored", "--nocapture"])
         .env(CHILD, "1")
         .env_remove("RUST_MIN_STACK")
+        .env("CHRONO_AUTH_MODE", "provider")
+        .env("CHRONO_NYXID_BASE_URL", &identity_origin)
+        .env(
+            "CHRONO_NYXID_PUBLIC_URL",
+            "https://identity.fixture.example",
+        )
+        .env("CHRONO_NYXID_CLIENT_ID", "synthetic-client")
+        .env("CHRONO_NYXID_CLIENT_SECRET", "synthetic-value")
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
@@ -56,10 +68,13 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
     let http = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
+    identity::sign_in(&http, &origin).await;
     let response = http
         .post(format!("{origin}/api/v1/sandboxes"))
+        .bearer_auth(identity::ACCESS_TOKEN)
         .header("Idempotency-Key", "composed-http-default-stack")
         .json(&json!({
             "sandbox_profile": {
@@ -108,6 +123,7 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
 
     let response = http
         .get(format!("{origin}/api/v1/sandboxes/{id}"))
+        .bearer_auth(identity::ACCESS_TOKEN)
         .send()
         .await
         .unwrap();
