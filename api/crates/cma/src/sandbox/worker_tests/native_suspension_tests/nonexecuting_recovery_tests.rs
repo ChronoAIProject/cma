@@ -111,6 +111,8 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
     fixture.finish().await;
 }
 
+#[path = "interrupted_workspace_fixture.rs"]
+mod interrupted_workspace_fixture;
 #[path = "quiescence_recovery_tests.rs"]
 mod quiescence_recovery_tests;
 
@@ -440,48 +442,7 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally() {
-    use crate::sandbox::workspace_worker::{
-        WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
-    };
-    let (f, admitted, workspace, mut now) = admitted().await;
-    let active = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
-    f.provider
-        .backend
-        .interrupted_workspace
-        .store(true, Ordering::SeqCst);
-    let worker = WorkspaceWorker::new(
-        WorkspaceWorkerDependencies {
-            store: f.store.clone(),
-            adapter: f.adapter(TARGET),
-        },
-        WorkspaceWorkerConfig::new("workspace-after-recovery", "test"),
-    );
-    now += Duration::from_secs(6);
-    assert!(worker.run_one(&workspace.id, now).await.unwrap());
-    let failed = f.store.get_workspace(&workspace.id).await.unwrap().unwrap();
-    assert_eq!(failed.status, WorkspaceStatus::Failed);
-    assert!(failed.work_is_settled());
-    assert!(failed.work.lease.is_none());
-    assert_eq!(
-        failed.failed.as_ref().unwrap().class,
-        "workspace_runtime_rejected"
-    );
-    assert!(!worker
-        .run_one(&workspace.id, now + Duration::from_secs(60))
-        .await
-        .unwrap());
-    assert_eq!(f.stored(&active.id).await.status, SandboxStatus::Active);
-    assert_eq!(
-        f.provider
-            .backend
-            .calls
-            .snapshot()
-            .iter()
-            .filter(|call| *call == "workspace-indeterminate")
-            .count(),
-        1
-    );
-    f.finish().await;
+    interrupted_workspace_fixture::exercise().await;
 }
 
 #[tokio::test]
