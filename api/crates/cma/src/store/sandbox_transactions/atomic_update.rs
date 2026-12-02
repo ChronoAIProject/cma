@@ -22,6 +22,7 @@ mod late_target_tests;
 mod manual_ingress;
 #[cfg(test)]
 mod mongo_fixture;
+pub(in crate::store) mod pause_handoff;
 mod permits;
 #[cfg(test)]
 mod worker_fixture;
