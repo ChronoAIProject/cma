@@ -104,7 +104,7 @@ async fn prepares_only_the_empty_default_workspace_without_credentials() {
         &supervisor,
         2,
         2,
-        Some("prepared"),
+        None,
         InitializeWorkspacePayload {
             rt_op_id: "b".repeat(64),
             workspace: workspace_plan("prepared", "workspace"),
@@ -120,7 +120,7 @@ async fn prepares_only_the_empty_default_workspace_without_credentials() {
         &supervisor,
         3,
         3,
-        Some("prepared"),
+        None,
         InitializeWorkspacePayload {
             rt_op_id: "c".repeat(64),
             workspace: workspace_plan("prepared", "workspace"),
