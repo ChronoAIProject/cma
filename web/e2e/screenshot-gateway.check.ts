@@ -2,8 +2,8 @@ import { expect } from '@playwright/test';
 import { test } from './screenshot-regression.fixture';
 
 test.describe('Event Gateway', () => {
-  test.beforeEach(async ({ page, appearance, viewport }) => {
-    await page.goto('/event-gateway');
+  test.beforeEach(async ({ page, appearance, viewport, openFixturePage }) => {
+    await openFixturePage('/event-gateway');
     await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
       appearance === 'dark' ? 1 : 0,
     );
