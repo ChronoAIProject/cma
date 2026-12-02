@@ -69,9 +69,11 @@ impl SandboxClient {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn with_reclaimer(mut self, reclaimer: BatchSandboxReclaimer) -> Self {
+    pub(super) fn with_reclaimer(mut self, reclaimer: BatchSandboxReclaimer) -> Self {
         self.reclaimer = Some(reclaimer);
+        self.cleanup_authority = None;
         self
     }
 
