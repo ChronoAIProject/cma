@@ -1,5 +1,6 @@
 import { useCommand } from '../data/command';
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { PageHeader } from '../ui/PageHeader';
@@ -111,7 +112,7 @@ export function BotCreate({
   });
   const busy = creation.isPending;
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [step]);
   const submit = async () => {
     if (!authority.canRead() || submitting.current || busy) return;

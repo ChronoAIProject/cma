@@ -54,7 +54,7 @@
     "widgetRole": 0
   },
   "bots": {
-    "focus": 1,
+    "focus": 0,
     "statusRole": 0,
     "busyState": 0,
     "abortController": 0,
