@@ -9,7 +9,7 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
   fileBase64,
@@ -159,7 +159,7 @@ export function FileWorkspace({
     load,
     cancelInitialListing,
   );
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!active) return;
     const request = createRequestCancellation();
     lifetime.current = request;
