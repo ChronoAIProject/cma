@@ -118,14 +118,23 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_checkout_refusal_survives_deadline_and_preserves_the_original_command() {
     for segmented in [false, true] {
-        Box::pin(recover_after_lost_checkout_refusal(segmented)).await;
+        Box::pin(recover_after_lost_checkout_refusal(segmented, false)).await;
     }
 }
 
-async fn recover_after_lost_checkout_refusal(segmented: bool) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn replacement_checkout_deadline_preserves_predecessor_and_settles_original_command() {
+    for segmented in [false, true] {
+        Box::pin(recover_after_lost_checkout_refusal(segmented, true)).await;
+    }
+}
+
+async fn recover_after_lost_checkout_refusal(segmented: bool, replacement_expires: bool) {
     use super::startup_failure_tests::pending_startup_command;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::store::skill_result_test_support::assert_format;
-    use mongodb::bson::{doc, DateTime, Document};
+    use mongodb::bson::{doc, Document};
 
     let (fixture, receiver) = scoped_receiver().await;
     let harness = &fixture.harness;
@@ -186,17 +195,7 @@ async fn recover_after_lost_checkout_refusal(segmented: bool) {
         )),
     );
 
-    let lease = fixture.lease(&original.id).await;
-    let expired = DateTime::now().timestamp_millis() - 1;
-    let due = layer2_core::now_rfc3339();
-    let update = fixture.database.collection::<Document>("agents").update_one(
-        doc! {"_id": original.id.as_str(), "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap()},
-        doc! {"$set": {
-            "op_lease.lease_until_ms": expired, "op_lease.deadline_at_ms": expired,
-            "work_ready_at": &due, "record.work.ready_at": &due,
-        }},
-    ).await.unwrap();
-    assert_eq!(update.matched_count, 1);
+    expire_checkout_attempt(&fixture, &original.id).await;
     fixture.run(&fixture.candidate(&original.id).await).await;
 
     let failed = harness.stored(&original.id).await;
@@ -258,7 +257,7 @@ async fn recover_after_lost_checkout_refusal(segmented: bool) {
         failed.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
     );
-    harness
+    let replacement = harness
         .store
         .begin_agent_worktree_recovery(
             &failed.id,
@@ -269,6 +268,63 @@ async fn recover_after_lost_checkout_refusal(segmented: bool) {
         )
         .await
         .unwrap();
+    if replacement_expires {
+        expire_checkout_attempt(&fixture, &original.id).await;
+        assert_eq!(
+            fixture.run(&fixture.candidate(&original.id).await).await,
+            ScheduleOutcome::Completed
+        );
+        let terminal = harness.stored(&original.id).await;
+        assert_eq!(terminal.status, AgentStatus::Failed);
+        assert_eq!(
+            terminal.failure.as_ref().unwrap().class,
+            "agent_startup_deadline"
+        );
+        assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+        assert_eq!(receiver.count(ReceiverEffect::Purge), 2);
+        let calls = receiver.mutations();
+        let Some(HostedMutation::PurgeSlot(purge)) = calls.last() else {
+            panic!("replacement rollback must call fenced Purge");
+        };
+        assert_eq!(purge.request.worktree.as_ref().unwrap().name, "wt-2");
+        let original_tree = harness
+            .store
+            .get_worktree(&failed.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(original_tree.status, WorktreeStatus::Failed);
+        assert_eq!(original_tree.branch, worktree.branch);
+        assert_eq!(
+            terminal.work.worktree_recoveries,
+            replacement.work.worktree_recoveries
+        );
+        assert_eq!(
+            terminal.work.worktree_recoveries[0].original_failure,
+            *failure
+        );
+        let new_tree = harness
+            .store
+            .get_worktree(&replacement.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(new_tree.status, WorktreeStatus::Removed);
+        let command = commands.find_one(command_filter).await.unwrap().unwrap();
+        assert_eq!(command.get_str("status").unwrap(), "failed");
+        assert_eq!(
+            command.get_document("startup_operation").unwrap(),
+            retained_binding
+        );
+        let fence = settled_agent_fence(&fixture, &terminal.id).await;
+        assert_eq!(
+            command.get_i64("startup_failure_fence").unwrap(),
+            i64::try_from(fence).unwrap()
+        );
+        assert_format(&harness.store, &original.id, segmented).await;
+        fixture.database.drop().await.unwrap();
+        return;
+    }
     fixture.run(&fixture.candidate(&original.id).await).await;
     let ready = harness.stored(&original.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
@@ -288,6 +344,27 @@ async fn recover_after_lost_checkout_refusal(segmented: bool) {
         i64::try_from(recovered_fence).unwrap()
     );
     fixture.database.drop().await.unwrap();
+}
+
+async fn expire_checkout_attempt(fixture: &ScopedDeleteFixture, id: &AgentId) {
+    use mongodb::bson::{doc, DateTime, Document};
+
+    let lease = fixture.lease(id).await;
+    let expired = DateTime::now().timestamp_millis() - 1;
+    let due = layer2_core::now_rfc3339();
+    let update = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": id.as_str(), "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap()},
+            doc! {"$set": {
+                "op_lease.lease_until_ms": expired, "op_lease.deadline_at_ms": expired,
+                "work_ready_at": &due, "record.work.ready_at": &due,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
 }
 
 #[tokio::test]

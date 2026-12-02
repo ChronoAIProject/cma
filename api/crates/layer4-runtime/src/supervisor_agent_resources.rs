@@ -7,7 +7,7 @@ use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
 use layer3_adapter::wire::v4::{
     AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, OpenAgentCompletePayload,
-    OpenAgentCompleteReceipt, PreparedAgentResources, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
+    OpenAgentCompleteReceipt, PreparedAgentResources,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,6 +16,9 @@ pub(in crate::supervisor) struct CheckoutRefusal {
     pub authority_fence: u64,
     pub detail: String,
 }
+
+#[path = "supervisor_agent_slot_purge.rs"]
+mod slot_purge;
 
 impl Supervisor {
     pub(crate) async fn validate_open_agent_receipt(
@@ -98,71 +101,6 @@ impl Supervisor {
         Ok(Ok(InstallSkillReceipt {
             rt_op_id: request.rt_op_id,
             installed,
-        }))
-    }
-
-    pub(crate) async fn purge_agent_slot_effect(
-        &self,
-        permit: &MutationPermit,
-        _started: bool,
-        request: PurgeAgentSlotPayload,
-    ) -> Fenced<PurgeAgentSlotReceipt> {
-        let workspace = slot_workspace(permit, &request.slot)?;
-        let binding = SlotBinding::read(&self.config, &request.slot)?;
-        if let Some(binding) = &binding {
-            binding.require_workspace(workspace)?;
-            if request
-                .worktree
-                .as_ref()
-                .is_some_and(|target| target != &binding.worktree)
-            {
-                return Err(invalid_slot_record());
-            }
-            if let Some(refusal) = &binding.checkout_refusal {
-                return Err(RuntimeError::rejected(
-                    "agent_purge_checkout_retained",
-                    format!("{}: {}", binding.operation, refusal.detail),
-                ));
-            }
-        } else if let Some(target) = &request.worktree {
-            crate::paths::safe_component(&target.workspace, "workspace name")?;
-            crate::paths::safe_component(&target.name, "worktree name")?;
-            let path =
-                crate::worktree::expected_path(&self.config.home, &target.workspace, &target.name);
-            if DirectoryIdentity::inspect(&path)?.is_some() {
-                return Err(invalid_slot_record());
-            }
-        }
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
-        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
-            return Ok(Err(refusal));
-        }
-        if let Some(mut binding) = binding {
-            binding.writer = None;
-            if let Err(refusal) = self
-                .trash_slot_artifacts(permit, &request.rt_op_id, binding)
-                .await?
-            {
-                return Ok(Err(refusal));
-            }
-        } else if DirectoryIdentity::inspect(&self.config.agent_home(request.slot.as_str()))?
-            .is_some()
-        {
-            return Err(invalid_slot_record());
-        }
-        tracing::info!(
-            event = "agent_slot_operation",
-            action = "purge",
-            boot = self.boot_id,
-            slot = request.slot.as_str(),
-            rt_op_id = request.rt_op_id,
-            live_processes = 0,
-        );
-        Ok(Ok(PurgeAgentSlotReceipt {
-            rt_op_id: request.rt_op_id,
-            slot: request.slot,
         }))
     }
 

@@ -2,14 +2,13 @@
 use std::path::Path;
 use std::time::Instant;
 
-use layer3_adapter::wire::v4::MutationRefusal;
-use rusqlite::{params, Connection, OptionalExtension};
-
 use super::{
     fence, invalid, storage_error, Descendants, Ledger, MutationLifetime, MutationOutcome,
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
+use layer3_adapter::wire::v4::MutationRefusal;
+use rusqlite::{params, Connection, OptionalExtension};
 
 pub(super) const RECEIPTS_PER_SCOPE: i64 = 256;
 const VACUUM_PAGES: i64 = 32;
@@ -32,8 +31,7 @@ pub(crate) struct Mutation {
     pub(crate) historical_worktree: Option<String>,
 }
 
-/// A permit is scoped to the accepted fence, store incarnation, runtime generation,
-/// original request and parent barriers. A newer authority must obtain its own.
+/// Evidence for the accepted fence, store, generation, request and parent barriers.
 #[derive(Clone, Debug)]
 pub(crate) struct MutationPermit {
     mutation: Mutation,
@@ -49,7 +47,9 @@ impl MutationPermit {
     pub(crate) fn accepted_fence(&self) -> u64 {
         self.fence
     }
-
+    pub(crate) fn originating_fence(&self) -> u64 {
+        self.mutation.originating_fence
+    }
     pub(crate) fn matches_open_notice(
         &self,
         operation: &str,
