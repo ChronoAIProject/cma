@@ -63,6 +63,18 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
     agent_count: 1,
   };
   const branchReads: string[] = [];
+  for (const row of rows) {
+    await page.route(`**/api/v1/agents/${row.agent_id}`, (route) =>
+      route.fulfill(
+        revoked
+          ? {
+              status: 404,
+              json: { code: 'resource_not_found', detail: 'Shared access removed' },
+            }
+          : { json: { ...boundary.agent, ...row, id: row.agent_id, access: 'shared' } },
+      ),
+    );
+  }
   await page.route('**/api/v1/resource-access/agent/*', (route) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-1);
     if (id === 'agt_contract') return route.fallback();
@@ -197,15 +209,22 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   await composer.fill('Keep this personal draft');
   const composerNode = await composer.elementHandle();
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-  // Scope sits behind the navigation Filter button.
-  await page.getByRole('button', { name: /^Filter/ }).click();
-  await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
-  await page.getByRole('option', { name: 'Shared with me', exact: true }).click();
-  const navigation = page.locator('.scoped-navigation');
+  const view = page.getByRole('group', { name: 'Navigation view' });
+  const selectShared = async () => {
+    const scope = page.getByRole('button', { name: 'Navigation scope', exact: true });
+    if (!(await scope.isVisible())) await page.getByRole('button', { name: /^Filter/ }).click();
+    await scope.click();
+    await page.getByRole('option', { name: 'Shared', exact: true }).click();
+  };
+  await selectShared();
+  const navigation = page.locator('.scoped-navigation').filter({ visible: true });
   await expect(navigation.getByRole('link', { name: rows[0].title })).toBeVisible();
   await expect(navigation.getByText('Owner: Personal owner · Your access: View only')).toHaveCount(
     1,
   );
+  await expect(navigation.getByRole('button', { name: 'Next Agents', exact: true })).toBeDisabled();
+  await view.getByRole('button', { name: 'Environments', exact: true }).click();
+  await selectShared();
   await expect(navigation.getByText(/No shared Sandboxes on this page/)).toBeVisible();
   expect(branchReads).toEqual([]);
   await navigation.getByRole('button', { name: 'Next Sandboxes', exact: true }).click();
@@ -220,8 +239,6 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   await expect(
     navigation.getByRole('link', { name: 'Authorized branch conversation' }),
   ).toHaveAttribute('href', '/agents/agt_branch');
-  await expect(navigation.getByRole('link', { name: rows[0].title })).toBeVisible();
-  await expect(navigation.getByRole('button', { name: 'Next shared Agents' })).toBeDisabled();
   await expect(
     navigation.getByText('Owner: Research · Your access: View only').first(),
   ).toHaveCount(1);
@@ -241,10 +258,8 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
         .toBe(true);
       if (width < 1024) {
         const show = page.getByRole('button', { name: 'Show navigation', exact: true });
-        if (await show.isVisible()) {
+        if ((await show.isVisible()) && (await show.getAttribute('aria-expanded')) === 'false')
           await show.click();
-          await navigation.getByRole('button', { name: 'Next Sandboxes', exact: true }).click();
-        }
       }
       await expect(
         navigation.getByRole('link', { name: 'Authorized branch conversation' }),
@@ -270,26 +285,25 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   revoked = true;
-  await navigation.getByRole('button', { name: 'Refresh shared Agents' }).click();
-  await expect(navigation.getByRole('alert')).toContainText('Shared access removed');
-  await expect(navigation.getByText(rows[0].title)).toHaveCount(0);
   await navigation.getByRole('button', { name: 'Refresh shared Sandboxes' }).click();
   for (const name of [sandbox.name, workspace.name, 'Authorized branch conversation'])
     await expect(navigation.getByText(name, { exact: true })).toHaveCount(0);
+  await view.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
+  await expect(navigation.getByRole('alert')).toContainText('Shared access removed');
+  await expect(navigation.getByText(rows[0].title)).toHaveCount(0);
   expect(await composer.evaluate((element, previous) => element === previous, composerNode)).toBe(
     true,
   );
   await expect(composer).toHaveValue('Keep this personal draft');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
   revoked = false;
-  await navigation.getByRole('link', { name: 'All shared Agents' }).click();
+  await navigation.getByRole('link', { name: 'All authorized Agents' }).click();
   await expect(page).toHaveURL(/\/shared\/agents$/);
   const inventory = page.locator('.agent-inventory');
   await expect(inventory.getByRole('link', { name: rows[0].title })).toBeVisible();
   await page.reload();
-  await expect(inventory.getByRole('button', { name: 'Resource scope' })).toContainText(
-    'Shared with me',
-  );
+  await expect(inventory.getByRole('button', { name: 'Resource scope' })).toHaveText('Shared');
   await inventory.getByRole('button', { name: 'Creation origin' }).click();
   await page.getByRole('option', { name: 'Created by Trigger', exact: true }).click();
   await inventory.getByRole('button', { name: 'Channel activity' }).click();
