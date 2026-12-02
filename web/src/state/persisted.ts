@@ -1,5 +1,6 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
+import { isNavigationFiltersKey, usageReturnKey } from './navigationStorageKeys';
 
 /** Read lazily so callers can handle a browser that denies tab storage access. */
 export function tabStorage(): Storage {
@@ -38,7 +39,9 @@ function clearSessionRecords() {
         (ownedKey.test(key) ||
           key.startsWith('cma.connection.') ||
           key.startsWith('cma.connection-recovery.v1.') ||
-          key === 'cma.connection-same-tab.v1')
+          key === 'cma.connection-same-tab.v1' ||
+          isNavigationFiltersKey(key) ||
+          key === usageReturnKey)
       )
         storage.removeItem(key);
     }
@@ -47,6 +50,25 @@ function clearSessionRecords() {
     cleanupPending = true;
     console.warn('Could not clear persisted tab state. Cleanup will be retried.');
   }
+}
+
+export function ownedTabStorage(): Storage {
+  // Do not reopen a signed-out session's records while deletion is still refused.
+  if (cleanupPending) clearSessionRecords();
+  if (cleanupPending) throw new Error('Persisted tab cleanup is pending.');
+  return tabStorage();
+}
+
+export function registerPersistedTabStore(owner: string, close: () => void) {
+  const unregister = () => {
+    openStores.delete(dispose);
+  };
+  const dispose = () => {
+    unregister();
+    close();
+  };
+  openStores.set(dispose, owner);
+  return unregister;
 }
 
 export function clearPersistedOnSignOut() {
@@ -144,10 +166,10 @@ export function persisted<State, Snapshot extends Partial<State>>(
   const close = () => {
     closed = true;
     durable = false;
-    openStores.delete(close);
+    unregister();
     store.setState(store.getInitialState(), true);
   };
-  openStores.set(close, options.owner);
+  const unregister = registerPersistedTabStore(options.owner, close);
   return {
     getState: store.getState,
     getInitialState: store.getInitialState,

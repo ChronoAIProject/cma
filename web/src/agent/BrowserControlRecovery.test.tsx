@@ -1,3 +1,4 @@
+import { resetAnnouncements } from '../ui/announcementTestSupport';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentBrowserControlClient } from '@cma/client';
@@ -96,6 +97,7 @@ function panel(
 }
 
 afterEach(() => {
+  resetAnnouncements();
   sessionStorage.clear();
   vi.restoreAllMocks();
 });

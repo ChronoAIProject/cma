@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Popover as AriaPopover } from 'react-aria-components/Popover';
 import type { MenuAlign, MenuSide } from './menuPlacement';
@@ -6,6 +6,12 @@ import { usePresenceExiting } from './Presence';
 import { focusable } from './plate';
 import './Popover.css';
 import './OverlayMotion.css';
+
+interface PopoverTriggerProps {
+  readonly 'aria-haspopup': 'dialog';
+  readonly 'aria-expanded': boolean;
+  readonly 'aria-controls': string | undefined;
+}
 
 export function Popover({
   open,
@@ -20,8 +26,8 @@ export function Popover({
   autoFocus = true,
 }: {
   readonly open: boolean;
-  /** The trigger, rendered in place. */
-  readonly anchor: ReactNode;
+  /** Render the trigger in place with its dialog relationship. */
+  readonly anchor: (props: PopoverTriggerProps) => ReactNode;
   /** The card's accessible name. */
   readonly label: string;
   readonly onClose: () => void;
@@ -35,8 +41,10 @@ export function Popover({
   /** Hover previews leave keyboard focus where it is. */
   readonly autoFocus?: boolean;
 }) {
+  const dialogId = useId();
   const root = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const hadCardFocus = useRef(false);
   const pressedInside = useRef<Event | undefined>(undefined);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
@@ -52,7 +60,10 @@ export function Popover({
   useEffect(() => {
     const closing = wasOpen.current && !active;
     wasOpen.current = active;
-    if (!closing || parentExiting) return;
+    if (!closing) return;
+    const ownedFocus = hadCardFocus.current;
+    hadCardFocus.current = false;
+    if (!ownedFocus || parentExiting) return;
     const focused = document.activeElement;
     if (focused === document.body || card.current?.contains(focused)) {
       root.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -91,7 +102,11 @@ export function Popover({
         }
       }}
     >
-      {anchor}
+      {anchor({
+        'aria-haspopup': 'dialog',
+        'aria-expanded': active,
+        'aria-controls': active ? dialogId : undefined,
+      })}
       <AriaPopover
         ref={(element) => {
           element?.toggleAttribute('inert', !active);
@@ -106,7 +121,6 @@ export function Popover({
         isNonModal
         shouldCloseOnInteractOutside={(element) => !root.current?.contains(element)}
         placement={side === 'right' ? 'right top' : `${side} ${align}`}
-        shouldFlip={false}
         offset={4}
         containerPadding={12}
         className="popover-positioner"
@@ -118,9 +132,18 @@ export function Popover({
       >
         <div
           ref={card}
+          id={dialogId}
           role="dialog"
           aria-label={label}
           className={cardClassName ? `popover ${cardClassName}` : 'popover'}
+          onFocus={() => {
+            hadCardFocus.current = true;
+          }}
+          onBlur={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+              hadCardFocus.current = false;
+            }
+          }}
         >
           {children}
         </div>

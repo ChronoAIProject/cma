@@ -91,13 +91,12 @@ export function ModelEffortPicker({
         setListOpen(false);
         setOpen(false);
       }}
-      anchor={
+      anchor={(trigger) => (
         <button
+          {...trigger}
           type="button"
           className="composer-chip"
           aria-label={`Model and reasoning effort: ${model}, ${effort}`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
           title={`Model: ${model} · Reasoning effort: ${effort}`}
           onClick={() => setOpen((was) => !was)}
         >
@@ -106,7 +105,7 @@ export function ModelEffortPicker({
           </span>
           <IconChevronDownOutline14 className="composer-chip__caret" />
         </button>
-      }
+      )}
     >
       <div className="model-effort__head">
         <p className="model-effort__effort">{effort}</p>
