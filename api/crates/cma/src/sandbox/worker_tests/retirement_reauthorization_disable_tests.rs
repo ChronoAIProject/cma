@@ -123,7 +123,7 @@ impl ReauthorizationFixture {
             .unwrap();
         let issuer = Arc::new(KeyIssuer::new(
             reqwest::Client::new(),
-            &format!("http://{}", listener.local_addr().unwrap()),
+            format!("http://{}", listener.local_addr().unwrap()),
             "fixture",
         ));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
