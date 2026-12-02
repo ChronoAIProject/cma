@@ -54,7 +54,7 @@ for (const theme of ['light', 'dark']) {
     await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
     await page.goto('/operations?tab=sandboxes');
     await page.getByRole('button', { name: 'Allocation chart grouping', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'By owner', exact: true }).click();
+    await page.getByRole('option', { name: 'By owner', exact: true }).click();
     const chart = page.getByRole('region', { name: 'Allocation comparison chart' });
     const scroll = page.getByRole('region', { name: 'Scrollable owner allocations' });
     const labels = scroll.getByRole('list', { name: 'Owner allocation values' });
@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark']) {
     const creates = metrics.creates.length;
     const select = async (name: string) => {
       await chart.getByRole('button', { name: 'Owners shown' }).click();
-      await page.getByRole('menuitemradio', { name, exact: true }).click();
+      await page.getByRole('option', { name, exact: true }).click();
     };
     await chart.scrollIntoViewIfNeeded();
     await expect(scroll.locator('.recharts-bar-rectangle').first()).toBeVisible();

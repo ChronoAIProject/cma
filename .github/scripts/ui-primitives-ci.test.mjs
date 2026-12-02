@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { loadUiContracts } from "../../web/scripts/ui-contracts/load.mjs";
 import { migratedDirectoryConfig } from "../../web/scripts/eslint/migrated-ui-contracts.mjs";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
@@ -11,9 +12,7 @@ const web = new URL("../../web/", import.meta.url);
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const workflow = read("../workflows/ci-web.yml");
 const config = read("../../web/e2e/ui-primitives.config.ts");
-const inventory = JSON.parse(
-  read("../../web/scripts/ui-contract-inventory.json"),
-);
+const inventory = loadUiContracts(web);
 const eslintConfig = read("../../web/eslint.config.js");
 const name = "Local UI primitive contracts";
 const command =
@@ -46,8 +45,12 @@ function verifyConfig(source, entries) {
   assert.match(source, /\bforbidOnly: true\b/);
   const selection = source.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
   assert.ok(selection, "The browser config must name each contract file");
-  for (const entry of entries)
-    assert.ok(selection.includes(`'${entry.browserSpec}'`), entry.browserSpec);
+  for (const { browserSpec } of entries) {
+    const matcher = browserSpec.startsWith("migration/")
+      ? "migration/*.check.ts"
+      : browserSpec;
+    assert.ok(selection.includes(`'${matcher}'`), browserSpec);
+  }
 }
 
 function verifyDiscovery(specs, entries) {
@@ -78,14 +81,21 @@ function verifyMigrationInventory(entries, source, discovery) {
       allowed.includes(entry.primitive),
       `Unknown primitive: ${entry.primitive}`,
     );
-    if (!migrationPrimitives.includes(entry.primitive)) continue;
+    if (
+      !migrationPrimitives.includes(entry.primitive) &&
+      !entry.browserSpec?.startsWith("migration/")
+    )
+      continue;
     assert.ok(["planned", "migrated"].includes(entry.status), entry.source);
     assert.match(entry.source, /^src\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/);
     assert.ok(read(`../../web/${entry.source}`), entry.source);
     assert.ok(entry.scenario?.trim(), entry.source);
     if (entry.status === "planned") continue;
 
-    assert.match(entry.browserSpec ?? "", /^[\w.-]+\.check\.ts$/);
+    assert.match(
+      entry.browserSpec ?? "",
+      /^(?:migration\/)?[\w.-]+\.check\.ts$/,
+    );
     verifyConfig(source, [entry]);
     verifyDiscovery(discovery, [entry]);
   }

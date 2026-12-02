@@ -349,7 +349,10 @@ describe('operator record tables', () => {
       'Request ID',
     ]);
     const tones = ['Succeeded', 'Refused', 'Failed'].map((word) =>
-      screen.getByText(word).closest('.badge')?.getAttribute('data-tone'),
+      within(screen.getByRole('table', { name: 'Activity' }))
+        .getByText(word)
+        .closest('.badge')
+        ?.getAttribute('data-tone'),
     );
     expect(tones).toEqual(['neutral', 'warning', 'error']);
     expect(screen.getByRole('cell', { name: 'quota_exceeded' })).toHaveAttribute('data-mono');

@@ -112,20 +112,21 @@ export const migrationRules = {
   ),
 };
 
-export function migratedDirectoryConfig(files) {
-  // An empty files array is invalid in ESLint flat config.
-  if (!files.length) return [];
+const primitiveRules = {
+  focus: ['no-local-focus-recovery'],
+  data: ['no-local-abort-controller', 'no-local-visibility-change'],
+  state: ['no-direct-browser-storage'],
+  status: ['no-local-status-role'],
+};
+
+export function migratedDirectoryConfig(files, categories = Object.keys(primitiveRules)) {
+  const names = categories.flatMap((category) => primitiveRules[category] ?? []);
+  if (!files.length || !names.length) return [];
   return [
     {
       files,
       ignores: ['src/test/**', '**/*.test.*'],
-      rules: {
-        'ui-contracts/no-local-focus-recovery': 'error',
-        'ui-contracts/no-local-abort-controller': 'error',
-        'ui-contracts/no-local-visibility-change': 'error',
-        'ui-contracts/no-direct-browser-storage': 'error',
-        'ui-contracts/no-local-status-role': 'error',
-      },
+      rules: Object.fromEntries(names.map((name) => [`ui-contracts/${name}`, 'error'])),
     },
   ];
 }

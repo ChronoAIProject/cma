@@ -56,8 +56,8 @@ it.each(cases)('hides native setup when %s is false', (flag, label) => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   const change = picker({ ...enabled, authoring: { ...enabled.authoring!, [flag]: false } });
-  expect(screen.queryByRole('menuitemradio', { name: label })).not.toBeInTheDocument();
-  expect(screen.getByRole('menuitemradio', { name: 'Custom event' })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: label })).not.toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Custom event' })).toBeInTheDocument();
   expect(change).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
@@ -66,7 +66,7 @@ it.each(['loading', 'legacy', 'failed'] as const)(
   (status) => {
     picker({ status });
     for (const name of choices)
-      expect(screen.queryByRole('menuitemradio', { name })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name })).not.toBeInTheDocument();
   },
 );
 it('also hides disabled choices when attaching a new producer to an existing channel', () => {
@@ -74,16 +74,13 @@ it('also hides disabled choices when attaching a new producer to an existing cha
     { status: 'ready', authoring: { ...enabled.authoring!, native_lark_intake_enabled: false } },
     false,
   );
-  expect(screen.queryByRole('menuitemradio', { name: choices[2] })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: choices[2] })).not.toBeInTheDocument();
 });
 it('allows explicitly enabled setup', () => {
   const change = picker(enabled);
   for (const name of choices)
-    expect(screen.getByRole('menuitemradio', { name })).not.toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-  fireEvent.click(screen.getByRole('menuitemradio', { name: choices[0] }));
+    expect(screen.getByRole('option', { name })).not.toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('option', { name: choices[0] }));
   expect(change).toHaveBeenCalledWith({ sources: [defaultSource('discord')] });
 });
 it('retains the existing producer but blocks changed authority before sending when paused', () => {

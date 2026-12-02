@@ -118,7 +118,7 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   enter('Channel name', 'Lark channel');
   enter('Provider agent key', 'fixture-agent-key');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct Lark / Feishu app' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Direct Lark / Feishu app' }));
   const senders = within(screen.getByRole('group', { name: 'Allowed sender IDs' }));
   const add = senders.getByRole('button', { name: 'Add Allowed sender IDs' });
   const missingSender = 'Add at least one allowed sender ID.';

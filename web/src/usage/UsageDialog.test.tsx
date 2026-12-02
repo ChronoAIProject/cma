@@ -46,7 +46,7 @@ it('defers Agent discovery until an owner report authorizes the selected Sandbox
     ),
   );
   await actor.click(screen.getByRole('button', { name: 'Usage Agent' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Research Agent (agt-1)' }));
+  await actor.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
   await actor.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   await waitFor(() =>
     expect(api.create).toHaveBeenLastCalledWith(
@@ -104,7 +104,7 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   await screen.findByRole('button', { name: 'Research Sandbox' });
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
   expect(window.location.search).toBe('');
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
@@ -112,7 +112,7 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
     await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' }),
   );
   await userEvent.click(await screen.findByRole('button', { name: 'Usage Agent' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Agent (agt-1)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
   expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
   expect(new URLSearchParams(window.location.search).get('agent')).toBeNull();
   let finish!: (value: ReturnType<typeof reportFixture>) => void;
