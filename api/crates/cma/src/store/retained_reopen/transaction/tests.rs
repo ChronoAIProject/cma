@@ -305,6 +305,15 @@ async fn idle_reopen_qualifies_the_original_numbered_event_pointer_after_pause()
         .await
         .unwrap();
     assert_eq!(history.replay.unwrap().accepted, first);
+    assert_eq!(
+        store
+            .retained_reopen_replay(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted,
+        first
+    );
 
     replace_receipt_operation(&mut original, FIELD, format!("sandbox-lifecycle-v1:{id}:7"));
     store.sandboxes.replace_one(filter, original).await.unwrap();
@@ -314,6 +323,10 @@ async fn idle_reopen_qualifies_the_original_numbered_event_pointer_after_pause()
     ));
     assert!(matches!(
         store.retained_reopen_history(&id, Some(&key)).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert!(matches!(
+        store.retained_reopen_replay(&id).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
     client.database(&name).drop().await.unwrap();
