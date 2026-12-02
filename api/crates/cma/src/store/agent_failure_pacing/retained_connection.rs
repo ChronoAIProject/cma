@@ -181,6 +181,7 @@ impl MongoSandboxStore {
             "op_lease",
             "runtime_attachment",
             "runtime_generation",
+            "shard_id",
             "status",
             "workspace_id",
             "worktree_id",
@@ -355,12 +356,20 @@ impl MongoSandboxStore {
         mutation: &Document,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        for (collection, filter) in [
-            (&self.sandboxes, &fence.sandbox),
-            (&self.workspaces, &fence.workspace),
-            (&self.worktrees, &fence.worktree),
+        for (collection, filter, valid) in [
+            (
+                &self.sandboxes,
+                &fence.sandbox,
+                (|row: &Document| read_sandbox(row).is_ok()) as fn(&Document) -> bool,
+            ),
+            (&self.workspaces, &fence.workspace, |row| {
+                read_workspace(row).is_ok()
+            }),
+            (&self.worktrees, &fence.worktree, |row| {
+                read_worktree(row).is_ok()
+            }),
         ] {
-            if !retry_source_exists(collection, filter, session).await? {
+            if !retry_source_valid(collection, filter, session, valid).await? {
                 return Ok(false);
             }
             let locked = collection
@@ -371,7 +380,11 @@ impl MongoSandboxStore {
                 return Ok(false);
             }
         }
-        if !retry_source_exists(&self.agents, &fence.agent, session).await? {
+        if !retry_source_valid(&self.agents, &fence.agent, session, |row| {
+            read_agent(row).is_ok()
+        })
+        .await?
+        {
             return Ok(false);
         }
         let written = self
@@ -383,17 +396,18 @@ impl MongoSandboxStore {
     }
 }
 
-async fn retry_source_exists(
+async fn retry_source_valid(
     collection: &Collection<Document>,
     filter: &Document,
     session: &mut ClientSession,
+    valid: fn(&Document) -> bool,
 ) -> mongodb::error::Result<bool> {
     Ok(collection
         .find_one(filter.clone())
-        .projection(doc! {"_id": 1})
         .session(session)
         .await?
-        .is_some())
+        .as_ref()
+        .is_some_and(valid))
 }
 
 fn parent_filter(row: &Document, fields: &[&str]) -> Document {
@@ -406,6 +420,9 @@ fn parent_filter(row: &Document, fields: &[&str]) -> Document {
     for field in [
         "_id",
         "owner",
+        "sandbox_id",
+        "workspace_id",
+        "shard_id",
         "status",
         "revision",
         "document_schema_version",
