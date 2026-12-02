@@ -1,5 +1,6 @@
-//! Real worker/control roots after adoption, including later domain aborts.
+//! Numbered control roots after adoption, including later domain aborts.
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{store::*, *};
 
 async fn hierarchy(f: &Fixture) {
@@ -22,56 +23,20 @@ async fn hierarchy(f: &Fixture) {
         .unwrap();
 }
 
-async fn claim_fixture(f: &mut Fixture) {
+async fn seed_queued_first_message(f: &mut Fixture) {
     hierarchy(f).await;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-
-    f.agent
-        .request_stop(AgentStopReason::Owner, NOW.into())
-        .unwrap();
-    f.agent.work.ready_at = NOW.into();
-    let admitted_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-    let lease = ActiveOpLease::successor(
-        f.agent.operation_lease(),
-        "stop-publication".into(),
-        MajorOpKind::StopAgent,
-        "worker".into(),
-        admitted_ms,
-    )
-    .unwrap();
-    f.agent.hydrate_operation_lease(Some(lease.clone()));
-    let mut fields = agent_replacement_fields(&f.agent).unwrap();
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_bson(&lease).unwrap(),
-    );
+    f.agent.conversation.first_message =
+        Some(FirstMessageRecord::new("fixture-first-message", "Run the fixture", NOW).unwrap());
     let updated = f
         .store
         .agents
-        .update_one(doc! {"_id":f.agent.id.as_str()}, doc! {"$set":fields})
+        .update_one(
+            doc! {"_id":f.agent.id.as_str()},
+            doc! {"$set":agent_replacement_fields(&f.agent).unwrap()},
+        )
         .await
         .unwrap();
     assert_eq!(updated.matched_count, 1);
-}
-
-async fn retry(f: &Fixture) -> AgentWorkMutation {
-    let agent = &f.agent;
-    let lease = agent.operation_lease().expect("numbered Stop custody");
-    let last = f
-        .store
-        .agent_log_entry(&agent.id, agent.conversation.last_seq)
-        .await
-        .unwrap();
-    AgentWorkMutation::plan_scoped_retry(
-        agent,
-        lease,
-        last.as_ref(),
-        last.as_ref(),
-        NOW,
-        "2026-11-11T00:02:00Z",
-    )
-    .unwrap()
 }
 
 async fn unknown(admin: &mongodb::Client, app: &str) {
@@ -82,30 +47,50 @@ async fn unknown(admin: &mongodb::Client, app: &str) {
     }).await.unwrap();
 }
 
-async fn clear(admin: &mongodb::Client) {
-    admin
+async fn clear(admin: &mongodb::Client) -> i64 {
+    let cleared = admin
         .database("admin")
         .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
         .await
         .unwrap();
+    cleared
+        .get_i64("count")
+        .or_else(|_| cleared.get_i32("count").map(i64::from))
+        .unwrap()
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
-async fn worker_root_settles_segmented_publication_and_aborts_later_domain_refusal() {
+async fn numbered_stop_appends_and_aborts_on_late_command_refusal() {
     let mut f = fixture(2).await;
-    claim_fixture(&mut f).await;
-    let mutation = retry(&f).await;
-    assert!(mutation.agent_logs.is_empty());
-    assert_eq!(mutation.agent.work.attempts, f.agent.work.attempts + 1);
+    seed_queued_first_message(&mut f).await;
+    let request = AgentStopRequest {
+        target: AgentControlTarget::from(&f.agent),
+        reason: AgentStopReason::Owner,
+        requested_at: NOW.into(),
+    };
+    // Stop has staged the Agent and segment publication when it reads its
+    // unfinished command lane. A corrupt command must abort that whole write.
+    let command_id = doc! {"_id":"fixture-corrupt-command"};
+    let mut corrupt = command_id.clone();
+    corrupt.extend(doc! {"agent_id":f.agent.id.as_str(), "status":"queued", "agent_order":1_i64});
+    f.store.agent_commands.insert_one(&corrupt).await.unwrap();
     assert_eq!(
-        mutation.agent.conversation.last_seq,
-        f.agent.conversation.last_seq
+        f.store
+            .schedule_agent_stop(request.clone())
+            .await
+            .unwrap_err(),
+        AgentControlStoreError::Corrupt("command ledger is corrupt".into())
     );
-    let mut invalid = mutation.clone();
-    invalid.agent.title = Some("foreign domain change".into());
-    assert!(f.store.commit_agent_work(invalid).await.is_err());
     unchanged(&f).await;
+    assert_eq!(
+        f.store
+            .agent_commands
+            .find_one(command_id.clone())
+            .await
+            .unwrap(),
+        Some(corrupt)
+    );
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
             .count_documents(doc! {})
@@ -113,16 +98,60 @@ async fn worker_root_settles_segmented_publication_and_aborts_later_domain_refus
             .unwrap(),
         0
     );
+    assert_eq!(
+        f.store
+            .agent_commands
+            .delete_one(command_id)
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
     let (admin, app) = keyed_restart::isolated(&mut f).await;
     unknown(&admin, &app).await;
-    let result = f.store.commit_agent_work(mutation.clone()).await;
-    clear(&admin).await;
-    result.unwrap();
-    assert_eq!(
-        f.store.get_agent(&f.agent.id).await.unwrap(),
-        Some(mutation.agent)
+    let result = f.store.schedule_agent_stop(request.clone()).await;
+    assert!(
+        clear(&admin).await >= 5,
+        "commit acknowledgement fault must be exercised"
     );
-    assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 2);
+    let AgentControlResult::Scheduled(next) = result.unwrap() else {
+        panic!("expected the original numbered Stop result");
+    };
+    assert_eq!(next.status, AgentStatus::Stopping);
+    assert_eq!(next.requested_stop_reason, Some(AgentStopReason::Owner));
+    assert_eq!(
+        next.operation_lease().unwrap().op_kind,
+        MajorOpKind::StopAgent
+    );
+    assert_eq!(next.revision, f.agent.revision + 1);
+    assert_eq!(
+        next.conversation.last_seq,
+        f.agent.conversation.last_seq + 1
+    );
+    assert_eq!(
+        next.conversation.first_message.as_ref().unwrap().state,
+        FirstMessageDelivery::Failed
+    );
+    let AgentControlResult::Existing(replayed) =
+        f.store.schedule_agent_stop(request).await.unwrap()
+    else {
+        panic!("expected Stop replay");
+    };
+    assert_eq!(replayed, next);
+    assert_eq!(f.store.get_agent(&f.agent.id).await.unwrap(), Some(next));
+    assert_eq!(
+        f.store.agent_log_entry(&f.agent.id, 3).await.unwrap(),
+        Some(AgentLogEntry {
+            agent_id: f.agent.id.clone(),
+            seq: 3,
+            appended_at: NOW.into(),
+            kind: AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Failed,
+                recovery_generation: 0,
+            },
+        })
+    );
+    assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 3);
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
             .count_documents(doc! {})
