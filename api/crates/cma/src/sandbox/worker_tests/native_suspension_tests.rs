@@ -31,7 +31,8 @@ pub(crate) use runtime_update_tests::exercise_runtime_update_reopen_http;
 mod scheduling_tests;
 mod service_access;
 mod status_reuse_tests;
-use backend::NativeBackend;
+pub(super) use backend::NativeBackend;
+pub(super) use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 fn revive_admitted(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Reviving
