@@ -1,8 +1,9 @@
 import type { AgentUsage } from '../api/types';
 import { usageDescription } from './usageDescription';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
-import type { AgentModelOption, AgentSettingsView } from '../api/client';
+import type { AgentSettingsView } from '../api/client';
+import { useAgentModels } from '../data/agentDetails/models';
 import { Button } from '../ui/Button';
 import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEditor';
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
@@ -102,36 +103,12 @@ function SessionSettingsForm({
   const pending = editor.saving;
   const confirmed = editor.confirmed;
   useUnconfirmedSettings(intent !== undefined && !viewerId);
-  const [modelsReload, setModelsReload] = useState(0);
-  const [models, setModels] = useState<readonly AgentModelOption[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(true);
-  const [modelsError, setModelsError] = useState<string>();
-  useEffect(() => {
-    // The saved settings already name the current model. Fetch the provider's
-    // catalog only when its picker is needed, outside the opening critical path.
-    if (!active || !runtimeReady || !expanded) return;
-    const request = new AbortController();
-    void (async () => {
-      setModelsLoading(true);
-      setModelsError(undefined);
-      try {
-        if (!client.readAgentModels)
-          throw new Error('The model catalog is unavailable from this connection.');
-        const result = await client.readAgentModels(agentId, { signal: request.signal });
-        if (!request.signal.aborted) setModels(result);
-      } catch (cause) {
-        if (!request.signal.aborted) {
-          setModels([]);
-          setModelsError(
-            cause instanceof Error ? cause.message : 'Available models could not be loaded.',
-          );
-        }
-      } finally {
-        if (!request.signal.aborted) setModelsLoading(false);
-      }
-    })();
-    return () => request.abort();
-  }, [active, runtimeReady, expanded, agentId, busy, client, modelsReload]);
+  const {
+    models,
+    loading: modelsLoading,
+    error: modelsError,
+    retry: retryModels,
+  } = useAgentModels(client, agentId, viewerId, active && runtimeReady && expanded, busy);
   const unavailableModelChange = Boolean(
     value &&
     saved &&
@@ -224,7 +201,7 @@ function SessionSettingsForm({
                   models={models}
                   modelsLoading={modelsLoading}
                   modelsError={modelsError}
-                  onRetryModels={() => setModelsReload((count) => count + 1)}
+                  onRetryModels={retryModels}
                   disabled={locked}
                   onChange={change}
                 />
