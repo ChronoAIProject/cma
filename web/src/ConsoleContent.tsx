@@ -34,6 +34,7 @@ import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from '
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
+import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
@@ -482,6 +483,12 @@ export function ConsoleContent({
             <RouteBoundary
               route={route}
               managesTitle={route.kind !== 'agent' && route.kind !== 'sandbox'}
+              fallback={openingPreparationFallback(taskPreparation.operation, {
+                client,
+                viewerId: user.id,
+                authEpoch,
+                visible,
+              })}
             >
               {content}
             </RouteBoundary>

@@ -6,6 +6,7 @@ import {
 } from '../create/AgentLifecycleFollowup';
 import { lifecycleFailureMessage } from '../create/lifecycleFailure';
 import { PreparationView } from '../preparation/PreparationView';
+import { OpeningPreparation } from '../preparation/OpeningPreparation';
 import { PreparationDraft } from '../preparation/PreparationDraft';
 import { PreparationDraftRecovery } from '../preparation/PreparationDraftRecovery';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
@@ -127,30 +128,19 @@ function PreparationHost(
   if (opening && !props.accessUncertain) {
     const observed = matched && operation?.id === opening.id ? operation : undefined;
     return (
-      <section className="agent-surface agent-preparation">
-        <PreparationView
-          model={derivePreparationView({
-            receipt: { id: opening.id },
-            operation: observed ?? (failure ? undefined : opening),
-            agentId,
-            readError: failure,
-          })}
-          motion={{
-            client,
-            viewerId,
-            ...props.firstSendContext,
-            requestKey: intent?.key ?? opening.id,
-            agentId,
-          }}
-          actions={
-            failure && lifecycle ? (
-              <Button variant="outline" onClick={lifecycle.retryStatus}>
-                Retry setup status
-              </Button>
-            ) : undefined
-          }
-        />
-      </section>
+      <OpeningPreparation
+        opening={opening}
+        observed={observed}
+        failure={failure}
+        motion={{ client, viewerId, ...props.firstSendContext, requestKey: intent?.key }}
+        actions={
+          failure && lifecycle ? (
+            <Button variant="outline" onClick={lifecycle.retryStatus}>
+              Retry setup status
+            </Button>
+          ) : undefined
+        }
+      />
     );
   }
   if (!preparing || !detail)
