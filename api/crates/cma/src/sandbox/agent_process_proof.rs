@@ -11,32 +11,18 @@ use layer2_core::sandbox::{
 
 pub(crate) use super::live_agent_stopper::DurableAgentControlReceipt;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CloseProofPurpose {
-    SettleStop,
-    AdmitRestart,
-}
-
-pub(super) fn parents_permit_close_proof(
+fn parents_permit_restart(
     agent: &Agent,
     sandbox: &Sandbox,
     workspace: &Workspace,
     worktree: &Worktree,
-    purpose: CloseProofPurpose,
 ) -> bool {
-    let workspace_allowed = match purpose {
-        CloseProofPurpose::SettleStop => matches!(
-            workspace.status,
-            WorkspaceStatus::Ready | WorkspaceStatus::Removing
-        ),
-        CloseProofPurpose::AdmitRestart => workspace.status == WorkspaceStatus::Ready,
-    };
     sandbox.id == agent.sandbox_id
         && sandbox.owner == agent.owner
         && sandbox.status == SandboxStatus::Active
         && sandbox.in_flight_operation().is_none()
         && sandbox.runtime.is_some()
-        && workspace_allowed
+        && workspace.status == WorkspaceStatus::Ready
         && workspace.id == agent.workspace_id
         && workspace.sandbox_id == sandbox.id
         && workspace.owner == agent.owner
@@ -72,13 +58,7 @@ impl AgentRestartObservation for RestartObservation {
         workspace: &Workspace,
         worktree: &Worktree,
     ) -> Result<AgentRestartSource, AgentServiceError> {
-        if !parents_permit_close_proof(
-            agent,
-            sandbox,
-            workspace,
-            worktree,
-            CloseProofPurpose::AdmitRestart,
-        ) {
+        if !parents_permit_restart(agent, sandbox, workspace, worktree) {
             return Err(AgentServiceError::ControlConflict);
         }
         let unsettled_turn = agent.conversation.active_turn.is_some()
