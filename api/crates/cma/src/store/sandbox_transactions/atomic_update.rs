@@ -95,7 +95,7 @@ impl ImageUpdateTargetFinality {
             && self.origin_fence == target.origin_fence
             && self.runtime_id == target.original.runtime_id
             && self.target_generation == target.generation
-            && (self.suspended_generation == target.generation
+            && ((self.suspended_generation == target.generation && self.closed_launch.is_some())
                 || Some(self.suspended_generation) == target.original.provision_generation)
     }
 }
