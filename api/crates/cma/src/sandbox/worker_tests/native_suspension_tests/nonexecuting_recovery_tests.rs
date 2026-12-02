@@ -11,6 +11,7 @@ use layer2_core::{Authorization, Caller, Capability};
 
 #[path = "nonexecuting_recovery_tests/fenced_native.rs"]
 pub(super) mod fenced_native;
+use fenced_native::FencedNativeFixture;
 
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -26,19 +27,24 @@ fn assert_same_recovery_operation(original: &Sandbox, current: &Sandbox, phase: 
     assert_eq!(observed.phase, phase);
 }
 
-async fn admitted() -> (Fixture, Sandbox, Workspace, SystemTime) {
+async fn admitted() -> (FencedNativeFixture, Sandbox, Workspace, SystemTime) {
     admitted_generation(None).await
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_replace_its_proof() {
     let (fixture, admitted, _, mut now) = admitted().await;
-    fixture.backend.nonexecuting.store(false, Ordering::SeqCst);
+    fixture
+        .provider
+        .backend
+        .nonexecuting
+        .store(false, Ordering::SeqCst);
     for attempt in 0..=WORK_RETRY_EXTERNAL_BUDGET {
-        let scheduled = fixture.harness.stored(&admitted.id).await;
+        let scheduled = fixture.stored(&admitted.id).await;
         now = now.max(stamp_time(&scheduled.work.ready_at));
         fixture.step(&admitted.id, now, TARGET).await;
-        let current = fixture.harness.stored(&admitted.id).await;
+        let current = fixture.stored(&admitted.id).await;
         assert_eq!(current.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             current.lifecycle.suspended_runtime,
@@ -62,10 +68,10 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
                 MajorOpKind::UpdateSandboxImage
             );
             assert!(current.runtime_update_request().unwrap().failure.is_none());
-            assert_eq!(current.work.attempts, attempt + 1);
+            assert_eq!(fixture.context(&admitted.id).await.attempt, attempt + 1);
         }
     }
-    let parked = fixture.harness.stored(&admitted.id).await;
+    let parked = fixture.stored(&admitted.id).await;
     assert!(parked.runtime_update_request().unwrap().failure.is_some());
     assert_eq!(
         parked
@@ -84,20 +90,25 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
     );
     assert!(result.continuing);
     assert_ne!(result.code, Some("runtime_update_parked"));
-    assert!(
-        !fixture.backend.calls.snapshot().iter().any(|call| matches!(
+    assert!(!fixture
+        .provider
+        .backend
+        .calls
+        .snapshot()
+        .iter()
+        .any(|call| matches!(
             call.as_str(),
             "suspend" | "resume" | "upgrade" | "delete-retained"
-        ))
-    );
+        )));
 
-    let service = SandboxRuntimeUpdateService::new(fixture.harness.store.clone(), TARGET.into());
+    let service = SandboxRuntimeUpdateService::new(fixture.store.clone(), TARGET.into());
     let caller = Caller {
         subject: parked.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
     assert!(service.request(&caller, &parked.id, TARGET).await.is_err());
-    assert_eq!(fixture.harness.stored(&parked.id).await, parked);
+    assert_eq!(fixture.stored(&parked.id).await, parked);
+    fixture.finish().await;
 }
 
 #[path = "quiescence_recovery_tests.rs"]
@@ -122,6 +133,55 @@ pub(super) async fn stalled(
             &runtime_image(),
         )
         .await;
+    let (snapshot, workspace) = prepare_stalled(
+        &*f.harness.store,
+        &f.backend,
+        active,
+        now,
+        provider_generation,
+    )
+    .await;
+    (f, snapshot, workspace, now)
+}
+
+pub(super) async fn fenced_stalled(
+    provider_generation: Option<u64>,
+) -> (
+    FencedNativeFixture,
+    layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
+    Workspace,
+    SystemTime,
+) {
+    let f = FencedNativeFixture::new().await;
+    let created = f.create().await;
+    let active = f
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    let now = SystemTime::now();
+    let (snapshot, workspace) = prepare_stalled(
+        &*f.store,
+        &f.provider.backend,
+        active,
+        now,
+        provider_generation,
+    )
+    .await;
+    (f, snapshot, workspace, now)
+}
+
+async fn prepare_stalled<S>(
+    store: &S,
+    backend: &NativeBackend,
+    active: Sandbox,
+    now: SystemTime,
+    provider_generation: Option<u64>,
+) -> (
+    layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
+    Workspace,
+)
+where
+    S: SandboxReconciliationStore + WorkspaceStore,
+{
     let stamp = rfc3339_at(now);
     let workspace = Workspace {
         id: layer2_core::WorkspaceId::generate(),
@@ -154,14 +214,9 @@ pub(super) async fn stalled(
         removed_at: None,
         revision: 1,
     };
-    f.harness
-        .store
-        .create_workspace(workspace.clone())
-        .await
-        .unwrap();
-    let active = f.harness.stored(&active.id).await;
-    f.harness
-        .store
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let active = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    store
         .recover_runtime_loss(SandboxRuntimeLossRequest {
             sandbox_id: active.id.clone(),
             expected_revision: active.revision,
@@ -175,7 +230,7 @@ pub(super) async fn stalled(
         .unwrap();
     // Reproduce the old persisted revival: source generation 1 remains in its
     // original provider object while generation 2 is reserved but never applied.
-    let current = f.harness.stored(&active.id).await;
+    let current = store.get_sandbox(&active.id).await.unwrap().unwrap();
     let mut reserved = current.clone();
     let lease = reserved.in_flight_operation().unwrap().clone();
     let source = reserved.retained_home_recovery().unwrap();
@@ -184,8 +239,7 @@ pub(super) async fn stalled(
         .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, stamp.clone())
         .unwrap();
     assert_eq!(generation, 2);
-    f.harness
-        .store
+    store
         .save_sandbox(current.revision, reserved.clone())
         .await
         .unwrap();
@@ -194,15 +248,9 @@ pub(super) async fn stalled(
         .retry_lifecycle(stamp.clone(), &lease.owner_member, lease.op_fence, stamp)
         .unwrap();
     assert_eq!(reserved.in_flight_operation(), Some(&lease));
-    f.harness
-        .store
-        .save_sandbox(revision, reserved)
-        .await
-        .unwrap();
-    f.backend.nonexecuting.store(true, Ordering::SeqCst);
-    let snapshot = f
-        .harness
-        .store
+    store.save_sandbox(revision, reserved).await.unwrap();
+    backend.nonexecuting.store(true, Ordering::SeqCst);
+    let snapshot = store
         .unpublished_runtime_recovery_snapshot(&active.id)
         .await
         .unwrap();
@@ -216,15 +264,15 @@ pub(super) async fn stalled(
             .deployment
             .render_runtime(&spec, generation)
             .unwrap();
-        f.backend.stage_reserved_request(request).await;
+        backend.stage_reserved_request(request).await;
     }
-    (f, snapshot, workspace, now)
+    (snapshot, workspace)
 }
 
 pub(super) async fn admitted_generation(
     provider_generation: Option<u64>,
-) -> (Fixture, Sandbox, Workspace, SystemTime) {
-    let (f, snapshot, workspace, now) = stalled(provider_generation).await;
+) -> (FencedNativeFixture, Sandbox, Workspace, SystemTime) {
+    let (f, snapshot, workspace, now) = fenced_stalled(provider_generation).await;
     let original_home = snapshot.sandbox.lifecycle.home.clone();
     let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
         f.adapter(TARGET),
@@ -233,7 +281,6 @@ pub(super) async fn admitted_generation(
     let proof = verifier.verify(&snapshot).await.unwrap();
     assert!(proof.boot_id.is_none());
     let next = f
-        .harness
         .store
         .admit_unpublished_runtime_recovery(SandboxUnpublishedRecoveryRequest {
             snapshot,
@@ -251,11 +298,12 @@ pub(super) async fn admitted_generation(
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor() {
     let (f, admitted, workspace, mut now) = admitted().await;
     now += Duration::from_secs(6);
     f.step(&admitted.id, now, TARGET).await;
-    let recorded = f.harness.stored(&admitted.id).await;
+    let recorded = f.stored(&admitted.id).await;
     assert!(recorded
         .lifecycle
         .unpublished_recovery
@@ -263,12 +311,18 @@ async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_r
         .unwrap()
         .quiescence
         .is_some());
-    assert!(!f.backend.calls.snapshot().contains(&"suspend".into()));
-    f.backend.lose_suspend.store(true, Ordering::SeqCst);
-    f.backend.lose_resume.store(true, Ordering::SeqCst);
-    let restored = f
-        .drive(&admitted.id, &mut now, SandboxStatus::Active, TARGET)
-        .await;
+    assert!(!f
+        .provider
+        .backend
+        .calls
+        .snapshot()
+        .contains(&"suspend".into()));
+    f.provider
+        .backend
+        .lose_suspend
+        .store(true, Ordering::SeqCst);
+    f.provider.backend.lose_resume.store(true, Ordering::SeqCst);
+    let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
     assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
     let runtime = restored.runtime.as_ref().unwrap();
     assert_eq!(
@@ -283,97 +337,94 @@ async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_r
     assert_eq!(runtime.provision_generation, Some(3));
     assert_eq!(runtime.runtime_version, TARGET);
     assert_eq!(
-        f.harness
-            .store
-            .get_workspace(&workspace.id)
-            .await
-            .unwrap()
-            .unwrap(),
+        f.store.get_workspace(&workspace.id).await.unwrap().unwrap(),
         workspace
     );
-    let calls = f.backend.calls.snapshot();
+    let calls = f.provider.backend.calls.snapshot();
     let suspend = calls.iter().position(|call| call == "suspend").unwrap();
     assert_eq!(calls[suspend - 1], "inspect-nonexecuting");
     assert!(calls.contains(&"verify-suspended".into()));
     assert!(calls.contains(&"resume-replay".into()));
     assert!(!calls.contains(&"delete-retained".into()));
     assert_eq!(calls.iter().filter(|call| *call == "create").count(), 1);
+    f.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn changed_or_running_container_after_receipt_never_authorizes_suspension() {
     for running in [false, true] {
         let (f, admitted, workspace, mut now) = admitted().await;
         now += Duration::from_secs(6);
         f.step(&admitted.id, now, TARGET).await;
         if running {
-            f.backend.run_before_suspend.store(true, Ordering::SeqCst);
+            f.provider
+                .backend
+                .run_before_suspend
+                .store(true, Ordering::SeqCst);
         } else {
-            f.backend
+            f.provider
+                .backend
                 .change_before_suspend
                 .store(true, Ordering::SeqCst);
         }
         now += Duration::from_secs(6);
         f.step(&admitted.id, now, TARGET).await;
-        let after = f.harness.stored(&admitted.id).await;
+        let after = f.stored(&admitted.id).await;
         assert_eq!(after.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             after.lifecycle.suspended_runtime,
             admitted.lifecycle.suspended_runtime
         );
         assert!(after.runtime.is_none());
-        assert!(!f.backend.calls.snapshot().contains(&"suspend".into()));
+        assert!(!f
+            .provider
+            .backend
+            .calls
+            .snapshot()
+            .contains(&"suspend".into()));
         assert_eq!(
-            f.harness
-                .store
-                .get_workspace(&workspace.id)
-                .await
-                .unwrap()
-                .unwrap(),
+            f.store.get_workspace(&workspace.id).await.unwrap().unwrap(),
             workspace
         );
         // A later safe observation may refresh the stopped witness, but retains
         // the original admitted runtime/request/home and generation floor.
-        f.backend.nonexecuting.store(true, Ordering::SeqCst);
-        let restored = f
-            .drive(&admitted.id, &mut now, SandboxStatus::Active, TARGET)
-            .await;
+        f.provider
+            .backend
+            .nonexecuting
+            .store(true, Ordering::SeqCst);
+        let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
         assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             restored.runtime.as_ref().unwrap().provision_generation,
             Some(3)
         );
+        f.finish().await;
     }
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally() {
     use crate::sandbox::workspace_worker::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };
     let (f, admitted, workspace, mut now) = admitted().await;
-    let active = f
-        .drive(&admitted.id, &mut now, SandboxStatus::Active, TARGET)
-        .await;
-    f.backend
+    let active = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
+    f.provider
+        .backend
         .interrupted_workspace
         .store(true, Ordering::SeqCst);
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
-            store: f.harness.store.clone(),
+            store: f.store.clone(),
             adapter: f.adapter(TARGET),
         },
         WorkspaceWorkerConfig::new("workspace-after-recovery", "test"),
     );
     now += Duration::from_secs(6);
     assert!(worker.run_one(&workspace.id, now).await.unwrap());
-    let failed = f
-        .harness
-        .store
-        .get_workspace(&workspace.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let failed = f.store.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert_eq!(failed.status, WorkspaceStatus::Failed);
     assert!(failed.work_is_settled());
     assert!(failed.work.lease.is_none());
@@ -385,12 +436,10 @@ async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally()
         .run_one(&workspace.id, now + Duration::from_secs(60))
         .await
         .unwrap());
+    assert_eq!(f.stored(&active.id).await.status, SandboxStatus::Active);
     assert_eq!(
-        f.harness.stored(&active.id).await.status,
-        SandboxStatus::Active
-    );
-    assert_eq!(
-        f.backend
+        f.provider
+            .backend
             .calls
             .snapshot()
             .iter()
@@ -398,9 +447,11 @@ async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally()
             .count(),
         1
     );
+    f.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn nonexecuting_refresh_refuses_changed_admitted_source_or_plan_digest() {
     let (f, admitted, _, _) = admitted().await;
     let proof = &admitted
@@ -444,5 +495,11 @@ async fn nonexecuting_refresh_refuses_changed_admitted_source_or_plan_digest() {
         .verify_nonexecuting_recovery(&changed)
         .await
         .is_err());
-    assert!(!f.backend.calls.snapshot().contains(&"suspend".into()));
+    assert!(!f
+        .provider
+        .backend
+        .calls
+        .snapshot()
+        .contains(&"suspend".into()));
+    f.finish().await;
 }

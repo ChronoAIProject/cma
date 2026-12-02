@@ -111,11 +111,14 @@ impl FencedNativeFixture {
     }
 
     pub(in super::super) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
+        self.worker_for(image, "fixture-member")
+    }
+
+    pub(in super::super) fn worker_for(&self, image: &str, holder: &str) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
         let adapter = self.adapter(image);
-        let mut config =
-            SandboxWorkerConfig::new("fixture-member", "test", image, harness.policy.clone())
-                .with_home_policy(Some(self.provider.home_policy()));
+        let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
+            .with_home_policy(Some(self.provider.home_policy()));
         config.retry_delay = self.provider.retry_delay;
         let worker = SandboxWorker::new(
             harness.worker_dependencies(
@@ -152,6 +155,48 @@ impl FencedNativeFixture {
         worker
     }
 
+    pub(in super::super) async fn context(&self, id: &SandboxId) -> OperationContext {
+        self.store
+            .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    pub(in super::super) async fn retry_at(&self, id: &SandboxId) -> Option<SystemTime> {
+        let row = self
+            .mongo
+            .rows
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        row.get_i64("op_retry_at_ms").ok().map(|stamp| {
+            SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(stamp).unwrap())
+        })
+    }
+
+    pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
+        let due = self.retry_at(id).await.map_or(now, |retry| retry.max(now));
+        if let Ok(wait) = due.duration_since(SystemTime::now()) {
+            tokio::time::sleep(wait).await;
+        }
+        let progressed = self
+            .worker(image)
+            .run_one(id, SystemTime::now())
+            .await
+            .unwrap();
+        let stored = self.stored(id).await;
+        assert!(
+            progressed
+                || self
+                    .retry_at(id)
+                    .await
+                    .is_some_and(|retry| retry > SystemTime::now()),
+            "numbered operation did not run: {stored:?}"
+        );
+    }
+
     pub(in super::super) async fn drive(
         &self,
         id: &SandboxId,
@@ -169,13 +214,12 @@ impl FencedNativeFixture {
                 "{:?}",
                 current.failure
             );
-            assert!(
-                self.worker(image)
-                    .run_one(id, SystemTime::now())
-                    .await
-                    .unwrap(),
-                "numbered operation did not run: {current:?}"
-            );
+            self.step(
+                id,
+                stamp_time(&current.work.ready_at).max(SystemTime::now()),
+                image,
+            )
+            .await;
         }
         panic!(
             "numbered operation did not reach {status:?}: {:?}",
@@ -197,8 +241,45 @@ impl FencedNativeFixture {
             .await
     }
 
-    pub(in super::super) async fn finish(self) {
-        self.mongo.drop_database().await;
+    pub(in super::super) async fn prepare_agent(
+        &mut self,
+        active: &Sandbox,
+        now: SystemTime,
+        number: u64,
+    ) -> layer2_core::sandbox::Agent {
+        use layer2_core::sandbox::store::WorktreeStore;
+        // Use the existing typed provider setup to obtain its real conversation
+        // and Worktree receipts, then persist the represented topology in Mongo.
+        self.provider.harness.adapter = self.adapter(&runtime_image());
+        let mut agent =
+            lifecycle_recovery_tests::prepare_agent(&self.provider.harness, active, now, number)
+                .await;
+        let worktree = self
+            .provider
+            .harness
+            .store
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        self.store.create_worktree(worktree).await.unwrap();
+        self.store
+            .insert_retained_history_fixture(&mut agent, &rfc3339_at(now))
+            .await;
+        assert_eq!(
+            self.store.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        agent
+    }
+
+    pub(in super::super) async fn finish(&self) {
+        self.mongo
+            .client
+            .database(&self.mongo.rows.namespace().db)
+            .drop()
+            .await
+            .unwrap();
     }
 }
 
