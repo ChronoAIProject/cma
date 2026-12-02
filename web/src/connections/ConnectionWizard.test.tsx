@@ -200,6 +200,32 @@ it('cancels the active server intent when the connection modal is dismissed', as
   expect(cancel).toHaveBeenCalledOnce();
 });
 
+it.each(['inline', 'dialog'] as const)(
+  'starts one connection without submitting the enclosing form in %s mode',
+  async (presentation) => {
+    const { client } = fixture();
+    const enclosingSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const { container } = render(
+      <form onSubmit={enclosingSubmit}>
+        <ConnectionWizard
+          target={target}
+          client={client}
+          presentation={presentation}
+          onReady={vi.fn()}
+        />
+      </form>,
+    );
+    await flush();
+    const connect = screen.getByRole('button', { name: 'Connect all' });
+    expect(container.querySelector('form form')).toBeNull();
+    expect(connect).toHaveAttribute('type', presentation === 'dialog' ? 'submit' : 'button');
+    fireEvent.click(connect);
+    await flush();
+    expect(client.start).toHaveBeenCalledOnce();
+    expect(enclosingSubmit).not.toHaveBeenCalled();
+  },
+);
+
 it('one Connect all action verifies every service in sequence before continuing once', async () => {
   const { client, connected } = fixture();
   const ready = vi.fn();
