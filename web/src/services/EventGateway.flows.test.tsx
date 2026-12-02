@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, screen, waitFor, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -207,22 +207,25 @@ it('retains an uncertain edit while switching channels and retries the original 
     target: { value: 'Renamed Alpha' },
   });
   await clickAndSettle(alphaSettings.getByRole('button', { name: 'Save channel' }));
-  expect(alphaSettings.getByRole('button', { name: 'Retry same request' })).toBeEnabled();
+  const alphaRetry = alphaSettings.getByRole('button', { name: 'Retry same request' });
+  expect(alphaRetry).toBeEnabled();
   // The first request may have committed before its response was lost.
   // Refreshing its new version must preserve the original idempotent retry.
   fireEvent.click(alphaSettings.getByRole('button', { name: 'Close' }));
   await clickAndSettle(channels().getByRole('button', { name: 'Refresh channels' }));
-  expect(details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' })).toBeVisible();
+  // Keep the refreshed heading available after the settings dialog hides its background.
+  const renamedHeading = details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' });
+  expect(renamedHeading).toBeVisible();
   const betaSettings = await openSettings('Beta');
-  expect(screen.queryByRole('button', { name: 'Retry same request' })).not.toBeInTheDocument();
+  expect(
+    betaSettings.queryByRole('button', { name: 'Retry same request' }),
+  ).not.toBeInTheDocument();
+  expect(isInaccessible(alphaRetry)).toBe(true);
   fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
   const resumedSettings = await openSettings('Renamed Alpha');
   await clickAndSettle(resumedSettings.getByRole('button', { name: 'Retry same request' }));
-  expect(
-    within(screen.getByLabelText('Renamed Alpha details')).getByText('Renamed Alpha', {
-      selector: 'h1',
-    }),
-  ).toBeVisible();
+  expect(renamedHeading).toBeVisible();
+  expect(renamedHeading).toHaveTextContent(/^Renamed Alpha$/);
   const requests = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
   expect(requests).toHaveLength(2);
   expect(requests[1]?.[1]?.body).toBe(requests[0]?.[1]?.body);
