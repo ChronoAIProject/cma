@@ -58,7 +58,7 @@ pub(in crate::sandbox) async fn prepare_step(
                 InitializeWorkspacePayload {
                     rt_op_id: effect_key(&format!("initialize-workspace:{workspace_id}")),
                     workspace: WorkspacePlan {
-                        workspace_id: workspace_id.clone(),
+                        workspace_id,
                         name,
                         source,
                         clone_depth: execution.clone_depth,
@@ -74,7 +74,7 @@ pub(in crate::sandbox) async fn prepare_step(
                 MutationProvenance {
                     originating_fence: 1,
                     runtime: runtime.clone(),
-                    workspace_id: Some(workspace_id),
+                    workspace_id: None,
                 },
             );
             let response = adapter.initialize_workspace(&handle, &request).await?;
