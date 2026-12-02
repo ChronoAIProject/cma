@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ComponentPropsWithoutRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
 interface AsyncStatusProps {
@@ -10,7 +10,17 @@ interface AsyncStatusProps {
   readonly as?: 'p' | 'span';
 }
 
-export function AsyncStatus(props: AsyncStatusProps) {
+type StatusRegionProps = Omit<ComponentPropsWithoutRef<'div'>, 'role'> & {
+  readonly as?: 'div' | 'p' | 'span' | 'section';
+  readonly live: 'polite';
+};
+
+export function AsyncStatus(props: AsyncStatusProps | StatusRegionProps) {
+  if ('live' in props) {
+    const { as: Element = 'div', live, ...region } = props;
+    // A persistent region lets assistive technology observe updates to rich or named content.
+    return <Element {...region} role="status" aria-live={live} />;
+  }
   // Each message gets its own reference so a deferred announcement cannot
   // accidentally read a later result.
   return (
