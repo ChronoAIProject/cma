@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Operations } from './Operations';
 import { operatorClient } from './testFixtures';
