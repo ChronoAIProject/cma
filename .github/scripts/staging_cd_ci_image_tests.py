@@ -112,9 +112,30 @@ class StagingImageTests(unittest.TestCase):
         self.assertEqual(await_ref("am", "source", lookup=lookup, clock=clock, sleep=sleep),
                          (("fixture-ref", "fixture-tag"), None))
         time[0] = 7.0
-        self.assertEqual(await_ref("am", "source", lookup=Mock(return_value=None), clock=clock, sleep=sleep),
+        self.assertEqual(await_ref("runtime", "source", lookup=Mock(return_value=None), clock=clock, sleep=sleep),
                          (None, "no-final"))
         self.assertEqual(time[0], 7.0 + WAIT_SECONDS)
+
+    def test_am_waits_for_a_final_after_the_runtime_wait_budget(self):
+        elapsed = [0.0]
+        available_after = 47 * 60
+        found = ("fixture-ref", "fixture-tag")
+
+        def lookup(component, source, *, timeout):
+            return found if elapsed[0] >= available_after else None
+
+        self.assertEqual(await_ref("am", "source", lookup=lookup, clock=lambda: elapsed[0],
+                                   sleep=lambda delay: elapsed.__setitem__(0, elapsed[0] + delay)),
+                         (found, None))
+        self.assertEqual(elapsed[0], available_after)
+
+    def test_am_wait_still_falls_back_when_no_final_arrives(self):
+        elapsed = [0.0]
+        self.assertEqual(await_ref("am", "source", lookup=Mock(return_value=None),
+                                   clock=lambda: elapsed[0],
+                                   sleep=lambda delay: elapsed.__setitem__(0, elapsed[0] + delay)),
+                         (None, "no-final"))
+        self.assertEqual(elapsed[0], 55 * 60)
 
     def test_adoption_checks_manifest_config_and_tag_before_reporting_the_digest(self):
         receipt = fixture_runtime_receipt(component="runtime-omarchy")
