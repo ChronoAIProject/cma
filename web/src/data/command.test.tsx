@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useCommand } from './command';
+import { useCommand, useConcurrentCommands } from './command';
 import { QueryAuthorityEpoch } from './queryIdentity';
 
 afterEach(() => {
@@ -82,4 +82,48 @@ it('discards a late mutation reply when its authority changes', async () => {
   await act(async () => reply?.());
   expect(await before).toMatchObject({ name: 'AbortError' });
   expect(invalidate).not.toHaveBeenCalled();
+});
+
+it('surfaces a command refusal without retrying or invalidating, then runs a new intent', async () => {
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  const refused = Object.assign(new Error('Fixture forbidden'), { status: 403 });
+  const send = vi
+    .fn<(input: string) => Promise<void>>(async () => undefined)
+    .mockRejectedValueOnce(refused);
+  const filter = { queryKey: ['fixture-resource'] };
+  const hook = renderHook(() => useCommand({ send, invalidate: [filter] }), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+
+  expect(hook.result.current.isPending).toBe(false);
+  await act(async () => {
+    await expect(hook.result.current.run('initial')).rejects.toBe(refused);
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(invalidate).not.toHaveBeenCalled();
+  await act(async () => {
+    await expect(hook.result.current.run('replacement')).resolves.toBeUndefined();
+  });
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith(filter);
+});
+
+it('runs commands independently and discards a late result after unmount', async () => {
+  const hook = renderHook(() => useConcurrentCommands());
+  let respond!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    respond = resolve;
+  });
+  const slow = hook.result.current(() => pending);
+  const completed = hook.result.current(async () => 'fixture result');
+  const cancelled = expect(slow.result).rejects.toMatchObject({ name: 'AbortError' });
+
+  await expect(completed.result).resolves.toBe('fixture result');
+  expect(slow.signal.aborted).toBe(false);
+  hook.unmount();
+  expect(slow.signal.aborted).toBe(true);
+  await act(async () => respond('late fixture result'));
+  await cancelled;
 });

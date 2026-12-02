@@ -3,6 +3,29 @@ import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
+for (const width of [390, 1600]) {
+  test(`Gateway skip link leads to main content at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await new LocalStartup().route(page, baseURL!);
+    await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+    await page.route('**/api/event-gateway/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+      if (path.endsWith('/v1/channel-capabilities'))
+        return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    });
+    await page.goto('/event-gateway');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: 'Skip to main content' });
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+  });
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600]) {
     test(`LOCAL Gateway main landmark at ${width}px in ${theme} mode`, async ({

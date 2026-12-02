@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@cma/client';
-import { useSessionReadSignal } from '../auth/context';
+import { useAuthenticatedSubject, useSessionReadSignal } from '../auth/context';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxSummary } from '../api/types';
 import { readableError } from '../vocabulary/errors';
@@ -90,9 +90,14 @@ export function useNavigation(
   hierarchyRevision = 0,
 ): NavigationState & { refresh: () => void } {
   const sessionSignal = useSessionReadSignal();
+  const subject = useAuthenticatedSubject();
+  const account = useMemo(() => ({ subject }), [subject]);
   const read = useTransientRead();
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<NavigationState>({ status: 'loading' });
+  const [snapshot, setSnapshot] = useState<{
+    account: typeof account;
+    state: NavigationState;
+  }>();
 
   useEffect(() => {
     if (sessionSignal?.aborted) return;
@@ -128,18 +133,26 @@ export function useNavigation(
               ? Math.min(interval * 2, MAX_REFRESH_INTERVAL_MS)
               : REFRESH_INTERVAL_MS;
           summary = next;
-          setState({ status: 'ready', items });
+          setSnapshot({ account, state: { status: 'ready', items } });
         })
         .catch((error: unknown) => {
           if (disposed || request.cancelled || sessionSignal?.aborted) return;
           interval = REFRESH_INTERVAL_MS;
           summary = undefined;
           const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
-          setState((current) =>
-            current.status === 'ready' && !denied
-              ? { ...current, refreshError: 'Sandbox status could not be refreshed. Reconnecting.' }
-              : { status: 'error', message: messageOf(error) },
-          );
+          setSnapshot((previous) => {
+            const current = previous?.account === account ? previous.state : undefined;
+            return {
+              account,
+              state:
+                current?.status === 'ready' && !denied
+                  ? {
+                      ...current,
+                      refreshError: 'Sandbox status could not be refreshed. Reconnecting.',
+                    }
+                  : { status: 'error', message: messageOf(error) },
+            };
+          });
         })
         .finally(() => {
           pending = undefined;
@@ -173,11 +186,12 @@ export function useNavigation(
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [client, hierarchyRevision, read, sessionSignal, revision]);
+  }, [account, client, hierarchyRevision, read, sessionSignal, revision]);
 
   const refresh = useCallback(() => {
     setRevision((value) => value + 1);
   }, []);
 
-  return { ...state, refresh };
+  const state = snapshot?.account === account ? snapshot.state : undefined;
+  return { ...(state ?? { status: 'loading' }), refresh };
 }
