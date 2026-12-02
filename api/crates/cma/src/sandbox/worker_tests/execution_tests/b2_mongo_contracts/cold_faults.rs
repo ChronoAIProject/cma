@@ -101,7 +101,7 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
                     .with_home_volumes(storage.clone()),
             ),
         );
-        let execute = worker.execute_cold_create(
+        let execute = worker.execute_cold_create_in_fixture_scope(
             &store,
             Some(credentials.controller.as_ref()),
             &custody,
@@ -154,7 +154,7 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
                         &ctx,
                         async {
                             changed
-                                .execute_cold_create(
+                                .execute_cold_create_in_fixture_scope(
                                     &store,
                                     Some(credentials.controller.as_ref()),
                                     &custody,
@@ -287,7 +287,7 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
         let outcome = guard
             .run(
                 &context,
-                attempt_worker.execute_cold_create(
+                attempt_worker.execute_cold_create_in_fixture_scope(
                     &store,
                     Some(credentials.controller.as_ref()),
                     &custody,

@@ -72,7 +72,7 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
         .lose_next_lifecycle_response(&runtime, bootstrap_key.as_str());
     assert!(matches!(
         original
-            .execute_cold_create(&store, credentials, &custody, ctx)
+            .execute_cold_create_in_fixture_scope(&store, credentials, &custody, ctx)
             .await,
         Err(PhaseBError::RetryAfter(_))
     ));
@@ -115,7 +115,7 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     assert!(ctx.lease.op_fence > admitted.lease.op_fence);
     let replacement = harness.worker_with_adapter("replacement", make_adapter());
     let receipt = replacement
-        .execute_cold_create(&store, credentials, &custody, &ctx)
+        .execute_cold_create_in_fixture_scope(&store, credentials, &custody, &ctx)
         .await
         .unwrap();
     assert_eq!(receipt.parent.runtime, bound.runtime);
@@ -155,7 +155,7 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     assert_eq!(requests[1].1.request.install.total_timeout_seconds, 30);
     assert_eq!(requests[1].1.request.default_workspace.clone_depth, 2);
     let retained = replacement
-        .execute_cold_create(&store, credentials, &custody, &ctx)
+        .execute_cold_create_in_fixture_scope(&store, credentials, &custody, &ctx)
         .await
         .unwrap();
     assert_eq!(retained.bootstrap, receipt.bootstrap);
