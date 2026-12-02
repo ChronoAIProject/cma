@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import type { AgentDetail } from '../../api/types';
 import { useCmaClient } from '../../api/context';
 import { detailReadSource } from '../../api/detailReads';
@@ -85,7 +86,7 @@ export function ComputerScreen({
     <>
       <>
         {!shared && detail === undefined && features?.browser.state === 'unsupported' ? (
-          <p role="status">Checking Agent desktop availability…</p>
+          <AsyncStatus kind="loading" message="Checking Agent desktop availability…" />
         ) : showDesktop ? (
           active ? (
             <DesktopPanel
@@ -128,7 +129,7 @@ export function ComputerScreen({
             onReturnToConversation={onReturnToConversation}
           />
         ) : !client.files?.environment ? (
-          <p role="status">Environment capabilities not reported.</p>
+          <AsyncStatus kind="empty" message="Environment capabilities not reported." />
         ) : (
           <EnvironmentAvailability subject="screen" environment={environment} />
         )}

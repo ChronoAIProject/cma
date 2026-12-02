@@ -12,7 +12,7 @@ import { QueryIdentity, runQueryRead } from './queryIdentity';
 
 const sources = new WeakMap<object, number>();
 let nextSource = 0;
-const subscribeToFocus = (changed: () => void) => focusManager.subscribe(changed);
+export const subscribeToDocumentFocus = (changed: () => void) => focusManager.subscribe(changed);
 const isFocused = () => focusManager.isFocused();
 
 function sourceKey(source: object) {
@@ -38,7 +38,7 @@ export function useReadScope(domain: 'operator' | 'usage', source: object) {
 }
 
 export function useReadVisible(active = true) {
-  const focused = useSyncExternalStore(subscribeToFocus, isFocused);
+  const focused = useSyncExternalStore(subscribeToDocumentFocus, isFocused);
   const authority = useContext(QueryIdentity);
   return active && focused && authority.ready;
 }

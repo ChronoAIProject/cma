@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { createRequestCancellation } from '../../api-client/cancellation';
+import { useAgentFileReads } from '../../data/agentFiles/reads';
+import { useAgentFileCommand } from '../../data/agentFiles/commands';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 import type { FileChange } from '../fileChanges';
 import { FileChangeStats } from './FileChangeStats';
@@ -23,26 +26,31 @@ export function ChangedFiles({
   readonly onError: (cause: unknown) => void;
 }) {
   const request = useRef<AbortController | undefined>(undefined);
-  const [opening, setOpening] = useState<string>();
+  const reads = useAgentFileReads(client, agentId, undefined, true);
+  const selection = useAgentFileCommand();
   useEffect(() => () => request.current?.abort(), [client, agentId, active]);
   const open = async (path: string) => {
-    if (!active || busy || request.current) return;
-    const controller = new AbortController();
+    if (!active || !reads.ready || busy || request.current) return;
+    const controller = createRequestCancellation();
     request.current = controller;
-    setOpening(path);
     try {
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-      const entries = await client.list(agentId, parent, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
-      if (!file) throw new Error('The changed file is no longer available.');
-      onSelect(file);
+      await selection.run({
+        lifetime: controller.signal,
+        download: false,
+        action: async (signal) => {
+          const entries = await reads.list(parent, signal);
+          signal.throwIfAborted();
+          const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
+          if (!file) throw new Error('The changed file is no longer available.');
+          onSelect(file);
+        },
+      });
     } catch (error) {
       if (!controller.signal.aborted) onError(error);
     } finally {
       if (request.current === controller) {
         request.current = undefined;
-        setOpening(undefined);
       }
     }
   };
@@ -56,7 +64,7 @@ export function ChangedFiles({
             <button
               type="button"
               className="changed-files__file"
-              disabled={!active || busy || opening !== undefined}
+              disabled={!active || busy || selection.isPending}
               onClick={() => void open(change.path)}
               aria-label={`Open changed file ${change.path}`}
             >
