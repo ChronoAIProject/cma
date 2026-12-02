@@ -135,9 +135,22 @@ for (const theme of ['light', 'dark']) {
       );
     }
     await page.screenshot({ path: info.outputPath(`cross-page-duplicates-${theme}.png`) });
+    await page.mouse.move(0, 0);
+    await scroll.getByTitle('Owner 00198', { exact: true }).focus();
+    for (const date of ['2026-01-01', '2026-02-01']) {
+      const label = `Boundary Alex · Joined ${date}`;
+      await page.keyboard.press('Tab');
+      await expect(scroll.getByTitle(label, { exact: true })).toBeFocused();
+      await fullTooltip(page.getByRole('tooltip').filter({ hasText: label }));
+    }
     // The eighth visible row after scrolling sits directly above the fixed axis.
     await scroll.evaluate((element) => element.scrollTo(0, 200 * 48));
     await scroll.getByTitle(longName, { exact: true }).hover();
+    await fullTooltip(page.getByRole('tooltip').filter({ hasText: longName }));
+    await page.mouse.move(0, 0);
+    await scroll.getByTitle('Owner 00206', { exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(scroll.getByTitle(longName, { exact: true })).toBeFocused();
     await fullTooltip(page.getByRole('tooltip').filter({ hasText: longName }));
     await page.screenshot({ path: info.outputPath(`bottom-row-focus-${theme}.png`) });
     expect(metrics.creates).toHaveLength(creates);
