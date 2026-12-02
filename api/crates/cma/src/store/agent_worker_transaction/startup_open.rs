@@ -47,6 +47,7 @@ pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {
         .get_document("work")
         .ok()?
         .get("resolved_skills")
+        .filter(|value| !matches!(value, Bson::Null))
 }
 
 pub(in crate::store) fn matches_new_skill_pin(

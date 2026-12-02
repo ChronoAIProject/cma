@@ -381,10 +381,16 @@ async fn startup_invalid_and_missing_skill_material_fail_before_open_intent() {
                 "legacy-home".into(),
                 "c".repeat(64),
             ));
-            let update = agents.update_one(
-                filter.clone(),
-                doc! {"$set": {"record.work.cleanup_debt": serialize_to_bson(&retained).unwrap()}},
-            ).await.unwrap();
+            let update = agents
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {
+                        "record.work.cleanup_debt": serialize_to_bson(&retained).unwrap(),
+                        (crate::store::startup_open::RECORD_SKILLS): mongodb::bson::Bson::Null,
+                    }},
+                )
+                .await
+                .unwrap();
             assert_eq!(update.modified_count, 1);
         }
 
@@ -408,14 +414,16 @@ async fn startup_invalid_and_missing_skill_material_fail_before_open_intent() {
         );
         assert_eq!(fixture.open_calls(), 0);
         let row = agents.find_one(filter).await.unwrap().unwrap();
+        let reservation = row
+            .get_document("startup_failure_receipt")
+            .unwrap()
+            .get_document("reservation")
+            .unwrap();
         assert_eq!(
-            row.get_document("startup_failure_receipt")
-                .unwrap()
-                .get_document("reservation")
-                .unwrap()
-                .get("open_payload_sha256"),
+            reservation.get("open_payload_sha256"),
             Some(&mongodb::bson::Bson::Null)
         );
+        assert!(!reservation.contains_key(crate::store::startup_open::RESOLVED_SKILLS));
         assert!(harness
             .backend
             .snapshot(&harness.runtime)

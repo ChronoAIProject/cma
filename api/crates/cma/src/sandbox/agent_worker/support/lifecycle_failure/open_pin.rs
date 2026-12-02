@@ -72,7 +72,7 @@ impl ScopedTimeout<'_> {
                 return Err(error);
             }
         };
-        let current = record_skills(&row).filter(|value| !matches!(value, Bson::Null));
+        let current = record_skills(&row);
         if current.is_some_and(|current| current != &skills) {
             session.abort_guarded().await.map_err(write_unavailable)?;
             return Err(SandboxStoreError::Conflict);

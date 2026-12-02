@@ -114,7 +114,18 @@ impl AgentOperationClaim {
             &startup.worktree,
         );
         let (payload, resolved_skills) = match material.payload {
-            Some(payload) => (payload, None),
+            Some(payload) => {
+                use crate::sandbox::agent_worker::support::mapping::valid_runtime_skill_locator;
+                if !payload
+                    .resources
+                    .skills
+                    .iter()
+                    .all(|skill| valid_runtime_skill_locator(&skill.source_url))
+                {
+                    return Err(AgentOpenError::Skill(StartupSkillFailure::Invalid));
+                }
+                (payload, None)
+            }
             None => {
                 use crate::sandbox::agent_skills::AgentSkillResolutionError;
                 let resolver = &worker.dependencies.skills;

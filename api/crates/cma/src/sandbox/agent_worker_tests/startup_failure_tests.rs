@@ -11,6 +11,70 @@ const STARTUP_PROMPT: &str = "Wait for input";
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_replay_refuses_invalid_skill_locator_without_dispatch() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use super::lifecycle_mongo::install_mongo_worker;
+    use super::settings_replay_tests::test_client;
+    use super::skill_material_tests::runtime_skill;
+
+    let selected = runtime_skill("7.0", 'a', "fixture");
+    let skills = ScriptedSkills::new([Ok(vec![selected])]);
+    let mut fixture = Fixture::with_skills(test_client().await, false, false, skills.clone()).await;
+    install_mongo_worker(&mut fixture, skills.clone());
+    let harness = &fixture.harness;
+    let agent = harness
+        .admit(
+            "invalid-pinned-locator",
+            vec![SkillRef {
+                source: SkillSource::Ornn,
+                id: SkillId::new("research"),
+                version: None,
+            }],
+        )
+        .await;
+    let lease = fixture.admitted_lease(&agent.id).await;
+    let key = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    harness
+        .backend
+        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
+    assert_eq!(
+        fixture.run_startup(&agent.id).await,
+        ScheduleOutcome::Completed
+    );
+    let pending = harness.stored(&agent.id).await;
+    assert_eq!(pending.status, AgentStatus::Starting);
+    assert_eq!(fixture.open_calls(), 1);
+    let agents = fixture.database.collection::<Document>("agents");
+    let update = agents.update_one(
+        doc! {"_id": agent.id.as_str(), "startup_open_payload.rt_op_id": key.as_str()},
+        doc! {"$set": {"startup_open_payload.resources.skills.0.source_url": "http://skills.example/archive"}},
+    ).await.unwrap();
+    assert_eq!(update.modified_count, 1);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            fixture.coordinator.maintain().await.unwrap();
+            if fixture.run_startup_if_due(&agent.id).await == Some(ScheduleOutcome::Completed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("startup must refuse the retained locator");
+    let failed = harness.stored(&agent.id).await;
+    assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(failed.failure.unwrap().class, "agent_skill_invalid");
+    assert_eq!(failed.work.resolved_skills, pending.work.resolved_skills);
+    assert!(failed.work.resolved_skills.is_some());
+    assert_eq!(fixture.open_calls(), 1);
+    assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary() {
     for read_ms in [0, 200, 2_100, 30_000] {
         let (fixture, receiver) = scoped_receiver().await;

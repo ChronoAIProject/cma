@@ -328,7 +328,9 @@ impl Failure<'_> {
                 if digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()) => {}
             _ => return Ok(None),
         }
-        let pinned_skills = recorded_identity.remove(RESOLVED_SKILLS);
+        let pinned_skills = recorded_identity
+            .remove(RESOLVED_SKILLS)
+            .filter(|value| !matches!(value, Bson::Null));
         recorded_identity.remove(SKILL_FAILURE);
         if &recorded_identity != reservation
             || row.contains_key("startup_open_payload")
