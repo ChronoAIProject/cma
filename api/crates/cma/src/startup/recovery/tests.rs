@@ -4,7 +4,9 @@ use reqwest::StatusCode;
 mod fixture;
 
 pub(super) mod mongo {
+    mod authority_log_overlap;
     mod default_stack;
+    mod inventory_stub;
 
     use super::fixture::historical_sandbox;
     pub(in crate::startup::recovery) use super::fixture::Fixture;
@@ -74,6 +76,7 @@ pub(super) mod mongo {
             super::run_fixture_process().await;
             return;
         }
+        authority_log_overlap::check().await;
         let fixture = Fixture::start(COUNT, false).await;
         fixture.seed_migrated_runtime_routes(COUNT).await;
         let before = fixture
@@ -89,23 +92,15 @@ pub(super) mod mongo {
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let (release, held) = watch::channel(false);
         let (inventory_seen, mut observed) = watch::channel(0_u32);
-        let stub = Router::new().fallback_service(get(move |path: axum::extract::OriginalUri| {
-            let mut held = held.clone();
-            let inventory_seen = inventory_seen.clone();
-            async move {
-                assert!(path.path().starts_with("/apis/"));
-                if path.path().ends_with("/sandboxes") {
-                    inventory_seen.send_modify(|calls| *calls += 1);
-                    held.wait_for(|released| *released).await.unwrap();
-                }
-                axum::Json(serde_json::json!({
-                    "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
-                }))
-            }
-        }));
         let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let inventory_addr = inventory.local_addr().unwrap();
-        let surface = tokio::spawn(async move { axum::serve(inventory, stub).await.unwrap() });
+        let mut authority_log = profile::AuthorityLog::enable(&fixture.db).await;
+        let surface = tokio::spawn(inventory_stub::serve(
+            inventory,
+            held,
+            inventory_seen,
+            fixture.db.clone(),
+        ));
         let bind = bind_test_address();
         let origin = format!("http://{bind}");
         let launched = profile::clock(&fixture.db).await;
@@ -144,31 +139,23 @@ pub(super) mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
-        let before_control = profile::clock(&fixture.db).await;
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        let control = Client::with_uri_str(&fixture.uri)
-            .await
-            .unwrap()
-            .database(fixture.db.name());
-        control
-            .collection::<Document>("sandboxes")
-            .find_one(doc! {"retained_sandbox_quarantine": {"$exists": false}})
-            .sort(doc! {"_id": 1})
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(profile::authority_read_after(&fixture.db, before_control).await);
-        let released_at = profile::clock(&fixture.db).await;
-        assert!(!profile::authority_read_after(&fixture.db, released_at).await);
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        authority_log.check_control(&fixture.db, &fixture.uri).await;
+        profile::mark_inventory(&fixture.db, false).await.unwrap();
         release.send_replace(true);
-        timeout(Duration::from_secs(10), async {
-            while !profile::authority_read_after(&fixture.db, released_at).await {
+        let authority = timeout(Duration::from_secs(10), async {
+            while !authority_log.saw_released_page().await? {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
+            Ok::<(), &'static str>(())
         })
-        .await
-        .expect("reconciliation reads authority after inventory is released");
+        .await;
+        authority_log.restore().await;
+        authority
+            .expect("reconciliation reads authority after inventory is released")
+            .expect("reconciliation authority ordering");
+        let authority_read = profile::clock(&fixture.db).await;
+        profile::assert_no_startup_ddl(&fixture.db, launched, authority_read).await;
+        println!("readyz_ddl_absent_through_authority_read");
         println!(
             "records={COUNT} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
             process.id().unwrap(),

@@ -3,6 +3,9 @@ use super::*;
 use futures_util::TryStreamExt as _;
 use mongodb::bson::{Bson, DateTime};
 
+mod authority_log;
+pub(in crate::startup::recovery) use authority_log::{mark_inventory, AuthorityLog};
+
 pub(in crate::startup::recovery) const APP: &str = "e1-startup";
 const HISTORY: &[&str] = &[
     "sandboxes",
@@ -158,36 +161,47 @@ fn number(value: Option<&Bson>) -> i64 {
     }
 }
 
-pub(in crate::startup::recovery) async fn authority_read_after(
-    db: &Database,
-    since: DateTime,
-) -> bool {
-    commands(db, doc! {"$gt":since}).await.iter().any(|entry| {
-        let Ok(command) = entry.get_document("command") else {
-            return false;
-        };
-        let Ok(filter) = command.get_document("filter") else {
-            return false;
-        };
-        command.get_str("find").ok() == Some("sandboxes")
-            && command
-                .get_document("sort")
-                .ok()
-                .is_some_and(|sort| sort.get_i32("_id").ok() == Some(1))
-            && filter
-                .get_document("retained_sandbox_quarantine")
-                .and_then(|predicate| predicate.get_bool("$exists"))
-                .ok()
-                == Some(false)
-            && filter.keys().all(|key| {
-                key == "retained_sandbox_quarantine"
-                    || (key == "_id"
-                        && filter
-                            .get_document(key)
-                            .is_ok_and(|id| id.contains_key("$gt")))
-            })
-            && number(entry.get("nreturned")) > 0
-    })
+#[test]
+fn authority_witness_requires_a_successful_scoped_reconciliation_page() {
+    use authority_log::successful_page;
+    use serde_json::json;
+
+    let buckets = (0..layer2_core::SHARD_BUCKET_COUNT).collect::<Vec<_>>();
+    let mut entry = json!({
+        "command": {
+            "find": "sandboxes", "sort": {"_id": 1}, "limit": 33,
+            "filter": {
+                "shard_id": {"$in": buckets},
+                "retained_sandbox_quarantine": {"$exists": false}
+            }
+        },
+        "nreturned": 33
+    });
+    assert!(successful_page(&entry));
+    entry["command"]["filter"]["_id"] = json!({"$gt":"sbx_fixture_00031"});
+    entry["nreturned"] = json!(3);
+    assert!(successful_page(&entry));
+
+    let mut empty = entry.clone();
+    empty["nreturned"] = json!(0);
+    assert!(!successful_page(&empty));
+    let mut failed = entry.clone();
+    failed["errCode"] = json!(50);
+    assert!(!successful_page(&failed));
+    let mut unrelated = entry.clone();
+    unrelated["command"]["filter"]["owner"] = json!("fixture-owner");
+    assert!(!successful_page(&unrelated));
+    let mut partial = entry.clone();
+    partial["command"]["filter"]["shard_id"]["$in"] = json!([0, 1]);
+    assert!(!successful_page(&partial));
+    let mut narrowed = entry.clone();
+    narrowed["command"]["filter"]["shard_id"]["$lt"] = json!(2);
+    assert!(!successful_page(&narrowed));
+    entry["command"]["filter"]
+        .as_object_mut()
+        .unwrap()
+        .remove("shard_id");
+    assert!(!successful_page(&entry));
 }
 
 #[test]
