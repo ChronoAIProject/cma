@@ -104,6 +104,19 @@ it('does not expose local previews without file access and cancels late reads on
   expect(download.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
 });
 
+it('withdraws the previous preview immediately when the file client changes', async () => {
+  const content = '![Private chart](/home/cma/project/chart.png)';
+  const first = files(vi.fn().mockResolvedValue(new Blob(['first'])));
+  const next = files(vi.fn().mockImplementation(() => new Promise(() => {})));
+  const view = render(draw(content, first));
+  await screen.findByRole('img', { name: 'Private chart' });
+
+  view.rerender(draw(content, next));
+  expect(screen.queryByRole('img', { name: 'Private chart' })).not.toBeInTheDocument();
+  expect(revoke).toHaveBeenCalledWith('blob:preview');
+  await waitFor(() => expect(next.download).toHaveBeenCalledOnce());
+});
+
 it('waits until local media enters the viewport before reading files', async () => {
   let notify!: IntersectionObserverCallback;
   const disconnect = vi.fn();

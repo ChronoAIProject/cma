@@ -124,12 +124,12 @@ it('keeps the same observer polling past the claim deadline until a delayed read
         agent === 'agent' && scope.turn_sequence === 1 && scope.answer_sequence === 3,
     ),
   ).toBe(true);
-  expect(new Set(read.mock.calls.map(([, , options]) => options?.signal)).size).toBe(1);
   view.rerender(sameScope);
   foreground();
   await advance(10_000);
   expect(read).toHaveBeenCalledTimes(49);
   expect(view.result.current).toEqual(ready.set);
+  expect(read.mock.calls.every(([, , options]) => options?.signal?.aborted)).toBe(true);
 });
 
 it.each(['interrupted', 'timeout'] as const)(
