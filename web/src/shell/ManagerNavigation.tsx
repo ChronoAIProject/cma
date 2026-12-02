@@ -238,7 +238,6 @@ function ViewerNavigation({
     const task = taskPanel.current?.contains(taskFocus.current)
       ? taskFocus.current
       : taskPanel.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
-    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit navigation change restores the selected tree entry.
     (view === 'agent' ? (task ?? mode) : mode)?.focus({ preventScroll: true });
     if (scrollport.current)
       scrollport.current.scrollTop = view === 'agent' ? taskReturn.scrollTop : 0;

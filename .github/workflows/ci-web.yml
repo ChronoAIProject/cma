@@ -84,7 +84,10 @@ jobs:
     runs-on: "ubuntu-latest"
     defaults: *web_defaults
     steps:
-      - *web_checkout
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          fetch-depth: 2
       - *web_node
       - *web_locate_npm_cache
       - *web_restore_npm_cache
@@ -125,6 +128,12 @@ jobs:
         run: |
           node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs ../.github/scripts/ui-primitives-ci.test.mjs ../.github/scripts/operations-effective-config-ci.test.mjs
           npm run e2e:mechanics
+      -
+        name: "UI contract inventory integrity"
+        timeout-minutes: 5
+        env:
+          CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
+        run: "node --test ../.github/scripts/ui-contract-inventory.test.mjs"
       -
         name: "Local compiled connection journeys"
         timeout-minutes: 5
@@ -169,7 +178,7 @@ jobs:
         timeout-minutes: 5
         env:
           CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
-        run: "node node_modules/playwright/cli.js test --config e2e/ui-primitives.config.ts"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts"
       -
         name: "UI primitive failure evidence"
         if: "failure() && steps.ui_primitives.outcome == 'failure'"

@@ -1,130 +1,487 @@
-[
-  {
-    "issue": 5023,
-    "source": "src/trigger-publisher/QuickMessageFields.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery.check.ts",
-    "scenario": "LOCAL quick message removal restores its keyboard sequence",
-    "status": "migrated"
+{
+  "version": 2,
+  "matrices": {
+    "viewport-color-motion": [
+      { "project": "chromium", "suffix": " at 390px light no-preference" },
+      { "project": "chromium", "suffix": " at 390px light reduce" },
+      { "project": "chromium", "suffix": " at 390px dark no-preference" },
+      { "project": "chromium", "suffix": " at 390px dark reduce" },
+      { "project": "chromium", "suffix": " at 1600px light no-preference" },
+      { "project": "chromium", "suffix": " at 1600px light reduce" },
+      { "project": "chromium", "suffix": " at 1600px dark no-preference" },
+      { "project": "chromium", "suffix": " at 1600px dark reduce" }
+    ],
+    "viewport-color": [
+      { "project": "chromium", "suffix": " (390px, light)" },
+      { "project": "chromium", "suffix": " (390px, dark)" },
+      { "project": "chromium", "suffix": " (1600px, light)" },
+      { "project": "chromium", "suffix": " (1600px, dark)" }
+    ]
   },
-  {
-    "issue": 5026,
-    "source": "src/services/channelForm/Fields.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery.check.ts",
-    "scenario": "LOCAL Gateway StringList removal restores its keyboard sequence",
-    "status": "migrated"
-  },
-  {
-    "issue": 4999,
-    "source": "src/agent/files/FileExplorerControls.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery.check.ts",
-    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
-    "status": "migrated"
-  },
-  {
-    "issue": 5085,
-    "source": "src/agent/files/FileExplorerControls.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery.check.ts",
-    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
-    "status": "migrated"
-  },
-  {
-    "issue": 4664,
-    "source": "src/shell/NavigationFilters.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Environments clear restores the status filter keyboard position",
-    "status": "migrated"
-  },
-  {
-    "issue": 5028,
-    "source": "src/shell/ManagerNavigation.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Tasks clear and Show all recover the filter keyboard position",
-    "status": "migrated"
-  },
-  {
-    "issue": 5175,
-    "source": "src/resources/AgentInventory.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Agents inventory retry recovers to Refresh while reading",
-    "status": "migrated"
-  },
-  {
-    "issue": 5192,
-    "source": "src/profile/PrivacyExportDialog.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Account export keeps More Agents focused until the final page",
-    "status": "migrated"
-  },
-  {
-    "issue": 5064,
-    "source": "src/documents/DocumentComments.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL posting a document comment restores the composer keyboard position",
-    "status": "migrated"
-  },
-  {
-    "issue": 4336,
-    "source": "src/operator/ActivityRecords.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Operations Activity keeps pagination in keyboard order",
-    "status": "migrated"
-  },
-  {
-    "issue": 5174,
-    "source": "src/operator/ActivityRecords.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL Operations Activity restores focus when a refresh removes the focused row",
-    "status": "migrated"
-  },
-  {
-    "issue": 4950,
-    "source": "src/operator/SpendPolicyLists.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL spend policy removal keeps the next row or Add in keyboard order",
-    "status": "migrated"
-  },
-  {
-    "issue": 1479,
-    "source": "src/documents/DocumentPage.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "focus-recovery-pages.check.ts",
-    "scenario": "LOCAL document save retry returns to the title after acknowledgement",
-    "status": "migrated"
-  },
-  {
-    "issue": 5182,
-    "source": "src/documents/DocumentRegistry.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "artifacts-settings-focus.check.ts",
-    "scenario": "LOCAL Artifacts retry keeps focus in the library for empty and matching searches",
-    "status": "migrated"
-  },
-  {
-    "issue": 5182,
-    "source": "src/documents/useCommentsPanel.ts",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "artifacts-settings-focus.check.ts",
-    "scenario": "LOCAL document Comments returns focus to its opener and retains the composer draft",
-    "status": "migrated"
-  },
-  {
-    "issue": 5182,
-    "source": "src/operator/PlatformSettings.tsx",
-    "primitive": "useFocusRecovery",
-    "browserSpec": "artifacts-settings-focus.check.ts",
-    "scenario": "LOCAL Platform settings retry keeps loading and recovered controls in keyboard order",
-    "status": "migrated"
-  }
-]
+  "entries": [
+    {
+      "id": "focus-quick-message-fields-5023",
+      "issue": 5023,
+      "source": "src/trigger-publisher/QuickMessageFields.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery.check.ts",
+          "title": "LOCAL quick message removal restores its keyboard sequence",
+          "cases": "viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "focus-fields-5026",
+      "issue": 5026,
+      "source": "src/services/channelForm/Fields.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery.check.ts",
+          "title": "LOCAL Gateway StringList removal restores its keyboard sequence",
+          "cases": "viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "focus-file-explorer-controls-4999",
+      "issue": 4999,
+      "source": "src/agent/files/FileExplorerControls.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery.check.ts",
+          "title": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+          "cases": "viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "focus-file-explorer-controls-5085",
+      "issue": 5085,
+      "source": "src/agent/files/FileExplorerControls.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery.check.ts",
+          "title": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+          "cases": "viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "focus-navigation-filters-4664",
+      "issue": 4664,
+      "source": "src/shell/NavigationFilters.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Environments clear restores the status filter keyboard position",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-manager-navigation-5028",
+      "issue": 5028,
+      "source": "src/shell/ManagerNavigation.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Tasks clear and Show all recover the filter keyboard position",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-agent-inventory-5175",
+      "issue": 5175,
+      "source": "src/resources/AgentInventory.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Agents inventory retry recovers to Refresh while reading",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-privacy-export-dialog-5192",
+      "issue": 5192,
+      "source": "src/profile/PrivacyExportDialog.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Account export keeps More Agents focused until the final page",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-document-comments-5064",
+      "issue": 5064,
+      "source": "src/documents/DocumentComments.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL posting a document comment restores the composer keyboard position",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-activity-records-4336",
+      "issue": 4336,
+      "source": "src/operator/ActivityRecords.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Operations Activity keeps pagination in keyboard order",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-activity-records-5174",
+      "issue": 5174,
+      "source": "src/operator/ActivityRecords.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL Operations Activity restores focus when a refresh removes the focused row",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-spend-policy-lists-4950",
+      "issue": 4950,
+      "source": "src/operator/SpendPolicyLists.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL spend policy removal keeps the next row or Add in keyboard order",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-document-page-1479",
+      "issue": 1479,
+      "source": "src/documents/DocumentPage.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL document save retry returns to the title after acknowledgement",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-document-registry-5182",
+      "issue": 5182,
+      "source": "src/documents/DocumentRegistry.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/artifacts-settings-focus.check.ts",
+          "title": "LOCAL Artifacts retry keeps focus in the library for empty and matching searches",
+          "cases": "viewport-color"
+        },
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/artifacts-settings-focus.check.ts",
+          "title": "LOCAL Artifacts deletion restores the library keyboard position",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-use-comments-panel-5182",
+      "issue": 5182,
+      "source": "src/documents/useCommentsPanel.ts",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/artifacts-settings-focus.check.ts",
+          "title": "LOCAL document Comments returns focus to its opener and retains the composer draft",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-platform-settings-5182",
+      "issue": 5182,
+      "source": "src/operator/PlatformSettings.tsx",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/artifacts-settings-focus.check.ts",
+          "title": "LOCAL Platform settings retry keeps loading and recovered controls in keyboard order",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-file-toolbar",
+      "issue": 4999,
+      "source": "src/agent/files/FileToolbar.tsx",
+      "entry": "FileToolbar",
+      "owner": "focus-file-explorer-controls-4999",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery.check.ts",
+          "title": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+          "cases": "viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "focus-document-save-notice",
+      "issue": 1479,
+      "source": "src/documents/DocumentSaveNotice.tsx",
+      "entry": "DocumentSaveNotice",
+      "owner": "focus-document-page-1479",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL document save retry returns to the title after acknowledgement",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-document-save-button",
+      "issue": 1479,
+      "source": "src/documents/DocumentSaveNotice.tsx",
+      "entry": "DocumentSaveButton",
+      "owner": "focus-document-page-1479",
+      "primitive": "useFocusRecovery",
+      "status": "migrated",
+      "checks": ["focus"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/focus-recovery-pages.check.ts",
+          "title": "LOCAL document save retry returns to the title after acknowledgement",
+          "cases": "viewport-color"
+        }
+      ]
+    },
+    {
+      "id": "binding-holds-refresh",
+      "issue": 5244,
+      "source": "src/operator/BindingHolds.tsx",
+      "primitive": "useAsyncAction",
+      "status": "planned",
+      "checks": ["action"],
+      "browser": [],
+      "entry": "BindingHolds"
+    },
+    {
+      "id": "activity-record-refresh",
+      "issue": 5174,
+      "source": "src/operator/records.tsx",
+      "primitive": "useAsyncAction",
+      "status": "planned",
+      "checks": ["action"],
+      "browser": [],
+      "entry": "RecordControls"
+    },
+    {
+      "id": "skill-picker-announcement",
+      "issue": 5014,
+      "source": "src/profiles/pickers/SkillPicker.tsx",
+      "primitive": "AsyncStatus",
+      "status": "planned",
+      "checks": ["live"],
+      "browser": []
+    },
+    {
+      "id": "live-activity-announcement",
+      "issue": 5020,
+      "source": "src/sandbox/LiveActivity.tsx",
+      "primitive": "AsyncStatus",
+      "status": "planned",
+      "checks": ["live"],
+      "browser": []
+    },
+    {
+      "id": "sandbox-activity-announcement",
+      "issue": 5019,
+      "source": "src/sandbox/SandboxActivity.tsx",
+      "primitive": "AsyncStatus",
+      "status": "planned",
+      "checks": ["live"],
+      "browser": []
+    },
+    {
+      "id": "sandbox-events-announcement",
+      "issue": 5019,
+      "source": "src/sandbox/SandboxAdvanced.tsx",
+      "primitive": "AsyncStatus",
+      "status": "planned",
+      "checks": ["live"],
+      "browser": []
+    },
+    {
+      "id": "modal-create-title",
+      "issue": 4337,
+      "source": "src/documents/DocumentRegistry.tsx",
+      "primitive": "Modal/usePlateFocus",
+      "status": "planned",
+      "checks": ["plate"],
+      "browser": [],
+      "entry": "DocumentRegistry"
+    },
+    {
+      "id": "modal-delete-return",
+      "issue": 5182,
+      "source": "src/documents/DocumentDeleteDialog.tsx",
+      "primitive": "Modal/usePlateFocus",
+      "status": "planned",
+      "checks": ["plate"],
+      "browser": [],
+      "entry": "DocumentDeleteDialog"
+    },
+    {
+      "id": "modal-inner-escape",
+      "issue": 4658,
+      "source": "src/ui/Menu.tsx",
+      "primitive": "Modal/usePlateFocus",
+      "status": "planned",
+      "checks": ["plate"],
+      "browser": [],
+      "entry": "Menu"
+    },
+    {
+      "id": "collection-tree-tab-stop",
+      "issue": 5206,
+      "source": "src/shell/PersonalAgentTree.tsx",
+      "primitive": "useRovingCollection",
+      "status": "planned",
+      "checks": ["collection"],
+      "browser": [],
+      "entry": "PersonalAgentTree"
+    },
+    {
+      "id": "collection-tree-collapse",
+      "issue": 4877,
+      "source": "src/shell/roving/EnvironmentTree.tsx",
+      "primitive": "useRovingCollection",
+      "status": "planned",
+      "checks": ["collection"],
+      "browser": [],
+      "entry": "EnvironmentTree"
+    },
+    {
+      "id": "collection-search-editing",
+      "issue": 5189,
+      "source": "src/shell/CommandMenu.tsx",
+      "primitive": "useRovingCollection",
+      "status": "planned",
+      "checks": ["collection"],
+      "browser": [],
+      "entry": "CommandList"
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "spend-policy-add-row",
+      "source": "src/operator/SpendPolicyLists.tsx",
+      "entry": "useListRowFocus",
+      "rule": "no-local-focus-recovery",
+      "issue": 4950,
+      "reason": "Explicit Add moves focus into the new editor.",
+      "removeWhen": "Remove when the editable list owns Add focus.",
+      "sites": [{ "symbol": "focus", "count": 1 }]
+    },
+    {
+      "id": "settings-validation-focus",
+      "source": "src/operator/PlatformSettings.tsx",
+      "entry": "SettingsEditor",
+      "rule": "no-local-focus-recovery",
+      "issue": 5182,
+      "reason": "An explicit validation request focuses the invalid field.",
+      "removeWhen": "Remove when FormField owns submit-time field focus.",
+      "sites": [{ "symbol": "focus", "count": 1 }]
+    },
+    {
+      "id": "navigation-view-focus",
+      "source": "src/shell/ManagerNavigation.tsx",
+      "entry": "ViewerNavigation",
+      "rule": "no-local-focus-recovery",
+      "issue": 5028,
+      "reason": "Changing views explicitly returns focus to the selected task or view button.",
+      "removeWhen": "Remove when the navigation adapter owns view-switch focus.",
+      "sites": [{ "symbol": "focus", "count": 1 }]
+    }
+  ]
+}

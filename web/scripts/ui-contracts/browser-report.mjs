@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { relative, resolve } from 'node:path';
+import { browserCoordinates } from './inventory.mjs';
+
+export function verifyBrowserReport(report, { root, config, run = false, data }) {
+  assert.equal(report.config.configFile, resolve(root, config), 'Wrong browser config');
+  assert.equal(report.config.workers, 1, 'Use a single browser worker');
+  for (const project of report.config.projects) {
+    assert.equal(project.retries, 0, `Retries enabled for ${project.name}`);
+    assert.equal(project.repeatEach, 1, `Repeated project ${project.name}`);
+  }
+  assert.deepEqual(report.errors, [], 'Browser runner reported errors');
+  const expected = browserCoordinates(config, data);
+  assert.ok(expected.size, `No registered browser cases for ${config}`);
+  const found = new Set();
+
+  function collect(suite, file, groups) {
+    for (const spec of suite.specs ?? []) {
+      const title = [...groups, spec.title].join(' ');
+      for (const test of spec.tests) {
+        const key = JSON.stringify([config, test.projectName, file, title]);
+        if (!expected.has(key)) continue;
+        const id = [...expected.get(key)].join(', ');
+        assert.ok(!found.has(key), `Duplicate contract case ${id}: ${title}`);
+        found.add(key);
+        assert.equal(test.expectedStatus, 'passed', `Disabled contract case ${id}: ${title}`);
+        if (!run) continue;
+        assert.equal(test.results.length, 1, `Expected a single attempt for ${id}: ${title}`);
+        assert.equal(test.results[0].status, 'passed', `Contract failed ${id}: ${title}`);
+      }
+    }
+    for (const group of suite.suites ?? []) collect(group, file, [...groups, group.title]);
+  }
+
+  for (const suite of report.suites) {
+    // Playwright attributes helper-generated specs to their declaration line.
+    // The containing file suite carries the actual test file selected by the runner.
+    const file = relative(root, resolve(report.config.rootDir, suite.file)).replaceAll('\\', '/');
+    collect(suite, file, []);
+  }
+  for (const [key, ids] of expected) {
+    assert.ok(found.has(key), `Missing contract case ${[...ids].join(', ')}: ${key}`);
+  }
+  return found.size;
+}
