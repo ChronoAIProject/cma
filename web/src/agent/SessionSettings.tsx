@@ -115,19 +115,20 @@ function SessionSettingsForm({
     error: modelsError,
     retry: retryModels,
   } = useAgentModels(client, agentId, viewerId, active && runtimeReady && expanded, busy);
-  const unavailableModelChange = Boolean(
-    value &&
-    saved &&
-    value.model !== saved.model &&
-    !models.some((model) => model.id === value.model && model.available),
-  );
+  const modelChanged = value !== undefined && saved !== undefined && value.model !== saved.model;
+  const catalogUnverified = modelsLoading || modelsError !== undefined;
+  const modelChangeUnverified = !intent && modelChanged && catalogUnverified;
+  const unavailableModelChange =
+    modelChanged &&
+    !catalogUnverified &&
+    !models.some((model) => model.id === value.model && model.available);
   const draft =
     unavailableModelChange && !intent && value && saved ? { ...value, model: saved.model } : value;
   const changedFields =
     draft && saved ? settingsFields.filter((field) => draft[field] !== saved[field]) : [];
   const changed = changedFields.length > 0;
   const update = async () => {
-    if (busy || !runtimeReady || !draft || !editor.canApply) return;
+    if (busy || !runtimeReady || !draft || !editor.canApply || modelChangeUnverified) return;
     if (!intent) editor.edit(draft);
     await editor.apply();
   };
@@ -238,6 +239,13 @@ function SessionSettingsForm({
             {applyBlockMessage[applyBlockedBy]}
           </AsyncStatus>
         ) : null}
+        {modelChangeUnverified && !busy ? (
+          <AsyncStatus as="p" live="polite">
+            {modelsError
+              ? 'Open model settings to retry checking availability before applying.'
+              : 'Checking model availability before applying.'}
+          </AsyncStatus>
+        ) : null}
         {intent ? (
           <AsyncStatus as="p" live="polite">
             {unconfirmedSettingsWarning(viewerId)}
@@ -269,6 +277,7 @@ function SessionSettingsForm({
               !editor.canApply ||
               busy ||
               !runtimeReady ||
+              modelChangeUnverified ||
               !draft.model.trim() ||
               (!intent && !changed)
             }
