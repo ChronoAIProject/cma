@@ -10,6 +10,7 @@ import {
   migrationRules,
   migratedDirectoryConfig,
 } from './scripts/eslint/migrated-ui-contracts.mjs';
+import { noRestrictedDynamicImports } from './scripts/eslint/migration-dynamic-imports.mjs';
 import { loadMigrationCoverage } from './scripts/ui-contracts/load.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
@@ -63,13 +64,12 @@ function withoutBoundary(layer) {
 }
 
 function restrictImports(files, boundaries) {
+  const patterns = boundaries.map(({ restriction }) => restriction);
   return {
     files,
     rules: {
-      'no-restricted-imports': [
-        'error',
-        { patterns: boundaries.map(({ restriction }) => restriction) },
-      ],
+      'no-restricted-imports': ['error', { patterns }],
+      'ui-contracts/no-restricted-dynamic-imports': ['error', patterns],
     },
   };
 }
@@ -78,6 +78,7 @@ const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
     ...migrationRules,
+    'no-restricted-dynamic-imports': noRestrictedDynamicImports,
     'no-local-focus-recovery': {
       meta: {
         type: 'problem',
@@ -154,6 +155,10 @@ export default tseslint.config(
   {
     files: [layerSource('data')],
     extends: query.configs['flat/recommended'],
+  },
+  {
+    files: ['src/data/**/*.{ts,tsx}'],
+    languageOptions: { parserOptions: { projectService: true } },
   },
   restrictImports([appSource], importBoundaries),
   // Flat config replaces rule options on overlap, so preserve the other restrictions.
@@ -248,6 +253,7 @@ export default tseslint.config(
         'error',
         {
           patterns: [
+            ...importBoundaries.map(({ restriction }) => restriction),
             {
               group: ['**/useAuthorizedRead'],
               allowTypeImports: true,

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Alert, type AlertTone } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
@@ -172,6 +173,14 @@ export const feedbackExamples: readonly Example[] = [
     render: () => (
       <Sample state="Loading">
         <ShellLoading label="Loading sample workspace" />
+      </Sample>
+    ),
+  },
+  {
+    name: 'AsyncStatus',
+    render: () => (
+      <Sample state="Empty">
+        <AsyncStatus kind="empty" message="No sample items" />
       </Sample>
     ),
   },

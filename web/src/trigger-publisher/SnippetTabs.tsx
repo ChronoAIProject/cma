@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { Presence } from '../ui/Presence';
 import type { TriggerEmbed } from '@cma/client';
 import { Button } from '../ui/Button';
@@ -59,49 +60,18 @@ export function CopyCode({ text, label }: { readonly text: string; readonly labe
 }
 
 export function SnippetTabs({ descriptor }: { readonly descriptor: TriggerEmbed }) {
-  const [selected, setSelected] = useState(0);
-  const id = useId();
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const host = HOSTS[selected] ?? HOSTS[0];
+  const [selected, setSelected] = useState<(typeof HOSTS)[number]['key']>(HOSTS[0].key);
+  const host = HOSTS.find((item) => item.key === selected) ?? HOSTS[0];
   return (
-    <div className="trigger-snippets">
-      <div className="trigger-tabs" role="tablist" aria-label="Button host">
-        {HOSTS.map((item, index) => (
-          <button
-            key={item.key}
-            ref={(element) => {
-              buttons.current[index] = element;
-            }}
-            id={`${id}-${item.key}`}
-            type="button"
-            role="tab"
-            aria-selected={selected === index}
-            aria-controls={`${id}-panel`}
-            tabIndex={selected === index ? 0 : -1}
-            onClick={() => setSelected(index)}
-            onKeyDown={(event) => {
-              const next =
-                event.key === 'ArrowRight'
-                  ? (index + 1) % HOSTS.length
-                  : event.key === 'ArrowLeft'
-                    ? (index + HOSTS.length - 1) % HOSTS.length
-                    : event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? HOSTS.length - 1
-                        : undefined;
-              if (next !== undefined) {
-                event.preventDefault();
-                setSelected(next);
-                buttons.current[next]?.focus();
-              }
-            }}
-          >
+    <Tabs className="trigger-snippets" selected={selected} onSelect={setSelected}>
+      <TabList className="trigger-tabs" label="Button host">
+        {HOSTS.map((item) => (
+          <Tab key={item.key} id={item.key}>
             {item.name}
-          </button>
+          </Tab>
         ))}
-      </div>
-      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${host.key}`}>
+      </TabList>
+      <TabPanel id={host.key}>
         <CopyCode
           key={`${host.key}:${descriptor.public_url}`}
           text={descriptor.snippets[host.key]}
@@ -121,7 +91,7 @@ export function SnippetTabs({ descriptor }: { readonly descriptor: TriggerEmbed 
             />
           </div>
         ) : null}
-      </div>
-    </div>
+      </TabPanel>
+    </Tabs>
   );
 }

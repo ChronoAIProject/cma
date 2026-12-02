@@ -573,6 +573,8 @@ The shared tokens and components in `web/src/styles` and `web/src/ui` are the **
 
 Apply these rules to new work and to surfaces as they migrate. Keep component contracts and their tests aligned with deliberate design changes.
 
+Keep Agent streaming, journal storage, replay, and recovery in `web/src/agent/controller.ts` and `web/src/agent/transport/`, and limit the migration of those paths to the query-cache bridge.
+
 ---
 
 ## 8. Commits
