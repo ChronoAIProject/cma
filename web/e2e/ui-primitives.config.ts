@@ -23,6 +23,7 @@ export default defineConfig({
   testMatch: [
     'focus-recovery.check.ts',
     'focus-recovery-pages.check.ts',
+    'agents-inventory-accessibility.check.ts',
     'artifacts-settings-focus.check.ts',
   ],
   workers: 1,

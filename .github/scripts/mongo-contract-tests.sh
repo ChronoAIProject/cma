@@ -61,6 +61,7 @@ contract_failure() {
 }
 nextest_contracts() {
   local CMA_NEXTEST_KNOWN_FAILURE_REPORT=''
+  local CMA_NEXTEST_KNOWN_FAILURE_EVIDENCE=''
   if [[ "$selection" != ordinary ]]; then
     local CMA_NEXTEST_KNOWN_FAILURE_PROFILE=''
   fi
@@ -105,6 +106,10 @@ nextest_contracts() {
     printf '[profile.%s.junit]\npath = "%s"\n' "$ordinary_profile" \
       "$CMA_NEXTEST_KNOWN_FAILURE_REPORT" > "$flaky_config"
     set -- "$@" --retries 1 --flaky-result pass --tool-config-file "cma-flaky-retry:$flaky_config"
+  fi
+  if [[ "$selection" == ordinary && "$1" == run && -n "${CMA_MONGO_KNOWN_FAILURE_EVIDENCE_DIR:-}" ]]; then
+    local evidence_stem=${partition//[:\/]/-}
+    CMA_NEXTEST_KNOWN_FAILURE_EVIDENCE="$CMA_MONGO_KNOWN_FAILURE_EVIDENCE_DIR/result-$evidence_stem.json"
   fi
   # Isolated role proof belongs to authenticated-mongo-contract.sh, which owns
   # an authenticated fixture. Never run it against this unauthenticated set.
