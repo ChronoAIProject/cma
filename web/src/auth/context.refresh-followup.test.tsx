@@ -56,11 +56,7 @@ async function fixture() {
 async function hint(event: string) {
   await act(async () => {
     if (event === 'retry') fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    else
-      fireEvent(
-        event === 'visibilitychange' ? document : window,
-        new Event(event, { bubbles: event === 'visibilitychange' }),
-      );
+    else fireEvent(event === 'visibilitychange' ? document : window, new Event(event));
   });
 }
 
