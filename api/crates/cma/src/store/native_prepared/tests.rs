@@ -228,34 +228,37 @@ fn install_receipt_digest(plan: &WarmSandboxPlan) -> String {
 #[test]
 fn claimed_create_fixture_receipt_binds_installation_command_and_timeout() {
     let mut sandbox = crate::store::agent_access_fixtures::sandbox("prepared");
-    sandbox.profile.content.software_install_commands = vec!["printf prepared".into()];
     sandbox.work.execution = Some(ProvisioningExecution {
         command_timeout_seconds: 30,
         total_timeout_seconds: 60,
         ..Default::default()
     });
-    let receipt = |sandbox: &Sandbox| {
+    let fixture = |sandbox: &Sandbox| {
         read(&settled_claimed_doc_for_sandbox(sandbox))
             .unwrap()
             .payload
-            .installed_request_sha256
-            .unwrap()
     };
-    let original = receipt(&sandbox);
+    let original = fixture(&sandbox);
     assert_eq!(
-        original,
+        original.installed_request_sha256.as_deref(),
+        Some("09d6f660b3667bf129fc8c06ef8dd4575dca840477cad2f9476cf59e26586168")
+    );
+    let mut plan = original.plan;
+    // Prepared reservations require empty commands. Exercise command encoding directly.
+    plan.profile
+        .content
+        .software_install_commands
+        .push("printf prepared".into());
+    assert_eq!(
+        install_receipt_digest(&plan),
         "340077274dbb77d7438ebd7cf95f8e575c740ce6c96ea6f3de3a2df8ec44afce"
     );
-    let mut changed_command = sandbox.clone();
-    changed_command.profile.content.software_install_commands[0] = "printf changed".into();
-    assert_ne!(receipt(&changed_command), original);
-    sandbox
-        .work
-        .execution
-        .as_mut()
-        .unwrap()
-        .command_timeout_seconds = 31;
-    assert_ne!(receipt(&sandbox), original);
+    let execution = sandbox.work.execution.as_mut().unwrap();
+    execution.command_timeout_seconds = 31;
+    assert_ne!(
+        fixture(&sandbox).installed_request_sha256,
+        original.installed_request_sha256
+    );
 }
 
 fn settled_claimed_record(p: NativePreparedPlan) -> Record {
