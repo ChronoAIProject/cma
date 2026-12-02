@@ -1,18 +1,9 @@
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use layer3_adapter::wire::v4::*;
 use layer3_adapter::{AgentSlot, HomeFile, WorkspaceSource};
 
-use crate::supervisor::restore_tests::{
-    bootstrap, credential, post, post_with_headers, receipt, Fixture,
-};
-
-#[path = "supervisor_warmup_owner_tests.rs"]
-mod owner_tests;
-#[cfg(target_os = "linux")]
-use owner_tests::agent_headers;
-use owner_tests::{adopt_with_sandbox_ownership, sandbox_headers};
+use crate::supervisor::restore_tests::{bootstrap, credential, post, receipt, Fixture};
 
 #[tokio::test]
 async fn warm_process_and_setup_are_reused_after_credential_binding() {
@@ -114,27 +105,25 @@ done
         },
     );
     adopt.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
-    let (adopted, successor, agent_owner) =
-        adopt_with_sandbox_ownership(&supervisor, &open, adopt).await;
-    assert_eq!(agent_owner.agent_id, slot.as_str());
+    let route = "/runtime/control";
+    let adopt = ControlRequest::PrepareAgentResources(Box::new(adopt));
+    let result: ControlResponse = receipt(&supervisor, route, &adopt).await;
+    let ControlResponse::PrepareAgentResources(adopted) = result else {
+        panic!("expected prepared adoption receipt");
+    };
     assert_eq!(adopted.receipt.resources, opened.receipt.resources);
     assert_eq!(
         adopted.receipt.conversation_id,
         opened.receipt.conversation_id
     );
+    let replay: ControlResponse = receipt(&supervisor, route, &adopt).await;
+    assert_eq!(replay, ControlResponse::PrepareAgentResources(adopted));
     assert!(Arc::ptr_eq(
         &bridge,
         &supervisor.bridge(slot.as_str()).await.unwrap()
     ));
-    let (status, body) = post_with_headers(
-        &supervisor,
-        INITIALIZE_WORKSPACE_PATH,
-        &initialize,
-        sandbox_headers(&successor),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let replay: InitializeWorkspaceResponse = serde_json::from_slice(&body).unwrap();
+    let replay: InitializeWorkspaceResponse =
+        receipt(&supervisor, INITIALIZE_WORKSPACE_PATH, &initialize).await;
     assert_eq!(replay, prepared);
     let workspace = fixture.config.home.join("warm");
     assert_eq!(
@@ -155,22 +144,15 @@ done
     {
         let mut stop = fixture.request(
             &supervisor,
-            8,
+            6,
             StopAgentPayload {
                 rt_op_id: format!("{:064x}", 105),
                 slot,
             },
         );
         stop.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
-        let (status, body) = post_with_headers(
-            &supervisor,
-            "/runtime/control",
-            &ControlRequest::StopAgent(stop),
-            agent_headers(&agent_owner),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        let response: ControlResponse = serde_json::from_slice(&body).unwrap();
+        let response: ControlResponse =
+            receipt(&supervisor, route, &ControlRequest::StopAgent(stop)).await;
         let ControlResponse::StopAgent(stopped) = response else {
             panic!("expected process-zero receipt");
         };

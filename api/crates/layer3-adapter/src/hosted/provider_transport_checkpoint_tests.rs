@@ -409,6 +409,3 @@ async fn v4_hosted_public_agent_receipts_validate_home_before_attachment_publica
     .await
     .unwrap();
 }
-
-#[path = "provider_transport_prepared_owner_tests.rs"]
-mod prepared_owner_tests;

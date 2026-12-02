@@ -43,7 +43,6 @@ struct Action<P, R> {
     name: &'static str,
     descendants: Descendants,
     home_bound: bool,
-    sandbox_owner_for_slot: bool,
     effect: MutationExecutor<P, R>,
     checks: Option<MutationChecks<P, R>>,
 }
@@ -54,7 +53,6 @@ macro_rules! action {
             name: $name,
             descendants: Descendants::$descendants,
             home_bound: $home_bound,
-            sandbox_owner_for_slot: false,
             effect: |supervisor, permit, started, payload| {
                 Box::pin(supervisor.$effect(permit, started, payload))
             },
@@ -210,7 +208,7 @@ async fn read_open_notice(
         supervisor.verify_mutation_runtime(&provenance.runtime)?;
         let target =
             Target::Slot(request.request.slot.0.clone(), None).resolve(&supervisor, provenance)?;
-        let session = MutationOwner::from_headers(&headers, provenance, target.slot, false)?
+        let session = MutationOwner::from_headers(&headers, provenance, target.slot)?
             .session(&supervisor)
             .await?;
         if session.owner().is_none() {
@@ -321,14 +319,18 @@ pub(super) async fn control(
                 &payload.conversation_id,
                 &payload.launch,
             ));
-            let mut action = action!(
-                "prepare_agent_resources",
-                Preserve,
-                false,
-                prepare_agent_resources_effect
-            );
-            action.sandbox_owner_for_slot = true;
-            dispatch_control!(*request, target, fingerprint, action, PrepareAgentResources)
+            dispatch_control!(
+                *request,
+                target,
+                fingerprint,
+                action!(
+                    "prepare_agent_resources",
+                    Preserve,
+                    false,
+                    prepare_agent_resources_effect
+                ),
+                PrepareAgentResources
+            )
         }
         ControlRequest::RestartAgent(request) => {
             let target = Target::Reopen(

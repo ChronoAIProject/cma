@@ -84,11 +84,10 @@ impl ProviderHostedControlTransport {
         dispatch_started: &AtomicBool,
     ) -> crate::Result<HostedMutationReceipt> {
         let slot = mutation.slot();
-        let sandbox_owner = match (slot, mutation) {
-            (None, _) | (_, HostedMutation::PrepareResources(_)) => {
-                super::super::sandbox_owner::sandbox_owner_header(handle, &provenance.runtime)?
-            }
-            _ => None,
+        let sandbox_owner = if slot.is_none() {
+            super::super::sandbox_owner::sandbox_owner_header(handle, &provenance.runtime)?
+        } else {
+            None
         };
         if let Some(router) = self
             .owner_router
@@ -111,12 +110,11 @@ impl ProviderHostedControlTransport {
             ));
         }
         let endpoint = self.endpoint(handle).await?;
-        let authority = crate::owner_protocol::current_authority();
-        let endpoint = match (sandbox_owner, authority.as_ref()) {
-            (Some(header), None) => endpoint.with_sandbox_owner(header),
-            (None, _) => endpoint,
-            (Some(_), Some(_)) => return Err(AdapterError::AccessRevoked),
+        let endpoint = match sandbox_owner {
+            Some(header) => endpoint.with_sandbox_owner(header),
+            None => endpoint,
         };
+        let authority = crate::owner_protocol::current_authority();
         let receiver = match (slot, authority.as_ref()) {
             (Some(slot), Some(authority)) if authority.owner().agent_id == slot.as_str() => {
                 self.receiver_lease(&endpoint).await?

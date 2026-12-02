@@ -54,7 +54,7 @@ pub(super) fn json_response(value: &impl serde::Serialize) -> Vec<u8> {
     )
 }
 
-pub(super) fn spawn_http(
+fn spawn_http(
     listener: tokio::net::TcpListener,
     response: Vec<u8>,
 ) -> tokio::task::JoinHandle<Vec<u8>> {
