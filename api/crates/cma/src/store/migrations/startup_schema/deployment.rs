@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::Result;
+use super::{serving_schema, Plan, Result};
 
 pub(super) struct Preparation {
     pub(super) settings: InitialSettings,
@@ -56,7 +56,7 @@ impl Preparation {
         })
     }
 
-    pub(super) async fn inspect(&self, db: &Database) -> Result<bool> {
+    pub(super) async fn inspect(&self, db: &Database, serving: &Plan) -> Result<bool> {
         if let Some(deployment) = &self.native {
             if !MongoRuntimeRouting::cutover_prepared(db, deployment)
                 .await
@@ -89,10 +89,11 @@ impl Preparation {
                 return Ok(false);
             }
         }
-        Ok(true)
+        serving_schema::inspect(db, serving, true).await
     }
 
-    pub(super) async fn apply(&self, db: &Database) -> Result<()> {
+    pub(super) async fn apply(&self, db: &Database, serving: &Plan) -> Result<()> {
+        serving_schema::apply(db, serving).await?;
         if let Some(deployment) = &self.native {
             MongoRuntimeRouting::prepare_native_cutover(db, deployment)
                 .await

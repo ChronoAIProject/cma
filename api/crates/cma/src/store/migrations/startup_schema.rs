@@ -7,7 +7,6 @@ use std::{
 
 use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMode};
 use cma_service_migrations::{atomic_lifecycle, Manifest, Release, Runner};
-use futures_util::{future::BoxFuture, stream, StreamExt, TryStreamExt};
 use mongodb::{
     bson::{doc, Document},
     options::ReadConcern,
@@ -27,6 +26,7 @@ use crate::{
 };
 
 mod accounts;
+mod catalog;
 mod deployment;
 pub(crate) use accounts::verify_accounts;
 use deployment::Preparation;
@@ -34,6 +34,7 @@ mod profiles;
 use profiles::{profile_spec, profiles_present, uses_seeded_profiles};
 mod receipt;
 pub(crate) use receipt::verify;
+mod serving_schema;
 
 pub(crate) const ID: &str = "agent-manager-startup-schema-v1";
 const DESCRIPTION: &str =
@@ -136,82 +137,17 @@ impl Plan {
         })
     }
 
-    fn role(&self, db: &str, apply: bool) -> Document {
-        let mut grants = vec![
-            doc! {"resource":{"db":db,"collection":""},"actions":["listCollections"]},
-            doc! {"resource":{"db":db,"collection":atomic_lifecycle::LEDGER},
-            "actions":if apply {vec!["find","insert","update","createCollection"]} else {vec!["find"]}},
-        ];
-        for collection in &self.collections {
-            let mut actions = vec!["listIndexes"];
-            if apply {
-                actions.push("createCollection");
-                if self.indexes.contains_key(collection) {
-                    actions.push("createIndex");
-                }
-            }
-            if collection == SETTINGS || PROFILE_SEEDS.iter().any(|(name, _)| *name == collection) {
-                actions.push("find");
-                if apply {
-                    actions.extend(["insert", "update"]);
-                }
-            }
-            deployment::migration_actions(collection, &mut actions, apply);
-            grants.push(doc! {"resource":{"db":db,"collection":collection},"actions":actions});
-        }
-        doc! {"createRole":"cma_am_startup_schema_migrator","privileges":grants,"roles":[]}
-    }
-
     async fn inspect(
         &self,
         db: &Database,
         replicas: bool,
         creation_outcomes: bool,
     ) -> Result<bool> {
-        let existing: BTreeSet<_> = db
-            .list_collection_names()
-            .filter(doc! {"type":"collection"})
-            .await
-            .map_err(startup_io)?
-            .into_iter()
-            .collect();
         let required = |collection: &str| {
             (replicas || !super::super::isolation::replicas::COLLECTIONS.contains(&collection))
                 && (creation_outcomes || collection != super::super::creation_outcomes::COLLECTION)
         };
-        if !self
-            .collections
-            .iter()
-            .filter(|name| required(name))
-            .all(|name| existing.contains(name))
-        {
-            return Ok(false);
-        }
-        let checks: Vec<BoxFuture<'static, Result<()>>> = self
-            .indexes
-            .iter()
-            .filter(|(collection, _)| required(collection))
-            .map(|(collection, models)| {
-                let database = db.clone();
-                let collection = collection.clone();
-                let models = models.clone();
-                let check: BoxFuture<'static, Result<()>> = Box::pin(async move {
-                    cma_service_migrations::indexes(&database, &collection, models)
-                        .await
-                        .map_err(startup_io)
-                });
-                check
-            })
-            .collect();
-        let indexes = cma_service_migrations::inspect(async {
-            stream::iter(checks)
-                .buffer_unordered(12)
-                .try_collect::<Vec<_>>()
-                .await?;
-            Ok(())
-        })
-        .await?;
-        Ok(indexes
+        Ok(self.catalog_present(db, required).await?
             && interval_index::inspect(db)
                 .await
                 .map_err(|_| "usage interval index verification failed")?
@@ -219,23 +155,7 @@ impl Plan {
     }
 
     async fn apply(&self, db: &Database, preparation: &Preparation) -> Result<()> {
-        let existing: BTreeSet<_> = db
-            .list_collection_names()
-            .filter(doc! {"type":"collection"})
-            .await
-            .map_err(startup_io)?
-            .into_iter()
-            .collect();
-        for collection in self.collections.difference(&existing) {
-            cma_service_migrations::command(db, doc! {"create": collection})
-                .await
-                .map_err(startup_io)?;
-        }
-        for (collection, indexes) in &self.indexes {
-            cma_service_migrations::indexes(db, collection, indexes.clone())
-                .await
-                .map_err(startup_io)?;
-        }
+        self.apply_catalog(db, |_| true).await?;
         interval_index::ensure(db)
             .await
             .map_err(|_| "usage interval index migration failed")?;
@@ -322,11 +242,12 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
     };
     let db = client.database(&name);
     let plan = Plan::load(&db).await?;
+    let extra = serving_schema::load(&db).await?;
     let manifest = plan.manifest()?;
     let operator = || cma_service_migrations::operator_role(&name, atomic_lifecycle::LEDGER);
     if print {
         let role = match arguments {
-            [_, _] => plan.role(&name, true),
+            [_, _] => plan.role(&extra, &name, true),
             [_, _, option] if option == "--operator" => operator(),
             _ => return Err("invalid startup schema role invocation"),
         };
@@ -337,10 +258,10 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
         .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
         .await
         .map_err(|_| "database authority unavailable")?;
-    let writer = || plan.role(&name, true);
+    let writer = || plan.role(&extra, &name, true);
     let (required, permitted) = match arguments.first().map(String::as_str) {
-        Some("--migration-plan") => (plan.role(&name, false), writer()),
-        Some("--migration-status") => (plan.role(&name, false), writer()),
+        Some("--migration-plan") => (plan.role(&extra, &name, false), writer()),
+        Some("--migration-status") => (plan.role(&extra, &name, false), writer()),
         Some("--migration-reconcile") => (operator(), operator()),
         _ => (writer(), writer()),
     };
@@ -359,7 +280,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
         [command, _] if command == "--migration-plan" => {
             let configuration = preparation()?;
             let ready = schema_prepared(&db, &plan, &configuration).await?
-                && configuration.inspect(&db).await?;
+                && configuration.inspect(&db, &extra).await?;
             runner.plan(manifest, ready).await
         }
         [command, _] if command == "--migration-status" => {
@@ -371,7 +292,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
                 let configuration = preparation()?;
                 Ok::<_, &'static str>(
                     schema_prepared(&db, &plan, &configuration).await?
-                        && configuration.inspect(&db).await?,
+                        && configuration.inspect(&db, &extra).await?,
                 )
             };
             let prepared = if status["completed"] == true && idle {
@@ -393,6 +314,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
                 &db,
                 &runner,
                 &plan,
+                &extra,
                 &preparation()?,
                 Release {
                     source: option_env!("CHRONO_BUILD_SHA").unwrap_or(""),
@@ -422,6 +344,7 @@ async fn apply_plan(
     db: &Database,
     runner: &Runner,
     plan: &Plan,
+    extra: &Plan,
     preparation: &Preparation,
     release: Release<'_>,
     checksum: &str,
@@ -436,8 +359,8 @@ async fn apply_plan(
                 manifest,
                 checksum,
                 release,
-                || preparation.inspect(db),
-                || preparation.apply(db),
+                || preparation.inspect(db, extra),
+                || preparation.apply(db, extra),
             )
             .await;
     }
@@ -447,14 +370,12 @@ async fn apply_plan(
             checksum,
             release,
             || async {
-                Ok(
-                    schema_prepared(db, plan, preparation).await?
-                        && preparation.inspect(db).await?,
-                )
+                Ok(schema_prepared(db, plan, preparation).await?
+                    && preparation.inspect(db, extra).await?)
             },
             || async {
                 plan.apply(db, preparation).await?;
-                preparation.apply(db).await
+                preparation.apply(db, extra).await
             },
         )
         .await
@@ -462,7 +383,8 @@ async fn apply_plan(
 
 #[cfg(test)]
 pub(crate) async fn fixture_role(db: &Database) -> Result<Document> {
-    Ok(Plan::load(db).await?.role(db.name(), true))
+    let extra = serving_schema::load(db).await?;
+    Ok(Plan::load(db).await?.role(&extra, db.name(), true))
 }
 
 #[cfg(test)]
@@ -483,10 +405,12 @@ pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()>
         })
     })
     .map_err(|_| "fixture startup migration configuration")?;
+    let extra = serving_schema::load(db).await?;
     apply_plan(
         db,
         &runner,
         &plan,
+        &extra,
         &preparation,
         Release {
             source: &"a".repeat(40),

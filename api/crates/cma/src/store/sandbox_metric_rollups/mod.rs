@@ -5,15 +5,15 @@ use layer2_core::sandbox_metrics::{MetricRollup, Range, Result};
 pub(crate) use metric_rollups::{LiveReading, COLLECTION};
 use mongodb::bson::doc;
 mod live;
-pub(crate) async fn initialize(store: &ReportingStore) -> Result<()> {
-    store
-        .index(
-            COLLECTION,
-            doc! {"sandbox_id":1,"day":1,"chunk":1},
-            true,
-            false,
-        )
-        .await?;
+pub(super) async fn prepare_schema(db: &mongodb::Database) -> Result<()> {
+    ReportingStore::index(
+        db,
+        COLLECTION,
+        doc! {"sandbox_id":1,"day":1,"chunk":1},
+        true,
+        false,
+    )
+    .await?;
     Ok(())
 }
 impl ReportingStore {
