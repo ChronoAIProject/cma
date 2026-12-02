@@ -408,7 +408,7 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"dependent_rule": "not_applicable"},
-      "definition": {"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read"},
+      "definition": {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "RETIRED_BUNDLE_KEYS"},
       "read_sites": [],
       "owner_role": "application",
       "lifecycle": "startup",
@@ -422,7 +422,7 @@
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "compat_only",
-      "compatibility": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED", "issue": 4836, "reason": "discarded_bundle_member"}, {"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read", "issue": 4836, "reason": "validation_only"}],
+      "compatibility": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "RETIRED_BUNDLE_KEYS", "issue": 4836, "reason": "discarded_bundle_member"}],
       "test_sites": [{"path": "api/crates/cma/src/config/retired_responses_tests.rs", "symbol": "RETIRED", "issue": 4836, "reason": "validation_only"}]
     }
   ]

@@ -22,10 +22,8 @@ pub(super) struct TailFlags {
 pub(super) fn read(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<TailFlags, String> {
-    // Keep validating retired inputs while older configurations are still accepted.
+    // Existing deployments may still carry the onboarding admission setting.
     flag(lookup, "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED")?;
-    flag(lookup, "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED")?;
-    flag(lookup, "CHRONO_V2_UI_TRANSPORT_ENABLED")?;
     Ok(TailFlags {
         segment_adoption_enabled: flag(lookup, "CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED")?,
         paged_response_events: flag(lookup, "CHRONO_RESPONSE_PAGED_EVENTS_ENABLED")?,
