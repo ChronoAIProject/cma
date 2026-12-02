@@ -272,6 +272,24 @@ pub fn apply_sandbox_runtime_loss(
             request.observed_at.clone(),
         )
         .map_err(|error| corrupt(&error.to_string()))?;
+    // Native loss recovery admits a replacement incarnation on the retained
+    // Home. Reserve its generation at admission, before any provider effect.
+    if sandbox.status == SandboxStatus::Reviving
+        && request.retain_runtime
+        && sandbox.lifecycle.suspended_runtime.is_some()
+        && sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.native_pool.is_some())
+    {
+        sandbox.lifecycle.runtime_generation_high_water =
+            crate::sandbox::next_replacement_runtime_generation(
+                sandbox.lifecycle.runtime_generation_high_water,
+                &recovered,
+            )
+            .map_err(|error| corrupt(&error.to_string()))?;
+    }
     if sandbox.status != current.status {
         events.push(SandboxEventKind::StatusChanged {
             from: current.status,

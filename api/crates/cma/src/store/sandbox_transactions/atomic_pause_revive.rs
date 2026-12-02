@@ -30,6 +30,21 @@ mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
 mod rollback;
 
+pub(in crate::store) use command::retained_command_epoch;
+pub(in crate::store) use revive::retained_revive_fields;
+
+pub(in crate::store) const RETAINED_OPERATION_RESET_FIELDS: &[&str] = &[
+    "op_retry_at_ms",
+    "op_rollback_cause",
+    "op_committed_phase",
+    "op_revive_dispatch",
+    "op_revive_receipt_sha256",
+    "op_revive_rollback_sha256",
+    "op_revive_rollback_suspend_permit",
+    "op_runtime_transition_permit",
+    "op_pause_receipt_sha256",
+];
+
 /// A caller that admits a Paused image update supplies its authorized target,
 /// as well as the operation identity its request receipt will retain.
 pub(in crate::store) struct SameImageRevive<'a> {
