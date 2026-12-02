@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { TriggerDocument, TriggerPlacement } from '@cma/client';
@@ -60,7 +61,7 @@ export function Placements({
   });
   useEffect(() => {
     if (sourceError !== undefined)
-      (sourceError.field === 'label' ? labelInput : urlInput).current?.focus();
+      focusElement((sourceError.field === 'label' ? labelInput : urlInput).current);
   }, [sourceError]);
   const [retiring, setRetiring] = useState<string>();
   const command = usePublisherCommand<TriggerDocument>(

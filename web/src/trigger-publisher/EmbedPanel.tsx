@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
@@ -21,7 +22,7 @@ export function EmbedPanel({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, []);
   const placements = document.placements.filter((placement) => placement.retired_at === undefined);
   const [placementId, setPlacementId] = useState(placements[0]?.id ?? '');
