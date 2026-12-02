@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import type { CmaWebClient, ReadOptions } from './client';
 
 const sources = new WeakMap<CmaWebClient, CmaWebClient>();
@@ -22,7 +23,7 @@ export function coalesceDetailReads(client: CmaWebClient) {
       const key = Object.keys(options ?? {}).some((field) => field !== 'signal') ? Symbol(id) : id;
       let entry = pending.get(key);
       if (!entry) {
-        const controller = new AbortController();
+        const controller = createRequestCancellation();
         controllers.add(controller);
         const result = Promise.resolve().then(() => {
           controller.signal.throwIfAborted();

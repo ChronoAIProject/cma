@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { readCharacterPalette } from '../landing/characterPalette';
 import { createCharacterRig } from './rig';
 import { createCharacterStage, type StageEnvironment, type StageSurface } from './stage';
@@ -80,10 +81,7 @@ export const browserStageEnvironment: StageEnvironment = {
     observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
     return () => observer.disconnect();
   },
-  watchDocumentVisibility(listener) {
-    document.addEventListener('visibilitychange', listener);
-    return () => document.removeEventListener('visibilitychange', listener);
-  },
+  watchDocumentVisibility: (listener) => subscribeToPageFocus(() => listener()),
   watchVisibility(element, listener) {
     const observer = new IntersectionObserver((entries) => {
       listener(entries.some((entry) => entry.isIntersecting));
