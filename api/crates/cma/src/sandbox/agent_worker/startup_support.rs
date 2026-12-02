@@ -2,15 +2,15 @@ use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::Agent;
 use layer3_adapter::owner_protocol::TransportAuthority;
-use layer3_adapter::AdapterError;
 #[cfg(test)]
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
+use layer3_adapter::AgentProcessAction;
+use layer3_adapter::{AdapterError, AgentOpenRequest};
 use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
-use super::support::AgentContext;
 #[cfg(test)]
-use super::support::{runtime_options, WorkerFailure};
+use super::support::WorkerFailure;
+use super::support::{runtime_options, AgentContext};
 #[cfg(test)]
 use crate::sandbox::live_agents::LiveAgentRegistryError;
 use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};

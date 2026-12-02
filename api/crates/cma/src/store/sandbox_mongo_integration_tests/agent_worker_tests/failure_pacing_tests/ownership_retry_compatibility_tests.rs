@@ -96,7 +96,11 @@ async fn ownership_retry_hint_flag_off_and_missing_ownership_skip_reads_and_writ
             inactive.preflight(&agent.id).await,
             AdvisoryDecision::Proceed
         );
-        assert!(inactive.capture(&agent, &authority.token).await.is_none());
+        assert!(
+            TestObservation::try_capture(&inactive, &agent, &authority.token)
+                .await
+                .is_none()
+        );
         assert!(Arc::new(inactive).ownership_retry_hints().is_none());
         assert_eq!(
             store

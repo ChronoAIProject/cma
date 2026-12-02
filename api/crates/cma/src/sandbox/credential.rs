@@ -15,7 +15,8 @@ pub(crate) mod owner_tokens;
 mod provided;
 mod retirement_reauthorization;
 pub(crate) use contracts::*;
-pub(super) use retirement_reauthorization::retain_strongest_refusal;
+#[cfg(test)]
+use retirement_reauthorization::retain_strongest_refusal;
 
 pub(crate) struct ManagedSandboxCredentials {
     issuer: Arc<KeyIssuer>,
@@ -60,6 +61,7 @@ impl ManagedSandboxCredentials {
             })
     }
 
+    #[cfg(test)]
     async fn settle_queued(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         let revocations = self
             .custody
@@ -183,6 +185,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
             .map_err(custody_error)
     }
 
+    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
@@ -190,6 +193,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.custody.list(sandbox_id).await.map_err(custody_error)
     }
 
+    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
         self.custody
             .delete(sandbox_id, generation)
@@ -208,13 +212,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.revoke_managed_key(sandbox, provider_key_id).await
     }
 
-    async fn retirement_authority_version(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        self.retirement_owner_version(sandbox).await
-    }
-
+    #[cfg(test)]
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         if let Some(intent) = self
             .custody

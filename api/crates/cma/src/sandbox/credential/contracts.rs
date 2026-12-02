@@ -154,6 +154,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialCustodyError>;
+    #[cfg(test)]
     async fn delete(
         &self,
         sandbox_id: &SandboxId,
@@ -168,6 +169,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialRevocation>, CredentialCustodyError>;
+    #[cfg(test)]
     async fn delete_revocation(
         &self,
         sandbox_id: &SandboxId,
@@ -256,11 +258,14 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
         sandbox_id: &SandboxId,
         generation: u64,
     ) -> Result<Option<CredentialMaterial>, CredentialError>;
+    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialError>;
+    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError>;
+    #[cfg(test)]
     async fn forget_provider(
         &self,
         sandbox_id: &SandboxId,
@@ -276,12 +281,7 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
     }
     async fn revoke(&self, sandbox: &Sandbox, provider_key_id: &str)
         -> Result<(), CredentialError>;
-    async fn retirement_authority_version(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        Ok(None)
-    }
+    #[cfg(test)]
     async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Ok(())
     }

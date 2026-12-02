@@ -125,6 +125,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         Ok(rows)
     }
 
+    #[cfg(test)]
     async fn delete(
         &self,
         sandbox_id: &SandboxId,
@@ -198,6 +199,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         Ok(rows)
     }
 
+    #[cfg(test)]
     async fn delete_revocation(
         &self,
         sandbox_id: &SandboxId,

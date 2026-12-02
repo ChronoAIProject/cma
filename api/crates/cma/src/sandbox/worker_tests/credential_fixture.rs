@@ -243,12 +243,6 @@ impl SandboxCredentialController for MemoryCredentials {
             Ok(())
         }
     }
-    async fn retirement_authority_version(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        Ok(*self.retirement_authority.lock().unwrap())
-    }
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         if let Some(error) = self.settlement_failure.lock().unwrap().clone() {
             return Err(error);

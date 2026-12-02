@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::ownership_retry_hint::HintWriteResult;
 use crate::store::agent_ownership::FenceError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
@@ -7,6 +8,7 @@ use crate::store::{
         commit_transaction, is_transient, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
+use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::operation_keys::DeterministicKeyTree;
 
 pub(super) struct Observation {
@@ -161,62 +163,6 @@ fn exact(filter: &mut Document, row: &Document, field: &str) {
 }
 
 impl Observation {
-    fn hint(&self, evidence: &FirstOwnershipFailure) -> Option<Hint> {
-        let owner = evidence.owner();
-        let receiver = evidence.receiver()?;
-        if owner.agent_id != self.owner.agent_id.as_str()
-            || owner.instance_id != self.owner.instance_id
-            || owner.epoch != self.owner.epoch
-            || owner.protocol != self.owner.protocol
-            || receiver.runtime_id() != self.key.runtime_id
-            || evidence.confirmation_sent()
-            || evidence.previously_confirmed()
-        {
-            return None;
-        }
-        // Native transport proves the Pod/container route for this handle.
-        // The supervisor boot UUID is a separate identity, retained in the
-        // captured key and parent CAS rather than compared to a Pod UID.
-        let failure = evidence.failure();
-        if failure.phase != OwnershipPhase::Challenge {
-            return None;
-        }
-        let reason = match failure.reason {
-            OwnershipFailureReason::MissingRoute if failure.http_status == Some(404) => {
-                Reason::CapabilityMissing
-            }
-            OwnershipFailureReason::ProtocolMismatch
-                if evidence.challenge_valid()
-                    && failure
-                        .protocol
-                        .is_some_and(|protocol| protocol != OWNER_PROTOCOL_VERSION) =>
-            {
-                Reason::ChallengeProtocolMismatch
-            }
-            OwnershipFailureReason::LeaseMismatch
-                if evidence.challenge_valid()
-                    && failure.protocol == Some(OWNER_PROTOCOL_VERSION)
-                    && failure.lease_ms.is_some_and(|ms| ms != RECEIVER_LEASE_MS) =>
-            {
-                Reason::ChallengeLifetimeMismatch
-            }
-            _ => return None,
-        };
-        Some(Hint {
-            version: 1,
-            observation: self.id.clone(),
-            reason,
-            key: self.key.clone(),
-            owner_protocol: i64::from(OWNER_PROTOCOL_VERSION),
-            receiver_lease_ms: RECEIVER_LEASE_MS as i64,
-            retry_classifier_version: 1,
-            observed_at: self.observed_at,
-            until: self.until,
-            owner_epoch: self.owner.epoch.try_into().ok()?,
-            claimed_revision: self.claimed.revision.try_into().ok()?,
-        })
-    }
-
     async fn write(&self, hint: &Document) -> Result<HintWriteResult, Error> {
         let store = &self.store;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -369,7 +315,6 @@ enum Error {
 }
 
 /// Storage tests qualify the transaction independently of transport classification.
-/// Composed worker tests use the real evidence port instead of this fixture seam.
 #[cfg(test)]
 pub(in crate::store) struct TestObservation(Observation);
 
@@ -393,12 +338,23 @@ impl TestObservation {
         agent: &Agent,
         owner: &OwnershipToken,
     ) -> Self {
-        Self(
-            capture(store, agent, owner)
-                .await
-                .unwrap()
-                .expect("eligible captured claim"),
-        )
+        Self::try_capture(store, agent, owner)
+            .await
+            .expect("eligible captured claim")
+    }
+
+    pub(in crate::store) async fn try_capture(
+        store: &MongoSandboxStore,
+        agent: &Agent,
+        owner: &OwnershipToken,
+    ) -> Option<Self> {
+        if !store.ownership_retry_hints_active()
+            || owner.agent_id != agent.id
+            || !eligible_agent(agent)
+        {
+            return None;
+        }
+        capture(store, agent, owner).await.unwrap().map(Self)
     }
     pub(in crate::store) fn document(&self) -> Document {
         mongodb::bson::serialize_to_document(&Hint {
@@ -432,41 +388,5 @@ impl From<SandboxStoreError> for Error {
 impl From<mongodb::error::Error> for Error {
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
-    }
-}
-
-#[async_trait::async_trait]
-impl CapturedOwnershipProbe for Observation {
-    async fn record(&self, failure: &FirstOwnershipFailure) -> HintWriteResult {
-        if !self.store.ownership_retry_hints_active() {
-            return HintWriteResult::NotApplicable;
-        }
-        let Some(hint) = self.hint(failure) else {
-            return HintWriteResult::NotApplicable;
-        };
-        let Ok(document) = mongodb::bson::serialize_to_document(&hint) else {
-            return HintWriteResult::NotApplicable;
-        };
-        if mongodb::bson::serialize_to_vec(&document).map_or(true, |bytes| bytes.len() > MAX_BYTES)
-        {
-            emit("oversized", Some(hint.reason));
-            return HintWriteResult::NotApplicable;
-        }
-        let result = match tokio::time::timeout(BUDGET, self.write(&document)).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(Error::Domain(SandboxStoreError::Conflict))) => HintWriteResult::Stale,
-            _ => HintWriteResult::Unavailable,
-        };
-        emit(
-            match result {
-                HintWriteResult::Recorded => "recorded",
-                HintWriteResult::AlreadyPresent => "already_present",
-                HintWriteResult::NotApplicable => "mismatched",
-                HintWriteResult::Stale => "stale_write_rejected",
-                HintWriteResult::Unavailable => "unavailable",
-            },
-            Some(hint.reason),
-        );
-        result
     }
 }
