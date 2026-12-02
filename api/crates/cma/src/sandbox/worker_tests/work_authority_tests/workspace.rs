@@ -389,6 +389,8 @@ async fn prepare_workspace(h: &Harness) -> PreparedWorkspace {
     let name = format!("workspace_authority_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&name);
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    // The preparation above used the in-memory store. This is Mongo's first revision.
+    parent.revision = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     assert_eq!(
