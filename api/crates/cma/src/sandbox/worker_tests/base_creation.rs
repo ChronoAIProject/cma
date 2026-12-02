@@ -1,3 +1,4 @@
+use super::credential_fixture::BlockingCredentials;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::hosted::HostedMutation;
@@ -339,23 +340,35 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     )
     .supervisor_operation_key("bootstrap");
     let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    let mut installing = harness.stored(&created.id).await;
-    let revision = installing.revision;
-    installing.runtime.as_mut().unwrap().runtime_version =
-        CodexSandboxSpec::default().deployment.image.uri;
-    installing.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, installing.clone())
+    let blocked = BlockingCredentials::new(harness.credentials.clone());
+    let original = harness.worker_with("worker-a", blocked.clone(), Duration::from_secs(60));
+    let id = created.id.clone();
+    let attempt = tokio::spawn(async move { original.run_one(&id, now).await });
+    tokio::time::timeout(Duration::from_secs(2), blocked.entered.notified())
         .await
-        .unwrap();
+        .expect("original Create entered credential issuance");
+    let installing = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let stored = harness.stored(&created.id).await;
+            if stored.runtime.is_some() {
+                break stored;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("original Create persisted the exact runtime before Bootstrap");
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    attempt.abort();
+    assert!(attempt.await.unwrap_err().is_cancelled());
     let expected_runtime = installing.runtime.as_ref().unwrap().runtime_id.clone();
+    let lease = installing.in_flight_operation().unwrap();
+    assert_eq!(lease.op_id, admitted.op_id);
+    let takeover_at = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap());
 
-    let restarted: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
+    let restarted: Arc<dyn SandboxAdapter> =
+        Arc::new(harness.adapter_with_hosted_backend(Arc::new(harness.backend.clone())));
     crate::sandbox::reconciliation::SandboxReconciler::new(
         harness.store.clone(),
         restarted.clone(),
@@ -366,7 +379,7 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     .await
     .unwrap();
     let worker = harness.worker_with_adapter("restarted-worker", restarted);
-    assert!(worker.run_one(&created.id, now).await.unwrap());
+    assert!(worker.run_one(&created.id, takeover_at).await.unwrap());
 
     let installed = harness.stored(&created.id).await;
     assert_eq!(installed.status, SandboxStatus::Active);
@@ -382,6 +395,7 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     };
     assert_eq!(handle.as_str(), expected_runtime);
     assert_eq!(bootstrap.request.rt_op_id, bootstrap_key.as_str());
+    assert!(bootstrap.authority_fence > lease.op_fence);
     assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
     let provenance = bootstrap.provenance.as_ref().unwrap();
     assert_eq!(provenance.originating_fence, admitted.originating_fence());
