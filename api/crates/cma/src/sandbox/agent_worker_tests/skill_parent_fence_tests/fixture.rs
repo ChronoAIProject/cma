@@ -19,7 +19,13 @@ pub(super) struct ProbeFixture {
     pub database: String,
     pub observation: Arc<Mutex<Observation>>,
     pub faults: Arc<super::super::skill_material_tests::MutationFaults>,
+    /// The receiver that started the Agent. It still holds that Agent.
+    pub owner: Arc<OwnershipCoordinator>,
 }
+
+/// Numbered startup runs only under an acquired receiver. The probes keep the
+/// original store; the Owner case reuses this member's authority.
+pub(super) const STARTUP_MEMBER: &str = "skill-fence-owner";
 
 pub(super) async fn clear(admin: &Client) {
     admin
@@ -104,18 +110,25 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![material])]);
     let mut h = Harness::with_store_services_home(store, skills.clone(), 1, None, true).await;
     h.now = SystemTime::now();
+    let (owner, startup) = scoped_startup(&mut h, &client, &database, skills.clone()).await;
     let admitted = h.admit("lv2-publication-probe", vec![]).await;
     for _ in 0..250 {
         let current = h.stored(&admitted.id).await;
         if current.status == AgentStatus::Ready && current.work.is_settled() {
             break;
         }
-        h.worker
+        startup
             .run_one(&admitted.id, SystemTime::now())
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    h.store = Arc::new(
+        MongoSandboxStore::open(&client, &database)
+            .await
+            .unwrap()
+            .with_segment_adoption_enabled(segmented),
+    );
     let ready = h.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert!(ready.work.is_settled());
@@ -164,5 +177,64 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         database,
         observation,
         faults,
+        owner,
     }
+}
+
+async fn scoped_startup(
+    h: &mut Harness<MongoSandboxStore>,
+    client: &Client,
+    database: &str,
+    skills: Arc<ScriptedSkills>,
+) -> (Arc<OwnershipCoordinator>, Arc<AgentWorker>) {
+    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+    use crate::sandbox::live_agents::LiveAgentRegistry;
+
+    let ownership = Arc::new(MongoAgentOwnership::open(client, database).await.unwrap());
+    let owner = OwnershipCoordinator::register(
+        ownership,
+        Member {
+            instance_id: STARTUP_MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://owner.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    let store = Arc::new(
+        (*h.store)
+            .clone()
+            .enable_agent_ownership(STARTUP_MEMBER.into())
+            .await
+            .unwrap(),
+    );
+    h.store = store.clone();
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: h.adapter.clone(),
+            skills,
+            registry: registry.clone(),
+            updates: h.updates.clone(),
+            operations: AgentOperationService::new(store.clone(), registry),
+        },
+        AgentWorkerConfig::new(STARTUP_MEMBER, DEPLOYMENT_ID).with_ownership(Some(owner.clone())),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    (owner, worker)
 }

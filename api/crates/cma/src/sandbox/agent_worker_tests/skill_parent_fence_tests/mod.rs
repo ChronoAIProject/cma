@@ -65,28 +65,17 @@ async fn run(case: Case, segmented: bool) {
         database,
         observation,
         faults,
+        owner,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
-        let manager = OwnershipCoordinator::register(
-            store.clone(),
-            Member {
-                instance_id: "skill-fence-owner".into(),
-                protocol: PROTOCOL_VERSION,
-                relay_address: "http://owner.invalid".into(),
-                expires_at_ms: 0,
-                draining: false,
-                owned_agents: 0,
-                max_owned_agents: 8,
-            },
-        )
-        .await
-        .unwrap();
+        // The startup receiver still owns this Agent; a second member would wait for it.
+        let manager = owner;
         let authority = manager.acquire(&claimed.id).await.unwrap().unwrap();
         h.store = Arc::new(
             (*h.store)
                 .clone()
-                .enable_agent_ownership("skill-fence-owner".into())
+                .enable_agent_ownership(fixture::STARTUP_MEMBER.into())
                 .await
                 .unwrap(),
         );
