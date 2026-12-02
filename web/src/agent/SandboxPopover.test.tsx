@@ -64,14 +64,21 @@ it('supports keyboard and touch activation with Escape dismissal', async () => {
   draw();
   const user = userEvent.setup();
   const button = screen.getByRole('button', { name: 'Sandbox machine' });
+  expect(button).not.toHaveAttribute('aria-controls');
   button.focus();
   await user.keyboard('{Enter}');
-  expect(screen.getByRole('dialog', { name: 'Sandbox machine' })).toBeInTheDocument();
+  const dialog = screen.getByRole('dialog', { name: 'Sandbox machine' });
+  expect(dialog.id).not.toBe('');
+  expect(button).toHaveAttribute('aria-controls', dialog.id);
+  expect(document.getElementById(dialog.id)).toBe(dialog);
   await user.keyboard('{Escape}');
   expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(button).not.toHaveAttribute('aria-controls');
   fireEvent.pointerDown(button, { pointerType: 'touch' });
   await user.click(button);
   expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('dialog', { name: 'Sandbox machine' })).toHaveAttribute('id', dialog.id);
+  expect(button).toHaveAttribute('aria-controls', dialog.id);
 });
 
 it('preserves document focus when the pointer leaves a hover preview', async () => {
