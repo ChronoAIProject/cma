@@ -1,16 +1,12 @@
 use super::*;
 
-use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver};
 
-use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
-use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceStore, MAX_PAGE_SIZE};
-use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
-
-fn retained_runtime_image() -> String {
-    format!("registry.example/runtime@sha256:{}", "a".repeat(64))
-}
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    runtime_image as native_fixture_image, FencedNativeFixture,
+};
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::store::{AgentWorkerStore, MAX_PAGE_SIZE};
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -48,206 +44,238 @@ impl AgentSkillResolver for RecoverySkills {
     }
 }
 
-#[test]
-fn archived_revival_reconnects_on_another_replica_before_publishing_active() {
-    run_recovery_scenario(false, false, false);
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn archived_revival_reconnects_on_another_replica_before_publishing_active() {
+    Box::pin(recovery_scenario(false, false, false)).await;
 }
 
-#[test]
-fn retained_home_recovery_reconnects_without_an_archived_checkpoint() {
-    run_recovery_scenario(true, false, false);
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_home_recovery_reconnects_without_an_archived_checkpoint() {
+    Box::pin(recovery_scenario(true, false, false)).await;
 }
 
-#[test]
-fn runtime_loss_during_revival_retries_then_recovers_the_retained_conversation() {
-    run_recovery_scenario(true, true, false);
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn runtime_loss_during_revival_retries_then_recovers_the_retained_conversation() {
+    Box::pin(recovery_scenario(true, true, false)).await;
 }
 
-#[test]
-fn live_skill_pending_install_resumes_before_retained_revival_publishes_active() {
-    run_recovery_scenario(true, false, true);
-}
-
-// This fixture drives both independent workers through recovery. Keep the large
-// debug-only combined future off Rust's small default test-thread stack.
-fn run_recovery_scenario(retained: bool, interrupt_revival: bool, pending_skill: bool) {
-    std::thread::Builder::new()
-        .stack_size(16 * 1024 * 1024)
-        .spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(recovery_scenario(
-                    retained,
-                    interrupt_revival,
-                    pending_skill,
-                ));
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn live_skill_pending_install_resumes_before_retained_revival_publishes_active() {
+    Box::pin(recovery_scenario(true, false, true)).await;
 }
 
 async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skill: bool) {
-    let mut harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
+    let mut fixture = FencedNativeFixture::new().await;
+    let image = native_fixture_image();
+    let created = fixture.create().await;
     let now = start_time(&created);
-    let (worker, adapter) = if retained {
-        let image = retained_runtime_image();
-        let mut spec = CodexSandboxSpec::default();
-        spec.deployment.image.uri.clone_from(&image);
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(
-            CodexAdapter::with_backend(harness.backend.clone(), spec)
-                .with_home_volumes(home_tests::Homes::new(&harness)),
-        );
-        let worker =
-            home_tests::worker_with_image(&harness, adapter.clone(), "recovery-worker", image);
-        (worker, adapter)
-    } else {
-        (harness.worker.clone(), harness.adapter.clone())
-    };
-    harness.adapter = adapter.clone();
-    for _ in 0..8 {
-        if harness.stored(&created.id).await.status == SandboxStatus::Active {
-            break;
-        }
-        Box::pin(worker.run_one(&created.id, now)).await.unwrap();
-    }
-    let active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    if retained {
-        assert_eq!(
-            active.runtime.as_ref().unwrap().runtime_version,
-            retained_runtime_image()
-        );
-    }
+    let mut active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image)
+        .await;
+    let adapter = fixture.adapter(&image);
+    assert_eq!(active.runtime.as_ref().unwrap().runtime_version, image);
     crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
         .await
         .unwrap();
-    let mut agent = prepare_agent(&harness, &active, now, 1).await;
-    harness
-        .store
-        .create_workspace(creation_revival::workspace_for(&agent, now))
+    let mut agent = fixture.prepare_agent(&active, now, 1).await;
+    if !retained {
+        use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
+        use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
+        use mongodb::bson::{self, doc, Document};
+        use sha2::{Digest, Sha256};
+
+        let archive = b"historical fixture conversation".to_vec();
+        let conversation_id = agent.conversation.conversation_id.clone().unwrap();
+        let conversation = SandboxCheckpointConversation::new(
+            agent.id.clone(),
+            conversation_id.clone(),
+            ConversationSnapshot {
+                conversation_id,
+                archive_sha256: format!("{:x}", Sha256::digest(&archive)),
+                archive,
+            },
+        )
+        .unwrap();
+        let checkpoint = SandboxCheckpointRef::seal(
+            &CheckpointReceipt {
+                epoch: 1,
+                object_reference: "checkpoint/retained-connection-fixture".into(),
+                sha256: "a".repeat(64),
+                writers: WriterState::Resumed,
+            },
+            &[conversation],
+            rfc3339_at(now),
+        )
+        .unwrap();
+        let seeded = fixture.database().collection::<Document>("sandboxes")
+            .update_one(
+                doc! {"_id": active.id.as_str(), "status": "active"},
+                doc! {"$set": {"record.lifecycle.checkpoints.latest": bson::serialize_to_document(&checkpoint).unwrap()}},
+            )
+            .await.unwrap();
+        assert_eq!(seeded.modified_count, 1);
+        active = fixture.stored(&active.id).await;
+        assert_eq!(active.lifecycle.checkpoints.latest, Some(checkpoint));
+    }
+    if pending_skill {
+        agent = AgentOperationService::new(
+            fixture.store.clone(),
+            Arc::new(LiveAgentRegistry::default()),
+        )
+        .install_skill(
+            &caller("owner", [Capability::UseOwnSandboxes]),
+            &agent.id,
+            layer2_core::profiles::SkillRef {
+                source: layer2_core::profiles::SkillSource::Ornn,
+                id: layer2_core::SkillId::new("research"),
+                version: Some("1.0".into()),
+            },
+        )
         .await
         .unwrap();
-    if pending_skill {
-        agent = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
-            .install_skill(
-                &caller("owner", [Capability::UseOwnSandboxes]),
-                &agent.id,
-                layer2_core::profiles::SkillRef {
-                    source: layer2_core::profiles::SkillSource::Ornn,
-                    id: layer2_core::SkillId::new("research"),
-                    version: Some("1.0".into()),
-                },
-            )
-            .await
-            .unwrap();
     }
-    let recovery_at = after_durable_boundary(&active).await;
+    let recovery_at =
+        wait_until(stamp_time(&active.updated_at).max(stamp_time(&agent.updated_at))).await;
     let reconciler = SandboxReconciler::new(
-        harness.store.clone(),
+        fixture.store.clone(),
         adapter.clone(),
-        Arc::new(harness.policy.clone()),
+        Arc::new(fixture.policy()),
         "test".into(),
     );
     if retained {
         assert!(active.lifecycle.checkpoints.latest.is_none());
-        harness
-            .backend
-            .restart_persistent_process(&RuntimeHandle(
-                active.runtime.as_ref().unwrap().runtime_id.clone(),
-            ))
-            .await
-            .unwrap();
+        fixture.backend().restart_process().await;
         reconciler.initialize(recovery_at).await.unwrap();
-        let retired = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert!(!retired
+        assert_eq!(
+            fixture.stored(&active.id).await.status,
+            SandboxStatus::Reviving
+        );
+        let interrupted = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(interrupted.status, AgentStatus::Paused);
+        assert!(!interrupted
             .work
             .receipts
             .iter()
             .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
     } else {
-        harness
-            .store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                active.id.clone(),
-                active.owner.clone(),
-                rfc3339_at(recovery_at),
-                None,
-            ))
-            .await
-            .unwrap();
-        for _ in 0..4 {
-            Box::pin(worker.run_one(&active.id, recovery_at))
-                .await
-                .unwrap();
-        }
-        assert_eq!(
-            harness.stored(&active.id).await.status,
-            SandboxStatus::Paused
-        );
-        harness
+        assert_eq!(fixture.pause(&active).await.status, SandboxStatus::Paused);
+        fixture
             .store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
                 active.id.clone(),
                 active.owner.clone(),
-                rfc3339_at(recovery_at),
+                layer2_core::now_rfc3339(),
                 SandboxReviveCause::ExplicitRequest,
             ))
             .await
             .unwrap();
     }
-    drive_to_reopened(&harness, &worker, &active.id, recovery_at).await;
-    let settle_at = recovery_at + Duration::from_secs(31);
-    if interrupt_revival {
-        let reopened = harness.stored(&active.id).await;
-        let handle = RuntimeHandle(reopened.runtime.as_ref().unwrap().runtime_id.clone());
-        // The lifecycle worker sees loss before the reconciler gets its next turn.
-        crate::sandbox::runtime_attachment::adopt_bound_runtime(
-            adapter.as_ref(),
-            &reopened,
-            "test",
-        )
-        .await
-        .unwrap();
-        adapter.teardown(&handle).await.unwrap();
-        assert!(!Box::pin(worker.run_one(&active.id, recovery_at))
+    let admitted = fixture.stored(&active.id).await;
+    assert_eq!(admitted.status, SandboxStatus::Reviving);
+    let lease = admitted.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    let due = wait_until(operation_available_at(lease)).await;
+    let lost_receiver = if interrupt_revival {
+        let (opened, release) = fixture.backend().pause_reopen_reply();
+        let worker = fixture.worker(&image);
+        let mut attempt = worker.run_one(&active.id, due);
+        let opened = tokio::select! {
+            opened = opened => opened.unwrap(),
+            result = &mut attempt => panic!("Revive did not reach the applied receipt: {result:?}"),
+            () = tokio::time::sleep(Duration::from_secs(10)) => {
+                panic!("Revive did not return a provider receipt")
+            }
+        };
+        let physical = fixture
+            .runtime_observations()
+            .snapshot(&opened.pod)
+            .await
+            .unwrap();
+        assert!(physical.credential_delivered);
+        assert_eq!(physical.agents.len(), 1);
+        assert_eq!(
+            physical.agents.values().next().unwrap(),
+            &layer3_adapter::ConversationId::new(
+                agent.conversation.conversation_id.as_deref().unwrap(),
+            ),
+        );
+        assert_eq!(opened.receiver.sandbox_id, active.id.as_str());
+        assert_eq!(
+            opened.receiver.generation,
+            admitted.lifecycle.runtime_generation_high_water
+        );
+        let pending = fixture.stored(&active.id).await;
+        assert_eq!(pending.status, SandboxStatus::Reviving);
+        assert_eq!(pending.lifecycle.home, active.lifecycle.home);
+        let pending_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(pending_agent.status, AgentStatus::Paused);
+        fixture.backend().lose_process().await;
+        assert!(fixture
+            .runtime_observations()
+            .snapshot(&opened.pod)
+            .await
+            .is_err());
+        release.send(()).unwrap();
+        assert!(attempt.await.unwrap());
+        let waiting = fixture.stored(&active.id).await;
+        assert_eq!(waiting.status, SandboxStatus::Reviving);
+        assert!(waiting.failure.is_none());
+        assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(pending_agent.clone())
+        );
+        assert!(!fixture
+            .worker(&image)
+            .run_one(&active.id, SystemTime::now())
             .await
             .unwrap());
-        let waiting = harness.stored(&active.id).await;
-        assert_eq!(waiting, reopened);
-        assert!(waiting.failure.is_none());
+        assert_eq!(fixture.stored(&active.id).await, waiting);
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(pending_agent)
+        );
         reconciler.initialize(SystemTime::now()).await.unwrap();
-        drive_to_reopened(&harness, &worker, &active.id, settle_at).await;
-    }
-
-    // A fresh replica has no in-memory attachment and must use the durable receipt.
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let agent_worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            skills: Arc::new(RecoverySkills),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), registry.clone()),
-            registry,
-        },
-        AgentWorkerConfig::new("reconnected-agent-worker", "test"),
+        let successor = fixture.stored(&active.id).await;
+        wait_until(operation_available_at(
+            successor.in_flight_operation().unwrap(),
+        ))
+        .await;
+        Some(opened.receiver)
+    } else {
+        None
+    };
+    let restored = fixture
+        .drive(&active.id, SandboxStatus::Active, &image)
+        .await;
+    assert!(restored.in_flight_operation().is_none());
+    assert_eq!(
+        restored.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
     );
+    let settle_at = SystemTime::now();
+    let agent_worker =
+        creation_revival::retained_agent_worker(&fixture, &image, Arc::new(RecoverySkills)).await;
+    let shard = layer2_core::sandbox_shard_id(active.id.as_str());
+    let scope = WorkScope {
+        member_instance_id: creation_revival::RETAINED_AGENT_MEMBER,
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard),
+        placement_revision: 1,
+    };
     if pending_skill {
-        let reopened = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
+        let reopened = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
         assert!(reopened.work.pending_skill().is_some());
         assert_eq!(
             reopened.work.live_skills[0].status,
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
         );
     } else {
-        let routing = DispatchRouting::fixture();
-        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
-        let scope = view.work_scope().unwrap();
-        let discovery = harness
+        let discovery = fixture
             .store
             .live_agent_connections_in(&scope, None, MAX_PAGE_SIZE)
             .await
@@ -258,7 +286,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         assert!(discovery.next.is_none());
         assert_eq!(candidate.id.agent_id, agent.id);
         assert!(candidate.id.recovery_eligible);
-        let durable = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
+        let durable = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(candidate.id.revision, durable.revision);
         assert_eq!(
             candidate.id.conversation_id,
@@ -269,14 +297,30 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             durable.conversation.runtime_generation
         );
     }
-    assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
-        .await
-        .unwrap());
-    let reconnected = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
+    if pending_skill {
+        assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
+            .await
+            .unwrap());
+    }
+    assert_eq!(
+        agent_worker
+            .reconcile_connections_in(settle_at, &scope)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        agent_worker
+            .reconcile_connections_in(SystemTime::now(), &scope)
+            .await
+            .unwrap(),
+        0
+    );
+    let reconnected = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert!(
         reconnected.work.is_settled(),
         "{:?}",
-        harness.store.agent_log(&agent.id, 0, 100).await.unwrap()
+        fixture.store.agent_log(&agent.id, 0, 100).await.unwrap()
     );
     if pending_skill {
         assert_eq!(
@@ -289,85 +333,57 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         reconnected.conversation.conversation_id,
         agent.conversation.conversation_id
     );
-    assert_eq!(
-        reconnected
-            .work
-            .receipts
-            .iter()
-            .filter(|receipt| receipt.effect == AgentEffect::OpenConversation)
-            .count(),
-        1
-    );
-    assert_eq!(
-        reconnected
-            .work
-            .receipts
-            .iter()
-            .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
-            .unwrap()
-            .completed_at,
-        rfc3339_at(if interrupt_revival {
-            settle_at
-        } else {
-            recovery_at
-        })
-    );
-    for _ in 0..2 {
-        Box::pin(worker.run_one(&active.id, settle_at))
-            .await
-            .unwrap();
+    let generation = restored
+        .runtime
+        .as_ref()
+        .unwrap()
+        .provision_generation
+        .unwrap();
+    let log = fixture.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    if let Some(lost) = lost_receiver {
+        let binding = restored.runtime.as_ref().unwrap();
+        assert!(generation > lost.generation);
+        assert_ne!(binding.boot_id.as_deref(), Some(lost.boot_id.as_str()));
+        let observed = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            fixture.adapter(&image).as_ref(),
+            &restored,
+            "test",
+        )
+        .await
+        .unwrap()
+        .1
+        .unwrap();
+        assert_eq!(observed.generation, generation);
+        assert_eq!(Some(observed.boot_id), binding.boot_id);
+        assert_eq!(observed.home_identity, lost.home_identity);
+        assert!(!log.iter().any(|entry| matches!(
+            &entry.kind,
+            AgentLogKind::ConversationOpened { runtime_generation, .. }
+                if *runtime_generation == lost.generation
+        )));
     }
-    let restored = harness.stored(&active.id).await;
+    let open = log.iter().filter(|entry| matches!(&entry.kind, AgentLogKind::ConversationOpened { conversation_id, runtime_generation } if Some(conversation_id) == agent.conversation.conversation_id.as_ref() && *runtime_generation == generation)).collect::<Vec<_>>();
+    let [open] = open.as_slice() else {
+        panic!("expected one retained conversation Open in the published generation");
+    };
+    assert_eq!(open.appended_at, restored.updated_at);
     assert_eq!(restored.status, SandboxStatus::Active);
     assert_eq!(restored.lifecycle.home, active.lifecycle.home);
-    if retained {
-        assert_eq!(
-            restored.runtime.as_ref().unwrap().runtime_version,
-            active.runtime.as_ref().unwrap().runtime_version,
-        );
-    }
+    assert_eq!(restored.lifecycle.checkpoints, active.lifecycle.checkpoints);
+    assert_eq!(
+        restored.runtime.as_ref().unwrap().runtime_version,
+        active.runtime.as_ref().unwrap().runtime_version
+    );
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
+    fixture.finish().await;
+}
+fn operation_available_at(lease: &layer2_core::sandbox::lifecycle::ActiveOpLease) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap())
 }
 
-async fn after_durable_boundary(sandbox: &Sandbox) -> SystemTime {
-    let durable = stamp_time(&sandbox.updated_at);
-    if let Ok(delay) = durable
-        .duration_since(SystemTime::now())
-        .map(|delay| delay + Duration::from_millis(10))
-    {
+async fn wait_until(due: SystemTime) -> SystemTime {
+    if let Ok(delay) = due.duration_since(SystemTime::now()) {
         tokio::time::sleep(delay).await;
     }
     SystemTime::now()
-}
-
-async fn drive_to_reopened(
-    harness: &Harness,
-    worker: &SandboxWorker,
-    id: &SandboxId,
-    now: SystemTime,
-) {
-    for _ in 0..8 {
-        let current = harness.stored(id).await;
-        if current.status == SandboxStatus::Active {
-            let lease = current
-                .operation_lease()
-                .expect("published Revive retains its operation identity");
-            assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-            assert!(current.in_flight_operation().is_none());
-            return;
-        }
-        let lease = current
-            .in_flight_operation()
-            .expect("Revive must have numbered custody");
-        assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-        assert_eq!(lease.phase, OpExecPhase::Executing);
-        assert!(
-            Box::pin(worker.run_one(id, now)).await.unwrap(),
-            "{current:?}"
-        );
-    }
-    panic!(
-        "recovery did not reopen conversations: {:?}",
-        harness.stored(id).await
-    );
 }

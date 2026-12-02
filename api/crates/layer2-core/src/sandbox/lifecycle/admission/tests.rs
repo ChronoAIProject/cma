@@ -201,6 +201,23 @@ fn active_sandbox_allows_starting_agent_to_queue_or_be_preempted() {
 }
 
 #[test]
+fn reviving_sandbox_allows_only_starting_agent_stop_preemption() {
+    let state = AdmissionState::new(SandboxStatus::Reviving);
+    assert_eq!(admit(state, StopAgent(AgentStatus::Starting)), Preempt);
+    for agent in [
+        AgentStatus::Paused,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Stopping,
+        AgentStatus::Stopped,
+        AgentStatus::Restarting,
+    ] {
+        assert_eq!(admit(state, StopAgent(agent)), Conflict409);
+    }
+}
+
+#[test]
 fn busy_agent_admits_turn_and_stop() {
     let state = AdmissionState::new(SandboxStatus::Active);
     for agent in [AgentStatus::Working, AgentStatus::WaitingApproval] {

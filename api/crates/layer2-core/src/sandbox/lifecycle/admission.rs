@@ -112,7 +112,7 @@ pub fn admit(state: AdmissionState<'_>, request: AdmissionRequest<'_>) -> Admiss
         },
         StopAgent(agent) => match (sandbox, agent) {
             (_, AgentStatus::Deleting | AgentStatus::Deleted) => Gone410,
-            (Active | Provisioning, AgentStatus::Starting) => Preempt,
+            (Active | Provisioning | Reviving, AgentStatus::Starting) => Preempt,
             (Active, AgentStatus::Working | AgentStatus::WaitingApproval | AgentStatus::Ready) => {
                 Admit
             }
