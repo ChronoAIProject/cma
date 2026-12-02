@@ -14,6 +14,7 @@ use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
+use super::retirement_identity::{valid_issuance_digest, valid_issuance_mint_id};
 #[cfg(test)]
 use super::CredentialMaterial;
 use super::MongoSandboxCredentialStore;
@@ -67,18 +68,7 @@ pub(super) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCust
 }
 
 pub(super) fn validate(intent: &CredentialIssuance) -> Result<(), CredentialCustodyError> {
-    let digest = |value: &str| {
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    };
-    let operation_id_valid = intent
-        .operation_id
-        .strip_prefix("mint_")
-        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
-        || digest(&intent.operation_id);
-    if !operation_id_valid
+    if !valid_issuance_mint_id(&intent.operation_id)
         || intent.generation == 0
         || intent.original_holder.is_empty()
         || intent.original_fence == 0
@@ -86,7 +76,9 @@ pub(super) fn validate(intent: &CredentialIssuance) -> Result<(), CredentialCust
             IssuanceIdentity::Prepared {
                 provider_identity,
                 request_digest,
-            } => !digest(provider_identity) || !digest(request_digest),
+            } => {
+                !valid_issuance_digest(provider_identity) || !valid_issuance_digest(request_digest)
+            }
             IssuanceIdentity::LegacyUnobserved => {
                 intent.state != IssuanceState::Unknown || intent.owner_authority.is_some()
             }
