@@ -37,7 +37,9 @@ impl HierarchyReadService {
                 .detail_phase(SandboxDetailPhase::Auth)
                 .result(self.authorize(context, credential, &target, opening))
                 .await?;
-            let result = self.sandbox_held(&held, id, opening.is_some()).await?;
+            let result = self
+                .sandbox_held_with_standing(&held, id, opening.is_some())
+                .await?;
             Ok(if personal(&held, &context.caller) {
                 SandboxHierarchyReading::Personal(Box::new(result))
             } else {
@@ -97,7 +99,7 @@ impl HierarchyReadService {
             .detail_phase(SandboxDetailPhase::Auth)
             .result(self.personal(caller, &target))
             .await?;
-        self.sandbox_held(&held, id, false).await
+        self.sandbox_held(&held, id).await
     }
     pub(super) async fn workspace_personal(
         &self,
@@ -228,6 +230,14 @@ impl HierarchyReadService {
     }
 
     pub(super) fn sandbox_held<'a>(
+        &'a self,
+        held: &'a AuthorizedResource,
+        id: &'a SandboxId,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyView, HierarchyReadError>> {
+        self.sandbox_held_with_standing(held, id, false)
+    }
+
+    fn sandbox_held_with_standing<'a>(
         &'a self,
         held: &'a AuthorizedResource,
         id: &'a SandboxId,
