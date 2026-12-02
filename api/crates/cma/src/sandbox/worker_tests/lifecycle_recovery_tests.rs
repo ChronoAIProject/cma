@@ -1,6 +1,6 @@
 use super::*;
 
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorkspaceStore, WorktreeStore};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
     Agent, AgentEffect, AgentLogKind, AgentStatus, AgentWorkReceipt, FirstMessageRecord, Worktree,
     WorktreeStatus,
@@ -29,8 +29,8 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;
     let now = SystemTime::now();
-    let first = prepare_retained_agent(&mut fixture, &active, now, 1).await;
-    let second = prepare_retained_agent(&mut fixture, &active, now, 2).await;
+    let first = fixture.prepare_agent(&active, now, 1).await;
+    let second = fixture.prepare_agent(&active, now, 2).await;
     let original = fixture.backend().snapshot().await;
     assert_eq!(original.agents.len(), 2);
 
@@ -151,8 +151,8 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;
     let now = SystemTime::now();
-    let live = prepare_retained_agent(&mut fixture, &active, now, 1).await;
-    let stopped = prepare_retained_agent(&mut fixture, &active, now, 2).await;
+    let live = fixture.prepare_agent(&active, now, 1).await;
+    let stopped = fixture.prepare_agent(&active, now, 2).await;
     let paused = fixture.pause(&active).await;
     assert_eq!(paused.lifecycle.home, active.lifecycle.home);
     assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
@@ -213,32 +213,6 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
     );
     assert_eq!(fixture.backend().snapshot().await.agents.len(), 1);
     fixture.finish().await;
-}
-
-async fn prepare_retained_agent(
-    fixture: &mut FencedNativeFixture,
-    active: &Sandbox,
-    now: SystemTime,
-    number: u64,
-) -> Agent {
-    let agent = fixture.prepare_agent(active, now, number).await;
-    let worktree = fixture
-        .store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut workspace = workspace_for(&agent, now);
-    let name = format!("project-{number}");
-    workspace.name.clone_from(&name);
-    workspace.path = worktree.path.split_once("/.worktrees/").unwrap().0.into();
-    workspace.resolved_commit = worktree.base_commit;
-    workspace.profile.content.name.clone_from(&name);
-    workspace.profile.content.location = WorkspaceLocation::Directory { name };
-    workspace.profile.digest =
-        layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
-    fixture.store.create_workspace(workspace).await.unwrap();
-    agent
 }
 
 async fn admit_retained_revive(fixture: &FencedNativeFixture, paused: &Sandbox) {

@@ -268,7 +268,7 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
             loop {
                 let count = worker.run_due_in(SystemTime::now(), &routing).await?;
                 if count != 0 {
-                    break Ok(count);
+                    break Ok::<_, SandboxStoreError>(count);
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }

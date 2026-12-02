@@ -9,7 +9,7 @@ async fn service_access_revives_with_new_authority_and_preserves_existing_conver
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;
-    let agent = prepare_retained_agent(&mut fixture, &active, SystemTime::now(), 1).await;
+    let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
     let paused = fixture.pause(&active).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert_eq!(paused.lifecycle.home, active.lifecycle.home);
