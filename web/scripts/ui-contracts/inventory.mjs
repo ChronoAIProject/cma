@@ -37,15 +37,14 @@ function validateCases(cases) {
   unique(cases, (item) => JSON.stringify([item.project, item.suffix]), 'Duplicate browser case');
 }
 
-function expandMatrix({ project, suffix, axes }, dimensions) {
-  assert.ok(
-    identifier(project) && text(suffix) && Array.isArray(axes),
-    'Invalid named browser matrix',
-  );
-  const expanded = axes.reduce(
+function expandMatrix(matrix, dimensions) {
+  // Named string matrices use the default browser. Objects can name another project.
+  const { project = 'chromium', suffix } = typeof matrix === 'string' ? { suffix: matrix } : matrix;
+  assert.ok(identifier(project) && text(suffix), 'Invalid named browser matrix');
+  const axes = new Set(Array.from(suffix.matchAll(/\{(\w+)\}/g), ([, axis]) => axis));
+  const expanded = [...axes].reduce(
     (labels, axis) => {
       const token = `{${axis}}`;
-      assert.ok(identifier(axis) && suffix.includes(token), 'Unknown browser matrix axis');
       const values = dimensions[axis];
       assert.ok(Array.isArray(values) && values.length > 0, 'Empty browser matrix axis');
       return labels.flatMap((label) =>

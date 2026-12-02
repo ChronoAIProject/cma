@@ -6,21 +6,10 @@
     "motion": ["reduce", "no-preference"]
   },
   "matrices": {
-    "usage-viewport-color-motion": {
-      "project": "chromium",
-      "suffix": " ({width}px, {theme}, {motion})",
-      "axes": ["width", "theme", "motion"]
-    },
-    "viewport-color-motion": {
-      "project": "chromium",
-      "suffix": " at {width}px {theme} {motion}",
-      "axes": ["width", "theme", "motion"]
-    },
-    "viewport-color": {
-      "project": "chromium",
-      "suffix": " ({width}px, {theme})",
-      "axes": ["width", "theme"]
-    }
+    "usage-viewport-color-motion": " ({width}px, {theme}, {motion})",
+    "viewport-color-motion": " at {width}px {theme} {motion}",
+    "viewport-color": " ({width}px, {theme})",
+    "viewport-in-color": " at {width}px in {theme}"
   },
   "entries": [
     {
@@ -132,6 +121,12 @@
           "spec": "e2e/focus-recovery-pages.check.ts",
           "title": "LOCAL Agents inventory retry recovers to Refresh while reading",
           "cases": "viewport-color"
+        },
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/agents-inventory-accessibility.check.ts",
+          "title": "LOCAL Agents announces filter results",
+          "cases": "viewport-in-color"
         }
       ]
     },
