@@ -102,7 +102,6 @@ export function SandboxRuntimeUpdate({
   const state = current.state;
   const parked =
     sandboxStatus !== undefined &&
-    sandboxLifecycle?.operation?.phase === 'conversation_reopen' &&
     sandboxHasParkedRuntimeUpdate({
       status: sandboxStatus,
       lifecycle: sandboxLifecycle,

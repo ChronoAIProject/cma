@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { agentClient } from '../test/agent';
-import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
+import { sandboxFixture } from '../test/hierarchy';
 import { SandboxPage } from './SandboxPage';
 
 vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
@@ -139,13 +139,27 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
 });
 
 it('keeps a parked conversation paused through a refused retry and shows the owner request ID', async () => {
-  const parked = parkedRuntimeResultFixture();
+  const parent = sandboxFixture('active');
+  const parked = {
+    ...parent,
+    lifecycle: {
+      ...parent.lifecycle!,
+      result: {
+        state: 'failed' as const,
+        code: 'runtime_update_parked',
+        operationId: 'update-operation',
+        startedAt: parent.updatedAt,
+        continuing: false,
+        actions: ['observe', 'retire'] as const,
+      },
+    },
+  };
   const parkedUpdate: SandboxRuntimeUpdate = {
     ...update,
     targetVersion: update.currentVersion!,
     retryTargetVersion: update.latestVersion,
     state: 'failed',
-    startedAt: parked.lifecycle!.operation!.startedAt,
+    startedAt: parked.lifecycle!.result!.startedAt,
     failure: { code: 'terminal_validation', message: 'Retry the runtime update to continue.' },
   };
   const sandbox = { ...parked, owner: 'owner', runtimeUpdate: parkedUpdate };

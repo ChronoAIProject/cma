@@ -10,14 +10,17 @@ for (const theme of ['light', 'dark']) {
       const boundary = new LocalStartup();
       boundary.sandbox = {
         ...boundary.sandbox,
-        status: 'rotating',
+        status: 'active',
         lifecycle: {
           pause: { allowed: false },
           revive: { allowed: false },
-          operation: {
-            purpose: 'image_rotation',
-            phase: 'conversation_reopen',
+          result: {
+            state: 'failed',
+            code: 'runtime_update_parked',
+            operation_id: 'original-runtime-update',
             started_at: '2026-09-05T00:00:00Z',
+            continuing: false,
+            actions: ['observe', 'retire'],
           },
         },
         runtime_update: {
@@ -26,6 +29,7 @@ for (const theme of ['light', 'dark']) {
           state: 'failed',
           update_available: true,
           can_update: false,
+          started_at: '2026-09-05T00:00:00Z',
           preserves_home: true,
         },
       };
@@ -75,7 +79,10 @@ for (const theme of ['light', 'dark']) {
       if (width < 600)
         await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
       const tree = page.getByRole('tree', { name: 'Personal Agents' });
-      const group = tree.getByRole('group', { name: 'Needs attention' });
+      const disclosure = tree.getByText('1 update failed · Fix', { exact: true });
+      await expect(disclosure).toBeVisible();
+      await disclosure.click();
+      const group = tree.getByRole('list', { name: 'Environments with failed updates' });
       await expect(group).toBeVisible();
       await expect(
         group.getByRole('treeitem', {

@@ -80,9 +80,8 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
     )?.message,
   ).toBe('Remove sandbox environment: needs attention');
   expect(
-    activityEntry(event(2, { type: 'checkpoint_sealed', object_reference: privateText }), 'sandbox')
-      ?.message,
-  ).toBe('Progress saved');
+    activityEntry(event(2, { type: 'home_restored', restored_to: privateText }), 'sandbox')?.message,
+  ).toBe('Sandbox home restored');
   for (const value of [privateText, '__proto__', 'constructor']) {
     expect(
       activityEntry(event(3, { type: 'status_changed', to: value }), 'sandbox'),
