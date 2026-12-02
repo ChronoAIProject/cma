@@ -1,5 +1,6 @@
-import { connectionClient, type ConnectionReport } from './client';
-import { readWithConnectionCooldown } from './readCooldown';
+import type { ConnectionReport } from './client';
+import { readConnectionReadiness } from '../data/connections/readiness';
+import { readWithConnectionCooldown } from '../data/connections/readCooldown';
 
 export const PREPARED_SEND_WINDOW_MS = 1000;
 
@@ -41,7 +42,7 @@ async function check(
   prepared: boolean,
 ) {
   const report = await readWithConnectionCooldown(context, owner, signal, () =>
-    connectionClient.check({ type: 'agent', id: agentId }, undefined, signal),
+    readConnectionReadiness({ type: 'agent', id: agentId }, signal),
   );
   signal.throwIfAborted();
   return { report, observedAt: performance.now(), prepared };
