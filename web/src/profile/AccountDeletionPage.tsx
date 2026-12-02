@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ApiError, type AccountDeletionReceipt } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient } from '../api/context';
@@ -8,6 +8,9 @@ import { legalTermsOf } from '../auth/types';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import type { ProvisioningStep } from '../sandbox/progress';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { useProfileRead } from '../data/profileReads';
 import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
@@ -27,7 +30,7 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
   const signInToCma = () => void signIn('/agent-manager');
   const signedIn = state.status === 'authenticated' && !state.user.visitor;
   useDocumentTitle('Account deletion', 'task');
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => focusWhenUnclaimed(heading.current), []);
 
   return (
     <main className="service-page">
@@ -60,7 +63,7 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
       <section className="service-panel" aria-labelledby="deletion-status">
         <h2 id="deletion-status">Request status</h2>
         {state.status === 'checking' ? (
-          <p role="status">Checking your sign-in…</p>
+          <AsyncStatus kind="loading" message="Checking your sign-in…" />
         ) : state.status === 'error' || outage ? (
           <Alert tone="warning" actions={<Button onClick={retry}>Check sign-in</Button>}>
             CMA could not verify your sign-in.
@@ -76,7 +79,7 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
             </Button>
           </>
         ) : sessionReadSignal.aborted ? (
-          <p role="status">Checking your sign-in…</p>
+          <AsyncStatus kind="loading" message="Checking your sign-in…" />
         ) : client ? (
           <ReceiptReader
             key={state.user.id}
@@ -101,28 +104,21 @@ function ReceiptReader({
   readonly sessionSignal: AbortSignal;
   readonly onSignIn: () => void;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; reading: Reading }>();
-  const reading = result?.attempt === attempt ? result.reading : undefined;
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, sessionSignal]);
-    const publish = (next: Reading) => {
-      if (!signal.aborted) setResult({ attempt, reading: next });
-    };
-    void client.status({ signal }).then(
-      (receipt) => publish({ kind: 'receipt', receipt }),
-      (error: unknown) => publish(readFailure(error)),
-    );
-    return () => controller.abort();
-  }, [attempt, client, sessionSignal]);
+  const query = useProfileRead(undefined, client, ['account-deletion'], (signal) =>
+    client.status({ signal: AbortSignal.any([signal, sessionSignal]) }),
+  );
+  let reading: Reading | undefined;
+  if (!query.fetching && !sessionSignal.aborted) {
+    if (query.error !== null) reading = readFailure(query.error);
+    else if (query.data) reading = { kind: 'receipt', receipt: query.data };
+  }
 
   return (
     <>
       {reading?.kind === 'receipt' ? (
         <ReceiptProgress receipt={reading.receipt} />
       ) : reading?.kind === 'absent' ? (
-        <p role="status">There’s no account deletion request on record.</p>
+        <AsyncStatus kind="empty" message="There’s no account deletion request on record." />
       ) : reading?.kind === 'owner_required' ? (
         <Alert tone="warning" actions={<Button onClick={onSignIn}>Sign in</Button>}>
           A verified account owner session is required to see deletion status.
@@ -130,13 +126,13 @@ function ReceiptReader({
       ) : reading?.kind === 'unavailable' ? (
         <Alert tone="warning">Deletion status could not be loaded. Try refreshing.</Alert>
       ) : (
-        <p role="status">Checking for a deletion request…</p>
+        <AsyncStatus kind="loading" message="Checking for a deletion request…" />
       )}
       <Button
         variant="outline"
         aria-disabled={reading === undefined}
         onClick={() => {
-          if (reading) setAttempt((value) => value + 1);
+          if (reading) query.retry();
         }}
       >
         Refresh status

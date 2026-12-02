@@ -23,6 +23,21 @@ function channel(priority: 'polite' | 'assertive') {
   return within(region);
 }
 
+it('keeps a named status region mounted while rich content changes', () => {
+  const view = render(<AsyncStatus as="p" live="polite" aria-label="Copy result" />);
+  const region = screen.getByRole('status', { name: 'Copy result' });
+  view.rerender(
+    <AsyncStatus as="p" live="polite" aria-label="Copy result">
+      <strong>Copied</strong>
+    </AsyncStatus>,
+  );
+  expect(screen.getByRole('status', { name: 'Copy result' })).toBe(region);
+  expect(region).toHaveTextContent('Copied');
+  expect(region).toHaveAttribute('aria-live', 'polite');
+  flushAnnouncements();
+  expect(document.querySelector('[data-live-announcer]')).not.toBeInTheDocument();
+});
+
 it('shares a single announcer, with polite loading and empty messages and assertive errors', () => {
   const view = render(
     <StrictMode>
