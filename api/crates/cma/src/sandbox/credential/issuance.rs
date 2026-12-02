@@ -11,6 +11,8 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 
+mod mint_result;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum IssuanceState {
@@ -463,5 +465,4 @@ impl ManagedSandboxCredentials {
 }
 
 mod create;
-mod mint_result;
 mod observation;
