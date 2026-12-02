@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../ui/icons';
 import './DocumentSaveNotice.css';
@@ -32,6 +32,7 @@ interface DocumentSaveNoticeProps {
   readonly busy: boolean;
   readonly canRetry: boolean;
   readonly error?: string;
+  readonly ref?: Ref<HTMLElement>;
   readonly onRetry: () => void;
 }
 
@@ -40,6 +41,7 @@ export function DocumentSaveNotice({
   busy,
   canRetry,
   error,
+  ref,
   onRetry,
 }: DocumentSaveNoticeProps) {
   const titleId = useId();
@@ -69,7 +71,7 @@ export function DocumentSaveNotice({
   };
   const copied = copy?.text === text && copy.state === 'copied';
   return (
-    <section className="document-save-notice" aria-labelledby={titleId}>
+    <section className="document-save-notice" aria-labelledby={titleId} ref={ref}>
       <div className="document-save-notice__message" role={busy ? undefined : 'alert'}>
         <h2 id={titleId}>
           <IconWarningOutline16 />
@@ -91,8 +93,11 @@ export function DocumentSaveNotice({
         <Button
           variant="primary"
           icon={<IconRefreshOutline16 />}
-          disabled={busy || !canRetry}
-          onClick={onRetry}
+          disabled={!busy && !canRetry}
+          aria-disabled={busy}
+          onClick={() => {
+            if (!busy && canRetry) onRetry();
+          }}
         >
           Retry same save
         </Button>

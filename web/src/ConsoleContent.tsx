@@ -29,7 +29,6 @@ import { navigationAgent, useNavigation } from './shell/navigation';
 import { CharacterColorContext } from './character/characterColor';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
-import { Button } from './ui/Button';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
 import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
@@ -71,7 +70,7 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const panels = useAgentPanel(user.id, selectedAgent);
+  const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
@@ -95,7 +94,7 @@ export function ConsoleContent({
     shared,
     personalAgentId,
     fileDownload,
-  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch);
+  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
   const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
   const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
@@ -375,7 +374,7 @@ export function ConsoleContent({
               fullscreenFallback={panels}
               conversation={ready?.conversation}
               observation={computerObservation}
-              onClose={() => setPanel(undefined)}
+              onClose={panels.closePanel}
               {...fileDownload.sidePanel}
               publicationScope={artifactPublicationScope}
               historyLoading={ready?.historyLoading || !!ready?.historyUnavailable}
@@ -485,11 +484,7 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
-            {route.kind !== 'agent' && actions.viewDeletionStatus ? (
-              <Button size="sm" onClick={actions.viewDeletionStatus}>
-                View deletion status
-              </Button>
-            ) : null}
+            {route.kind !== 'agent' ? actions.deletionStatusButton : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             {content}
           </main>

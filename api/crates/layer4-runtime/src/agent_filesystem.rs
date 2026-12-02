@@ -154,6 +154,21 @@ fn write_with_mode_change(
     request: AgentFileWriteRequest,
     set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
 ) -> Result<AgentFileWriteReceipt> {
+    write_with_hooks(
+        config,
+        request,
+        set_mode,
+        #[cfg(test)]
+        |_, _| {},
+    )
+}
+
+fn write_with_hooks(
+    config: &RuntimeConfig,
+    request: AgentFileWriteRequest,
+    set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
+    #[cfg(test)] before_create_publish: impl FnOnce(&File, &str),
+) -> Result<AgentFileWriteReceipt> {
     identity(
         config,
         &request.sandbox_id,
@@ -208,7 +223,7 @@ fn write_with_mode_change(
                     sha256: current,
                 });
             }
-            let expected = request.expected_sha256.as_ref().ok_or_else(conflict)?;
+            let expected = request.expected_sha256.as_ref().ok_or_else(name_taken)?;
             if current != *expected {
                 return Err(conflict());
             }
@@ -268,6 +283,8 @@ fn write_with_mode_change(
             // linkat publishes exclusively, so a concurrent create never gets overwritten.
             let source = cstring(&stage_name)?;
             let destination = cstring(&name)?;
+            #[cfg(test)]
+            before_create_publish(&parent, &stage_name);
             // SAFETY: both names are single components and the directory FD stays live.
             if unsafe {
                 libc::linkat(
@@ -279,7 +296,12 @@ fn write_with_mode_change(
                 )
             } != 0
             {
-                return Err(conflict());
+                let error = std::io::Error::last_os_error();
+                return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    name_taken()
+                } else {
+                    io_error(error)
+                });
             }
             unlink(&parent, &stage_name, false)?;
         }
@@ -456,6 +478,9 @@ fn io_error(error: std::io::Error) -> RuntimeError {
 }
 fn rejected(detail: &str) -> RuntimeError {
     RuntimeError::rejected("filesystem_rejected", detail)
+}
+fn name_taken() -> RuntimeError {
+    RuntimeError::rejected("file_name_taken", "destination already exists")
 }
 fn conflict() -> RuntimeError {
     RuntimeError::rejected("file_conflict", "file changed since it was read")

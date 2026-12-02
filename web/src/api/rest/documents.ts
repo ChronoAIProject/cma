@@ -1,5 +1,5 @@
 import { ProtocolError, type Cma } from '@cma/client';
-import { DocumentError } from '../documents';
+import { DocumentError, readDocumentLimitReasons } from '../documents';
 import type {
   DocumentsClient,
   DocumentReadOptions,
@@ -40,13 +40,14 @@ async function request(
   });
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const problem = value as { detail?: unknown; code?: unknown } | null;
+    const problem = value as { detail?: unknown; code?: unknown; limit_reasons?: unknown } | null;
     throw new DocumentError(
       typeof problem?.detail === 'string'
         ? problem.detail
         : 'This document could not be loaded. Try again.',
       response.status,
       typeof problem?.code === 'string' ? problem.code : undefined,
+      readDocumentLimitReasons(problem?.limit_reasons),
     );
   }
   return value;
@@ -99,8 +100,11 @@ function mutation(value: unknown): DocumentMutation {
   if (!record(value)) throw new ProtocolError('CMA did not confirm this document update.');
   return { ...value, document: view(value.document) } as unknown as DocumentMutation;
 }
-export function documentsClient(sdk: Pick<Cma['documents'], 'shareRecipients'>): DocumentsClient {
+export function documentsClient(
+  sdk: Pick<Cma['documents'], 'shareRecipients' | 'quota'>,
+): DocumentsClient {
   return {
+    quota: (options) => sdk.quota(options),
     async list(options) {
       return page(
         await request(

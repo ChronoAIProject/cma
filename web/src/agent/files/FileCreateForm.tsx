@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type Ref } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 
@@ -16,6 +16,7 @@ export function fileNameIssue(name: string): string | undefined {
 }
 
 export function FileCreateForm({
+  ref,
   kind,
   renameFrom,
   name,
@@ -24,6 +25,7 @@ export function FileCreateForm({
   onCancel,
   onCreate,
 }: {
+  readonly ref?: Ref<HTMLFormElement>;
   readonly kind: 'file' | 'directory';
   readonly renameFrom?: string;
   readonly name: string;
@@ -44,11 +46,12 @@ export function FileCreateForm({
   const unchanged = renaming && name === renameFrom;
   return (
     <form
+      ref={ref}
       className="agent-files__create"
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || unchanged) return;
-        if (issue || renaming) input.current?.focus();
+        input.current?.focus();
         if (!issue) onCreate();
       }}
     >
@@ -56,12 +59,12 @@ export function FileCreateForm({
         {label}
         <Input
           ref={input}
-          autoFocus={renaming}
+          autoFocus
           aria-label={label}
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? errorId : undefined}
           value={name}
-          readOnly={renaming && busy}
+          readOnly={busy}
           onChange={(event) => onName(event.target.value)}
         />
       </label>

@@ -27,6 +27,7 @@ export interface OperatorClient {
     | 'listProfiles'
     | 'retireProfile'
     | 'readSettings'
+    | 'readEffectiveConfig'
     | 'replaceSettings'
     | 'readSpend'
     | 'recordSpendObservation'

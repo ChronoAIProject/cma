@@ -1,4 +1,5 @@
 [
+  {"operation":"GET /api/v1/account/quota","positive":"account-quota-personal","negative":"account-quota-foreign-authority","proof":"contract"},
   {"operation":"DELETE /api/v1/agents/{id}","positive":"agent-delete","negative":"agent-delete-not-stopped-denied","proof":"probe"},
   {"operation":"DELETE /api/v1/agents/{id}/browser","positive":"browser-delete-success","negative":"browser-delete-foreign","proof":"contract"},
   {"operation":"DELETE /api/v1/agents/{id}/files","positive":"filesystem-directory-delete","negative":"filesystem-delete-foreign","proof":"contract"},
@@ -73,6 +74,7 @@
   {"operation":"GET /api/v1/conversations/{id}/items","positive":"responses-items-first-page","negative":"responses-items-foreign","proof":"contract"},
   {"operation":"GET /api/v1/desktop-capability","positive":"desktop-capability-owner-200","negative":"desktop-capability-forbidden-403","proof":"mongo-lifecycle"},
   {"operation":"GET /api/v1/documents","positive":"document-list-success","negative":"document-list-forbidden","proof":"filtered-inventory"},
+  {"operation":"GET /api/v1/documents/quota","positive":"document-quota-reclaim-pending","negative":"document-quota-foreign-deletion","proof":"contract"},
   {"operation":"GET /api/v1/documents/{id}","positive":"document-read-success","negative":"document-read-foreign","proof":"probe"},
   {"operation":"GET /api/v1/documents/{id}/comments","positive":"document-comments-success","negative":"document-comments-foreign","proof":"probe"},
   {"operation":"GET /api/v1/documents/{id}/revisions","positive":"document-revisions-success","negative":"document-revisions-foreign","proof":"probe"},

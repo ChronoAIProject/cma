@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
+import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
+import { useGithubConnectionReport } from '../connections/useGithubConnectionReport';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ScopePicker } from './ScopePicker';
@@ -121,13 +123,22 @@ function AccessRequestDialog({
       (refusedBinding.sandbox_id === approval.sandbox_id &&
         refusedBinding.scope_revision === approval.scope_revision &&
         refusedBinding.credential_generation === approval.credential_generation));
+  const githubInventoryTarget = useMemo(
+    () => ({ type: 'agent_service_access' as const, id: request.agent_id, services }),
+    [request.agent_id, services],
+  );
+  const githubReport = useGithubConnectionReport(
+    approval || pendingGithubId || decisionGithubId ? owner : undefined,
+    githubInventoryTarget,
+  );
   const selectedGithub =
     !awaitingCurrentBinding &&
     selection &&
     approval &&
     selection.sandbox_id === approval.sandbox_id &&
     selection.scope_revision === approval.scope_revision &&
-    selection.credential_generation === approval.credential_generation
+    selection.credential_generation === approval.credential_generation &&
+    canSelectGitHubGrant(githubReport.report, selection.user_service_id)
       ? selection
       : undefined;
   const preflight = useScopeConnections(
@@ -135,10 +146,6 @@ function AccessRequestDialog({
     owner,
     approval ? services.filter((service) => service !== 'api-github') : services,
     request.status === 'pending' && !intent,
-  );
-  const githubInventoryTarget = useMemo(
-    () => ({ type: 'agent_service_access' as const, id: request.agent_id, services }),
-    [request.agent_id, services],
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
@@ -191,6 +198,7 @@ function AccessRequestDialog({
         saveAccessDecision(owner, request.agent_id, request.id);
         setSaved({});
         setApprovedGithubId(selected.githubConnection?.user_service_id);
+        if (selected.githubConnection) githubReport.refresh();
         if (selected.action === 'approve' && preflight.ready) setConnected(true);
         onUpdate(value);
         onRefresh();
@@ -326,6 +334,7 @@ function AccessRequestDialog({
             <GitHubConnectionCard
               owner={owner}
               target={githubInventoryTarget}
+              connectionReport={githubReport}
               currentId={approval?.current_user_service_id ?? null}
               decision={
                 pendingGithubId

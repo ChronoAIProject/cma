@@ -59,6 +59,95 @@ impl MongoDocumentQuotaStore {
         self
     }
 
+    async fn read_snapshot(
+        &self,
+        owner: &layer2_core::SubjectId,
+        deletion: Option<&DocumentTombstone>,
+    ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+        if !self.enabled {
+            return Ok(DocumentQuotaSnapshot::Disabled);
+        }
+        // Check the activation, owner counters and optional deletion in one
+        // snapshot so reclaim cannot produce mixed pre/post-refund data.
+        let mut session = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        let Some(state) = self
+            .rows
+            .find_one(doc! {"_id": STATE})
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+            .filter(ready)
+        else {
+            return Ok(DocumentQuotaSnapshot::NotReady);
+        };
+        self.validate_binding(&state)?;
+        let hash = digest(owner.as_str().as_bytes());
+        let owner = self
+            .rows
+            .find_one(doc! {"_id": owner_id(&hash)})
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?;
+        let usage = match owner {
+            Some(owner) => owner_usage(&owner)?,
+            None => [0; 3],
+        };
+        let reclaim_state = if let Some(deletion) = deletion {
+            if deletion.owner_hash != hash {
+                return Err(DocumentError::NotFound);
+            }
+            let obligation = super::deletion::obligation(deletion, &state)?;
+            let recorded = self
+                .rows
+                .find_one(doc! {"_id": &obligation["_id"]})
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            if recorded.as_ref() != Some(&obligation) {
+                return Err(DocumentError::Unavailable);
+            }
+            let id = format!("document:{hash}:{}", deletion.receipt.id);
+            let slot = self
+                .rows
+                .find_one(doc! {"_id": id})
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            Some(match slot {
+                Some(slot) => {
+                    validate_row(&slot, "document")?;
+                    DocumentReclaimState::Pending
+                }
+                None => DocumentReclaimState::Released,
+            })
+        } else {
+            None
+        };
+        Ok(DocumentQuotaSnapshot::Ready {
+            usage,
+            limits: self.limits,
+            reclaim_state,
+        })
+    }
+
+    fn validate_binding(&self, state: &Document) -> Result<bool, DocumentError> {
+        let enabled = self.generation_writes || generation_enabled(state)?;
+        if enabled || state.contains_key("storage_namespace_sha256") {
+            super::reclamation_binding::Binding::read(
+                state,
+                self.storage_namespace
+                    .as_deref()
+                    .ok_or(DocumentError::Unavailable)?,
+            )?;
+        }
+        Ok(enabled)
+    }
+
     async fn reserve_bounded(
         &self,
         source: &DocumentSourceReservation,
@@ -127,15 +216,7 @@ impl MongoDocumentQuotaStore {
         if !ready(&state) {
             return Err(DocumentError::Unavailable.into());
         }
-        let enabled = self.generation_writes || generation_enabled(&state)?;
-        if enabled || state.contains_key("storage_namespace_sha256") {
-            super::reclamation_binding::Binding::read(
-                &state,
-                self.storage_namespace
-                    .as_deref()
-                    .ok_or(DocumentError::Unavailable)?,
-            )?;
-        }
+        let enabled = self.validate_binding(&state)?;
         if enabled && !generation_enabled(&state)? {
             self.rows
                 .update_one(
@@ -156,16 +237,11 @@ impl MongoDocumentQuotaStore {
             .session(&mut *session)
             .await?
             .ok_or(DocumentError::Corrupt)?;
-        validate_row(&owner, "owner")?;
+        let usage = owner_usage(&owner)?;
         if self.rows.find_one(doc! {"_id": super::deletion::obligation_id(&source.owner_hash, &source.document_id)})
             .session(&mut *session).await?.is_some() {
             return Err(DocumentError::NotFound.into());
         }
-        let usage = [
-            number(&owner, "documents")?,
-            number(&owner, "bytes")?,
-            number(&owner, "objects")?,
-        ];
         let object = object_row(source)?;
         if let Some(existing) = self
             .rows
@@ -190,13 +266,18 @@ impl MongoDocumentQuotaStore {
             _ => return Err(DocumentError::Corrupt.into()),
         };
         let additions = [u64::from(new_document), source.bytes, 1];
-        if usage
-            .iter()
-            .zip(additions)
-            .zip(self.limits)
-            .any(|((&used, added), limit)| used.checked_add(added).is_none_or(|n| n > limit))
-        {
-            return Err(DocumentError::Capacity.into());
+        let [document_count, retained_bytes, retained_objects] = std::array::from_fn(|index| {
+            usage[index]
+                .checked_add(additions[index])
+                .is_none_or(|projected| projected > self.limits[index])
+        });
+        if document_count || retained_bytes || retained_objects {
+            return Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
+                document_count,
+                retained_bytes,
+                retained_objects,
+            })
+            .into());
         }
         if new_document {
             self.rows
@@ -232,6 +313,15 @@ impl MongoDocumentQuotaStore {
 
 #[async_trait::async_trait]
 impl DocumentQuotaStore for MongoDocumentQuotaStore {
+    async fn snapshot(
+        &self,
+        owner: &layer2_core::SubjectId,
+        deletion: Option<&DocumentTombstone>,
+    ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+        tokio::time::timeout(IO, self.read_snapshot(owner, deletion))
+            .await
+            .map_err(|_| DocumentError::Unavailable)?
+    }
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError> {
         self.reserve_source(source).await.map(|_| ())
     }
@@ -271,6 +361,14 @@ pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentErr
         return Err(DocumentError::Corrupt);
     }
     Ok(())
+}
+fn owner_usage(row: &Document) -> Result<[u64; 3], DocumentError> {
+    validate_row(row, "owner")?;
+    Ok([
+        number(row, "documents")?,
+        number(row, "bytes")?,
+        number(row, "objects")?,
+    ])
 }
 pub(super) fn number(row: &Document, key: &str) -> Result<u64, DocumentError> {
     row.get_i64(key)
