@@ -94,7 +94,7 @@ export function PlanCard({
         <span className="plan-card__eyebrow" aria-hidden="true">
           Plan
         </span>
-        <AsyncStatus as="div" className="plan-card__status" kind="refresh" message={announcement}>
+        <div className="plan-card__status" aria-hidden="true">
           {outcomeSummary === undefined ? null : (
             <span className="plan-card__summary">{outcomeSummary}</span>
           )}
@@ -106,8 +106,9 @@ export function PlanCard({
           {current === undefined ? null : (
             <span className="plan-card__current plan-card__current-step">{current}</span>
           )}
-        </AsyncStatus>
+        </div>
       </div>
+      <AsyncStatus as="span" className="sr-only" kind="refresh" message={announcement} />
       {known && open ? (
         <div
           className="plan-card__progress"

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
 interface AsyncStatusProps {
@@ -7,9 +7,7 @@ interface AsyncStatusProps {
   /** A new completed result may have the same message as the previous one. */
   readonly revision?: number;
   readonly className?: string;
-  readonly as?: 'p' | 'span' | 'div';
-  /** Text-only markup for a single announcement with several styled fragments. */
-  readonly children?: ReactNode;
+  readonly as?: 'p' | 'span';
 }
 
 export function AsyncStatus(props: AsyncStatusProps) {
@@ -20,13 +18,7 @@ export function AsyncStatus(props: AsyncStatusProps) {
   );
 }
 
-function StatusMessage({
-  kind,
-  message,
-  className,
-  children,
-  as: Element = 'p',
-}: AsyncStatusProps) {
+function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
   const id = useId();
   const source = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -52,7 +44,7 @@ function StatusMessage({
         source.current = element;
       }}
     >
-      {children ?? message}
+      {message}
     </Element>
   );
 }
