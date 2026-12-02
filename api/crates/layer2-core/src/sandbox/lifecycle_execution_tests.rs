@@ -109,7 +109,7 @@ fn pause_publication_rejects_displaced_custody_and_settles_once() {
 fn revive_verifies_home_and_publishes_only_the_reserved_same_image_successor() {
     let mut value = paused();
     value.lifecycle.paused_notice = Some("Sandbox paused.".into());
-    seed_revive(&mut value, SandboxReviveCause::AgentMessage);
+    seed_revive(&mut value);
     let admitted = active_lease(&value, MajorOpKind::ReviveSandbox);
     let home = value.retained_home_recovery().cloned().unwrap();
     let source = value.lifecycle.suspended_runtime.clone().unwrap();
@@ -235,7 +235,7 @@ fn manual_image_update_credits_only_the_explicit_target_once() {
 #[test]
 fn wrong_operation_stale_fence_and_revision_overflow_are_atomic() {
     let mut wrong_kind = paused();
-    seed_revive(&mut wrong_kind, SandboxReviveCause::ExplicitRequest);
+    seed_revive(&mut wrong_kind);
     let revive = active_lease(&wrong_kind, MajorOpKind::ReviveSandbox);
     let original = wrong_kind.clone();
     assert!(wrong_kind
@@ -316,7 +316,7 @@ fn failed_revive_fences_publication_and_retains_both_checkpoints() {
     let mut value = paused();
     value.lifecycle.checkpoints.latest = Some(checkpoint(7, NOW));
     value.lifecycle.checkpoints.previous = Some(checkpoint(6, "2026-09-05T00:20:00Z"));
-    seed_revive(&mut value, SandboxReviveCause::ExplicitRequest);
+    seed_revive(&mut value);
     let admitted = active_lease(&value, MajorOpKind::ReviveSandbox);
     value
         .reserve_lifecycle_runtime_generation(
@@ -391,7 +391,7 @@ pub(super) fn seed_pause(value: &mut Sandbox, notice: Option<String>) {
     value.begin_pause(NOW.into(), notice, admitted).unwrap();
 }
 
-pub(super) fn seed_revive(value: &mut Sandbox, cause: SandboxReviveCause) {
+pub(super) fn seed_revive(value: &mut Sandbox) {
     if value.lifecycle.home.is_none() {
         value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
     }
@@ -415,7 +415,7 @@ pub(super) fn seed_revive(value: &mut Sandbox, cause: SandboxReviveCause) {
         MajorOpKind::ReviveSandbox,
         NOW,
     );
-    value.begin_revive(cause, NOW.into(), admitted).unwrap();
+    value.begin_revive(NOW.into(), admitted).unwrap();
 }
 
 fn paused() -> Sandbox {

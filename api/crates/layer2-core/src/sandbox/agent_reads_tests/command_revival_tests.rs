@@ -77,9 +77,7 @@ async fn transaction(
         now_ms,
     )
     .unwrap();
-    parent
-        .begin_revive(SandboxReviveCause::AgentMessage, event_at.clone(), lease)
-        .unwrap();
+    parent.begin_revive(event_at.clone(), lease).unwrap();
     SandboxTransaction::SaveSandboxAndAppend {
         command_revival: Some(proof),
         released_runtime: None,

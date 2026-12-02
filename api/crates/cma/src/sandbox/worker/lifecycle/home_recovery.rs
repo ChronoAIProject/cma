@@ -126,7 +126,6 @@ impl SandboxWorker {
 
     /// The dispatcher supplies the image and generation from the fenced
     /// admission document. Return the observed boot for the reopen batch.
-    #[allow(dead_code, reason = "B1 wires the scoped Op 7 effects at cutover")]
     pub(crate) async fn resume_retained_sandbox(
         &self,
         store: &crate::store::MongoSandboxStore,

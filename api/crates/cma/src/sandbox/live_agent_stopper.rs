@@ -11,10 +11,6 @@ use serde::{Deserialize, Serialize};
 /// The store checks the current lifecycle fence before reading or publishing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "C5 and F17 consume the published receipt during cutover"
-)]
 pub(crate) enum DurableAgentControlReceipt {
     Stop {
         provenance: MutationProvenance,
@@ -26,10 +22,6 @@ pub(crate) enum DurableAgentControlReceipt {
     },
 }
 
-#[allow(
-    dead_code,
-    reason = "C5 and F17 consume the published receipt during cutover"
-)]
 impl DurableAgentControlReceipt {
     pub(crate) fn stop(
         request: &StopAgentRequest,

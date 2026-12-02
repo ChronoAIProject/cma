@@ -61,9 +61,7 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
                 value.status = SandboxStatus::Paused;
                 value.runtime = None;
                 let lease = operation(&value, MajorOpKind::ReviveSandbox);
-                value
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
-                    .unwrap();
+                value.begin_revive(NOW.into(), lease).unwrap();
             }
             SandboxStatus::Rotating => {
                 queue_fixture_image_update(&mut value);
@@ -552,11 +550,7 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
                 let runtime = original.runtime.take();
                 original.status = SandboxStatus::Paused;
                 original
-                    .begin_revive(
-                        SandboxReviveCause::ExplicitRequest,
-                        IDLE_AT.into(),
-                        lease.clone(),
-                    )
+                    .begin_revive(IDLE_AT.into(), lease.clone())
                     .unwrap();
                 original.runtime = runtime;
                 lease
@@ -787,9 +781,7 @@ async fn unbound_recovery_steps_are_intentional_but_active_without_binding_is_lo
         if !active {
             original.status = SandboxStatus::Paused;
             let lease = operation(&original, MajorOpKind::ReviveSandbox);
-            original
-                .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into(), lease)
-                .unwrap();
+            original.begin_revive(IDLE_AT.into(), lease).unwrap();
         }
         store
             .lock()

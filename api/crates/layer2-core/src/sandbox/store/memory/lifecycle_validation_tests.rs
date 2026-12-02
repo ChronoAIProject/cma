@@ -10,8 +10,8 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentStatus,
-    AgentWorkState, FirstMessageRecord, QueuedAgentMessage, SandboxEventKind, SandboxReviveCause,
-    SandboxStatus, SandboxWorkState,
+    AgentWorkState, FirstMessageRecord, QueuedAgentMessage, SandboxEventKind, SandboxStatus,
+    SandboxWorkState,
 };
 
 const LATER: &str = "2026-09-05T00:30:03Z";
@@ -561,9 +561,7 @@ fn claimed_revive() -> Sandbox {
     value.status = SandboxStatus::Paused;
     value.work = SandboxWorkState::settled(NOW.into());
     let lease = lease_for(&value, MajorOpKind::ReviveSandbox);
-    value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
-        .unwrap();
+    value.begin_revive(NOW.into(), lease).unwrap();
     let lease = lifecycle_lease(&value);
     value
         .reserve_lifecycle_runtime_generation(5, &lease.owner_member, lease.op_fence, NOW.into())

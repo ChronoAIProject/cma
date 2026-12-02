@@ -78,13 +78,7 @@ fn custom_runtime_paused_migration_returns_to_pause_and_resumes_new_pin() {
         MajorOpKind::ReviveSandbox,
         NOW,
     );
-    value
-        .begin_revive(
-            SandboxReviveCause::ExplicitRequest,
-            NOW.into(),
-            revive.clone(),
-        )
-        .unwrap();
+    value.begin_revive(NOW.into(), revive.clone()).unwrap();
     assert_eq!(value.in_flight_operation(), Some(&revive));
     assert!(value.admitted_runtime_update_target().is_none());
     provision(&mut value, 'a');
@@ -113,9 +107,7 @@ fn custom_runtime_paused_migration_returns_to_pause_and_resumes_new_pin() {
         MajorOpKind::ReviveSandbox,
         NOW,
     );
-    value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), revive)
-        .unwrap();
+    value.begin_revive(NOW.into(), revive).unwrap();
     assert_eq!(value.admitted_runtime_update_target(), None);
     assert!(value.pending_followup_update().is_none());
     provision(&mut value, 'b');

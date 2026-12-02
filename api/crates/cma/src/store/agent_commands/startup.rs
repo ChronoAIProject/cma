@@ -56,10 +56,6 @@ pub(super) async fn verify_startup_replay(
 impl MongoSandboxStore {
     /// Reconcile a startup failure after the transaction cleared the live
     /// lease. The retained fence and original command identity must match.
-    #[allow(
-        dead_code,
-        reason = "Published before the C3 startup rollback transaction"
-    )]
     pub(crate) async fn startup_failure_matches(
         &self,
         tx: &mut ClientSession,
@@ -106,10 +102,6 @@ impl MongoSandboxStore {
 
     /// Settle the original first prompt after the caller publishes Failed
     /// following confirmed startup rollback in this session.
-    #[allow(
-        dead_code,
-        reason = "Published before the C3 startup rollback transaction"
-    )]
     pub async fn settle_startup_failure(
         &self,
         tx: &mut ClientSession,
@@ -182,7 +174,6 @@ impl MongoSandboxStore {
 
     /// Release the original first prompt after the caller publishes Ready at
     /// the startup fence. Keeping the receipt prevents a second reservation.
-    #[allow(dead_code, reason = "Published before the C3b startup transaction")]
     pub async fn release_startup(
         &self,
         tx: &mut ClientSession,

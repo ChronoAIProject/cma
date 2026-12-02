@@ -109,7 +109,6 @@ impl PauseAdmission<'_> {
     }
 }
 
-#[allow(dead_code, reason = "Published before the B3 revive transaction")]
 pub enum ReviveSettlement {
     Runnable,
     Failed(CommandFailure),
@@ -173,10 +172,6 @@ impl CommandReviveOperation<'_> {
 impl MongoSandboxStore {
     /// Release commands waiting on this pause after its guarded cancellation
     /// staged Active, while the caller still holds the rollback lease.
-    #[allow(
-        dead_code,
-        reason = "Published before the B3 pause cancellation transaction"
-    )]
     pub(crate) async fn release_cancelled_pause(
         &self,
         tx: &mut ClientSession,
@@ -261,7 +256,7 @@ impl MongoSandboxStore {
 
     /// Attach an admitted command to the retained-image revival owned by B3.
     /// Both writes must use the session that reserves the command's budget.
-    #[allow(dead_code, reason = "Published before the B3 revive transaction")]
+    #[cfg(test)]
     pub async fn park_for_revive(
         &self,
         tx: &mut ClientSession,
@@ -334,7 +329,6 @@ impl MongoSandboxStore {
 
     /// Publish readiness or a known failure for commands linked to this
     /// revival. B3 supplies an outcome after its guarded lifecycle write.
-    #[allow(dead_code, reason = "Published before the B3 revive transaction")]
     pub async fn settle_revive(
         &self,
         tx: &mut ClientSession,

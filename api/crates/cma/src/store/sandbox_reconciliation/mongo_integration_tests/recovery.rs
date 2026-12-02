@@ -191,7 +191,9 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
     let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
     let target_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     for mode in ["pause", "revive", "manual_update"] {
-        let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
+        let mut sandbox = checkpoint_fixture(&store, &format!("sbx_mid_{mode}"))
+            .await
+            .0;
         let mut revision = sandbox.revision;
         if mode == "manual_update" {
             use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
@@ -231,9 +233,7 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
                 sandbox.work.settle(BEFORE.into());
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
-                sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into(), lease)
-                    .unwrap();
+                sandbox.begin_revive(BEFORE.into(), lease).unwrap();
                 sandbox.runtime = Some(RuntimeBinding {
                     boot_id: None,
                     runtime_id: "lost-replacement".into(),

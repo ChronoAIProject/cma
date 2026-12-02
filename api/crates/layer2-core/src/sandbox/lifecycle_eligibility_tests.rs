@@ -98,9 +98,7 @@ fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() 
                     LATER,
                 );
                 assert_eq!(
-                    reviving
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, LATER.into(), revive)
-                        .is_ok(),
+                    reviving.begin_revive(LATER.into(), revive).is_ok(),
                     expected_revive
                 );
                 if !expected_revive {

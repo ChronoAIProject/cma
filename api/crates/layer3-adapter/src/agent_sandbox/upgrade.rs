@@ -118,7 +118,6 @@ impl AgentSandboxClient {
         let next = previous.retained_startup_policy_successor(
             admission.target_image,
             admission.successor_generation,
-            admission.journal_recovery,
         )?;
         self.upgrade_stopped_member(runtime, &previous, &next, home, Some(admission), mode)
             .await

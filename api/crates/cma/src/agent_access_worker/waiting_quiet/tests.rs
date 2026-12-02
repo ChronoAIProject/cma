@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStore, SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::SandboxReviveCause;
 use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
 
 use super::*;
@@ -111,13 +110,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     )
     .unwrap();
     let mut reviving = paused.clone();
-    reviving
-        .begin_revive(
-            SandboxReviveCause::ExplicitRequest,
-            at.clone(),
-            revive.clone(),
-        )
-        .unwrap();
+    reviving.begin_revive(at.clone(), revive.clone()).unwrap();
     restarted
         .save_sandbox(paused.revision, reviving.clone())
         .await

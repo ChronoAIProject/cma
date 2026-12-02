@@ -1,21 +1,25 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+#[cfg(test)]
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError, TargetedControlBinding,
+    AdmittedAgentCommand, CommandLedgerError, TargetedControlBinding,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentStatus, SandboxStatus,
-};
+#[cfg(test)]
+use layer2_core::sandbox::{agent_io::AgentResponseStatus, AgentOperationDelivery};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
 
-use super::super::{lane_records, records, worker_apply, ApplyError};
+#[cfg(test)]
+use super::super::worker_apply;
+use super::super::{lane_records, records, ApplyError};
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
+#[cfg(test)]
 pub struct TurnInterruptPublication<'a> {
     pub previous_agent: &'a Agent,
     pub agent_fence: u64,
@@ -26,7 +30,6 @@ pub struct TurnInterruptPublication<'a> {
 impl MongoSandboxStore {
     /// Settle the exact turn captured before Op 6, after its interruption and
     /// the Paused Agent have been staged in the caller's transaction.
-    #[allow(dead_code, reason = "Published before the B3 pause transaction")]
     pub async fn settle_pause_turn(
         &self,
         tx: &mut ClientSession,
@@ -176,7 +179,7 @@ impl MongoSandboxStore {
 
     /// Called by the output publisher after confirmed physical cancellation
     /// and the guarded TurnInterrupted/Ready write in this same session.
-    #[allow(dead_code, reason = "Published before the C6 output transaction")]
+    #[cfg(test)]
     pub async fn settle_targeted_interrupt(
         &self,
         tx: &mut ClientSession,
@@ -314,6 +317,7 @@ impl MongoSandboxStore {
     }
 }
 
+#[cfg(test)]
 fn can_recover_premature_success(
     control: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
     cutoff: u64,

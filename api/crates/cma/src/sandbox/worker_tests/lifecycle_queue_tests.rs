@@ -397,12 +397,7 @@ pub(super) async fn admit_revive_fixture(harness: &Harness, id: &SandboxId, now:
         at_ms,
     )
     .unwrap();
-    next.begin_revive(
-        SandboxReviveCause::AgentMessage,
-        stamp.clone(),
-        lease.clone(),
-    )
-    .unwrap();
+    next.begin_revive(stamp.clone(), lease.clone()).unwrap();
     assert_eq!(next.in_flight_operation(), Some(&lease));
     assert_eq!(next.retained_runtime_binding(), Some(&runtime));
     next.validate().unwrap();

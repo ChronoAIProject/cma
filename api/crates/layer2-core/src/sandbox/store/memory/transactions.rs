@@ -204,24 +204,14 @@ impl InMemorySandboxStore {
             }
             SandboxTransaction::SaveSandboxAndAppend {
                 command_revival,
-                released_runtime,
+                released_runtime: _,
                 expected_revision,
                 sandbox,
                 event_at,
                 event,
             } => {
                 if let Some(proof) = &command_revival {
-                    command_revival::validate(
-                        &mut candidate,
-                        proof,
-                        &sandbox,
-                        &event_at,
-                        &event,
-                        released_runtime.as_ref().and_then(|release| {
-                            self.managed_runtime_for_release(&sandbox, release)
-                                .map(|(_, target)| target)
-                        }),
-                    )?;
+                    command_revival::validate(&mut candidate, proof, &sandbox, &event_at, &event)?;
                 }
                 let id = sandbox.id.clone();
                 if candidate.sandboxes.get(&id).is_some_and(|current| {

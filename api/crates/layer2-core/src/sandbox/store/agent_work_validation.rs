@@ -398,7 +398,7 @@ fn validate_mutation(
     validate_agent_delta(current, &mutation.agent, mutation, kind)?;
     validate_work_delta(current, mutation, kind)?;
     validate_worktree_delta(current_worktree, mutation, kind)?;
-    validate_evidence(current, current_worktree, mutation, kind)
+    validate_evidence(current, mutation, kind)
 }
 
 pub(super) fn validate_common(

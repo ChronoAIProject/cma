@@ -17,6 +17,7 @@ use crate::store::sandbox_mongo::{
 mod apply;
 mod fences;
 mod settlement;
+#[cfg(test)]
 pub(in crate::store) use settlement::TurnInterruptPublication;
 
 pub(super) struct TurnCancelAuthority<'a> {

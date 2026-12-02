@@ -13,34 +13,24 @@ fn paused() -> Sandbox {
 
 #[test]
 fn runtime_resume_keeps_original_image_in_one_revision_and_preserves_original_home() {
-    for cause in [
-        SandboxReviveCause::ExplicitRequest,
-        SandboxReviveCause::AgentMessage,
-        SandboxReviveCause::TriggerLaunch,
-        SandboxReviveCause::AgentCreation,
-        SandboxReviveCause::WorkspaceCreation,
-    ] {
-        let mut value = paused();
-        let before = value.clone();
-        let lease = successor(&value, MajorOpKind::ReviveSandbox);
-        value
-            .begin_revive(cause, NOW.into(), lease.clone())
-            .unwrap();
-        assert_eq!(value.revision, before.revision + 1);
-        assert_eq!(value.status, SandboxStatus::Reviving);
-        assert_eq!(value.lifecycle.home, before.lifecycle.home);
-        assert_eq!(
-            value.lifecycle.suspended_runtime,
-            before.lifecycle.suspended_runtime
-        );
-        assert_eq!(value.profile, before.profile);
-        assert!(value.runtime_update_request().is_none());
-        assert!(value.pending_followup_update().is_none());
-        let encoded = serde_json::to_vec(&value).unwrap();
-        let mut recovered: Sandbox = serde_json::from_slice(&encoded).unwrap();
-        recovered.hydrate_operation_lease(Some(lease));
-        assert_eq!(recovered, value);
-    }
+    let mut value = paused();
+    let before = value.clone();
+    let lease = successor(&value, MajorOpKind::ReviveSandbox);
+    value.begin_revive(NOW.into(), lease.clone()).unwrap();
+    assert_eq!(value.revision, before.revision + 1);
+    assert_eq!(value.status, SandboxStatus::Reviving);
+    assert_eq!(value.lifecycle.home, before.lifecycle.home);
+    assert_eq!(
+        value.lifecycle.suspended_runtime,
+        before.lifecycle.suspended_runtime
+    );
+    assert_eq!(value.profile, before.profile);
+    assert!(value.runtime_update_request().is_none());
+    assert!(value.pending_followup_update().is_none());
+    let encoded = serde_json::to_vec(&value).unwrap();
+    let mut recovered: Sandbox = serde_json::from_slice(&encoded).unwrap();
+    recovered.hydrate_operation_lease(Some(lease));
+    assert_eq!(recovered, value);
 }
 
 #[test]
@@ -67,9 +57,7 @@ fn runtime_resume_preserves_previously_accepted_target_after_deployment_changes(
 fn runtime_resume_does_not_add_updates_for_loss_custom_images_or_current_versions() {
     for mode in ["loss", "custom", "current", "unconfigured"] {
         let mut value = paused();
-        let mut cause = SandboxReviveCause::ExplicitRequest;
         match mode {
-            "loss" => cause = SandboxReviveCause::RuntimeLost,
             "custom" => value.profile.content.runtime_image = Some(image('a')),
             "current" => {
                 value
@@ -83,12 +71,12 @@ fn runtime_resume_does_not_add_updates_for_loss_custom_images_or_current_version
                     .begin_revive_with_followup_update(image('a'), NOW.into(), lease)
                     .is_err());
             }
-            "unconfigured" => {}
+            "loss" | "unconfigured" => {}
             _ => unreachable!(),
         }
         let before = value.clone();
         let lease = successor(&value, MajorOpKind::ReviveSandbox);
-        value.begin_revive(cause, NOW.into(), lease).unwrap();
+        value.begin_revive(NOW.into(), lease).unwrap();
         assert!(value.runtime_update_request().is_none(), "{mode}");
         assert!(value.pending_followup_update().is_none(), "{mode}");
         assert_eq!(value.revision, before.revision + 1);
@@ -147,29 +135,21 @@ fn retained_startup_policy_keeps_the_admitted_image_on_ordinary_resume() {
             .request_runtime_update(released.clone(), false, NOW.into())
             .is_err());
         assert_eq!(sandbox, original);
-        for cause in [
-            SandboxReviveCause::ExplicitRequest,
-            SandboxReviveCause::AgentMessage,
-            SandboxReviveCause::TriggerLaunch,
-            SandboxReviveCause::AgentCreation,
-            SandboxReviveCause::WorkspaceCreation,
-        ] {
-            let mut resumed = original.clone();
-            let lease = successor(&resumed, MajorOpKind::ReviveSandbox);
-            resumed.begin_revive(cause, NOW.into(), lease).unwrap();
-            assert_eq!(resumed.status, SandboxStatus::Reviving);
-            assert_eq!(resumed.revision, original.revision + 1);
-            assert!(resumed.admitted_runtime_update_target().is_none());
-            assert_eq!(
-                resumed.lifecycle.suspended_runtime,
-                original.lifecycle.suspended_runtime
-            );
-            assert_eq!(
-                resumed.lifecycle.retained_startup_policy,
-                original.lifecycle.retained_startup_policy
-            );
-            assert_eq!(resumed.lifecycle.home, original.lifecycle.home);
-        }
+        let mut resumed = original.clone();
+        let lease = successor(&resumed, MajorOpKind::ReviveSandbox);
+        resumed.begin_revive(NOW.into(), lease).unwrap();
+        assert_eq!(resumed.status, SandboxStatus::Reviving);
+        assert_eq!(resumed.revision, original.revision + 1);
+        assert!(resumed.admitted_runtime_update_target().is_none());
+        assert_eq!(
+            resumed.lifecycle.suspended_runtime,
+            original.lifecycle.suspended_runtime
+        );
+        assert_eq!(
+            resumed.lifecycle.retained_startup_policy,
+            original.lifecycle.retained_startup_policy
+        );
+        assert_eq!(resumed.lifecycle.home, original.lifecycle.home);
     }
 }
 
@@ -239,7 +219,7 @@ fn cold_canary_keeps_its_exact_runtime_across_release_changes_and_revive() {
             let mut resumed = paused.clone();
             let lease = successor(&resumed, MajorOpKind::ReviveSandbox);
             if cause == SandboxReviveCause::ExplicitRequest {
-                resumed.begin_revive(cause, NOW.into(), lease).unwrap();
+                resumed.begin_revive(NOW.into(), lease).unwrap();
             } else {
                 assert_eq!(
                     resumed

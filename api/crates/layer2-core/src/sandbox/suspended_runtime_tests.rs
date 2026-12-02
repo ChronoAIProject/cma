@@ -115,9 +115,7 @@ fn resumption_requires_same_crd_and_image_but_new_generation_and_process() {
         .unwrap()
         .clone();
     let lease = operation(&value, MajorOpKind::ReviveSandbox, "resume");
-    value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
-        .unwrap();
+    value.begin_revive(NOW.into(), lease).unwrap();
     let lease = value.in_flight_operation().unwrap().clone();
     value
         .verify_revive_home(value.retained_home_recovery().unwrap(), &lease)

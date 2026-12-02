@@ -3,8 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, OpExecPhase};
 use super::{
-    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxReviveCause,
-    SandboxStatus, TypedFailure,
+    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, TypedFailure,
 };
 use crate::seconds_from_rfc3339;
 
@@ -78,7 +77,7 @@ impl Sandbox {
             ));
         }
         let mut next = self.clone();
-        next.begin_revive(SandboxReviveCause::ExplicitRequest, at, lease)?;
+        next.begin_revive(at, lease)?;
         next.hydrate_pending_followup_update(Some(target))?;
         next.validate()?;
         *self = next;

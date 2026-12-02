@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::lifecycle_tests::lease;
 mod parked_runtime_update;
 mod predecessor;
-use crate::sandbox::{lifecycle_test_support, SandboxReviveCause, SandboxReviveFailureClass};
+use crate::sandbox::{lifecycle_test_support, SandboxReviveFailureClass};
 
 fn at(offset: u64) -> SystemTime {
     UNIX_EPOCH
@@ -53,10 +53,7 @@ fn durable_admission_bounds_observation_without_cancelling_slow_reopen() {
         1,
         lifecycle_test_support::NOW,
     ));
-    crate::sandbox::lifecycle_execution_tests::seed_revive(
-        &mut sandbox,
-        SandboxReviveCause::ExplicitRequest,
-    );
+    crate::sandbox::lifecycle_execution_tests::seed_revive(&mut sandbox);
     let before = SandboxLifecycleResult::observe(&sandbox, None, at(89), true).unwrap();
     assert_eq!(before.state, SandboxLifecycleResultState::InProgress);
     let overdue = SandboxLifecycleResult::observe(&sandbox, None, at(90), true).unwrap();

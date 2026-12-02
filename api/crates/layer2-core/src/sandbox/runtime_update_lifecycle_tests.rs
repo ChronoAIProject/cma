@@ -209,9 +209,7 @@ fn runtime_update_new_owner_work_supersedes_return_to_paused_intent() {
     let mut value = native();
     pause(&mut value);
     let lease = successor(&value, MajorOpKind::ReviveSandbox);
-    value
-        .begin_revive(SandboxReviveCause::RuntimeLost, NOW.into(), lease.clone())
-        .unwrap();
+    value.begin_revive(NOW.into(), lease.clone()).unwrap();
     value.lifecycle.interruption = Some(SandboxInterruption {
         cause: SandboxInterruptionCause::RuntimeUnavailable,
         detected_at: NOW.into(),

@@ -5,8 +5,7 @@ use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreErr
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
     runtime_update_agents_are_idle, Agent, RuntimeBinding, RuntimeMigrationIdentity, Sandbox,
-    SandboxCustomRuntimeMigration, SandboxEventKind, SandboxReviveCause, SandboxRotationIdentity,
-    SandboxStatus,
+    SandboxCustomRuntimeMigration, SandboxEventKind, SandboxRotationIdentity, SandboxStatus,
 };
 
 const MAX_RETAINED_REQUEST_KEYS: usize = 128;
@@ -228,8 +227,7 @@ pub fn apply_custom_runtime_migration(
     match current.status {
         SandboxStatus::Paused => {
             let lease = issue_lease(MajorOpKind::ReviveSandbox)?;
-            next.begin_revive(SandboxReviveCause::ExplicitRequest, at, lease)
-                .map_err(|_| invalid())?;
+            next.begin_revive(at, lease).map_err(|_| invalid())?;
             next.hydrate_pending_followup_update(Some(target))
                 .map_err(|_| invalid())?;
         }

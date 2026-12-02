@@ -11,10 +11,8 @@ use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 
 #[path = "workspace_staging.rs"]
-#[allow(dead_code)]
 pub(crate) mod staging;
 #[path = "workspace_trash.rs"]
-#[allow(dead_code)]
 pub(crate) mod trash;
 
 pub(crate) fn require_unpublished_workspace(
