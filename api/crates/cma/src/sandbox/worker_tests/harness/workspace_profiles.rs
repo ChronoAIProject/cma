@@ -3,8 +3,16 @@ use layer2_core::profiles::{
     content_digest, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef,
     WorkspaceProfileSnapshot,
 };
-use layer2_core::sandbox::Sandbox;
-use layer2_core::{WorkspaceProfileId, DEFAULT_PROFILE_REVISION, DEFAULT_WORKSPACE_PROFILE_ID};
+use layer2_core::sandbox::binding::{BindingAdmissionFence, BindingStore};
+use layer2_core::sandbox::{
+    InMemorySandboxStore, Sandbox, SandboxCredentialSource, SandboxStoreError,
+};
+use layer2_core::{
+    DeterministicKeyTree, WorkspaceProfileId, DEFAULT_PROFILE_REVISION,
+    DEFAULT_WORKSPACE_PROFILE_ID,
+};
+
+use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
 
 pub(in crate::sandbox) struct FixtureWorkspaceProfiles {
     default: WorkspaceProfileSnapshot,
@@ -42,6 +50,47 @@ impl FixtureWorkspaceProfiles {
             },
             explicit,
         }
+    }
+
+    pub(super) async fn bootstrap(
+        &self,
+        store: &InMemorySandboxStore,
+        parent: &Sandbox,
+        keys: &DeterministicKeyTree,
+    ) -> Result<ColdWorkspaceSeed, SandboxStoreError> {
+        let SandboxCredentialSource::Binding { binding_id, .. } = &parent.credential.source else {
+            return Ok(ColdWorkspaceSeed {
+                id: keys.bootstrap_workspace_id(0),
+                profile: self.get(parent, 0).ok_or(SandboxStoreError::Conflict)?,
+            });
+        };
+        // Binding admission retains this reservation with the parent and the
+        // immutable environment. Read it again when a fresh worker resumes.
+        let binding = store
+            .binding(binding_id)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        BindingAdmissionFence::environment(&binding).require_sandbox(&binding, parent)?;
+        let content = binding
+            .profile
+            .environment
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?
+            .workspace
+            .clone();
+        let identity = content_digest(&(&binding.binding_id, &binding.owner, &content))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let digest = content_digest(&content)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(ColdWorkspaceSeed {
+            id: binding.workspace_id,
+            profile: WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId(format!("wkp_{identity}")),
+                revision: 1,
+                digest,
+                content,
+            },
+        })
     }
 
     pub(in crate::sandbox) fn get(
