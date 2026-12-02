@@ -12,6 +12,42 @@ afterEach(() => {
 });
 
 describe('operator capabilities and record views', () => {
+  it('clears Activity state and ignores an old response when the account changes', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const base = (await client.admin.listActivitySummary({})).items[0]!;
+    const previous = { ...base, id: 'previous', actor: 'old-actor', actor_name: 'Previous actor' };
+    let resolveOldPage!: (page: { items: (typeof base)[]; next: null }) => void;
+    const oldPage = new Promise<{ items: (typeof base)[]; next: null }>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [previous], next: 'old-next' })
+      .mockReturnValueOnce(oldPage)
+      .mockResolvedValueOnce({ items: [], next: null });
+    const operations = (principal: string) => (
+      <Operations
+        client={client}
+        capabilities={['read_activity_log']}
+        principal={{ principal, cacheKey: principal }}
+      />
+    );
+    const { rerender } = render(operations('first-account'));
+    await screen.findByText('Previous actor');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    const pendingSignal = client.admin.listActivitySummary.mock.lastCall?.[0]?.signal;
+    rerender(operations('second-account'));
+    expect(pendingSignal?.aborted).toBe(true);
+    await screen.findByText('No records to show in the retained history.');
+    await act(async () => resolveOldPage({ items: [previous], next: null }));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: undefined }),
+    );
+  });
+
   it("shows people by name and keeps another owner's Agents under the right Workspace", async () => {
     const client = operatorClient();
     const user = userEvent.setup();
@@ -98,11 +134,11 @@ describe('operator capabilities and record views', () => {
     const { rerender } = render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retire' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retire Research Sandbox' })).toBeDisabled();
     expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   });
   it('does not mount or fetch without an available view capability', () => {
@@ -187,7 +223,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     const dialog = screen.getByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Retire Sandbox' });
     expect(confirm).toBeDisabled();
@@ -211,7 +247,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Retire Sandbox' }));
     const check = await screen.findByRole('button', { name: 'Check current state' });
@@ -228,7 +264,7 @@ describe('operator capabilities and record views', () => {
     const user = userEvent.setup();
     client.admin.listActivitySummary.mockResolvedValueOnce({ items: [], next: 'page-2' });
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('cell', { name: 'Morgan Park' });
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
@@ -271,8 +307,8 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     await screen.findByRole('cell', { name: /Second/ });
     expect(headers('Sandboxes and allocated usage')).toContain('CPU (core-hours)');
-    for (const button of screen.getAllByRole('button', { name: 'Retire' }))
-      expect(button).toBeDisabled();
+    for (const name of ['Retire Research Sandbox', 'Retire Second'])
+      expect(screen.getByRole('button', { name })).toBeDisabled();
     expect(client.admin.listSandboxes).not.toHaveBeenCalled();
     expect(client.usage.adminSandboxes).not.toHaveBeenCalled();
     expect(client.adminUsageMetrics.sandboxes).toHaveBeenCalledTimes(1);
@@ -304,12 +340,12 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByText('Refused');
     expect(headers('Activity')).toEqual([
-      'Time (SGT)',
+      'Recorded time (SGT)',
       'Actor',
-      'Channel',
+      'Entry channel',
       'Action',
       'Target',
-      'Outcome',
+      'Request result',
       'Code',
       'Request ID',
     ]);
@@ -332,6 +368,7 @@ describe('operator record tables', () => {
         'Warm pools': 118,
         Activity: 88,
         'Platform settings': 152,
+        'Effective configuration': 190,
       },
     });
     const allCapabilities = [

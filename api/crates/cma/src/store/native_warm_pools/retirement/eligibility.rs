@@ -52,10 +52,11 @@ pub(super) fn owned_home(
             return Ok(Owned::Unrelated);
         }
     }
-    // A Failed or Retiring Sandbox whose native resources are already proven
-    // absent (`native.cleaned`), or a Failed Sandbox that failed before
-    // recording any Claim or adopted home, cannot consume a spare after the
-    // pool is marked retiring and has no retained home to protect.
+    // A Failed, Retiring, or Retired Sandbox whose native resources are already
+    // proven absent (`native.cleaned`), a Failed Sandbox before recording any
+    // Claim or adopted home, or a terminal pre-selection native VCT Sandbox
+    // (`home.native_pool == None && home.receipt == None`) cannot consume a
+    // spare after the pool is marked retiring and has no retained home.
     if cleaned_or_unclaimed_terminal_native(sandbox, target)? {
         return Ok(Owned::Unrelated);
     }
@@ -95,6 +96,14 @@ pub(super) fn owned_home(
         return Ok(Owned::Unrelated);
     };
     let Some(native) = &home.native_pool else {
+        if home.request.policy.is_native_vct()
+            || home
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.native_authority.is_some())
+        {
+            return Ok(Owned::Blocked);
+        }
         return Ok(Owned::Unrelated);
     };
     if native.request.pool.config_sha256 != target.plan.config_sha256 {
@@ -131,21 +140,30 @@ pub(super) fn owned_home(
         .ok_or(WarmPoolError::Conflict)
 }
 
+fn is_terminal_status(status: SandboxStatus) -> bool {
+    matches!(
+        status,
+        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
+    )
+}
+
+fn is_settled_status(status: SandboxStatus) -> bool {
+    matches!(status, SandboxStatus::Active | SandboxStatus::Paused) || is_terminal_status(status)
+}
+
 fn is_settled_non_native(sandbox: &Sandbox, target: &PoolTarget) -> bool {
-    if !matches!(
-        sandbox.status,
-        SandboxStatus::Active
-            | SandboxStatus::Paused
-            | SandboxStatus::Failed
-            | SandboxStatus::Retiring
-            | SandboxStatus::Retired
-    ) || sandbox.lifecycle.operation.is_some()
+    if !is_settled_status(sandbox.status)
+        || sandbox.lifecycle.operation.is_some()
         || !sandbox.lifecycle.superseded_homes.is_empty()
         || sandbox.lifecycle.home_restore.is_some()
         || runtime_update_blocks_target(sandbox, &target.plan.spec.image.uri)
     {
         return false;
     }
+    is_non_native_home(sandbox)
+}
+
+fn is_non_native_home(sandbox: &Sandbox) -> bool {
     match sandbox.lifecycle.home.as_deref() {
         None => true,
         Some(home) => {
@@ -155,11 +173,7 @@ fn is_settled_non_native(sandbox: &Sandbox, target: &PoolTarget) -> bool {
                     .receipt
                     .as_ref()
                     .is_none_or(|receipt| receipt.native_authority.is_none())
-                && (home.receipt.is_some()
-                    || matches!(
-                        sandbox.status,
-                        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
-                    ))
+                && (home.receipt.is_some() || is_terminal_status(sandbox.status))
         }
     }
 }
@@ -178,7 +192,18 @@ fn cleaned_or_unclaimed_terminal_native(
         return Ok(false);
     };
     let Some(native) = home.native_pool.as_deref() else {
-        return Ok(false);
+        // `home_native::next` refuses to create a Claim until `home.native_pool`
+        // is persisted, so a terminal pre-selection native VCT record with no
+        // receipt, runtime, operation, or blocking runtime update has no Claim.
+        return Ok(is_terminal_status(sandbox.status)
+            && home.request.policy.is_native_vct()
+            && home.receipt.is_none()
+            && sandbox.runtime.is_none()
+            && sandbox.lifecycle.suspended_runtime.is_none()
+            && !sandbox
+                .runtime_update_request()
+                .is_some_and(|r| r.completed_at.is_none() && r.failure.is_none())
+            && !runtime_update_blocks_target(sandbox, &target.plan.spec.image.uri));
     };
     if native.request.pool.config_sha256 != target.plan.config_sha256 {
         return Ok(false);
@@ -197,7 +222,7 @@ fn cleaned_or_unclaimed_terminal_native(
             Ok(native.cleaned
                 || (native.claim.is_none() && home.receipt.is_none() && native.cleanup.is_none()))
         }
-        SandboxStatus::Retiring => {
+        SandboxStatus::Retiring | SandboxStatus::Retired => {
             if sandbox.runtime.is_some() || sandbox.lifecycle.suspended_runtime.is_some() {
                 return Ok(false);
             }
@@ -215,15 +240,19 @@ fn runtime_update_blocks_target(sandbox: &Sandbox, target_image: &str) -> bool {
         request.completed_at.is_none()
             && request.target_version == target_image
             && !is_parked_failed_runtime_update(sandbox, request)
-            && !is_cleaned_retiring_sandbox(sandbox)
+            && !is_cleaned_terminal_sandbox(sandbox)
     })
 }
 
-fn is_cleaned_retiring_sandbox(sandbox: &Sandbox) -> bool {
-    sandbox.status == SandboxStatus::Retiring
-        && sandbox.runtime.is_none()
+fn is_cleaned_terminal_sandbox(sandbox: &Sandbox) -> bool {
+    matches!(
+        sandbox.status,
+        SandboxStatus::Retiring | SandboxStatus::Retired
+    ) && sandbox.runtime.is_none()
         && sandbox.lifecycle.suspended_runtime.is_none()
         && sandbox.lifecycle.operation.is_none()
+        && sandbox.lifecycle.superseded_homes.is_empty()
+        && sandbox.lifecycle.home_restore.is_none()
         && sandbox
             .lifecycle
             .home
@@ -248,15 +277,19 @@ fn is_parked_failed_runtime_update(
     {
         return false;
     }
+    if sandbox.lifecycle.operation.is_none()
+        && sandbox.lifecycle.superseded_homes.is_empty()
+        && is_settled_status(sandbox.status)
+        && is_non_native_home(sandbox)
+    {
+        return true;
+    }
     sandbox.lifecycle.home.as_deref().is_some_and(|home| {
         !home.released
             && home.native_pool.as_deref().is_some_and(|native| {
                 (native.cleaned
                     && sandbox.lifecycle.operation.is_none()
-                    && matches!(
-                        sandbox.status,
-                        SandboxStatus::Failed | SandboxStatus::Retiring
-                    ))
+                    && is_terminal_status(sandbox.status))
                     || (home.receipt.is_some()
                         && !native.cleaned
                         && native.cleanup.is_none()

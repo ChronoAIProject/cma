@@ -90,7 +90,7 @@ fn reset_error(error: ManagementError) -> Response {
         error => management_error(error),
     }
 }
-const REFUSALS: &[&str] = &[
+pub(super) const REFUSALS: &[&str] = &[
     "partition_reset_disabled",
     "partition_reset_key_conflict",
     "partition_reset_existing_agent",
@@ -192,22 +192,52 @@ async fn perform(
             reset: result,
         });
     }
-    if loaded.record.version != body.expected_version {
-        return Err(ManagementError::Conflict {
-            expected: body.expected_version,
-            actual: Some(loaded.record.version),
-        });
+    let version_conflict = || ManagementError::Conflict {
+        expected: body.expected_version,
+        actual: Some(loaded.record.version),
+    };
+    // An expected version ahead of the current Channel could never have been admitted.
+    if body.expected_version > loaded.record.version {
+        return Err(version_conflict());
     }
     let scope = loaded
         .definition
         .consumer(None)
         .ok_or(ManagementError::NotFound)?;
-    let result = state.providers.reset_conversation(&consumer.provider.slug, &consumer.provider.binding_id, &conversation, &operation, serde_json::json!({
-        "expected_agent_id": body.expected_agent_id, "owner": creator.subject, "organization": creator.organization,
-        "request_digest": fingerprint, "idempotency_binding_id": scope.provider.binding_id,
-    })).await.map_err(ManagementError::Provider)?;
-    // Do not turn a committed reset into a new request if channel metadata changed.
-    // The result describes the exact authorized version supplied above.
+    let request = serde_json::json!({
+        "expected_agent_id": body.expected_agent_id,
+        "owner": creator.subject,
+        "organization": creator.organization,
+        "request_digest": fingerprint,
+        "idempotency_binding_id": scope.provider.binding_id,
+    });
+    let result = if loaded.record.version == body.expected_version {
+        state
+            .providers
+            .reset_conversation(
+                &consumer.provider.slug,
+                &consumer.provider.binding_id,
+                &conversation,
+                &operation,
+                request,
+            )
+            .await
+            .map_err(ManagementError::Provider)?
+    } else {
+        // A stale version can recover a result, but cannot admit a new reset.
+        state
+            .providers
+            .recover_conversation_reset(
+                &consumer.provider.slug,
+                &consumer.provider.binding_id,
+                &conversation,
+                &operation,
+                request,
+            )
+            .await
+            .map_err(ManagementError::Provider)?
+            .ok_or_else(version_conflict)?
+    };
     Ok(PartitionResetResponse {
         consumer_id: consumer.id.to_string(),
         transport_conversation_id: conversation.to_string(),

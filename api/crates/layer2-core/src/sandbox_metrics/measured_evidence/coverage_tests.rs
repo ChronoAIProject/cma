@@ -164,6 +164,53 @@ fn late_interior_gap_interpolation_is_exact_bounded_and_capped() {
             .measurement_status,
         MeasurementStatus::Pending
     );
+
+    use crate::sandbox_metrics::{
+        measured_evidence::batch::{EvidenceScope, FrozenEvidence},
+        FrozenEvidenceReceipt,
+    };
+    let scope = EvidenceScope {
+        owner_id: "owner-a".into(),
+        sandbox_id: "sbx".into(),
+        window_id: "window-fixture".into(),
+        from_ms: 0,
+        to_ms: 300_000,
+        rate_card_id: "rate-fixture".into(),
+        rate_card_version: 1,
+    };
+    let samples: Vec<_> = raw.iter().map(CustodySample::Undisputed).collect();
+    let original = FrozenEvidence::freeze(scope.clone(), 300_000, &samples, &events, None).unwrap();
+    let original_bytes = serde_json::to_vec(&original).unwrap();
+    let revised = FrozenEvidence::freeze(
+        scope,
+        180_000 + LATE_GRACE_MS,
+        &samples,
+        &events,
+        Some(&original),
+    )
+    .unwrap();
+    let receipt = FrozenEvidenceReceipt::try_from(&revised).unwrap();
+    assert_eq!(receipt.correction_of, Some(original.reference()));
+    assert_eq!(receipt.revision, 2);
+    assert_eq!((receipt.from_ms, receipt.to_ms), (0, 300_000));
+    let cpu = &receipt.metrics[0];
+    assert_eq!(cpu.unit, "core_seconds");
+    assert_eq!(cpu.coverage.measured_ms, 120_000);
+    assert_eq!(cpu.coverage.estimated_ms, 120_000);
+    assert_eq!(cpu.coverage.pending_ms, 60_000);
+    assert_eq!(cpu.measured_quantity, q(240, 1));
+    assert_eq!(cpu.estimated_quantity, q(120, 1));
+    assert_eq!(cpu.known_subtotal, q(360, 1));
+    assert_eq!(cpu.complete_quantity, None);
+    assert_eq!(cpu.intervals[0].measured_quantity, q(120, 1));
+    assert_eq!(cpu.intervals[1].estimated_quantity, q(120, 1));
+    assert_eq!(cpu.intervals[1].allocation_cap, q(120, 1));
+    assert!(cpu.intervals.last().is_some_and(|row| {
+        row.measurement_status == MeasurementStatus::Pending
+            && row.measured_quantity.is_none()
+            && row.estimated_quantity.is_none()
+    }));
+    assert_eq!(serde_json::to_vec(&original).unwrap(), original_bytes);
 }
 
 #[test]

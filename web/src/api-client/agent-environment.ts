@@ -70,6 +70,7 @@ export const agentEnvironment = object({
   revalidate_at: nullable(text),
   access_revalidate_at: optional(nullable(text)),
   files: environmentFeature,
+  file_rename: optional(boolean),
   operation_output: environmentFeature,
   browser: environmentFeature,
   replay: environmentFeature,

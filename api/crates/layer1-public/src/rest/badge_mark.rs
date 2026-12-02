@@ -1,11 +1,7 @@
 //! Inline CMA mark geometry for cacheable, self-contained SVG badges.
 
-/// Copied from `web/src/assets/brand/cma-mark.svg`.
-///
-/// The API container is built from `api/` alone, so this cannot use
-/// `include_str!` to reach into the web image's source tree.
-pub(super) const CMA_MARK: &str = r#"<path d="M71 71 A30 30 0 1 0 29 71" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round"/>
-<path d="M71 71 L61 59 L50 71 L39 59 L29 71" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="30" y="38" width="17" height="12" rx="4" fill="currentColor"/>
-<rect x="53" y="38" width="17" height="12" rx="4" fill="currentColor"/>
-<path d="M46 44 L54 44" fill="none" stroke="currentColor" stroke-width="4"/>"#;
+/// Paths from the Web pixel mark, with colors supplied by the badge palette.
+/// The API image builds independently of the Web source tree.
+pub(super) const CMA_MARK: &str = r#"<path fill="var(--badge-mark-edge, var(--badge-mark))" d="M9 4h14v3h4v4h3v14h-3v3h-6v-3h-2v3h-6v-3h-2v3H5v-3H2V11h3V7h4z"/>
+<path fill="var(--badge-mark)" d="M10 7h12v3h4v3h2v10h-3v3h-2v-3h-6v3h-2v-3H9v3H7v-3H4V13h2v-3h4z"/>
+<path fill="var(--badge-mark-eyes, #18181b)" d="M10 13h3v6h-3zm9 0h3v6h-3z"/>"#;

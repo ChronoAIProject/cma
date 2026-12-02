@@ -329,7 +329,7 @@ async fn append(
             &agent.id,
             generation,
             assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(text)).message_id(MessageId::new("reply")),
             )),
             layer2_core::now_rfc3339(),
@@ -376,7 +376,7 @@ async fn complete(
             &agent.id,
             generation,
             assembly,
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: RuntimeOutputReceipt::new(
                     RuntimeOutputSource {
                         stream_id: uuid::Uuid::new_v4().to_string(),

@@ -20,7 +20,11 @@ import { hasChannelAddress } from './channelTypes';
 import { useChannelRecords } from './useChannelRecords';
 import { duplicateChannelLabels } from './channelLabels';
 import { RelayCapabilitiesProvider } from './RelayCapabilities';
-import { readNewChannelDraft, setNewChannelDraftOpen } from './channelForm/newChannelDraft';
+import {
+  clearNewChannelDraft,
+  readNewChannelDraft,
+  setNewChannelDraftOpen,
+} from './channelForm/newChannelDraft';
 import { RecoverChannelCreation } from './channelForm/RecoverChannelCreation';
 import './EventGateway.css';
 
@@ -80,6 +84,7 @@ function EventGatewayBody({
     }
   }, [active, creating, restoreRevision, createOrigin, contentId]);
   const [createStarted, setCreateStarted] = useState(recovered !== undefined);
+  const [createPending, setCreatePending] = useState(false);
   const [created, setCreated] = useState<Channel>();
   const [deleted, setDeleted] = useState<readonly string[]>([]);
   const evidence = useChannelRecords(channels.value, created);
@@ -131,6 +136,17 @@ function EventGatewayBody({
     setCreating(false);
     setNewChannelDraftOpen(session.subject, false);
   };
+  const cancelCreate = () => {
+    setRestoreRevision((value) => value + 1);
+    setCreating(false);
+    if (createPending || recovered?.record) {
+      setNewChannelDraftOpen(session.subject, false);
+      return;
+    }
+    setCreateStarted(false);
+    setRecovered(undefined);
+    clearNewChannelDraft(session.subject);
+  };
   const finishCreate = (channel?: Channel) => {
     if (channel) {
       setCreated(channel);
@@ -138,6 +154,7 @@ function EventGatewayBody({
     }
     setCreating(false);
     setCreateStarted(false);
+    setCreatePending(false);
     setRecovered(undefined);
     refresh();
   };
@@ -254,11 +271,12 @@ function EventGatewayBody({
               ownerSubject={session.subject}
               recoverDraft
               initialDraft={recovered}
+              onPendingChange={setCreatePending}
               denied={denied}
               onDone={finishCreate}
             />
           )}
-          <Button onClick={exitCreate}>Cancel</Button>
+          <Button onClick={cancelCreate}>Cancel</Button>
         </section>
       ) : null}
       {workspaces.map((channel) => (

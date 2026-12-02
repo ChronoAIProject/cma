@@ -68,6 +68,15 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
         );
     }
     claim(&on, &owner, &fresh.id, 451).await;
+    // PublishConnection caps the fresh claim at 150 seconds. Both discovery
+    // modes must see the expired claim before the paced fallback becomes due.
+    for store in [&off, &on] {
+        assert_eq!(
+            store.due_agent_work(&stamp(601), 1).await.unwrap(),
+            vec![fresh.id.clone()]
+        );
+    }
+    claim(&on, &owner, &fresh.id, 601).await;
     for store in [&off, &on] {
         assert!(store
             .due_agent_work(&stamp(749), 1)

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
@@ -25,6 +26,7 @@ export function useMessageFeedback(
   agentId: string,
   viewerId: string | undefined,
   enabled: boolean,
+  cursor?: number,
 ): MessageFeedbackControls | undefined {
   const client = useCmaClient();
   const supported =
@@ -37,8 +39,14 @@ export function useMessageFeedback(
     [agentId, viewerId, supported, client],
   );
   const active = useRef<object | undefined>(scope);
+  const lastConversation = useRef({ scope, cursor });
   const pending = useRef(new Map<string, AbortController>());
-  const [revision, setRevision] = useState(0);
+  const refresh = useRef<{
+    reload: () => void;
+    invalidate: () => void;
+    blocked: boolean;
+    waitingForWrites: boolean;
+  } | null>(null);
   const [state, setState] = useState<{
     scope: object;
     ready: boolean;
@@ -54,43 +62,127 @@ export function useMessageFeedback(
       requests.clear();
     };
   }, [scope]);
+  useLayoutEffect(() => {
+    const previous = lastConversation.current;
+    lastConversation.current = { scope, cursor };
+    // Durable progress can invalidate the vote snapshot without replacing the
+    // Agent or viewer that owns a pending write.
+    if (previous.scope === scope && previous.cursor !== cursor) refresh.current?.invalidate();
+  }, [scope, cursor]);
   useEffect(() => {
     if (!supported) return;
-    const request = new AbortController();
-    void client.readMessageFeedback!(agentId, { signal: request.signal })
-      .then((items) => {
-        if (request.signal.aborted || active.current !== scope) return;
-        const rows: Record<string, FeedbackRow> = Object.fromEntries(
-          items.map((item) => [item.message_id, { vote: item.vote }]),
+    let reading: AbortController | undefined;
+    let leftForeground = document.visibilityState !== 'visible';
+    let refreshQueued = false;
+    const leaveForeground = () => {
+      leftForeground = true;
+    };
+    const read = {
+      blocked: false,
+      waitingForWrites: false,
+      invalidate: () => {
+        if (reading) refreshQueued = true;
+        else if (!read.waitingForWrites) read.reload();
+      },
+      reload: () => {
+        if (reading || active.current !== scope) return;
+        read.blocked = true;
+        setState((previous) =>
+          previous.scope === scope ? { ...previous, ready: false, error: undefined } : previous,
         );
-        for (const [messageId, requested] of Object.entries(pendingFeedback(agentId, viewerId!))) {
-          const vote = rows[messageId]?.vote ?? null;
-          if (vote === requested) retainFeedback(agentId, viewerId!, messageId, undefined);
-          else
-            rows[messageId] = {
-              vote,
-              retryVote: requested,
+        // A refresh must observe any votes already being saved when it was requested.
+        read.waitingForWrites = pending.current.size !== 0;
+        if (read.waitingForWrites) return;
+        const request = new AbortController();
+        reading = request;
+        void client.readMessageFeedback!(agentId, { signal: request.signal })
+          .then((items) => {
+            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            const rows: Record<string, FeedbackRow> = Object.fromEntries(
+              items.map((item) => [item.message_id, { vote: item.vote }]),
+            );
+            for (const [messageId, requested] of Object.entries(
+              pendingFeedback(agentId, viewerId!),
+            )) {
+              const vote = rows[messageId]?.vote ?? null;
+              if (vote === requested) retainFeedback(agentId, viewerId!, messageId, undefined);
+              else
+                rows[messageId] = {
+                  vote,
+                  retryVote: requested,
+                  error:
+                    'Your previous vote could not be confirmed. Retry it before changing your choice.',
+                };
+            }
+            setState((previous) => {
+              const next = { ...rows };
+              if (previous.scope === scope) {
+                for (const [messageId, row] of Object.entries(previous.rows)) {
+                  if (
+                    row.saved &&
+                    !next[messageId]?.error &&
+                    row.vote === (next[messageId]?.vote ?? null)
+                  )
+                    next[messageId] = row;
+                }
+              }
+              return { scope, ready: true, rows: next };
+            });
+          })
+          .catch((cause: unknown) => {
+            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            const retryable =
+              cause instanceof ApiError ? cause.isRetryable : cause instanceof TypeError;
+            setState((previous) => ({
+              scope,
+              ready: false,
+              // A transient read error does not replace the last confirmed vote.
+              rows:
+                retryable && previous.scope === scope
+                  ? Object.fromEntries(
+                      Object.entries(previous.rows).map(([id, { vote }]) => [id, { vote }]),
+                    )
+                  : {},
               error:
-                'Your previous vote could not be confirmed. Retry it before changing your choice.',
-            };
-        }
-        setState({
-          scope,
-          ready: true,
-          rows,
-        });
-      })
-      .catch((cause: unknown) => {
-        if (request.signal.aborted || active.current !== scope) return;
-        setState({
-          scope,
-          ready: false,
-          rows: {},
-          error: cause instanceof Error ? cause.message : 'Message feedback could not be loaded.',
-        });
-      });
-    return () => request.abort();
-  }, [scope, supported, client, agentId, viewerId, revision]);
+                cause instanceof Error ? cause.message : 'Message feedback could not be loaded.',
+            }));
+          })
+          .finally(() => {
+            reading = undefined;
+            if (request.signal.aborted || active.current !== scope) return;
+            if (refreshQueued) {
+              refreshQueued = false;
+              read.reload();
+            } else {
+              read.blocked = false;
+            }
+          });
+      },
+    };
+    const foreground = () => {
+      if (document.visibilityState !== 'visible') {
+        leaveForeground();
+        return;
+      }
+      // A new return can invalidate an in-flight snapshot. The visibility
+      // and focus notifications for that same return share one refresh.
+      if (leftForeground) read.invalidate();
+      else read.reload();
+      leftForeground = false;
+    };
+    refresh.current = read;
+    read.reload();
+    document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('blur', leaveForeground);
+    window.addEventListener('focus', foreground);
+    return () => {
+      refresh.current = null;
+      reading?.abort();
+      document.removeEventListener('visibilitychange', foreground);
+      window.removeEventListener('blur', leaveForeground);
+      window.removeEventListener('focus', foreground);
+    };
+  }, [scope, supported, client, agentId, viewerId]);
 
   return useMemo(() => {
     if (!supported) return undefined;
@@ -101,11 +193,16 @@ export function useMessageFeedback(
       reasons,
       reload: () => {
         if (active.current !== scope) return;
-        setState((previous) => ({ ...previous, ready: false }));
-        setRevision((value) => value + 1);
+        refresh.current?.reload();
       },
       setVote: (messageId, vote) => {
-        if (active.current !== scope || !current.ready || pending.current.has(messageId)) return;
+        if (
+          active.current !== scope ||
+          !current.ready ||
+          refresh.current?.blocked ||
+          pending.current.has(messageId)
+        )
+          return;
         const retained = current.rows[messageId];
         if (retained?.error && vote !== retained.retryVote) return;
         if (vote === 'down') reasons?.open(messageId, false);
@@ -144,7 +241,10 @@ export function useMessageFeedback(
             }));
           })
           .finally(() => {
-            if (pending.current.get(messageId) === request) pending.current.delete(messageId);
+            if (pending.current.get(messageId) !== request) return;
+            pending.current.delete(messageId);
+            if (refresh.current?.waitingForWrites && pending.current.size === 0)
+              refresh.current.reload();
           });
       },
     };

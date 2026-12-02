@@ -100,7 +100,7 @@ pub(super) async fn read(
                 return Err(INVALID);
             }
             let source = budget.source(super::super::COLLECTION, id, Some(&document), limits)?;
-            let saved = projection::turn(&document)?;
+            let saved = super::super::parent_view::read(&document).map_err(|_| INVALID)?;
             last = Some(id.to_owned());
             if saved.reservation.settled {
                 scan.settled += 1;

@@ -10,7 +10,7 @@ use layer3_adapter::HomeVolumeStore;
 use serde_json::Value;
 use tower::ServiceExt;
 
-struct Operations;
+pub(super) struct Operations;
 
 #[async_trait::async_trait]
 impl OperationStore for Operations {

@@ -2,6 +2,7 @@ import { relative, dirname } from 'node:path';
 import { assessLicense, identifier, object, relativePath, requireValue, sha256 } from './model.mjs';
 
 export const NPM_LOCKS = [
+  '.github/scripts/multi-am-features/package-lock.json',
   '.github/scripts/scale-tests/package-lock.json',
   'api/crates/layer4-runtime/image/desktop-provider/package-lock.json',
   'api/crates/layer4-runtime/image/npm/package-lock.json',

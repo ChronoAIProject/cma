@@ -2,6 +2,7 @@
 use super::{
     inbox_dispatch::InboxDispatcher,
     runtime_source,
+    source_retry::{ResolutionRetryPolicy, MAX_DELAY},
     source_worker::{self, Attempt, SourcePort, Timing},
     status::StatusAttempt,
     DiscordApi, DurableJournal, GatewayError,
@@ -146,7 +147,6 @@ impl Worker {
     pub fn start(
         config: &NativeDiscordConfig,
         selection: super::selection::Selection,
-        thread_metadata: bool,
         records: RecordClient,
         keys: Arc<MasterKeyRing>,
         ingress: IngressState,
@@ -178,20 +178,21 @@ impl Worker {
                 .with_rich_content(config.rich_content_enabled)
                 .with_forwards(config.forwards_enabled)
                 .with_quoted_context(routing.quoted_context_enabled)
-                .with_thread_metadata(thread_metadata)
-                .with_reactions(
-                    crate::config::discord_reactions_from_env()
-                        .map_err(|_| GatewayError::InvalidConfiguration)?,
-                )
-                .with_message_events(
-                    crate::config::discord_message_events_from_env()
-                        .map_err(|_| GatewayError::InvalidConfiguration)?,
-                )
+                .with_thread_metadata(true)
+                .with_reactions(true)
+                .with_message_events(true)
                 .with_components(ingress.clone()),
             activity: ingress.activity.clone(),
         });
         let dispatcher = InboxDispatcher::with_selection(records, keys, ingress, selection.clone());
         let discovery_enabled = config.discovery_enabled;
+        let timing = timing(config, port.replica_mode());
+        tracing::info!(
+            configured = config.authority_refused_backoff_enabled,
+            effective = timing.resolution_retry == ResolutionRetryPolicy::BoundedAuthority,
+            max_delay_seconds = MAX_DELAY.as_secs(),
+            "native Discord authority retry configured"
+        );
         let statuses = selection.status();
         let (stop, stopped) = watch::channel(false);
         let signal = stop.clone();
@@ -204,6 +205,7 @@ impl Worker {
                     selected,
                     stopped.clone(),
                     statuses.clone(),
+                    timing,
                 ));
             } else {
                 for record in selected {
@@ -211,7 +213,7 @@ impl Worker {
                         port.clone(),
                         record,
                         stopped.clone(),
-                        timing(port.replica_mode()),
+                        timing,
                         statuses.clone(),
                     ));
                 }
@@ -304,12 +306,17 @@ async fn inbox_loop(
     }
 }
 
-pub(super) fn timing(replica: bool) -> Timing {
+fn timing(config: &NativeDiscordConfig, replica: bool) -> Timing {
     if replica {
         Timing {
             poll: Duration::from_secs(1),
             retry: Duration::from_secs(1),
-            stop: Duration::from_secs(5),
+            resolution_retry: if config.enabled && config.authority_refused_backoff_enabled {
+                ResolutionRetryPolicy::BoundedAuthority
+            } else {
+                ResolutionRetryPolicy::Fixed
+            },
+            ..Timing::default()
         }
     } else {
         Timing::default()
@@ -320,6 +327,30 @@ pub(super) fn timing(replica: bool) -> Timing {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn native_runtime_and_replica_mode_are_required_for_backoff() {
+        for enabled in [false, true] {
+            for configured in [false, true] {
+                for replica in [false, true] {
+                    let config = NativeDiscordConfig {
+                        enabled,
+                        authority_refused_backoff_enabled: configured,
+                        ..NativeDiscordConfig::default()
+                    };
+                    let timing = timing(&config, replica);
+                    assert_eq!(
+                        timing.poll,
+                        Duration::from_secs(if replica { 1 } else { 10 })
+                    );
+                    assert_eq!(
+                        timing.resolution_retry == ResolutionRetryPolicy::BoundedAuthority,
+                        enabled && configured && replica
+                    );
+                }
+            }
+        }
+    }
     #[tokio::test]
     async fn disabled_or_empty_native_runtime_starts_no_worker() {
         let f = super::super::dispatch_fixture::Setup::new(true).await;
@@ -330,6 +361,7 @@ mod tests {
                 discovery_enabled: false,
                 rich_content_enabled: false,
                 forwards_enabled: false,
+                authority_refused_backoff_enabled: false,
                 records: BTreeSet::from([f.fixture.record.clone()]),
             },
             NativeDiscordConfig {
@@ -337,13 +369,13 @@ mod tests {
                 discovery_enabled: false,
                 rich_content_enabled: false,
                 forwards_enabled: false,
+                authority_refused_backoff_enabled: false,
                 records: BTreeSet::new(),
             },
         ] {
             assert!(Worker::start(
                 &config,
                 super::super::selection::Selection::new(&config),
-                false,
                 RecordClient::new("http://127.0.0.1:1", "no-network-fixture").unwrap(),
                 f.fixture.store.keys.clone(),
                 f.state.clone(),
@@ -392,3 +424,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "source_resolution_fixture_tests.rs"]
+mod resolution_fixture_tests;

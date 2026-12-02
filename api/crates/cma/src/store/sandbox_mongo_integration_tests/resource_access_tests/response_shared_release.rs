@@ -1,7 +1,7 @@
 use super::*;
 use axum::{body::Body, http::Request};
 use fixture::context;
-use layer2_core::sandbox::agent_observation::observation_scope;
+use layer2_core::sandbox::agent_observation::{observation_scope, AgentObservationAuthority};
 use tower::ServiceExt;
 
 struct Membership;
@@ -56,10 +56,13 @@ fn public_request(path: &str, subject: SubjectId) -> Request<Body> {
     request
 }
 
-#[tokio::test]
-#[ignore = "requires the disposable Mongo replica-set runner"]
-async fn mongo_share_revocation_blocks_the_next_buffered_response_frame_without_a_failed_outcome() {
-    let (f, id) = retained(1_000).await;
+async fn buffered_app(
+    f: &Fixture,
+) -> (
+    Arc<MongoSandboxStore>,
+    Arc<AgentObservationAuthority>,
+    axum::Router,
+) {
     let source = Arc::new(
         f.store
             .clone()
@@ -108,6 +111,23 @@ async fn mongo_share_revocation_blocks_the_next_buffered_response_frame_without_
         )
         .with_paged_events(true),
     );
+    (source, custody, app)
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn mongo_share_revocation_blocks_the_next_buffered_response_frame_without_a_failed_outcome() {
+    exercise_buffered_revocation(retained(1_000).await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn adopted_share_revocation_refuses_the_next_buffered_response_frame() {
+    exercise_buffered_revocation(generation::adopted().await).await;
+}
+
+async fn exercise_buffered_revocation((f, id): (Fixture, layer2_core::ids::AgentResponseId)) {
+    let (source, custody, app) = buffered_app(&f).await;
     let target = ResourceTarget::Agent {
         agent_id: f.agent.id.clone(),
     };
@@ -176,5 +196,99 @@ async fn mongo_share_revocation_blocks_the_next_buffered_response_frame_without_
     assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
     drop(body);
     drop(owner_body);
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn adopted_review_park_refuses_buffered_frames_and_resumed_response() {
+    let (f, id) = generation::adopted().await;
+    let (source, custody, app) = buffered_app(&f).await;
+    let path = format!("/api/v2/responses/{id}/events");
+    let open = || public_request(&path, f.agent.owner.clone());
+    let response = observation_scope(custody.clone(), app.clone().oneshot(open()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("id: 0"));
+
+    let command = source.get_response_command(&id).await.unwrap().unwrap();
+    crate::store::agent_commands::reconcile_park::publish_fixture_review_park(
+        &source,
+        &command.receipt.envelope.command_id,
+    )
+    .await;
+    let refused = body.next().await.unwrap().unwrap();
+    assert_eq!(events(&refused)[0]["code"], "response_review_required");
+    assert!(!String::from_utf8_lossy(&refused).contains("id: "));
+    assert!(body.next().await.is_none());
+
+    let mut request = open();
+    request
+        .headers_mut()
+        .insert("last-event-id", "0".parse().unwrap());
+    let reopened = observation_scope(custody, app.oneshot(request))
+        .await
+        .unwrap();
+    assert_eq!(reopened.status(), axum::http::StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(reopened.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["error"]["code"], "response_review_required");
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn adopted_response_open_rechecks_changed_binding_source() {
+    let (f, id) = generation::adopted().await;
+    let (source, custody, app) = buffered_app(&f).await;
+    let path = format!("/api/v2/responses/{id}/events");
+    let open = || public_request(&path, f.agent.owner.clone());
+    let response = observation_scope(custody.clone(), app.clone().oneshot(open()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    assert!(String::from_utf8_lossy(&body.next().await.unwrap().unwrap()).contains("id: 0"));
+    drop(body);
+
+    let command = source.get_response_command(&id).await.unwrap().unwrap();
+    let turn = command.work.dispatch.unwrap().turn_sequence;
+    let filter = doc! {"agent_id": f.agent.id.as_str(), "seq": turn as i64};
+    let original = source
+        .agent_log
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut entry = crate::store::agent_log::read_entry(&original).unwrap();
+    let AgentLogKind::TurnStarted {
+        origin_key: Some(origin),
+        ..
+    } = &mut entry.kind
+    else {
+        panic!("fixture must retain the original command origin");
+    };
+    origin.replace_range(..1, "x");
+    let changed = log_document(&entry).unwrap();
+    assert_eq!(
+        original.to_vec().unwrap().len(),
+        changed.to_vec().unwrap().len()
+    );
+    source.agent_log.replace_one(filter, changed).await.unwrap();
+
+    let reopened = observation_scope(custody, app.oneshot(open()))
+        .await
+        .unwrap();
+    assert_eq!(reopened.status(), axum::http::StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(reopened.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["error"]["code"], "response_review_required");
     f.close().await;
 }

@@ -3,7 +3,8 @@
 use super::*;
 use crate::sandbox::{store::SandboxStoreError, Agent};
 
-type GenerationReply = oneshot::Sender<Vec<u8>>;
+type OutputGeneration = (Vec<u8>, uuid::Uuid);
+type GenerationReply = oneshot::Sender<OutputGeneration>;
 
 #[derive(Default)]
 pub(super) struct GenerationWaiters(Vec<GenerationCohort>);
@@ -14,7 +15,7 @@ struct GenerationCohort {
 }
 
 impl GenerationWaiters {
-    fn join(&mut self, agent: &Agent) -> oneshot::Receiver<Vec<u8>> {
+    fn join(&mut self, agent: &Agent) -> oneshot::Receiver<OutputGeneration> {
         let mut queued = 0;
         self.0.retain_mut(|cohort| {
             cohort.replies.retain(|reply| !reply.is_closed());
@@ -56,6 +57,7 @@ impl AgentObservationService {
         &self,
         agent: &Agent,
         turn: Option<u64>,
+        opening: bool,
     ) -> Result<Option<OutputFlight<'_>>, SandboxStoreError> {
         if durable_read_fallback() {
             return Ok(None);
@@ -84,7 +86,7 @@ impl AgentObservationService {
         if !authority.current() || !self.store.ready() {
             return Err(SandboxStoreError::Unavailable("read custody ended".into()));
         }
-        let generation = match reply.try_recv() {
+        let (generation, cohort_id) = match reply.try_recv() {
             Ok(generation) => generation,
             Err(_) => {
                 // Only readers already waiting for this exact Agent may share
@@ -93,10 +95,11 @@ impl AgentObservationService {
                 let Some(generation) = self.store.output_generation(agent).await? else {
                     return Ok(None);
                 };
+                let cohort_id = uuid::Uuid::new_v4();
                 for reply in cohort {
-                    let _ = reply.send(generation.clone());
+                    let _ = reply.send((generation.clone(), cohort_id));
                 }
-                generation
+                (generation, cohort_id)
             }
         };
         let key = serde_json::to_vec(&(
@@ -108,6 +111,7 @@ impl AgentObservationService {
             agent.conversation.last_seq,
             generation,
             turn,
+            opening.then_some(cohort_id),
         ))
         .expect("output source coordinates serialize");
         let previous = serde_json::to_vec(&(4_u8, &agent.id, &agent.created_at, turn))

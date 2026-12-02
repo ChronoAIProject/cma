@@ -38,7 +38,7 @@ pub(super) async fn routes(
     (routes.layer(Extension(backend)), operations, slots)
 }
 
-fn lifecycle_query(
+pub(super) fn lifecycle_query(
     store: &CreationOutcomes,
     owner: &SubjectId,
     day: i64,
@@ -69,7 +69,7 @@ pub(super) async fn call(app: &Router, request: Request<Body>, expected: StatusC
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn submit(app: &Router, request: &LookupRequest) -> Value {
+pub(super) async fn submit(app: &Router, request: &LookupRequest) -> Value {
     call(
         app,
         Request::post(Operation::AgentBootstrap.path())

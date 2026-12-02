@@ -238,6 +238,7 @@ pub fn apply_suspended_reopen(
         SandboxRuntimeLossMutation {
             expected_revision: previous.revision,
             sandbox: parent,
+            recovery_image: None,
             agents: changes,
             events: vec![SandboxEventKind::StatusChanged {
                 from: SandboxStatus::Failed,

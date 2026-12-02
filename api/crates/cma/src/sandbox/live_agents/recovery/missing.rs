@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
 use layer2_core::sandbox::AgentWorkStep;
 
@@ -59,7 +60,7 @@ impl LiveAgentRegistry {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MissingRecovery {
     Attached,
     Scheduled,
@@ -68,6 +69,8 @@ pub(super) enum MissingRecovery {
     NotEligible,
     InspectionParked,
     CapacityDeferred,
+    CapacityInvalidEvidence,
+    CapacityUnavailable,
     StoreUnavailable,
 }
 
@@ -112,9 +115,33 @@ impl DurableAgentConnectionLossHandler {
         }
         if let Some(recovery) = self.capacity_restart.get() {
             match recovery.route(&candidate.agent_id).await {
-                Ok(ReconnectAction::Ordinary) => {}
+                Ok(ReconnectAction::Ordinary { expected_revision })
+                    if expected_revision == candidate.revision => {}
+                Ok(ReconnectAction::Ordinary { .. }) => return Superseded,
                 Ok(ReconnectAction::Recovered) => return AlreadyScheduled,
-                Ok(ReconnectAction::Deferred) | Err(_) => return CapacityDeferred,
+                Ok(ReconnectAction::Deferred) => return CapacityDeferred,
+                Err(RecoveryError::InvalidEvidence) => {
+                    tracing::error!(
+                        agent_id = %candidate.agent_id,
+                        "Claimed command attachment recovery refused invalid capacity recovery evidence"
+                    );
+                    return CapacityInvalidEvidence;
+                }
+                Err(RecoveryError::Unavailable) => {
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        "Claimed command attachment recovery capacity check unavailable"
+                    );
+                    return CapacityUnavailable;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        %error,
+                        "Claimed command attachment recovery deferred by capacity recovery"
+                    );
+                    return CapacityDeferred;
+                }
             }
         }
         match self
@@ -131,3 +158,6 @@ impl DurableAgentConnectionLossHandler {
         }
     }
 }
+
+#[cfg(test)]
+mod missing_tests;

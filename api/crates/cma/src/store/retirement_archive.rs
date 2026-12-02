@@ -93,7 +93,9 @@ impl ArchiveStore {
     ) -> Result<()> {
         let current = self
             .parents()
-            .find_one(doc! {"_id":&request.sandbox_id})
+            .find_one(super::account_erasure::sandbox_claims::without_claim(
+                doc! {"_id": &request.sandbox_id},
+            ))
             .session(&mut *session)
             .await
             .map_err(|_| REFUSED)?

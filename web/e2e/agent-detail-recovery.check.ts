@@ -1,0 +1,137 @@
+import { expect, test } from '@playwright/test';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
+
+const title = 'Example Agent';
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Agent detail recovers at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const boundary = new LocalStartup();
+      const agentId = boundary.agent.id;
+      const detailPath = `/agents/${agentId}`;
+      let unavailable = true;
+      let workspaceUnavailable = true;
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await boundary.route(page, baseURL!);
+      await page.route('**/api/v1/agents/provenance?*', (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              {
+                agent_id: agentId,
+                title,
+                status: 'ready',
+                creation_origin: 'manual',
+                created_at: localTime,
+                updated_at: localTime,
+              },
+            ],
+          },
+        }),
+      );
+      await page.route(`**/api/v1${detailPath}`, (route) =>
+        unavailable
+          ? route.fulfill({
+              status: 404,
+              json: { code: 'resource_not_found', detail: agentId },
+            })
+          : route.fulfill({ json: { ...boundary.agent, title } }),
+      );
+      await page.route(`**/api/v1/workspaces/${boundary.workspace.id}`, (route) =>
+        workspaceUnavailable
+          ? route.fulfill({
+              status: 409,
+              json: { code: 'conflict', detail: boundary.workspace.id },
+            })
+          : route.fallback(),
+      );
+
+      await page.goto('/agents');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.getByRole('link', { name: title, exact: true }).press('Enter');
+      await expect(page).toHaveURL(detailPath);
+      const main = page.getByRole('main');
+      const failure = main.getByRole('alert');
+      const heading = failure.getByRole('heading', { name: 'Agent unavailable' });
+      const retry = main.getByRole('button', { name: 'Try again', exact: true });
+      const back = main.getByRole('button', { name: 'Back to Agents' });
+      await expect(heading).toBeFocused({ timeout: 2500 });
+      await expect(failure).toMatchAriaSnapshot(`
+        - alert:
+          - heading "Agent unavailable" [level=1]
+          - paragraph: CMA could not open this Agent. Try again or return to Agents.
+      `);
+      await expect(failure).not.toContainText(agentId);
+      await expect(retry).toBeInViewport();
+      await expect(back).toBeInViewport();
+      if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).press('Enter');
+      await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
+      await page.reload();
+      await expect(heading).toBeFocused();
+      await page.screenshot({ path: info.outputPath('agent-unavailable.png') });
+      await page.keyboard.press('Tab');
+      await expect(retry).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(back).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL('/agents');
+      const row = page.getByRole('link', { name: title, exact: true });
+      await row.press('Enter');
+      await expect(heading).toBeFocused();
+      unavailable = false;
+      const bootstrap = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/v1/workspaces/${boundary.workspace.id}` &&
+          response.status() === 409,
+      );
+      await retry.press('Enter');
+      await bootstrap;
+      await expect(heading).toBeFocused();
+      await expect(failure).not.toContainText(boundary.workspace.id);
+      workspaceUnavailable = false;
+      await retry.press('Enter');
+      await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+    });
+  }
+}
+
+test('LOCAL a failed Agent render can be retried without losing Agent Manager', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/telemetry/browser', (route) => route.fulfill({ status: 204 }));
+  await page.addInitScript(() => {
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (target, options) {
+      if (target instanceof HTMLTextAreaElement && target.closest('.agent-surface')) {
+        if (sessionStorage.getItem('fixture-agent-render-recovered') === null)
+          throw new Error('Synthetic Agent detail setup failure');
+      }
+      return observe.call(this, target, options);
+    };
+  });
+  await page.goto(`/agents/${boundary.agent.id}`);
+  const main = page.getByRole('main');
+  const heading = main.getByRole('heading', { name: 'Agent unavailable' });
+  await expect(heading).toBeFocused({ timeout: 3000 });
+  await expect(main.getByRole('alert')).not.toContainText('Synthetic Agent detail setup failure');
+  await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
+  await page.reload();
+  await expect(heading).toBeFocused();
+  await page.evaluate(() => sessionStorage.setItem('fixture-agent-render-recovered', 'true'));
+  await page.keyboard.press('Tab');
+  await expect(main.getByRole('button', { name: 'Try again' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(main.getByRole('textbox')).toBeVisible();
+  await expect(main.getByRole('alert')).toHaveCount(0);
+  expect(boundary.writes).toEqual([]);
+});

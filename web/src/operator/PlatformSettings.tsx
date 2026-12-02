@@ -1,17 +1,23 @@
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
-import { reviewSettingsDraft, validateSettingsNumericFields } from './settingsDraft';
-import { spendEditors } from './SpendControls';
+import {
+  SETTING_FIELD_PATHS,
+  revertSettingDraft,
+  reviewSettingsDraft,
+  validateSettingsNumericFields,
+} from './settingsDraft';
+import { spendEditors, type CancelableSpendSection } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
-import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
-import { validateSpendBudget, type SpendErrors } from './spendValidation';
+import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
+import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
@@ -29,6 +35,13 @@ export function PlatformSettings({
     {},
   );
   const [reload, setReload] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: ['retry'],
+    fallbackRef: heading,
+  });
   useEffect(() => {
     const controller = new AbortController();
     client.admin.readSettings({ signal: controller.signal }).then(
@@ -42,8 +55,15 @@ export function PlatformSettings({
     return () => controller.abort();
   }, [client, reload]);
   return (
-    <section className="operator-settings" aria-label="Platform settings">
-      <h2>Platform settings</h2>
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      className="operator-settings"
+      aria-label="Platform settings"
+    >
+      <h2 ref={heading} tabIndex={-1}>
+        Platform settings
+      </h2>
       <FailureNotice failure={state.error} />
       {state.stored === undefined ? (
         <>
@@ -56,6 +76,7 @@ export function PlatformSettings({
           ) : (
             <Button
               icon={<IconRefreshOutline16 />}
+              ref={itemRef('retry')}
               onClick={() => {
                 setState({});
                 setReload((value) => value + 1);
@@ -70,6 +91,26 @@ export function PlatformSettings({
       )}
     </section>
   );
+}
+
+function clearSpendSectionErrors(
+  previous: SpendErrors,
+  section: CancelableSpendSection,
+  nextBudget: SpendBudget,
+): SpendErrors {
+  const entries = Object.entries(previous).filter(([key]) => {
+    if (section === 'spend_controls') return key !== 'enabled';
+    if (section === 'platform_period') return !key.startsWith('platform.');
+    if (section === 'owner_overrides') return key !== 'owners' && !key.startsWith('owners.');
+    return key !== 'request_models' && !key.startsWith('request_models.');
+  });
+  const next = Object.fromEntries(entries);
+  if (section === 'owner_overrides' && next.enabled) {
+    const enabledError = validateSpendBudget(nextBudget).enabled;
+    if (enabledError === undefined) delete next.enabled;
+    else next.enabled = enabledError;
+  }
+  return next;
 }
 
 function SettingsEditor({
@@ -100,6 +141,7 @@ function SettingsEditor({
   useEffect(() => {
     if (validationAttempt === lastFocusedAttempt.current) return;
     lastFocusedAttempt.current = validationAttempt;
+    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit validation request places the cursor in the invalid field.
     formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
@@ -203,7 +245,13 @@ function SettingsEditor({
     (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
-  const editors = settingEditors(draft, disabled, fieldError, update);
+  const cancelScalar = (id: string) => {
+    const restored = revertSettingDraft(base, draft, id);
+    if (JSON.stringify(restored) !== JSON.stringify(draft)) update(restored);
+    const path = SETTING_FIELD_PATHS[id];
+    if (path && failure?.field?.replace(/^settings\./, '') === path) setFailure(undefined);
+  };
+  const editors = settingEditors(draft, disabled, fieldError, update, cancelScalar);
   const spend = spendEditors({
     value: draft.model_budget,
     persisted: spendBudget(base.model_budget),
@@ -212,34 +260,26 @@ function SettingsEditor({
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
     platformWritesAvailable: availability.platform_spend_writes_available === true,
     errors: spendErrors,
-    onChange: (model_budget) => {
-      update({ ...draft, model_budget });
-      setSpendErrors((previous) => {
-        const keys = Object.keys(previous);
-        if (keys.length === 0) return previous;
-        const next = validateSpendBudget(model_budget);
-        return Object.fromEntries(
-          keys.flatMap((key) => {
-            const message = next[key];
-            return message === undefined ? [] : [[key, message]];
-          }),
-        );
-      });
-    },
-    onCancelPlatformPeriod: (model_budget) => {
+    onChange: (model_budget, edit) => {
       update({ ...draft, model_budget });
       setSpendErrors((previous) =>
-        Object.fromEntries(
-          Object.entries(previous).filter(([key]) => !key.startsWith('platform.')),
-        ),
+        updateSpendErrors(previous, spendBudget(draft.model_budget), model_budget, edit),
+      );
+    },
+    onCancelSection: (section, model_budget) => {
+      if (budgetChanged(draft.model_budget, model_budget)) {
+        update({ ...draft, model_budget });
+      }
+      setSpendErrors((previous) =>
+        Object.keys(previous).length === 0
+          ? previous
+          : clearSpendSectionErrors(previous, section, model_budget),
       );
     },
   });
+  const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
-    Object.keys(spendErrors).length > 0 &&
-    !spendErrors.enabled &&
-    !spendErrors.owners &&
-    !spendErrors.request_models;
+    hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
   return (
     <form
       ref={formRef}
@@ -325,18 +365,18 @@ function SettingsEditor({
       </Presence>
       <div className="operator-setting-cards">
         {inventory.map((setting) => {
-          const spendEditor = spend[setting.id];
+          const editor = spend[setting.id] ?? editors[setting.id];
           return (
             <SettingCard
               key={setting.id}
-              setting={{ ...setting, readOnly: setting.readOnly ?? spendEditor?.readOnly }}
+              setting={{ ...setting, readOnly: setting.readOnly ?? editor?.readOnly }}
               change={displayed.setting_changes?.[setting.id]}
               canReadAudit={canReadAudit}
               disabled={disabled}
-              onCancel={spendEditor?.onCancel}
-              showCancel={spendEditor?.showCancel}
+              onCancel={editor?.onCancel}
+              showCancel={editor?.showCancel}
             >
-              {spendEditor?.editor ?? editors[setting.id]}
+              {editor?.editor}
             </SettingCard>
           );
         })}
@@ -369,7 +409,13 @@ function SettingsEditor({
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked || hasNumericErrors}
+          disabled={
+            busy ||
+            needsReview !== undefined ||
+            spendSaveBlocked ||
+            hasNumericErrors ||
+            hasSpendErrors
+          }
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}

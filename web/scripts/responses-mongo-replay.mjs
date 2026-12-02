@@ -96,7 +96,11 @@ try {
       idempotencyKey: 'capture-advance-fixture',
       onReceipt: (receipt) => receipts.push(receipt),
       onRecovery: (notice) =>
-        recoveries.push({ cursor: notice.startingAfter, reason: notice.reason }),
+        recoveries.push({
+          cursor: notice.startingAfter,
+          acknowledged: lastAcknowledgedCursor,
+          reason: notice.reason,
+        }),
       onEvent: (event) => {
         events.push(event);
         if (event.type !== 'error') {
@@ -121,8 +125,12 @@ try {
   assert.deepEqual(calls, [
     { method: 'POST', path: '/api/v2/responses', cursor: null, ...identity },
     { method: 'GET', path: `/api/v2/responses/${responseId}/events`, cursor: '1', ...identity },
+    { method: 'GET', path: `/api/v2/responses/${responseId}/events`, cursor: '4', ...identity },
   ]);
-  assert.deepEqual(recoveries, [{ cursor: 1, reason: 'premature_eof' }]);
+  assert.deepEqual(recoveries, [
+    { cursor: 1, acknowledged: 1, reason: 'premature_eof' },
+    { cursor: 4, acknowledged: 4, reason: 'premature_eof' },
+  ]);
   assert.deepEqual(
     events.map((event) => event.sequence_number),
     events.map((_, index) => index),

@@ -301,7 +301,17 @@ fn stalled_runtime_rotation(sandbox: &Sandbox) -> bool {
             })
 }
 
-pub(super) fn runtime_update_parked(sandbox: &Sandbox) -> bool {
+impl SandboxLifecycleOperation {
+    pub const fn purpose_name(&self) -> &'static str {
+        match self {
+            Self::Pause { .. } => "pause",
+            Self::Revive { .. } => "revive",
+            Self::ImageRotation { .. } => "image_rotation",
+        }
+    }
+}
+
+pub fn runtime_update_parked(sandbox: &Sandbox) -> bool {
     let Some(request) = sandbox.runtime_update_request() else {
         return false;
     };

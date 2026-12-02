@@ -294,7 +294,7 @@ module CIContract
       %w[release_web promote_web].all? { |id| staging[id]["if"].start_with?("vars.CMA_STAGING_WEB_CONTINUITY != 'true' && ") } &&
       parent["uses"] == "./.github/workflows/staging-web-continuity-epoch.yml" &&
       parent["concurrency"] == { "group" => "cma-staging-deploy-set", "queue" => "max", "cancel-in-progress" => false } &&
-      parent["needs"] == "raw" && release["needs"] == "observe" &&
+      parent["needs"] == %w[raw verify_controller] && release["needs"] == "observe" &&
       release["uses"] == "./.github/workflows/staging-release.yml" &&
       release.dig("with", "component") == "web" && release.dig("with", "protected_web") == true &&
       !release.key?("secrets"), "protected Web package authority must delegate inside its writer lock")

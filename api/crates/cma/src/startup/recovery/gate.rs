@@ -294,21 +294,19 @@ async fn dispatch_admitted(
 }
 
 fn covered(request: &Request) -> bool {
-    const AGENTS: &str = "/api/v1/agents";
     let path = request.uri().path();
     match *request.method() {
         Method::GET | Method::HEAD => {
-            path == AGENTS
-                || ["/api/v1/agents/", "/api/v1/agent-lifecycle/"]
-                    .iter()
-                    .any(|prefix| {
-                        path.strip_prefix(prefix)
-                            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-                    })
+            ["/api/v1/agents/", "/api/v1/agent-lifecycle/"]
+                .iter()
+                .any(|prefix| {
+                    path.strip_prefix(prefix)
+                        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+                })
         }
         Method::POST => matches!(
             path,
-            AGENTS | layer1_public::rest::creation_outcomes::LOOKUP_PATH
+            "/api/v1/agents" | layer1_public::rest::creation_outcomes::LOOKUP_PATH
         ),
         _ => false,
     }

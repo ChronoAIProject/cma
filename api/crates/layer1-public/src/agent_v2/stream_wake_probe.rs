@@ -4,13 +4,14 @@ use layer2_core::sandbox::{store::*, *};
 use layer2_core::{Caller, SandboxId, WorkspaceId, WorktreeId};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-pub(super) struct Probe {
+pub(in crate::agent_v2::stream) struct Probe {
     pub inner: Arc<InMemorySandboxStore>,
     pub snapshots: AtomicUsize,
     pub logs: AtomicUsize,
     pub delay_ms: AtomicUsize,
     pub deleted: AtomicBool,
     pub failed: AtomicBool,
+    pub fail_next_snapshot: AtomicBool,
     pub log_failed: AtomicBool,
 }
 impl Probe {
@@ -22,6 +23,7 @@ impl Probe {
             delay_ms: AtomicUsize::new(0),
             deleted: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            fail_next_snapshot: AtomicBool::new(false),
             log_failed: AtomicBool::new(false),
         })
     }
@@ -165,7 +167,9 @@ impl ResourceAccessStore for Probe {
         if self.deleted.load(Ordering::Relaxed) {
             return Err(ResourceAccessStoreError::NotFound);
         }
-        if self.failed.load(Ordering::Relaxed) {
+        if self.failed.load(Ordering::Relaxed)
+            || self.fail_next_snapshot.swap(false, Ordering::Relaxed)
+        {
             return Err(ResourceAccessStoreError::Unavailable);
         }
         self.inner.resource_access_snapshot(target).await

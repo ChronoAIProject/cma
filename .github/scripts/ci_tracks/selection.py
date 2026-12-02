@@ -25,6 +25,13 @@ APPROVAL_CONTRACT_DIRECTORIES = (
     'web/src/api-client/', 'web/src/api/', 'web/src/agent/', 'web/src/test/', 'web/build/',
     '.github/actions/rust-archive/',
 )
+MONGO_VALIDATION_PATHS = frozenset({
+    '.github/workflows/ci-rust.yml',
+    '.github/scripts/ci-track-mongo-harness.rb',
+    '.github/scripts/ci-track-validation.rb',
+    '.github/scripts/ci-tracks-workflow-tests.rb',
+    '.github/scripts/mongo-contract-gate.py',
+})
 
 
 def comparison(root, event, event_name):
@@ -171,6 +178,25 @@ def apply_pr_rust_coverage(root, paths, result, full):
             result[track + '_packages'] = coverage[track + '_packages'] or sorted(graph.owned[track])
 
 
+def pr_image_candidate(root, pull, repository, paths, result):
+    # The publishing model covers build inputs. Start with a closed list of
+    # Mongo CI inputs outside image builds, scans, and the Two AM fixture.
+    if (pull['head']['repo']['full_name'] != repository or result['deployables']
+            or result['two_am_features'] or not any(result[track] for track in TRACKS)
+            or not paths or not MONGO_VALIDATION_PATHS.issuperset(paths)):
+        return 'none'
+    checkout = check_sha(os.environ['GITHUB_SHA'])
+    base, head = pull['base']['sha'], pull['head']['sha']
+    parents = git(root, 'rev-list', '--parents', '-n', '1', checkout).decode().split()
+    if parents != [checkout, base, head]:
+        return 'none'
+    # GitHub builds the synthetic merge. Its diff must fit the same proof.
+    merged_paths = changed_paths(root, base, checkout)
+    if merged_paths and MONGO_VALIDATION_PATHS.issuperset(merged_paths):
+        return 'mongo-validation-only'
+    return 'none'
+
+
 def determine_ci(root, event, event_name, repository):
     from ci_events import VERIFICATION_EVENTS, full_ci_required, verification_head
 
@@ -207,6 +233,9 @@ def determine_ci(root, event, event_name, repository):
         or path in {'.github/workflows/ci-two-am.yml', '.github/workflows/ci-pr-am.yml'}
         for path in paths
     ))
+    result['pr_image_candidate'] = 'none'
+    if fixture_pr:
+        result['pr_image_candidate'] = pr_image_candidate(root, pull, repository, paths, result)
     return result
 
 
@@ -236,7 +265,7 @@ def main():
             keys = ('repo', 'am', 'eg', 'web', 'am_packages', 'eg_packages', 'test_tracks',
                     'deployables', 'base', 'head', 'reasons')
             if args.ci:
-                keys += ('approval_contract', 'two_am_features')
+                keys += ('approval_contract', 'two_am_features', 'pr_image_candidate')
             for key in keys:
                 value = result[key] if isinstance(result[key], str) else json.dumps(result[key], separators=(',', ':'))
                 output.write(f"{key}={value}\n")

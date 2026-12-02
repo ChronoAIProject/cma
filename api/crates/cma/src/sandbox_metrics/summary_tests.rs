@@ -76,6 +76,7 @@ fn inventory(id: &str, owner: &str, running: bool, disk_gib: u32) -> Inventory {
             totals: UsageTotals::default(),
         },
         sandbox: None,
+        sandbox_quarantined: false,
         agent_count: 1,
     }
 }
@@ -131,6 +132,7 @@ fn row(id: &str, running: bool, metrics: [Aggregate; 3], at: u64) -> (Row, [Aggr
             display_name: None,
         },
         status: if running { "active" } else { "paused" }.into(),
+        lifecycle: None,
         runtime_version: None,
         agent_count: 1,
         last_activity_at: Some(at),

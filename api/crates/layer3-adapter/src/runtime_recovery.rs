@@ -87,6 +87,17 @@ pub trait RuntimeRecovery: Send + Sync {
         ))
     }
 
+    /// Close the exact initial Open only if the runtime can prove its completion.
+    async fn close_confirmed_agent_open(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "closing a confirmed initial Agent Open is unavailable".into(),
+        ))
+    }
+
     /// Fence a delayed numbered Open on the exact boot before it can start.
     async fn fence_agent_restart(
         &self,

@@ -1,7 +1,9 @@
 use super::{runtime_failure, Supervisor};
 use crate::desktop_process::DesktopState;
 use axum::{extract::State, response::Response, Json};
-use layer3_adapter::desktop_ownership::wire::{DesktopChallengeRequest, DesktopConfirmation};
+use layer3_adapter::desktop_ownership::wire::{
+    DesktopChallengeRequest, DesktopConfirmation, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
+};
 use layer3_adapter::DesktopOwnership;
 use std::sync::Arc;
 
@@ -32,7 +34,12 @@ pub(super) async fn challenge(
         match supervisor.desktop_state() {
             Some(DesktopState::Ready) => {}
             Some(DesktopState::Starting | DesktopState::Restarting) => {
-                return Err(super::desktop::unavailable(true));
+                let mut response = super::desktop::unavailable(true);
+                response.headers_mut().insert(
+                    DESKTOP_STATE_HEADER,
+                    axum::http::HeaderValue::from_static(DESKTOP_STATE_STARTING),
+                );
+                return Err(response);
             }
             Some(DesktopState::Failed) => {
                 return Err(super::desktop::unavailable(false));

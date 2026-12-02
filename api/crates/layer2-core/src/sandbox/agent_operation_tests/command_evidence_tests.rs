@@ -32,7 +32,7 @@ async fn end(store: std::sync::Arc<InMemorySandboxStore>, agent: &Agent, reason:
             &agent.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
             crate::now_rfc3339(),
         )
         .await
@@ -230,7 +230,7 @@ async fn approval_wait_and_control_completion_are_recovered_independently() {
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::Asked(PermissionRequest {
+                &ConversationUpdate::Asked(PermissionRequest {
                     id: approval_id.into(),
                     locator: None,
                     request: RequestPermissionRequest::new(

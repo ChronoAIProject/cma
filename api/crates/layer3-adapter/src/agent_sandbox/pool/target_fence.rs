@@ -3,10 +3,8 @@ use super::{
     api_error, management, model, rejected, retirement, AgentSandboxPools, NativePoolBinding,
     NativePoolStatus, Result,
 };
-use kube::{
-    api::{DynamicObject, Patch, PatchParams},
-    ResourceExt,
-};
+use crate::AdapterError;
+use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -76,6 +74,14 @@ pub(super) fn check_target_authority(
     pool: &DynamicObject,
     target: &NativePoolTarget,
 ) -> Result<bool> {
+    check_target_authority_with(pool, target, false)
+}
+
+fn check_target_authority_with(
+    pool: &DynamicObject,
+    target: &NativePoolTarget,
+    operator_resize: bool,
+) -> Result<bool> {
     target.validate()?;
     admit_cold_target(pool)?;
     if let Some(previous) = retained(pool)? {
@@ -83,7 +89,7 @@ pub(super) fn check_target_authority(
             || previous.revision > target.revision
             || (previous.revision == target.revision && previous != *target)
         {
-            return Err(rejected("native pool target generation was superseded"));
+            return Err(AdapterError::NativePoolTargetSuperseded);
         }
         let capacity = management::target(pool)?;
         let retired = capacity == 0
@@ -91,8 +97,11 @@ pub(super) fn check_target_authority(
                 .annotations()
                 .get(retirement::RETIRING)
                 .is_some_and(|value| value == "true");
-        if capacity != previous.replicas && !retired {
-            return Err(rejected("native pool target changed outside its watermark"));
+        let repair = operator_resize
+            && target.revision > previous.revision
+            && (target.replicas == capacity || target.replicas == 0);
+        if capacity != previous.replicas && !retired && !repair {
+            return Err(AdapterError::NativePoolTargetWatermarkDrift);
         }
         return Ok(previous == *target && capacity == target.replicas);
     }
@@ -115,10 +124,27 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         target: &NativePoolTarget,
     ) -> Result<NativePoolStatus> {
+        self.resize_target(binding, target, false).await
+    }
+
+    pub async fn resize_operator_fenced(
+        &self,
+        binding: &NativePoolBinding,
+        target: &NativePoolTarget,
+    ) -> Result<NativePoolStatus> {
+        self.resize_target(binding, target, true).await
+    }
+
+    async fn resize_target(
+        &self,
+        binding: &NativePoolBinding,
+        target: &NativePoolTarget,
+        operator_resize: bool,
+    ) -> Result<NativePoolStatus> {
         target.validate()?;
         let resources = self
             .bound_resources_with(binding, |pool| {
-                check_target_authority(pool, target).map(|_| ())
+                check_target_authority_with(pool, target, operator_resize).map(|_| ())
             })
             .await;
         if target.replicas > 0
@@ -133,7 +159,7 @@ impl AgentSandboxPools {
         if target.replicas > 0 {
             retirement::admitting(&actual)?;
         }
-        if check_target_authority(&actual, target)? {
+        if check_target_authority_with(&actual, target, operator_resize)? {
             return management::status(binding.clone(), &actual);
         }
         if target.replicas > 0 {
@@ -149,7 +175,7 @@ impl AgentSandboxPools {
             "uid":actual.uid(),"resourceVersion":actual.resource_version(),
             "annotations":{ANNOTATION:encoded}},"spec":{"replicas":target.replicas}});
         let permit = self.reserve_target(&binding.config_sha256).await?;
-        let mut outcome = super::admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
         let result = self
             .patch_target(binding, target, &actual, &desired, patch, &mut outcome)
             .await;
@@ -165,11 +191,7 @@ impl AgentSandboxPools {
         patch: serde_json::Value,
         outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        let response = self
-            .pools
-            .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
-            .await;
-        outcome.observe_write(&response);
+        let response = outcome.patch(&self.pools, desired, patch).await?;
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {

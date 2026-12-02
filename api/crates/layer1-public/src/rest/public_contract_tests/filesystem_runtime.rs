@@ -200,8 +200,18 @@ impl SandboxAdapter for Files {
             }
         }
         if let Some(Some(previous)) = files.get(&request.path) {
-            if previous != &bytes && request.expected_sha256.as_ref() != Some(&digest(previous)) {
-                return Err(AdapterError::Rejected("file changed".into()));
+            if previous != &bytes {
+                match request.expected_sha256.as_ref() {
+                    None => {
+                        return Err(AdapterError::Rejected(
+                            "file_name_taken: destination already exists".into(),
+                        ))
+                    }
+                    Some(expected) if *expected != digest(previous) => {
+                        return Err(AdapterError::Rejected("file changed".into()));
+                    }
+                    Some(_) => {}
+                }
             }
         } else if request.expected_sha256.is_some() {
             return Err(AdapterError::Rejected("file changed".into()));
@@ -218,6 +228,33 @@ impl SandboxAdapter for Files {
             path: request.path.clone(),
             size_bytes: bytes.len() as u64,
             sha256: digest(&bytes),
+        })
+    }
+    async fn rename_agent_file(
+        &self,
+        handle: &RuntimeHandle,
+        request: &AgentFileRenameRequest,
+    ) -> Result<AgentFileRenameReceipt> {
+        self.check(
+            handle,
+            &request.sandbox_id,
+            request.runtime_generation,
+            &request.boot_id,
+            &request.path,
+            request.owner_access,
+        )?;
+        assert!(request.valid_paths());
+        let mut files = self.entries.lock().unwrap();
+        if files.contains_key(&request.new_path) {
+            return Err(AdapterError::Rejected(
+                "file_name_taken: destination already exists".into(),
+            ));
+        }
+        let content = files.remove(&request.path).ok_or_else(missing)?;
+        files.insert(request.new_path.clone(), content);
+        Ok(AgentFileRenameReceipt {
+            path: request.path.clone(),
+            new_path: request.new_path.clone(),
         })
     }
     async fn delete_agent_file(

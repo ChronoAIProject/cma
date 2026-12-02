@@ -4,9 +4,10 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use layer2_core::StoreError;
 use layer3_adapter::{
     agent_sandbox::{
-        ColdPoolMutationGuard, NativePoolBinding, NativePoolControl, NativePoolRetirement,
+        ColdPoolMutation, ColdPoolMutationGuard, ColdPoolOperation, ColdPoolResponse,
+        NativePoolBinding, NativePoolControl, NativePoolRetirement,
     },
-    AdapterError, HomeVolumeScope, SandboxAdapter,
+    AdapterError, HomeVolumeScope, ReleasedRuntime, SandboxAdapter,
 };
 use tokio::{sync::watch, task::JoinHandle, time::MissedTickBehavior};
 
@@ -14,7 +15,8 @@ use super::{NativeWarmPools, RELEASE_SETTLE};
 use crate::{
     config::runtime_canary::Catalog,
     store::native_cold_pool_retirements::{
-        MongoColdPoolRetirements, MutationMode, Phase, SweepLease,
+        same_image, Hold, MongoColdPoolRetirements, MutationMode, Phase, ReleaseUnsettled,
+        SweepLease,
     },
 };
 
@@ -27,6 +29,7 @@ pub(super) struct Worker {
     store: MongoColdPoolRetirements,
     canaries: Catalog,
     mutation_scope: Option<HomeVolumeScope>,
+    fixed_release: Option<ReleasedRuntime>,
 }
 
 struct MutationGuard<'a> {
@@ -34,17 +37,19 @@ struct MutationGuard<'a> {
     lease: &'a SweepLease,
 }
 
+fn mutation_unavailable(_: StoreError) -> AdapterError {
+    AdapterError::Unavailable("cold pool mutation authority is unavailable".into())
+}
+
 #[async_trait::async_trait]
 impl ColdPoolMutationGuard for MutationGuard<'_> {
     async fn allows(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
-        let unavailable =
-            |_| AdapterError::Unavailable("cold pool mutation authority is unavailable".into());
         if !self
             .worker
             .store
             .current(self.lease)
             .await
-            .map_err(unavailable)?
+            .map_err(mutation_unavailable)?
         {
             return Ok(false);
         }
@@ -52,8 +57,65 @@ impl ColdPoolMutationGuard for MutationGuard<'_> {
             .worker
             .mutation_mode()
             .await
-            .map_err(unavailable)?
+            .map_err(mutation_unavailable)?
             .allows(binding))
+    }
+
+    async fn authorize(
+        &self,
+        binding: &NativePoolBinding,
+        request: &ColdPoolMutation,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .authorize_mutation(scope, self.lease, binding, request)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn observe(
+        &self,
+        binding: &NativePoolBinding,
+        request: &ColdPoolMutation,
+        response: ColdPoolResponse,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .observe_mutation(scope, binding, request, response)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn marker_confirmed(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .marker_confirmed(scope, binding)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn confirm_absence(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .confirm_absence(scope, binding, operation)
+            .await
+            .map_err(mutation_unavailable)
     }
 }
 
@@ -69,6 +131,16 @@ enum SweepError {
 enum Disposition {
     Eligible,
     Held(String),
+    ReleaseUnsettled(ReleaseUnsettled),
+}
+
+impl From<Hold> for Disposition {
+    fn from(hold: Hold) -> Self {
+        match hold {
+            Hold::ReleaseUnsettled(lanes) => Self::ReleaseUnsettled(lanes),
+            other => Self::Held(format!("{other:?}")),
+        }
+    }
 }
 
 impl NativeWarmPools {
@@ -77,11 +149,13 @@ impl NativeWarmPools {
         store: MongoColdPoolRetirements,
         canaries: Catalog,
         mutation_scope: Option<HomeVolumeScope>,
+        fixed_release: Option<ReleasedRuntime>,
     ) -> Arc<Self> {
         Arc::make_mut(&mut self).cold_retirements = Some(Arc::new(Worker {
             store,
             canaries,
             mutation_scope,
+            fixed_release,
         }));
         self
     }
@@ -160,11 +234,24 @@ impl Worker {
             return Err(AdapterError::Rejected("incomplete cold pool discovery".into()).into());
         }
         let mut counts = BTreeMap::new();
+        let mut provider_counts = BTreeMap::new();
+        let mut reference_counts = BTreeMap::new();
+        let mut release_unsettled_counts = BTreeMap::<_, BTreeMap<_, u32>>::new();
         for (binding, provider_hold) in candidates.iter().zip(provider_holds) {
-            let disposition = match self.durable_disposition(&lease, binding).await {
-                Ok(Disposition::Eligible) => provider_hold.map_or(Disposition::Eligible, |hold| {
-                    Disposition::Held(format!("provider_{hold:?}"))
-                }),
+            let provider_reason = provider_hold.map(|hold| format!("provider_{hold:?}"));
+            *provider_counts
+                .entry(provider_reason.as_deref().unwrap_or("clear").to_owned())
+                .or_insert(0_u32) += 1;
+            let durable = if let Some(fixed) = &self.fixed_release {
+                self.fixed_pin_disposition(&lease, binding, fixed, &mut reference_counts)
+                    .await
+            } else {
+                self.durable_disposition(&lease, binding).await
+            };
+            let disposition = match durable {
+                Ok(Disposition::Eligible) => {
+                    provider_reason.map_or(Disposition::Eligible, Disposition::Held)
+                }
                 Ok(held) => held,
                 Err(error) => {
                     tracing::warn!(%error, config_sha256 = %binding.config_sha256,
@@ -181,6 +268,18 @@ impl Worker {
                     "eligible".into()
                 }
                 Disposition::Held(reason) => reason,
+                Disposition::ReleaseUnsettled(lanes) => {
+                    for (lane, cause) in [("agent", lanes.agent), ("machine", lanes.machine)] {
+                        if let Some(cause) = cause {
+                            *release_unsettled_counts
+                                .entry(lane)
+                                .or_default()
+                                .entry(cause.as_str())
+                                .or_default() += 1;
+                        }
+                    }
+                    "ReleaseUnsettled".into()
+                }
             };
             *counts.entry(reason).or_insert(0_u32) += 1;
         }
@@ -192,6 +291,9 @@ impl Worker {
         self.store.advance(&lease, after).await?;
         tracing::info!(
             ?counts,
+            ?provider_counts,
+            ?reference_counts,
+            ?release_unsettled_counts,
             discovery_only = mode == (MutationMode::Discovery {}),
             "classified native cold pool definitions"
         );
@@ -227,9 +329,46 @@ impl Worker {
             return Ok(Disposition::Held("configured_canary".into()));
         }
         if let Some(hold) = self.store.durable_hold(lease, binding).await? {
-            return Ok(Disposition::Held(format!("{hold:?}")));
+            return Ok(hold.into());
         }
         Ok(Disposition::Eligible)
+    }
+
+    async fn fixed_pin_disposition(
+        &self,
+        lease: &SweepLease,
+        binding: &NativePoolBinding,
+        fixed: &ReleasedRuntime,
+        reference_counts: &mut BTreeMap<String, u32>,
+    ) -> Result<Disposition, SweepError> {
+        let reference = self.store.reference_hold(binding).await;
+        let reason = match &reference {
+            Ok(Some(hold)) => format!("{hold:?}"),
+            Ok(None) => "clear".into(),
+            Err(error) => {
+                tracing::warn!(%error, config_sha256 = %binding.config_sha256,
+                    "native cold pool reference evidence unavailable");
+                "inconclusive".into()
+            }
+        };
+        *reference_counts.entry(reason).or_default() += 1;
+
+        if let Some(hold) = self.store.release_evidence_hold(lease, binding).await? {
+            return Ok(hold.into());
+        }
+        let image = &binding.spec.image.uri;
+        if same_image(&fixed.agent, image)
+            || fixed
+                .machine
+                .as_ref()
+                .is_some_and(|pin| same_image(pin, image))
+        {
+            return Ok(Hold::ReleaseSelected.into());
+        }
+        if self.canaries.protects_cold_pool(&binding.spec) {
+            return Ok(Disposition::Held("configured_canary".into()));
+        }
+        Ok(reference?.map_or(Disposition::Eligible, Disposition::from))
     }
 
     async fn retire(

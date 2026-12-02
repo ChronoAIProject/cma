@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use layer2_core::sandbox::store::{
     SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry};
+use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox};
 use layer2_core::SandboxId;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -24,6 +24,7 @@ pub(super) mod scoped;
 
 pub(in crate::store) async fn settle_reopen_agents<'session>(
     store: &MongoSandboxStore,
+    sandbox: &Sandbox,
     agents: &[Agent],
     changes: &[SandboxRuntimeLossAgentMutation],
     request: &SandboxRuntimeLossRequest,
@@ -32,6 +33,9 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     use crate::store::agent_capacity_recovery::source::capture_segmented_scoped;
     use crate::store::agent_log_integrity::TransactionLogError;
     let error = |error| match error {
+        ApplyError::EventSequenceConflict => {
+            TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
+        }
         ApplyError::Domain(error) => TransactionLogError::Domain(error),
         ApplyError::Driver(error) => TransactionLogError::Driver(error),
     };
@@ -39,9 +43,11 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     for current in agents {
         if let Some(source) = capture_segmented_scoped(store, current, &mut scope).await? {
             let change = changes.iter().find(|change| change.agent.id == current.id);
-            scoped::publish_agent(store, current, &source, change, request, &mut scope)
-                .await
-                .map_err(error)?;
+            scoped::publish_agent(
+                store, sandbox, current, &source, change, request, &mut scope,
+            )
+            .await
+            .map_err(error)?;
         } else {
             legacy.push(current.clone());
         }
@@ -50,7 +56,7 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     let legacy = validate_agents(store, legacy, session)
         .await
         .map_err(error)?;
-    publish_agents(store, legacy, changes, request, session)
+    publish_agents(store, sandbox, legacy, changes, request, session)
         .await
         .map_err(error)?;
     Ok(session)
@@ -131,6 +137,7 @@ pub(super) async fn validate_agents(
 
 pub(super) async fn publish_agents(
     store: &MongoSandboxStore,
+    sandbox: &Sandbox,
     rows: Vec<(Agent, Source)>,
     changes: &[SandboxRuntimeLossAgentMutation],
     request: &SandboxRuntimeLossRequest,
@@ -165,9 +172,27 @@ pub(super) async fn publish_agents(
                     ))
                 })?;
                 let batch = materialize_logs(change, &request.observed_at)?;
+                let settlement = restart::prepare_retired_runtime_with_session(
+                    store,
+                    sandbox,
+                    &current,
+                    change,
+                    request,
+                    &mut filter,
+                    session,
+                )
+                .await?;
+                let (next_agent, extra_fields, unset) = match settlement {
+                    Some(settlement) => (
+                        settlement.agent,
+                        Some(settlement.fields),
+                        Some(settlement.unset),
+                    ),
+                    None => (change.agent.clone(), None, None),
+                };
 
                 let mut fields =
-                    agent_replacement_fields(&change.agent).map_err(ApplyError::Domain)?;
+                    agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
                 let semantic = complete.semantic().cloned().ok_or(ApplyError::Domain(
                     SandboxStoreError::Corrupt(
                         "runtime reconciliation scan did not produce semantic checkpoint".into(),
@@ -177,9 +202,9 @@ pub(super) async fn publish_agents(
                     &current,
                     &complete,
                     &batch,
-                    change.agent.revision,
+                    next_agent.revision,
                     semantic
-                        .after_append(&batch, &change.agent)
+                        .after_append(&batch, &next_agent)
                         .map_err(ApplyError::Domain)?,
                     AppendCapacity::StopOrFailure,
                 )
@@ -197,17 +222,18 @@ pub(super) async fn publish_agents(
                 fields.insert(
                     "last_seq",
                     signed(
-                        change.agent.conversation.last_seq,
+                        next_agent.conversation.last_seq,
                         "runtime-loss Agent log sequence",
                     )
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                 );
-                agents.push(change.agent.clone());
+                if let Some(extra_fields) = extra_fields {
+                    fields.extend(extra_fields);
+                }
+                agents.push(next_agent);
                 logs.extend(batch);
                 let mut update = doc! { "$set": fields };
-                if let Some(unset) =
-                    restart::restrict_to_retired_runtime(&current, request, &mut filter)?
-                {
+                if let Some(unset) = unset {
                     update.insert("$unset", unset);
                 }
                 update

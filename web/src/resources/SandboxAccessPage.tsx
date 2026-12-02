@@ -93,17 +93,16 @@ export function SandboxAccessPage({
     current.reload,
     commandScope ?? localCommandScope,
   );
-  // The personal page names its own tab; only a shared reader's is named here.
-  useDocumentTitle(shared?.detail.name);
-  if (knownPersonal !== undefined && current.state.status === 'error') setKnownPersonal(undefined);
-  if (
+  const showPersonal =
     client === undefined ||
     (knownPersonal?.client === client &&
       knownPersonal?.id === id &&
       knownPersonal?.views === views &&
       current.state.status !== 'error') ||
-    (retained !== undefined && current.state.status === 'loading')
-  )
+    (retained !== undefined && current.state.status === 'loading');
+  useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
+  if (knownPersonal !== undefined && current.state.status === 'error') setKnownPersonal(undefined);
+  if (showPersonal)
     return typeof personal === 'function'
       ? personal(client !== undefined && current.state.status !== 'ready')
       : personal;

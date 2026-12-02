@@ -87,7 +87,22 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         }
     }
     drop(records);
-    let service = if matches!(mode, "unavailable" | "capacity") {
+    let service = if let Some(quota_mode) = mode.strip_prefix("quota-") {
+        let service = DocumentService::with_storage_quota(
+            rows,
+            blobs,
+            false,
+            Some(Arc::new(QuotaFixture(quota_mode.to_owned()))),
+        )
+        .with_deletion_enabled(true);
+        if matches!(quota_mode, "pending" | "released" | "foreign") {
+            service
+                .delete(&owner, &d.id, "fixture-delete", 4)
+                .await
+                .unwrap();
+        }
+        service
+    } else if matches!(mode, "unavailable" | "capacity") {
         DocumentService::new(
             Arc::new(Faults {
                 rows,
@@ -109,13 +124,14 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "owner-erasing" => service.with_account_standing(Arc::new(ErasingDocumentOwner)),
         _ => service,
     };
-    let service =
-        service.with_deletion_enabled(name.ends_with("__delete") && mode != "deletion-disabled");
+    let service = service.with_deletion_enabled(
+        mode.starts_with("quota-") || (name.ends_with("__delete") && mode != "deletion-disabled"),
+    );
     Some(Scenario {
         router: super::super::documents_router(service),
         subject: match mode {
             "anonymous" => None,
-            "foreign" | "link" => Some("document-stranger"),
+            "foreign" | "link" | "quota-other" | "quota-foreign" => Some("document-stranger"),
             "reader" => Some("document-reader"),
             _ => Some("document-owner"),
         },
@@ -126,6 +142,50 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         },
         symbols: Default::default(),
     })
+}
+
+struct QuotaFixture(String);
+
+#[async_trait::async_trait]
+impl DocumentQuotaStore for QuotaFixture {
+    async fn snapshot(
+        &self,
+        owner: &SubjectId,
+        deletion: Option<&DocumentTombstone>,
+    ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+        if self.0 == "not-ready" {
+            return Ok(DocumentQuotaSnapshot::NotReady);
+        }
+        if self.0 == "unavailable" {
+            return Err(DocumentError::Unavailable);
+        }
+        let usage = match owner.as_str() {
+            "document-owner" if deletion.is_some() && self.0 == "released" => [1, 3, 2],
+            "document-owner" => [2, 7, 3],
+            "document-stranger" => [1, 2, 1],
+            _ => panic!("unexpected fixture subject"),
+        };
+        let reclaim_state = deletion.map(|_| {
+            if self.0 == "released" {
+                DocumentReclaimState::Released
+            } else {
+                DocumentReclaimState::Pending
+            }
+        });
+        Ok(DocumentQuotaSnapshot::Ready {
+            usage,
+            limits: [
+                OWNER_DOCUMENT_LIMIT,
+                OWNER_DOCUMENT_BYTES,
+                OWNER_DOCUMENT_OBJECT_LIMIT,
+            ],
+            reclaim_state,
+        })
+    }
+
+    async fn reserve(&self, _: &DocumentSourceReservation) -> Result<(), DocumentError> {
+        Ok(())
+    }
 }
 struct ErasingDocumentOwner;
 #[async_trait::async_trait]

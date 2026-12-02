@@ -318,7 +318,8 @@ async fn event_side_message_routed_authority_refuses_waiting_send_after_quaranti
         );
         let message: cmaeg_core::message::OutboundMessage =
             serde_json::from_value(serde_json::json!({"text":"progress"})).unwrap();
-        let mut send = Box::pin(delivery.send(&channel, &payload, &message, &gate));
+        let mut send =
+            Box::pin(delivery.send(&channel, &payload, &message, &gate, "revoked-notice"));
         assert!(futures_util::poll!(&mut send).is_pending());
         if change == "quarantine" {
             let saved = super::quarantine::Quarantine {

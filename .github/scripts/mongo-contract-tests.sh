@@ -60,6 +60,10 @@ contract_failure() {
   return "$status"
 }
 nextest_contracts() {
+  local CMA_NEXTEST_KNOWN_FAILURE_REPORT=''
+  if [[ "$selection" != ordinary ]]; then
+    local CMA_NEXTEST_KNOWN_FAILURE_PROFILE=''
+  fi
   local selection_filter="not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))"
   case "$selection" in
     scale) selection_filter="package(=cma) and test(=$scale_test)" ;;
@@ -97,8 +101,9 @@ nextest_contracts() {
   if [[ "$selection" == ordinary && "$1" == run && "${CMA_MONGO_FLAKY_RETRIES:-}" == 1 ]]; then
     local flaky_stem=${partition//[:\/]/-}
     local flaky_config="$CMA_MONGO_FLAKY_REPORT_DIR/nextest-$flaky_stem.toml"
+    CMA_NEXTEST_KNOWN_FAILURE_REPORT="$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml"
     printf '[profile.%s.junit]\npath = "%s"\n' "$ordinary_profile" \
-      "$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml" > "$flaky_config"
+      "$CMA_NEXTEST_KNOWN_FAILURE_REPORT" > "$flaky_config"
     set -- "$@" --retries 1 --flaky-result pass --tool-config-file "cma-flaky-retry:$flaky_config"
   fi
   # Isolated role proof belongs to authenticated-mongo-contract.sh, which owns

@@ -36,7 +36,7 @@ async fn replacement_mongo_recorder_recovers_prefix_then_commits_one_complete_me
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("prefix "),
+            &chunk("prefix "),
             NOW.into(),
         )
         .await
@@ -54,7 +54,7 @@ async fn replacement_mongo_recorder_recovers_prefix_then_commits_one_complete_me
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("suffix"),
+            &chunk("suffix"),
             NOW.into(),
         )
         .await
@@ -66,7 +66,7 @@ async fn replacement_mongo_recorder_recovers_prefix_then_commits_one_complete_me
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             NOW.into(),
         )
         .await
@@ -123,7 +123,7 @@ async fn retained_mongo_output_replays_once_after_commit_before_ack_and_reopen()
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, Some(chunk("one answer"))),
+            &retained(1, Some(chunk("one answer"))),
             NOW.into(),
         )
         .await
@@ -137,7 +137,7 @@ async fn retained_mongo_output_replays_once_after_commit_before_ack_and_reopen()
             &current.id,
             1,
             &mut assembly,
-            retained(1, Some(chunk("one answer"))),
+            &retained(1, Some(chunk("one answer"))),
             NOW.into(),
         )
         .await
@@ -147,7 +147,7 @@ async fn retained_mongo_output_replays_once_after_commit_before_ack_and_reopen()
             &current.id,
             1,
             &mut assembly,
-            retained(
+            &retained(
                 2,
                 Some(ConversationUpdate::TurnEnded(PromptResponse::new(
                     TurnStopReason::EndTurn,
@@ -167,7 +167,7 @@ async fn retained_mongo_output_replays_once_after_commit_before_ack_and_reopen()
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(2, None),
+            &retained(2, None),
             NOW.into(),
         )
         .await
@@ -321,7 +321,7 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
                 &current.id,
                 1,
                 &mut assembly,
-                retained(cursor, format!("{cursor:064x}"), chunk(text)),
+                &retained(cursor, format!("{cursor:064x}"), chunk(text)),
                 NOW.into(),
             )
             .await
@@ -359,7 +359,7 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
             &current.id,
             1,
             &mut assembly,
-            terminal("a".repeat(64)),
+            &terminal("a".repeat(64)),
             NOW.into(),
         )
         .await
@@ -407,7 +407,7 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
             &current.id,
             1,
             &mut assembly,
-            terminal("a".repeat(64)),
+            &terminal("a".repeat(64)),
             NOW.into(),
         )
         .await
@@ -420,7 +420,7 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
                 &current.id,
                 1,
                 &mut assembly,
-                terminal("b".repeat(64)),
+                &terminal("b".repeat(64)),
                 NOW.into()
             )
             .await,
@@ -440,7 +440,7 @@ async fn close_without_runtime_terminal(store: &MongoSandboxStore, current: &Age
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("retained prefix"),
+            &chunk("retained prefix"),
             NOW.into(),
         )
         .await

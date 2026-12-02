@@ -141,6 +141,38 @@ it('caps translated entries and display rows without retaining raw payloads', ()
   expect(screen.getByText(/Last synced/).querySelector('time')).toHaveAttribute('datetime', at);
 });
 
+it('shows absolute local dates and full times as text for identical times on different days', () => {
+  const before = '2026-09-08T00:00:00Z';
+  const dateTime = (value: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      timeZoneName: 'short',
+    }).format(new Date(value));
+  render(
+    <LiveActivity
+      entries={[
+        { id: 'sandbox-1', at: before, message: 'Sandbox created' },
+        { id: 'sandbox-2', at, message: 'Sandbox: Live' },
+      ]}
+      syncedAt={at}
+    />,
+  );
+  const records = screen.getByRole('region', { name: 'Recorded activity' });
+  const timestamps = within(records).getAllByRole('time');
+  expect(timestamps[0]).toHaveTextContent(dateTime(before));
+  expect(timestamps[1]).toHaveTextContent(dateTime(at));
+  expect(timestamps[0]).toHaveAttribute('datetime', before);
+  expect(timestamps[1]).toHaveAttribute('datetime', at);
+  expect(timestamps[0]?.textContent).not.toEqual(timestamps[1]?.textContent);
+  expect(screen.getByText(/Last synced/)).toHaveTextContent(dateTime(at));
+  expect(records).not.toHaveTextContent(/today|yesterday|ago/i);
+});
+
 it('preserves manual scrolling and follows new entries only at the bottom', () => {
   const first = activityEntries([event(1)], 'sandbox');
   const view = render(<LiveActivity entries={first} />);
@@ -318,4 +350,34 @@ it('shows a settled snapshot of activity once and clears the old sandbox on navi
   ).not.toBeInTheDocument();
   await act(async () => {});
   expect(client.readSandboxEvents).toHaveBeenCalledTimes(3);
+});
+
+it('announces synchronization and recovery through one status without moving focus', async () => {
+  vi.useFakeTimers();
+  let release!: (events: SandboxEvent[]) => void;
+  const first = new Promise<SandboxEvent[]>((resolve) => {
+    release = resolve;
+  });
+  const readSandboxEvents = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockRejectedValueOnce(new Error('Connection interrupted'))
+    .mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Syncing recorded activity.');
+  const history = screen.getByRole('region', { name: 'Recorded activity' });
+  expect(history).toHaveAttribute('aria-live', 'off');
+  history.focus();
+  await act(async () => release([]));
+  expect(status).toHaveTextContent('Recorded activity is up to date.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates interrupted. Reconnecting.');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  expect(screen.getByRole('status')).toBe(status);
+  expect(history).toHaveFocus();
 });

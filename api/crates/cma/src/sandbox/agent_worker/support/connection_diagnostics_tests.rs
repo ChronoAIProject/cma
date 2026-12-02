@@ -128,14 +128,14 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["fields"].clone())
         .collect();
-    assert_eq!(fields.len(), 8, "{captured}");
+    assert_eq!(fields.len(), 10, "{captured}");
     for (instance, epoch) in instances.into_iter().zip(epochs) {
         let instance_hash = digest(instance);
         let events: Vec<_> = fields
             .iter()
             .filter(|event| event["instance_sha256"] == instance_hash)
             .collect();
-        assert_eq!(events.len(), 4);
+        assert_eq!(events.len(), 5);
         for event in &events {
             assert_eq!(event["agent_sha256"], digest(agent.id.as_str()));
             assert_eq!(event["sandbox_sha256"], digest(agent.sandbox_id.as_str()));
@@ -147,10 +147,15 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         assert_eq!(events[0]["message"], "Agent runtime inspection completed");
         assert_eq!(events[0]["succeeded"], false);
         assert_eq!(events[0]["reason"], "runtime_unavailable");
-        for event in &events[1..] {
+        for event in &events[1..4] {
             assert_eq!(event["stage"], "receiver_revocation");
             assert_eq!(event["reason"], "transport_unavailable");
             assert_eq!(event["epoch"], epoch);
         }
+        assert_eq!(events[4]["stage"], "receiver_revocation");
+        assert_eq!(events[4]["message"], "Receiver revocation acknowledged");
+        assert_eq!(events[4]["after_local_drain"], true);
+        assert_eq!(events[4]["outcome"], "acknowledged");
+        assert_eq!(events[4]["epoch"], epoch);
     }
 }

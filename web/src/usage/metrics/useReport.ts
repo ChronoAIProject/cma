@@ -85,7 +85,9 @@ export function useUsageReport(
     if (!entry.inFlight && Date.now() >= entry.retryAt) {
       allowReportRetry(entry);
       setRevision((value) => value + 1);
+      return true;
     }
+    return false;
   }, [entry]);
 
   useEffect(() => {
@@ -171,6 +173,8 @@ export function useUsageReport(
     stale: Boolean(report && (entry.stale || entry.refreshing)),
     error: entry.error,
     busy,
+    inFlight: entry.inFlight !== undefined,
+    settledCount: entry.settledCount,
     refresh,
   };
 }
@@ -180,11 +184,23 @@ export function useUsageRead<T>(
   load: (signal: AbortSignal) => Promise<T>,
   active: boolean,
   scope: object,
+  retainDataKey?: string,
 ) {
   const [revision, setRevision] = useState(0);
+  const [visibility, setVisibility] = useState({ active, generation: 0 });
+  const generation =
+    visibility.active === active
+      ? visibility.generation
+      : active
+        ? visibility.generation + 1
+        : visibility.generation;
+  if (visibility.active !== active) setVisibility({ active, generation });
   const [stored, setStored] = useState<{
     load: typeof load;
+    scope: object;
     revision: number;
+    generation: number;
+    retainDataKey?: string;
     data?: T;
     error?: MetricsFailure;
   }>();
@@ -193,19 +209,29 @@ export function useUsageRead<T>(
     const controller = new AbortController();
     void retryUsageRead(scope, controller.signal, load).then(
       (data) => {
-        if (!controller.signal.aborted) setStored({ load, revision, data });
+        if (!controller.signal.aborted)
+          setStored({ load, scope, revision, generation, retainDataKey, data });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setStored({ load, revision, error: metricsFailure(error) });
+        if (!controller.signal.aborted)
+          setStored({ load, scope, revision, generation, error: metricsFailure(error) });
       },
     );
     return () => controller.abort();
-  }, [load, active, revision, scope]);
-  const result = stored?.load === load && stored.revision === revision ? stored : undefined;
+  }, [load, active, revision, generation, scope, retainDataKey]);
+  const currentScope = stored?.scope === scope && stored.revision === revision ? stored : undefined;
+  const result = currentScope?.load === load ? currentScope : undefined;
+  const fresh = result?.generation === generation;
+  const retained =
+    retainDataKey !== undefined && currentScope?.retainDataKey === retainDataKey
+      ? currentScope?.data
+      : undefined;
+  const data = result?.data ?? retained;
   return {
-    data: result?.data,
-    error: result?.error,
-    loading: active && !result,
+    data,
+    error: fresh ? result?.error : undefined,
+    loading: active && !result && data === undefined,
+    revalidating: active && data !== undefined && !fresh,
     retry: () => setRevision((value) => value + 1),
   };
 }

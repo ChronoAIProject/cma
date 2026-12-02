@@ -201,3 +201,37 @@ async fn native_discord_keeps_markdown_links_and_neutralizes_mentions() {
          C:\\qa\\menu_01.txt @\u{200b}everyone ‹@\u{200b}1›"
     );
 }
+
+#[tokio::test]
+async fn native_discord_delimits_urls_at_ascii_and_cjk_punctuation() {
+    let target = "https://example.test/a_b?x=1&y=2";
+    for (source, expected) in [
+        (target.to_owned(), target.to_owned()),
+        (format!("[预约]({target})"), format!("[预约]({target})")),
+        (format!("See ({target})."), format!("See (<{target}>).")),
+        (
+            format!("查看（{target}），继续。"),
+            format!("查看（<{target}>），继续。"),
+        ),
+    ] {
+        let f = Fixture::new().await;
+        let (sender, channel, event) = setup(&f);
+        let message: OutboundMessage = serde_json::from_value(json!({"text":source})).unwrap();
+        let gate = RecordingGate::new(true);
+        let trace = tracing::Span::none();
+        let ctx = SendContext {
+            trace: &trace,
+            channel: &channel,
+            first_send_done: false,
+            gate: &gate,
+        };
+        assert!(matches!(
+            sender.reply(&ctx, &event, &message).await.0.delivery,
+            DeliveryOutcome::Confirmed { .. }
+        ));
+        let calls = f.memory.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let wire: serde_json::Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(wire["content"], expected, "{source}");
+    }
+}

@@ -222,3 +222,57 @@ mod legacy_receiver_tests {
         );
     }
 }
+
+pub(super) fn dispatch_recording(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    native_provider: bool,
+) -> Result<(Option<String>, bool), String> {
+    let principal = lookup("CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL")?;
+    if principal.as_ref().is_some_and(|principal| {
+        !native_provider
+            || principal.is_empty()
+            || principal.len() > 512
+            || principal.trim() != principal
+            || principal.chars().any(char::is_control)
+    }) {
+        return Err("CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL requires a native provider and a valid principal".into());
+    }
+    let marker = match lookup("CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED")?.as_deref() {
+        None | Some("false") => false,
+        Some("true") if principal.is_some() => true,
+        Some("true") => {
+            return Err("native pool dispatch markers require a dispatch audit principal".into())
+        }
+        _ => return Err("CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED must be true or false".into()),
+    };
+    Ok((principal, marker))
+}
+
+#[cfg(test)]
+mod dispatch_recording_tests {
+    #[test]
+    fn native_dispatch_markers_are_opt_in_and_require_audit_recording() {
+        for (switch, principal, native, expected) in [
+            (None, None, true, Some(false)),
+            (None, Some("fixture"), true, Some(false)),
+            (Some("false"), Some("fixture"), true, Some(false)),
+            (Some("true"), Some("fixture"), true, Some(true)),
+            (Some("true"), None, true, None),
+            (Some("true"), Some("fixture"), false, None),
+            (Some("1"), Some("fixture"), true, None),
+        ] {
+            let parsed = super::dispatch_recording(
+                &mut |key| {
+                    Ok(match key {
+                        "CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED" => switch,
+                        "CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL" => principal,
+                        _ => unreachable!(),
+                    }
+                    .map(str::to_owned))
+                },
+                native,
+            );
+            assert_eq!(parsed.ok().map(|(_, marker)| marker), expected);
+        }
+    }
+}

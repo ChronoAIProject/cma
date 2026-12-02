@@ -94,7 +94,7 @@ pub(super) async fn serve(
         config.cors_origins.clone(),
     );
     let app = with_request_context(image_manager_retirement::mount(router)).layer(axum::Extension(
-        telemetry::http::ContextDiagnosticsEnabled(config.features.context_diagnostics),
+        telemetry::http::ContextRuntimePolicy(config.runtime_policy()),
     ));
     let workers = composition.workers.clone();
     let service = gate::Generation::new(

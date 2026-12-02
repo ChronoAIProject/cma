@@ -86,6 +86,11 @@ impl UnpublishedRuntimeRecovery {
             .sandbox
             .unpublished_recovery_binding()
             .ok_or_else(refused)?;
+        if !crate::agent_lifecycle::valid_immutable_image(&binding.runtime_version) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "the original runtime image could not be verified",
+            ));
+        }
         let generation = snapshot.runtime_generation()?;
         let home = snapshot.home_identity()?;
         if snapshot.agents.is_empty() {

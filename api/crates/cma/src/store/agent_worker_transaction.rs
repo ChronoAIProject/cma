@@ -406,6 +406,21 @@ async fn apply_publication_observed(
         .await?;
         insert_logs(store, &integrity.documents, session).await?;
     }
+    if matches!(
+        mutation.agent_logs.first(),
+        Some(layer2_core::sandbox::AgentLogKind::TurnInterrupted { .. })
+    ) {
+        super::agent_commands::reconcile::settle_interrupted_first_message(
+            store, &current, &logs, session,
+        )
+        .await
+        .map_err(|error| match error {
+            super::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+            super::agent_commands::ApplyError::Domain(_) => {
+                ApplyError::Domain(SandboxStoreError::Conflict)
+            }
+        })?;
+    }
     if let Some(update) = super::connection_recovery_activity::completed_update(
         &current_row,
         &current,

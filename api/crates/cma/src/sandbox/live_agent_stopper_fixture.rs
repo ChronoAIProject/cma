@@ -190,7 +190,7 @@ impl AgentUpdateRecorder for NoopRecorder {
         _id: &AgentId,
         _runtime_generation: u64,
         _assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         Ok(AgentUpdateOutcome {

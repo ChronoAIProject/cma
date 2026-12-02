@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
@@ -10,6 +10,7 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { IconPlusOutline16 } from '../ui/icons';
 import { DocumentOutline } from './DocumentOutline';
+import { handleDocumentSaveShortcut } from './documentSaveShortcut';
 
 function preventEditableLinkNavigation(view: EditorView, event: MouseEvent) {
   if (!view.editable || event.button > 1) return false;
@@ -54,6 +55,10 @@ export default function RichDocumentEditor({
   const [imageAlt, setImageAlt] = useState('');
   const [error, setError] = useState<string>();
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const imageUrlId = useId();
+  const imageSrc = safeDocumentImage(imageUrl.trim());
+  const invalidImageUrl = imageUrl.trim() !== '' && !imageSrc;
+  const insertTrigger = useRef<HTMLButtonElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const editorRef = useRef<Editor | null>(null);
   const editor = useEditor({
@@ -62,12 +67,14 @@ export default function RichDocumentEditor({
     contentType: 'markdown',
     editable,
     editorProps: {
-      attributes: {
+      attributes: () => ({
         class: 'document-rich-text',
         role: 'textbox',
         'aria-label': 'Document content',
         'aria-multiline': 'true',
-      },
+        // The browser can blur a focused editor when saving turns off contenteditable.
+        tabindex: (editorRef.current?.options.editable ?? editable) ? '0' : '-1',
+      }),
       handleClick: (view, _pos, event) => preventEditableLinkNavigation(view, event),
       handleDOMEvents: {
         click: preventEditableLinkNavigation,
@@ -91,22 +98,11 @@ export default function RichDocumentEditor({
         files.forEach((file) => uploadImage(file, editorRef.current!, setError));
         return true;
       },
-      handleKeyDown: (_view, event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-          event.preventDefault();
-          onSave();
-          return true;
-        }
-        return false;
-      },
+      handleKeyDown: (_view, event) => handleDocumentSaveShortcut(event, onSave),
     },
     onUpdate: ({ editor: current }) => {
       const value = current.getMarkdown();
-      setError(
-        new TextEncoder().encode(value).length > 1024 * 1024
-          ? 'This document exceeds 1 MiB. Remove an embedded image or shorten the content before saving.'
-          : undefined,
-      );
+      setError(undefined);
       onChange(value);
     },
   });
@@ -134,18 +130,25 @@ export default function RichDocumentEditor({
             : 'paragraph',
       font: String(context.editor?.getAttributes('documentFont').family ?? 'sans'),
       table: context.editor?.isActive('table') ?? false,
+      undo: context.editor?.can().undo() ?? false,
+      redo: context.editor?.can().redo() ?? false,
     }),
   });
   const insert = (kind: string) => {
     setInsertOpen(false);
     if (!editor || !editable) return;
+    if (kind === 'image') {
+      // The dialog should return focus to the toolbar, even when opened from a menu item.
+      insertTrigger.current?.focus();
+      setImageUrl('');
+      setImageAlt('');
+      setImageOpen(true);
+      return;
+    }
     const chain = editor.chain().focus();
     switch (kind) {
       case 'table':
         chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
-        break;
-      case 'image':
-        setImageOpen(true);
         break;
       case 'bullet':
         chain.toggleBulletList().run();
@@ -283,6 +286,7 @@ export default function RichDocumentEditor({
               label="Insert content"
               anchor={
                 <Button
+                  ref={insertTrigger}
                   size="sm"
                   variant="ghost"
                   icon={<IconPlusOutline16 />}
@@ -316,10 +320,26 @@ export default function RichDocumentEditor({
                   : []),
               ]}
             />
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().undo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.undo}
+              tabIndex={selected?.undo ? undefined : -1}
+              onClick={() => {
+                if (selected?.undo) editor?.commands.undo();
+              }}
+            >
               Undo
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().redo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.redo}
+              tabIndex={selected?.redo ? undefined : -1}
+              onClick={() => {
+                if (selected?.redo) editor?.commands.redo();
+              }}
+            >
               Redo
             </Button>
           </>
@@ -362,11 +382,14 @@ export default function RichDocumentEditor({
             <Button onClick={() => upload.current?.click()}>Upload image</Button>
             <Button
               variant="primary"
-              disabled={!safeDocumentImage(imageUrl)}
+              disabled={!imageSrc}
               onClick={() => {
-                if (safeDocumentImage(imageUrl))
-                  editor?.chain().focus().setImage({ src: imageUrl, alt: imageAlt }).run();
-                setImageOpen(false);
+                if (
+                  imageSrc &&
+                  editable &&
+                  editor?.commands.setImage({ src: imageSrc, alt: imageAlt })
+                )
+                  setImageOpen(false);
               }}
             >
               Insert image
@@ -374,14 +397,23 @@ export default function RichDocumentEditor({
           </>
         }
       >
-        <label className="document-field">
-          Image URL
+        <div className="document-field">
+          <label htmlFor={imageUrlId}>Image URL</label>
           <Input
+            id={imageUrlId}
             value={imageUrl}
             onChange={(event) => setImageUrl(event.target.value)}
             placeholder="https://…"
+            data-initial-focus="true"
+            aria-invalid={invalidImageUrl || undefined}
+            aria-describedby={invalidImageUrl ? `${imageUrlId}-error` : undefined}
           />
-        </label>
+          {invalidImageUrl && (
+            <span id={`${imageUrlId}-error`} className="field__error" role="alert">
+              Enter a full HTTP or HTTPS URL, or a supported PNG, JPEG, GIF or WebP data URL.
+            </span>
+          )}
+        </div>
         <label className="document-field">
           Description
           <Input value={imageAlt} onChange={(event) => setImageAlt(event.target.value)} />

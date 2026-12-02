@@ -113,9 +113,25 @@ export function duplicateActionTargetLabels(
   return labels;
 }
 
+/**
+ * Extracts the disambiguation suffix (parent context and/or short ID) from a
+ * target label produced by `duplicateActionTargetLabels`.
+ */
+export function actionTargetContext(
+  label: string,
+  actionTargetLabel: string | undefined,
+): string | undefined {
+  if (actionTargetLabel === undefined) return undefined;
+  const prefix = `${label}, `;
+  return actionTargetLabel.startsWith(prefix)
+    ? actionTargetLabel.slice(prefix.length)
+    : actionTargetLabel !== label
+      ? actionTargetLabel
+      : undefined;
+}
+
 export function sandboxTreeActionLabels(
   groups: readonly { readonly items: readonly TreeProps['items'][number][] }[],
-  route: TreeProps['route'],
   refreshError: TreeProps['refreshError'],
   currentTask: TreeProps['currentTask'],
 ): {
@@ -138,17 +154,9 @@ export function sandboxTreeActionLabels(
       });
       for (const workspace of workspaces) {
         if (workspace.status === 'removed') continue;
-        const selectedAgent =
-          route.kind === 'agent'
-            ? workspace.agents.find((agent) => agent.id === route.agentId)
-            : undefined;
-        const workspaceLabel =
-          selectedAgent?.runtimeMetadata?.workingDirectory?.trim() ||
-          workspace.path ||
-          workspace.name;
         workspaceTargets.push({
           id: workspace.id,
-          label: workspaceLabel,
+          label: workspace.path || workspace.name,
           context: [sandbox.name],
         });
         for (const agent of workspace.agents) {
