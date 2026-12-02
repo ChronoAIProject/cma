@@ -282,7 +282,7 @@ pub(super) async fn prepare_agent_with_conversation(
             home_identity: status.home_identity,
             boot_id: status.boot_id,
         },
-        workspace_id: Some(agent.workspace_id.to_string()),
+        workspace_id: None,
     };
     let workspace_operation =
         layer2_core::DeterministicKeyTree::new(agent.workspace_id.as_str(), "fixture-recovery", 1)
@@ -358,6 +358,7 @@ pub(super) async fn prepare_agent_with_conversation(
                 payload,
                 MutationProvenance {
                     originating_fence: 2,
+                    workspace_id: Some(agent.workspace_id.to_string()),
                     ..provenance
                 },
             ),
