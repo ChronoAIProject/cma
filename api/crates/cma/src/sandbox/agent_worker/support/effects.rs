@@ -12,9 +12,9 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, O
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication, AgentStartupReady, SandboxStoreError,
 };
+use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{MutationProvenance, WorktreeTarget};
-use layer3_adapter::AdapterError;
 
 use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep, RegisteredAgentOperations};
 use crate::sandbox::worker::fenced_timeout::{
@@ -59,29 +59,6 @@ impl From<SandboxStoreError> for AgentOpenError {
     fn from(error: SandboxStoreError) -> Self {
         match error {
             SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
-                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
-            }
-            _ => PhaseBError::Fatal.into(),
-        }
-    }
-}
-
-impl From<AdapterError> for AgentOpenError {
-    fn from(error: AdapterError) -> Self {
-        match error {
-            AdapterError::StaleFence { .. } => Self::StaleFence,
-            AdapterError::AccessRevoked => Self::Superseded,
-            error @ AdapterError::RuntimeStartupHold(_) => {
-                super::super::ledger_telemetry::observe(&super::adapter_failure(error));
-                Self::StartupHold
-            }
-            error @ AdapterError::RuntimeLedgerHold(_) => {
-                super::super::ledger_telemetry::observe(&super::adapter_failure(error));
-                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
-            }
-            AdapterError::Unavailable(_)
-            | AdapterError::RuntimeCapacity(_)
-            | AdapterError::AtCapacity(_) => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()
             }
             _ => PhaseBError::Fatal.into(),
@@ -239,6 +216,17 @@ impl AgentOperationClaim {
                 Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
                 Confirmed::StaleFence => return Ok(Outcome::StaleFence),
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
+            }
+            if context.lease.op_kind == MajorOpKind::StopAgent
+                && !matches!(
+                    store
+                        .get_workspace(&self.workspace_id)
+                        .await?
+                        .map(|workspace| workspace.status),
+                    Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing)
+                )
+            {
+                return Ok(Outcome::Superseded);
             }
             if !scope_is_current() {
                 return Ok(Outcome::Superseded);

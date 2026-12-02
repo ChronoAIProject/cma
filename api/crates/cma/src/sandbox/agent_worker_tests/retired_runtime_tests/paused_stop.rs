@@ -12,7 +12,9 @@ use crate::store::{
 use layer2_core::agent_ownership::{AgentPlacementTarget, WorkScope};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentControlResult, AgentControlStoreError, AgentStopRequest};
-use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
+use layer2_core::sandbox::{
+    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxHomeRecovery,
+};
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use sha2::{Digest, Sha256};
 
@@ -76,6 +78,21 @@ pub(super) async fn park_parent(
             )
             .unwrap(),
         );
+    } else {
+        // Contract 4 retains the attached home without an archive checkpoint.
+        // Seed that exact authority before persisting a Paused parent.
+        let home = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: home.identity().unwrap(),
+            source_generation: sandbox.lifecycle.runtime_generation_high_water,
+            resume_pause: None,
+        }));
     }
     sandbox.status = SandboxStatus::Paused;
     sandbox.runtime = None;

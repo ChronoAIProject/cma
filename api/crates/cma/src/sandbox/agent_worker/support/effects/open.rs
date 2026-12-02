@@ -7,15 +7,39 @@ use layer3_adapter::wire::v4::{
     PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeRequest,
     RuntimeIdentity,
 };
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
+use layer3_adapter::{AdapterError, AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady,
-    AgentWorker, Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError,
-    VerifiedAgentOpen,
+    ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
+    Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
-use crate::sandbox::agent_worker::{inspection_park, startup_timing::StartupTiming};
+use crate::sandbox::agent_worker::{
+    inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
+};
+
+impl From<AdapterError> for AgentOpenError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::StaleFence { .. } => Self::StaleFence,
+            AdapterError::AccessRevoked => Self::Superseded,
+            error @ AdapterError::RuntimeStartupHold(_) => {
+                ledger_telemetry::observe(&adapter_failure(error));
+                Self::StartupHold
+            }
+            error @ AdapterError::RuntimeLedgerHold(_) => {
+                ledger_telemetry::observe(&adapter_failure(error));
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            AdapterError::Unavailable(_)
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::AtCapacity(_) => {
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            _ => PhaseBError::Fatal.into(),
+        }
+    }
+}
 
 impl AgentOperationClaim {
     pub(super) async fn open(
