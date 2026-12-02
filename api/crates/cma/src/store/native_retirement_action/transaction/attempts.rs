@@ -1,32 +1,33 @@
 use super::*;
 
+pub(in crate::store::native_retirement_action) enum RetirementTransactionStart {
+    Runner,
+    CallerScope,
+}
+
 impl MongoSandboxStore {
     pub(in crate::store) async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError> {
-        self.retirement_transaction_attempts(
-            async |tx| {
-                start_transaction(tx).await?;
-                Ok(apply(tx).await)
-            },
-            confirm,
-        )
-        .await
+        self.retirement_transaction_attempts(RetirementTransactionStart::Runner, apply, confirm)
+            .await
     }
 
     pub(in crate::store::native_retirement_action) async fn retirement_transaction_attempts<T>(
         &self,
-        attempt_body: impl AsyncFn(
-            &mut ClientSession,
-        ) -> Result<Result<T, ApplyError>, mongodb::error::Error>,
+        start: RetirementTransactionStart,
+        apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError> {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
-            let result = match attempt_body(&mut tx).await.map_err(unavailable)? {
+            if matches!(start, RetirementTransactionStart::Runner) {
+                start_transaction(&mut tx).await.map_err(unavailable)?;
+            }
+            let result = match apply(&mut tx).await {
                 Ok(result) => result,
                 Err(error) => {
                     let aborted = tx.abort_guarded().await;
