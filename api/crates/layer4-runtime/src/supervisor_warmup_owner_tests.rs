@@ -56,7 +56,7 @@ pub(super) async fn adopt_with_sandbox_ownership(
     let mut both = sandbox_headers(&initial_owner);
     let agent_owner = TransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
-        agent_id: adopt.request.resources.agent_id.to_string(),
+        agent_id: adopt.request.resources.agent_id.as_str().to_owned(),
         instance_id: "agent-manager".into(),
         epoch: 1,
     };
