@@ -5,6 +5,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::ids::WorkspaceId;
+
 /// The number of durable shard buckets, independent of the worker count.
 pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
@@ -56,6 +58,15 @@ impl DeterministicKeyTree {
     /// Scope a supervisor action to the operation generation that admitted it.
     pub fn supervisor_operation_key(&self, action: &str) -> DerivedOpKey {
         self.effect_key("supervisor", action)
+    }
+
+    /// Identify a newly admitted profile Workspace within the receiver's ID limit.
+    pub fn bootstrap_workspace_id(&self, profile_index: u16) -> WorkspaceId {
+        let key = match profile_index {
+            0 => self.supervisor_operation_key("default-workspace"),
+            index => self.supervisor_operation_key(&format!("profile-workspace-{index}")),
+        };
+        WorkspaceId(format!("wks_{}", &key.as_str()[..60]))
     }
 
     /// Identify funding for an admitted runtime generation. The adapter keeps
