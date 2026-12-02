@@ -14,6 +14,14 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
     fixture.run_startup(&admitted.id).await;
     let ready = harness.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
+    let sandbox = harness
+        .store
+        .get_sandbox(&ready.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sandbox.runtime.unwrap().provision_generation, Some(2));
+    assert_eq!(ready.conversation.runtime_generation, Some(1));
     let caller = Caller::new(
         ready.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
