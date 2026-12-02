@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { segment } from './client';
-
-import { parseActivitySnapshot, type ActivityPage } from './channelActivitySnapshot';
+import { openChannelActivity } from '../data/services/activity';
+import type { ActivityPage } from './channelActivitySnapshot';
 
 export type {
   ActivityConsumer,
@@ -26,43 +25,17 @@ export function useChannelActivity(channelId: string, owner: string, active: boo
   }
   useEffect(() => {
     if (!active) return;
-    let current = true;
-    if (typeof EventSource === 'undefined') return;
-    const stream = new EventSource(
-      `/api/event-gateway/v1/channels/${segment(channelId)}/activity/stream`,
-      { withCredentials: true },
-    );
-    const receive = (event: MessageEvent<string>) => {
-      if (!current) return;
-      try {
-        const page = parseActivitySnapshot(JSON.parse(event.data));
+    return openChannelActivity(
+      channelId,
+      (page) => {
         setStored({ scope, page });
         setConnection({ scope, status: 'live' });
-      } catch {
-        current = false;
-        stream.close();
-        setConnection({ scope, status: 'disconnected' });
-      }
-    };
-    stream.addEventListener('activity', receive as EventListener);
-    stream.addEventListener('reset', receive as EventListener);
-    stream.onerror = () => {
-      if (!current) return;
-      if (stream.readyState === EventSource.CLOSED) {
-        current = false;
-        stream.close();
-        setConnection({ scope, status: 'disconnected' });
-      } else {
-        // Native EventSource retains Last-Event-ID across transient reconnects.
-        setConnection({ scope, status: 'reconnecting' });
-      }
-    };
-    return () => {
-      current = false;
-      stream.close();
-    };
+      },
+      (status) => setConnection({ scope, status }),
+    );
   }, [channelId, scope, active, revision]);
   return {
+    history: active ? { channelId, owner } : undefined,
     page: stored?.scope === scope ? stored.page : undefined,
     connection: connection.scope === scope ? connection.status : 'connecting',
     retry: () => {
@@ -72,4 +45,6 @@ export function useChannelActivity(channelId: string, owner: string, active: boo
   };
 }
 
-export type ChannelActivityFeed = ReturnType<typeof useChannelActivity>;
+export type ChannelActivityFeed = Omit<ReturnType<typeof useChannelActivity>, 'history'> & {
+  readonly history?: { readonly channelId: string; readonly owner: string };
+};
