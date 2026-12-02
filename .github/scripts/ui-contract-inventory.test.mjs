@@ -9,7 +9,10 @@ import {
   contracts,
   validateInventory,
 } from "../../web/scripts/ui-contracts/inventory.mjs";
-import { verifyCoverageFloor } from "../../web/scripts/ui-contracts/coverage-floor.mjs";
+import {
+  verifyBaseCoverage,
+  verifyCoverageFloor,
+} from "../../web/scripts/ui-contracts/coverage-floor.mjs";
 import { verifyContractSources } from "../../web/scripts/ui-contracts/source-contracts.mjs";
 import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-report.mjs";
 import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
@@ -65,20 +68,62 @@ test("missing source, missing entry and a removed primitive import fail validati
   }
 });
 
+test("the base floor rejects deletion, demotion and matrix removal in slice descriptors", () => {
+  const base = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const slice = contracts.entries.find(
+    ({ id, status, browser }) =>
+      id.startsWith("slice-") &&
+      status === "migrated" &&
+      browser.some(({ cases }) => cases.length > 1),
+  );
+  assert.ok(
+    slice,
+    "Expected a committed slice descriptor with a multi-case matrix",
+  );
+  const mutations = [
+    [
+      "deletion",
+      (data, index) => data.entries.splice(index, 1),
+      /Removed or demoted/,
+    ],
+    [
+      "demotion",
+      (data, index) => {
+        data.entries[index].status = "planned";
+        data.entries[index].browser = [];
+      },
+      /Removed or demoted/,
+    ],
+    [
+      "matrix removal",
+      (data, index) => {
+        data.entries[index].browser
+          .find(({ cases }) => cases.length > 1)
+          .cases.pop();
+      },
+      /Removed browser matrix case/,
+    ],
+  ];
+  for (const [label, mutate, message] of mutations) {
+    const changed = structuredClone(contracts);
+    mutate(
+      changed,
+      changed.entries.findIndex(({ id }) => id === slice.id),
+    );
+    assert.throws(
+      () => verifyBaseCoverage(base, root, validateInventory(changed)),
+      message,
+      label,
+    );
+  }
+});
+
 test("PR inventory keeps existing coverage and bounded exceptions", () => {
   const base = process.env.CMA_UI_CONTRACT_BASE;
-  if (base) {
-    assert.match(base, /^[a-f0-9]{40}$/);
-    const previous = execFileSync(
-      "git",
-      ["show", `${base}:web/scripts/ui-contract-inventory.json`],
-      {
-        cwd: root,
-        encoding: "utf8",
-      },
-    );
-    verifyCoverageFloor(JSON.parse(previous));
-  }
+  if (base) verifyBaseCoverage(base, root);
   for (const mutate of [
     (data) => data.entries.shift(),
     (data) => {

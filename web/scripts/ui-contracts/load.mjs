@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 
 const sliceName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+\.json$/;
 const sourcePath = /^src\/(?:[\w-]+\/)*(?:[\w.-]+\.tsx?)?$/;
@@ -9,15 +9,29 @@ function readJson(url) {
   return JSON.parse(readFileSync(url, 'utf8'));
 }
 
-function descriptors(web, directory) {
-  const root = new URL(`scripts/${directory}/`, web);
-  if (!existsSync(root)) return [];
-  return readdirSync(root)
+function workingTree(web) {
+  return {
+    list: (directory) => {
+      const url = new URL(directory, web);
+      return statSync(url, { throwIfNoEntry: false }) ? readdirSync(url) : [];
+    },
+    read: (path) => readJson(new URL(path, web)),
+    type: (path) => {
+      const stat = statSync(new URL(path, web), { throwIfNoEntry: false });
+      return stat?.isDirectory() ? 'tree' : stat?.isFile() ? 'blob' : undefined;
+    },
+  };
+}
+
+function descriptors(files, directory) {
+  const root = `scripts/${directory}/`;
+  return files
+    .list(root)
     .filter((name) => name.endsWith('.json'))
     .sort()
     .map((name) => {
       if (!sliceName.test(name)) throw new Error(`Invalid migration slice name: ${name}`);
-      return [name, readJson(new URL(name, root))];
+      return [name, files.read(root + name)];
     });
 }
 
@@ -25,17 +39,16 @@ function contains(scope, file) {
   return scope === file || (scope.endsWith('/') && file.startsWith(scope));
 }
 
-export function loadMigrationCoverage(web) {
+export function loadMigrationCoverage(web, files = workingTree(web)) {
   const coverage = [];
-  for (const [slice, entries] of descriptors(web, 'migration-slices')) {
+  for (const [slice, entries] of descriptors(files, 'migration-slices')) {
     if (!Array.isArray(entries) || !entries.length)
       throw new Error(`Missing migration coverage: ${slice}`);
     for (const { source, rules, exceptions = {} } of entries) {
       const directory = typeof source === 'string' && source.endsWith('/');
       if (typeof source !== 'string' || source === 'src/' || !sourcePath.test(source))
         throw new Error(`Invalid migration source: ${slice}`);
-      const stat = statSync(new URL(source, web), { throwIfNoEntry: false });
-      if (!(directory ? stat?.isDirectory() : stat?.isFile()))
+      if (files.type(source) !== (directory ? 'tree' : 'blob'))
         throw new Error(`Missing migration source: ${source}`);
       if (
         !Array.isArray(rules) ||
@@ -84,11 +97,11 @@ export function loadUiContracts(web) {
   return [...entries, ...loadUiDescriptors(web, entries)];
 }
 
-export function loadUiDescriptors(web, baseline = []) {
+export function loadUiDescriptors(web, baseline = [], files = workingTree(web)) {
   const entries = [];
-  const coverage = loadMigrationCoverage(web);
+  const coverage = loadMigrationCoverage(web, files);
   const identities = new Set(baseline.map(({ source, primitive }) => `${source}:${primitive}`));
-  for (const [slice, rows] of descriptors(web, 'ui-contracts')) {
+  for (const [slice, rows] of descriptors(files, 'ui-contracts')) {
     if (!Array.isArray(rows) || !rows.length) throw new Error(`Missing UI contracts: ${slice}`);
     for (const row of rows) {
       const { source, primitive, status, scenario, browserSpec } = row;
@@ -96,7 +109,7 @@ export function loadUiDescriptors(web, baseline = []) {
         typeof source !== 'string' ||
         !sourcePath.test(source) ||
         source.endsWith('/') ||
-        !statSync(new URL(source, web), { throwIfNoEntry: false })?.isFile() ||
+        files.type(source) !== 'blob' ||
         !['data', 'state', 'form', 'useFocusRecovery', 'useAsyncAction'].includes(primitive) ||
         !['planned', 'migrated'].includes(status) ||
         typeof scenario !== 'string' ||
@@ -110,7 +123,7 @@ export function loadUiDescriptors(web, baseline = []) {
         status === 'migrated' &&
         (typeof browserSpec !== 'string' ||
           !browserPath.test(browserSpec) ||
-          !statSync(new URL(`e2e/${browserSpec}`, web), { throwIfNoEntry: false })?.isFile())
+          files.type(`e2e/${browserSpec}`) !== 'blob')
       )
         throw new Error(`Missing migration browser check for ${source}`);
       if (

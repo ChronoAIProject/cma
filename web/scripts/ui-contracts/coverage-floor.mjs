@@ -1,5 +1,45 @@
 import assert from 'node:assert/strict';
-import { contracts, migrated, validateInventory } from './inventory.mjs';
+import { execFileSync } from 'node:child_process';
+import { contracts, inventoryFromDescriptors, migrated, validateInventory } from './inventory.mjs';
+import { loadUiDescriptors } from './load.mjs';
+
+export function verifyBaseCoverage(base, cwd, current = contracts) {
+  assert.match(base, /^[a-f0-9]{40}$/);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  const listed = git('ls-tree', '-rtz', '--full-tree', base, '--', 'web');
+  const tree = new Map(
+    listed
+      .split('\0')
+      .filter(Boolean)
+      .map((record) => {
+        const separator = record.indexOf('\t');
+        const [, type] = record.slice(0, separator).split(' ');
+        return [record.slice(separator + 1 + 'web/'.length), type];
+      }),
+  );
+  const files = {
+    list: (directory) =>
+      [...tree.keys()]
+        .filter((path) => path.startsWith(directory))
+        .map((path) => path.slice(directory.length))
+        .filter((name) => !name.includes('/')),
+    read: (path) => JSON.parse(git('show', `${base}:web/${path}`)),
+    type: (path) => tree.get(path.replace(/\/$/, '')),
+  };
+  const central = files.read('scripts/ui-contract-inventory.json');
+  const legacy = Array.isArray(central);
+  const descriptors = loadUiDescriptors(undefined, legacy ? central : central.entries, files);
+  if (legacy) {
+    verifyCoverageFloor(central, current);
+    if (descriptors.length)
+      verifyCoverageFloor(
+        inventoryFromDescriptors({ version: 2, entries: [], exceptions: [] }, descriptors),
+        { ...current, exceptions: [] },
+      );
+    return;
+  }
+  verifyCoverageFloor(inventoryFromDescriptors(central, descriptors), current);
+}
 
 export function verifyCoverageFloor(base, current = contracts) {
   if (Array.isArray(base)) {

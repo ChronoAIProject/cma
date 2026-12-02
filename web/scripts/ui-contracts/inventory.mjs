@@ -149,8 +149,8 @@ export function validateInventory(data) {
   return { ...data, entries };
 }
 
-export function loadInventory(web, central = inventory) {
-  const migrationEntries = loadUiDescriptors(web, central.entries).map(
+export function inventoryFromDescriptors(central, descriptors) {
+  const migrationEntries = descriptors.map(
     ({ browserSpec, scenario, cases = [{ project: 'chromium', suffix: '' }], ...entry }) => ({
       ...entry,
       id: `slice-${entry.source.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${entry.primitive.toLowerCase()}`,
@@ -170,6 +170,10 @@ export function loadInventory(web, central = inventory) {
   );
 
   return validateInventory({ ...central, entries: [...central.entries, ...migrationEntries] });
+}
+
+export function loadInventory(web, central = inventory) {
+  return inventoryFromDescriptors(central, loadUiDescriptors(web, central.entries));
 }
 
 export const contracts = loadInventory(new URL('../../', import.meta.url));
