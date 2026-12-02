@@ -55,10 +55,12 @@ pub(super) async fn bootstrap(
     release: &crate::Release<'_>,
 ) -> crate::Result<()> {
     let db = &runner.db;
-    if index_ready(db).await? {
+    let manifest = bootstrap_manifest(db).await?;
+    let status = runner.status(manifest).await?;
+    let active_bootstrap = status["active"].as_str() == Some(manifest.id);
+    if index_ready(db).await? && !active_bootstrap {
         return Ok(());
     }
-    let manifest = bootstrap_manifest(db).await?;
     runner
         .apply(
             manifest,
@@ -256,6 +258,106 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
         )
         .await
         .unwrap();
+    require_revive_predecessor_evidence(&db).await.unwrap();
+    db.drop().await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn revive_drain_bootstrap_resumes_active_index_receipts() {
+    use super::{runner, LEDGER};
+    use crate::Release;
+    use mongodb::bson::DateTime;
+
+    for uncertain in [false, true] {
+        let db = crate::tests::fixture().await;
+        crate::tests::grant_fixture_operator(&db, LEDGER).await;
+        let runner = runner(&db).await.unwrap();
+        runner
+            .activate("fixture cutover drained writers")
+            .await
+            .unwrap();
+        let manifest = bootstrap_manifest(&db).await.unwrap();
+        let release = || {
+            Release {
+            source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        }
+        };
+        let lease = runner.claim(manifest, &release(), false).await.unwrap();
+        let effect = "fixture-index-effect";
+        if uncertain {
+            runner
+                .begin_effect(
+                    &lease,
+                    effect,
+                    "createIndexes",
+                    &doc! {"createIndexes": super::convergence::SANDBOXES},
+                )
+                .await
+                .unwrap();
+            // Model a server-side acknowledgement that the old worker never records.
+            db.collection::<Document>(super::convergence::SANDBOXES)
+                .create_index(revive_drain_index())
+                .await
+                .unwrap();
+        } else {
+            crate::effects::scope(runner.clone(), lease.clone(), register_index(&db))
+                .await
+                .unwrap();
+        }
+        assert!(index_ready(&db).await.unwrap());
+        assert!(!runner.completed(manifest).await.unwrap());
+        runner
+            .rows
+            .update_one(
+                doc! {"_id":"runner"},
+                doc! {"$set":{"expires_at":DateTime::from_millis(0)}},
+            )
+            .await
+            .unwrap();
+        if uncertain {
+            let pending = runner.pending_effect().await.unwrap().unwrap();
+            assert!(bootstrap(&runner, &release()).await.is_err());
+            assert_eq!(runner.pending_effect().await.unwrap(), Some(pending));
+            runner
+                .reconcile(
+                    manifest,
+                    &lease.attempt,
+                    lease.fence,
+                    effect,
+                    "fixture drained prior index request",
+                )
+                .await
+                .unwrap();
+        }
+        bootstrap(&runner, &release()).await.unwrap();
+        assert!(runner.completed(manifest).await.unwrap());
+        assert!(runner.status(manifest).await.unwrap()["active"].is_null());
+        assert!(runner.pending_effect().await.unwrap().is_none());
+        assert!(index_ready(&db).await.unwrap());
+        db.drop().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn revive_drain_bootstrap_adopts_preexisting_index_on_idle_ledger() {
+    let db = crate::tests::fixture().await;
+    db.collection::<Document>(super::convergence::SANDBOXES)
+        .create_index(revive_drain_index())
+        .await
+        .unwrap();
+    let runner = super::runner(&db).await.unwrap();
+    let manifest = bootstrap_manifest(&db).await.unwrap();
+    bootstrap(&runner, &crate::Release {
+        source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    }).await.unwrap();
+    assert!(!runner.completed(manifest).await.unwrap());
+    assert!(runner.status(manifest).await.unwrap()["active"].is_null());
     require_revive_predecessor_evidence(&db).await.unwrap();
     db.drop().await.unwrap();
 }
