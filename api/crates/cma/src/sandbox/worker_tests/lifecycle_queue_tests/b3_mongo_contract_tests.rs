@@ -1,6 +1,12 @@
 use super::*;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
+    retained_dispatch_fixture_scope, retained_fixture_scope,
+};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+
+#[path = "provider_replay_tests.rs"]
+mod provider_replay_tests;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
@@ -107,17 +113,21 @@ pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
         ..Default::default()
     });
     let worker = retained_worker(store.clone(), adapter).await;
-    let (handle, observed) = worker
-        .resume_retained_sandbox(
+    let (handle, observed) = retained_fixture_scope(
+        &store,
+        ctx,
+        "fixture-version",
+        worker.resume_retained_sandbox(
             &store,
             ctx,
             reviving,
             &source.runtime_version,
             ctx.runtime_generation,
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()
@@ -146,10 +156,13 @@ pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
         Vec::new(),
     )
     .unwrap();
-    let receipt = worker
-        .dispatch_retained_reopen(&store, ctx, reviving, &handle, &observed, batch)
-        .await
-        .unwrap();
+    let receipt = retained_dispatch_fixture_scope(
+        &store,
+        ctx,
+        worker.dispatch_retained_reopen(&store, ctx, reviving, &handle, &observed, batch),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         receipt
             .publish(&store, ctx, now, &layer2_core::now_rfc3339())
@@ -368,6 +381,10 @@ struct RetainedRuntimeObservation {
     failed_reopen_slot: Option<AgentId>,
     reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
     expected_resume_image: Option<String>,
+    provider_version_after_observation: Option<String>,
+    resume_calls: AtomicUsize,
+    resumed: AtomicBool,
+    stopped_inspections: AtomicUsize,
     received_credential_generation: std::sync::Mutex<Option<u64>>,
     received_credentials: std::sync::Mutex<Vec<layer3_adapter::RuntimeCredential>>,
 }
@@ -385,6 +402,12 @@ impl RetainedRuntimeObservation {
 
 #[async_trait::async_trait]
 impl SandboxAdapter for RetainedRuntimeObservation {
+    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl> {
+        self.expected_resume_image
+            .as_ref()
+            .map(|_| self as &dyn layer3_adapter::RetainedStartupPolicyControl)
+    }
+
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }
@@ -495,7 +518,10 @@ impl SandboxAdapter for RetainedRuntimeObservation {
             runtime: request.handle.clone(),
             generation: request.generation,
             controller_uid: authority.sandbox_uid.clone(),
-            resource_version: "fixture-version".into(),
+            resource_version: self
+                .provider_version_after_observation
+                .clone()
+                .unwrap_or_else(|| "fixture-version".into()),
             operation_id: operation_id.into(),
             action,
         })
@@ -542,6 +568,9 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         );
         assert_eq!(permit.generation, previous.generation);
         assert_eq!(permit.runtime, previous.handle);
+        assert_eq!(permit.resource_version, "fixture-version");
+        self.resume_calls.fetch_add(1, Ordering::SeqCst);
+        self.resumed.store(true, Ordering::SeqCst);
         Ok(previous.handle.clone())
     }
 
@@ -646,10 +675,14 @@ async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer(
     )
     .await;
     assert!(matches!(
-        pause_worker
-            .execute_admitted(&store, &pause_context, &pause_effects)
-            .await
-            .unwrap(),
+        retained_fixture_scope(
+            &store,
+            &pause_context,
+            "fixture-version",
+            pause_worker.execute_admitted(&store, &pause_context, &pause_effects)
+        )
+        .await
+        .unwrap(),
         Outcome::Published
     ));
     let paused = store.get_sandbox(&original.id).await.unwrap().unwrap();
@@ -698,10 +731,14 @@ async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer(
     let worker = retained_worker(store.clone(), adapter.clone()).await;
     let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
     assert!(matches!(
-        worker
-            .execute_admitted(&store, &context, &effects)
-            .await
-            .unwrap(),
+        retained_fixture_scope(
+            &store,
+            &context,
+            "fixture-version",
+            worker.execute_admitted(&store, &context, &effects)
+        )
+        .await
+        .unwrap(),
         Outcome::Published
     ));
     let active = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
@@ -770,7 +807,12 @@ async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
         Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await),
     )
     .await;
-    let paused = worker.execute_admitted(&store, &operation, &effects);
+    let paused = retained_fixture_scope(
+        &store,
+        &operation,
+        "fixture-version",
+        worker.execute_admitted(&store, &operation, &effects),
+    );
     tokio::pin!(paused);
     tokio::select! {
         () = adapter.checking_absence.notified() => {}
@@ -867,7 +909,12 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
     let adapter = Arc::new(RetainedRuntimeObservation::default());
     {
         let worker = retained_worker(store.clone(), adapter.clone()).await;
-        let pending = worker.execute_retained_pause(&store, &operation);
+        let pending = retained_fixture_scope(
+            &store,
+            &operation,
+            "fixture-version",
+            worker.execute_retained_pause(&store, &operation),
+        );
         tokio::pin!(pending);
         tokio::select! {
             () = adapter.checking_absence.notified() => {}
@@ -901,10 +948,14 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
         .unwrap();
     let restarted = retained_worker(readback.clone(), adapter.clone()).await;
     *adapter.cancellation_boot.lock().unwrap() = Some("b".repeat(32));
-    assert!(restarted
-        .fence_retained_pause_for_cancellation(&readback, &rollback, &current)
-        .await
-        .is_err());
+    assert!(retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current)
+    )
+    .await
+    .is_err());
     assert_eq!(
         readback.get_sandbox(&active.id).await.unwrap(),
         Some(current.clone())
@@ -914,11 +965,15 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
         Some(held)
     );
     *adapter.cancellation_boot.lock().unwrap() = active.runtime.as_ref().unwrap().boot_id.clone();
-    let replay_proof = restarted
-        .fence_retained_pause_for_cancellation(&readback, &rollback, &current)
-        .await
-        .unwrap()
-        .unwrap();
+    let replay_proof = retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let effects = retained_effects(
         &restarted,
         readback.clone(),
@@ -927,10 +982,14 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
     )
     .await;
     assert!(matches!(
-        restarted
-            .execute_admitted(&readback, &rollback, &effects)
-            .await
-            .unwrap(),
+        retained_fixture_scope(
+            &readback,
+            &rollback,
+            "fixture-version",
+            restarted.execute_admitted(&readback, &rollback, &effects)
+        )
+        .await
+        .unwrap(),
         Outcome::RolledBack
     ));
     let restored = store.get_sandbox(&active.id).await.unwrap().unwrap();
@@ -1138,11 +1197,15 @@ async fn revive_timeout_fences_before_failing_wake_command() {
         .unwrap();
     let worker = retained_worker(store.clone(), adapter.clone()).await;
     let publish = || async {
-        let receipt = worker
-            .fence_retained_revive_for_rollback(&store, &rollback, &current)
-            .await
-            .unwrap()
-            .expect("exact retained runtime has no compute");
+        let receipt = retained_fixture_scope(
+            &store,
+            &rollback,
+            "fixture-version",
+            worker.fence_retained_revive_for_rollback(&store, &rollback, &current),
+        )
+        .await
+        .unwrap()
+        .expect("exact retained runtime has no compute");
         receipt
             .publish(&store, &custody, &rollback, RollbackCause::Deadline, &at)
             .await
@@ -1345,7 +1408,12 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback() {
         SandboxWorker::retained_reopen_fixture_batch(&lease, runtime, &agent, tombstones, now_ms);
     let (result, rollback) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch,),
+            retained_dispatch_fixture_scope(
+                &store,
+                &ctx,
+                worker
+                    .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch,)
+            ),
             adapter.before_releasing_reply(
                 phases.mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused)),
             )
@@ -1392,7 +1460,12 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback() {
 
     let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
     let rollback_worker = retained_worker(store.clone(), provider.clone()).await;
-    let prove = rollback_worker.fence_retained_revive_for_rollback(&store, &fenced, &current);
+    let prove = retained_fixture_scope(
+        &store,
+        &fenced,
+        "fixture-version",
+        rollback_worker.fence_retained_revive_for_rollback(&store, &fenced, &current),
+    );
     tokio::pin!(prove);
     let receipt = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::select! {
@@ -1506,7 +1579,11 @@ async fn old_tombstone_cannot_remove_recreated_directory() {
     let observed = adapter.status().unwrap();
     let (batch, ()) = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
+            retained_dispatch_fixture_scope(
+                &store,
+                &ctx,
+                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch)
+            ),
             adapter.before_releasing_reply(async {
                 let row = rows.find_one(row_id.clone()).await.unwrap().unwrap();
                 let dispatch = row.get_document("op_revive_dispatch").unwrap();
@@ -1726,25 +1803,32 @@ async fn verify_mixed_reopen(failed_index: usize) {
         ..Default::default()
     });
     let worker = retained_worker(store.clone(), adapter).await;
-    let (handle, resumed) = worker
-        .resume_retained_sandbox(
+    let (handle, resumed) = retained_fixture_scope(
+        &store,
+        &ctx,
+        "fixture-version",
+        worker.resume_retained_sandbox(
             &store,
             &ctx,
             &reviving,
             &source.runtime_version,
             ctx.runtime_generation,
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     assert_eq!(resumed, observed);
-    let result = worker
-        .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch)
-        .await
-        .unwrap()
-        .publish(&store, &ctx, now_ms, &at)
-        .await
-        .unwrap();
+    let result = retained_dispatch_fixture_scope(
+        &store,
+        &ctx,
+        worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch),
+    )
+    .await
+    .unwrap()
+    .publish(&store, &ctx, now_ms, &at)
+    .await
+    .unwrap();
     assert_eq!(result, Confirmed::Applied(()));
     let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
     assert_eq!(active.status, SandboxStatus::Active);

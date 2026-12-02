@@ -327,6 +327,46 @@ pub(super) fn require_provider_placement(
         .map_err(super::support::retained_scope_error)
 }
 
+/// Rollback confirmation reports a withdrawn claim as an absent proof.
+pub(super) fn rollback_provider_placement(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+) -> layer3_adapter::Result<bool> {
+    rollback_scope_result(
+        crate::sandbox::worker::require_sandbox_provider_placement(ctx).map(|()| true),
+    )
+}
+
+pub(super) fn provider_replay_authorized(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    permit: &layer3_adapter::RuntimeTransitionPermit,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::{pause_suspend_replay_permit, revive_resume_replay_permit};
+    let scoped = match permit.action {
+        layer3_adapter::RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
+        layer3_adapter::RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
+    };
+    if !rollback_scope_result(scoped.map(|scoped| scoped.as_ref() == Some(permit)))? {
+        return Ok(false);
+    }
+    rollback_provider_placement(ctx)
+}
+
+fn rollback_scope_result(
+    result: Result<bool, crate::sandbox::worker::fenced_timeout::PhaseBError>,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    match result {
+        Ok(valid) => Ok(valid),
+        Err(PhaseBError::CustodyLost) => Ok(false),
+        Err(PhaseBError::RetryAfter(_)) => Err(AdapterError::Unavailable(
+            "retained provider scope temporarily unavailable".into(),
+        )),
+        Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
+            "retained provider scope refused".into(),
+        )),
+    }
+}
+
 pub(super) fn retained_revive_successor(
     sandbox: &Sandbox,
     source: &RuntimeAdoptionRequest,
