@@ -51,6 +51,7 @@ pub(crate) struct MongoAgentStartupCustody {
 pub(crate) struct ReservedPurge {
     pub(crate) authority_fence: u64,
     pub(crate) provenance: MutationProvenance,
+    pub(crate) open_payload_sha256: Option<String>,
 }
 
 impl MongoAgentStartupCustody {
@@ -249,8 +250,8 @@ impl Failure<'_> {
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
-        let reservation = self.rollback.bind_open_pin(&row, reservation)?;
-        if !self.bind_terminal_proof(&row, &reservation, &mut filter)? {
+        let mut reservation = self.rollback.bind_open_pin(&row, reservation)?;
+        if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
             return Ok(Confirmed::Superseded);
         }
         let current = read_agent(&row)?;
@@ -339,16 +340,23 @@ impl MongoAgentStartupCustody {
             .reserve(&self.store, &mut scope, &reservation)
             .await;
         let session = scope.release();
-        if !matches!(result, Ok(TransitionOutcome::Applied)) || !scope_is_current() {
+        let (transition, open_payload_sha256) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                return Err(error.into_store());
+            }
+        };
+        if transition != TransitionOutcome::Applied || !scope_is_current() {
             session.abort_guarded().await.map_err(unavailable)?;
-            result.map_err(ApplyError::into_store)?;
             return Ok(None);
         }
         match commit_transaction(session).await {
-            CommitOutcome::Committed if scope_is_current() => rollback
-                .purge_plan()
-                .map(Some)
-                .map_err(ApplyError::into_store),
+            CommitOutcome::Committed if scope_is_current() => {
+                let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
+                plan.open_payload_sha256 = open_payload_sha256;
+                Ok(Some(plan))
+            }
             CommitOutcome::Committed => Ok(None),
             CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
             CommitOutcome::Unknown(_) => Err(SandboxStoreError::Unavailable(

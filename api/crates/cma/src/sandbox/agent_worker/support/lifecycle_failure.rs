@@ -339,7 +339,7 @@ impl AgentOperationClaim {
         persistence: &dyn StartupAttemptPersistence,
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Option<Confirmed<QuiescenceProof>>, ExecError> {
+    ) -> Result<Option<Confirmed<StartupRollbackProof>>, ExecError> {
         let QuiescenceTarget::AgentSlot {
             slot,
             authority_fence,
@@ -399,9 +399,33 @@ impl AgentOperationClaim {
             .await
         {
             Ok(reply) => reply,
+            Err(AdapterError::Rejected(error))
+                if error.starts_with("agent_purge_checkout_retained: ") =>
+            {
+                let observed = error
+                    .strip_prefix("agent_purge_checkout_retained: ")
+                    .and_then(|detail| detail.split_once(": "))
+                    .ok_or(ExecError::MismatchedProof)?;
+                let effect_key = rollback
+                    .keys()
+                    .supervisor_operation_key("open_agent_complete");
+                let request_sha256 = plan.open_payload_sha256.ok_or(ExecError::MismatchedProof)?;
+                if observed.0 != effect_key.as_str() || observed.1.is_empty() {
+                    return Err(ExecError::MismatchedProof);
+                }
+                return Ok(Some(Confirmed::Applied(StartupRollbackProof::Worktree(
+                    StartupWorktreeRefusal {
+                        effect_key: effect_key.to_string(),
+                        request_sha256,
+                        detail: observed.1.to_owned(),
+                        observed_on_purge: true,
+                    },
+                ))));
+            }
             Err(error) => return Ok(purge_refusal(error)),
         };
         Self::verify_purge_reply(rollback, plan.authority_fence, reply)
+            .map(StartupRollbackProof::Purged)
             .map(Confirmed::Applied)
             .map(Some)
     }
@@ -446,7 +470,9 @@ impl AgentOperationClaim {
     }
 }
 
-pub(in crate::sandbox) fn purge_refusal(error: AdapterError) -> Option<Confirmed<QuiescenceProof>> {
+pub(in crate::sandbox) fn purge_refusal(
+    error: AdapterError,
+) -> Option<Confirmed<StartupRollbackProof>> {
     match error {
         AdapterError::StaleFence { .. } => Some(Confirmed::StaleFence),
         AdapterError::AccessRevoked => Some(Confirmed::Superseded),

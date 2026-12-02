@@ -33,6 +33,27 @@ pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedg
     Ok(doc! {"op_id": lease.op_id, "admission_key": identity.as_str()})
 }
 
+fn startup_effect_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
+    let has_recoveries = agent
+        .get_document("record")
+        .and_then(|record| record.get_document("work"))
+        .and_then(|work| work.get_array("worktree_recoveries"))
+        .is_ok_and(|recoveries| !recoveries.is_empty());
+    if !has_recoveries {
+        return startup_identity(agent);
+    }
+    let current =
+        super::super::agents::read_agent(agent).map_err(|_| CommandLedgerError::Corrupt)?;
+    let lease = current
+        .operation_lease()
+        .ok_or(CommandLedgerError::StaleClaim)?;
+    if lease.op_kind != MajorOpKind::StartAgent {
+        return Err(CommandLedgerError::StaleClaim);
+    }
+    crate::store::startup_open::startup_command_operation(agent, &current, lease)
+        .map_err(|_| CommandLedgerError::Corrupt)
+}
+
 pub(super) async fn verify_startup_replay(
     store: &MongoSandboxStore,
     agent_id: &AgentId,
@@ -115,7 +136,7 @@ impl MongoSandboxStore {
         let agent = failed_startup_agent(self, tx, agent_fence, receipt, hold)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
-        let startup = startup_identity(&agent)?;
+        let startup = startup_effect_identity(&agent)?;
         let row = self
             .agent_commands
             .find_one(doc! {"_id": command_id, "agent_id": agent_id, "startup_operation": &startup})
@@ -190,7 +211,6 @@ impl MongoSandboxStore {
         let agent = self
             .agents
             .find_one(doc! {"_id": agent_id.as_str()})
-            .projection(doc! {"status": 1, "op_lease": 1})
             .session(&mut *tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
@@ -201,7 +221,7 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         let command = records::read(&row)?;
-        let startup = startup_identity(&agent)?;
+        let startup = startup_effect_identity(&agent)?;
         if row.get_document("startup_operation").ok() != Some(&startup) {
             return Err(CommandLedgerError::StaleClaim.into());
         }

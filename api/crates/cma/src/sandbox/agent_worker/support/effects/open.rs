@@ -288,6 +288,7 @@ impl AgentOperationClaim {
                         effect_key: key.to_string(),
                         request_sha256: open_request_sha256.clone(),
                         detail: detail.to_owned(),
+                        observed_on_purge: false,
                     });
                 }
             }

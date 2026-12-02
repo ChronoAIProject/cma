@@ -38,6 +38,7 @@ pub(crate) struct AgentOperationClaim {
 pub(crate) struct AgentPurgePlan {
     pub(crate) authority_fence: u64,
     pub(crate) provenance: MutationProvenance,
+    pub(crate) open_payload_sha256: Option<String>,
 }
 
 #[derive(Debug)]
@@ -381,7 +382,7 @@ impl AgentOperationClaim {
                 };
                 match purged {
                     None => Ok(None),
-                    Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(StartupRollbackProof::Purged(proof))),
+                    Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(proof)),
                     Some(Confirmed::StaleFence) => {
                         let _ = stopped.set(Ok(Outcome::StaleFence));
                         Ok(None)

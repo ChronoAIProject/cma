@@ -66,6 +66,7 @@ pub(crate) struct StartupWorktreeRefusal {
     pub(crate) effect_key: String,
     pub(crate) request_sha256: String,
     pub(crate) detail: String,
+    pub(crate) observed_on_purge: bool,
 }
 
 impl StartupWorktreeRefusal {
@@ -92,6 +93,42 @@ impl StartupWorktreeRefusal {
             detail: format!("agent_worktree_checkout_retained: {}", self.detail),
         }
     }
+}
+
+/// The command keeps its original admission identity across a Worktree replacement.
+pub(in crate::store) fn startup_command_operation(
+    row: &Document,
+    agent: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<Document, SandboxStoreError> {
+    let keys = if agent.is_worktree_recovery_startup(lease) {
+        let origin = row
+            .get_document("startup_command_origin")
+            .map_err(invalid_command_origin)?;
+        let operation = origin.get_str("op_id").map_err(invalid_command_origin)?;
+        let fence = origin
+            .get_i64("originating_fence")
+            .map_err(invalid_command_origin)?;
+        let fence = u64::try_from(fence).map_err(invalid_command_origin)?;
+        if operation.is_empty() || fence == 0 || fence >= lease.originating_fence() {
+            return Err(invalid_command_origin("invalid recovered startup identity"));
+        }
+        let keys = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, fence);
+        return Ok(doc! {
+            "op_id": operation,
+            "admission_key": keys.supervisor_operation_key("open_agent_complete").as_str(),
+        });
+    } else {
+        lease.effect_keys(agent.id.as_str())
+    };
+    Ok(doc! {
+        "op_id": &lease.op_id,
+        "admission_key": keys.supervisor_operation_key("open_agent_complete").as_str(),
+    })
+}
+
+fn invalid_command_origin(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(format!("Invalid startup command origin: {error}"))
 }
 
 pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {

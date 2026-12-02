@@ -82,6 +82,7 @@ impl Rollback<'_> {
                 .op_fence
                 .checked_add(1)
                 .ok_or_else(|| invalid("Purge fence overflow"))?,
+            open_payload_sha256: None,
             provenance: MutationProvenance {
                 originating_fence: lease.originating_fence(),
                 runtime: RuntimeIdentity {
@@ -164,9 +165,9 @@ impl Rollback<'_> {
         store: &MongoSandboxStore,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
-    ) -> Result<TransitionOutcome, ApplyError> {
+    ) -> Result<(TransitionOutcome, Option<String>), ApplyError> {
         if !(self.scope_is_current)() {
-            return Ok(TransitionOutcome::Superseded);
+            return Ok((TransitionOutcome::Superseded, None));
         }
         let lease = &self.context.lease;
         let id = self.claim.agent.id.as_str();
@@ -174,14 +175,14 @@ impl Rollback<'_> {
         filter.insert("op_rollback_cause", doc! {"$exists": true});
         match check_fence(&store.agents, scope.session(), id, lease.op_fence).await? {
             FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
-            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+            FenceCheck::StaleFence => return Ok((TransitionOutcome::StaleFence, None)),
+            FenceCheck::Superseded => return Ok((TransitionOutcome::Superseded, None)),
         }
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
-            return Ok(TransitionOutcome::Superseded);
+            return Ok((TransitionOutcome::Superseded, None));
         };
         if row.contains_key(WORKTREE_REFUSAL) {
-            return Ok(TransitionOutcome::Superseded);
+            return Ok((TransitionOutcome::Superseded, None));
         }
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
@@ -190,7 +191,7 @@ impl Rollback<'_> {
             .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
-            return Ok(TransitionOutcome::Superseded);
+            return Ok((TransitionOutcome::Superseded, None));
         }
         // Allow an incumbent to reuse the exact reservation and a successor
         // for the same rollback to advance its receiver authority.
@@ -205,7 +206,11 @@ impl Rollback<'_> {
                 "startup_purge_reservation.open_payload_sha256": reservation.get("open_payload_sha256").ok_or_else(|| invalid("Missing reserved Open digest"))?,
                 "startup_purge_reservation.write_fence": {"$lt": signed(lease.op_fence, "Agent fence").map_err(invalid)?}},
         ]);
-        Ok(transition_with_fence_where(
+        let digest = reservation
+            .get_str("open_payload_sha256")
+            .ok()
+            .map(str::to_owned);
+        let outcome = transition_with_fence_where(
             &store.agents,
             scope.session(),
             id,
@@ -214,7 +219,8 @@ impl Rollback<'_> {
             filter,
             doc! {"$set": {"startup_purge_reservation": reservation}},
         )
-        .await?)
+        .await?;
+        Ok((outcome, digest))
     }
 }
 
