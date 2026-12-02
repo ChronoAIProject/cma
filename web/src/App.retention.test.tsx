@@ -86,6 +86,11 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => fireEvent.click(submit));
   await waitFor(() => expect(writes).toHaveLength(1));
   fireEvent.click(portalOption('Agent Manager'));
+  const pendingPrompt = await screen.findByRole('dialog', {
+    name: 'Leave before confirming the save?',
+  });
+  expect(window.location.pathname).toBe('/event-gateway');
+  fireEvent.click(within(pendingPrompt).getByRole('button', { name: 'Leave anyway' }));
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(gatewayMain).toBeInTheDocument();
   expect(screen.queryAllByRole('main')).not.toContain(gatewayMain);
@@ -438,8 +443,16 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   const gatewayNavigation = () =>
     within(screen.getByRole('navigation', { name: 'Event Gateway navigation' }));
   const openConsumers = gatewayNavigation().getByRole('button', { name: 'Consumers' });
-  await act(async () => fireEvent.click(openConsumers));
-  expect(screen.getByRole('region', { name: 'Consumer workspace' })).toBeVisible();
+  fireEvent.click(openConsumers);
+  const draftPrompt = () => screen.findByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(within(await draftPrompt()).getByRole('button', { name: 'Stay' }));
+  expect(window.location.pathname).toBe('/event-gateway');
+  expect(channelDraft).toBeVisible();
+  fireEvent.click(openConsumers);
+  fireEvent.click(
+    within(await draftPrompt()).getByRole('button', { name: 'Leave without saving' }),
+  );
+  expect(await screen.findByRole('region', { name: 'Consumer workspace' })).toBeVisible();
   expect(window.location.pathname).toBe('/bots');
   expect(currentService()).toBe('Service: Event Gateway');
   const consumersNavigation = gatewayNavigation();
@@ -464,6 +477,9 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(channelDraft);
   expect(channelDraft).toHaveValue('Retained channel configuration');
   fireEvent.click(portalOption('Agent Manager'));
+  fireEvent.click(
+    within(await draftPrompt()).getByRole('button', { name: 'Leave without saving' }),
+  );
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Keep my Agent draft');
