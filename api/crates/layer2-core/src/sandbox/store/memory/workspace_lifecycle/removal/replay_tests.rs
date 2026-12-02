@@ -15,6 +15,7 @@ enum ReplayCase {
     Terminal(OpExecPhase),
     Eligible,
     ChildRefusal,
+    RemovedTreeWithoutAgentProof,
     CorruptLineage,
     MixedOrphan,
 }
@@ -64,6 +65,7 @@ impl ReplayCase {
                 | Self::FencingRollback
                 | Self::Eligible
                 | Self::ChildRefusal
+                | Self::RemovedTreeWithoutAgentProof
                 | Self::CorruptLineage
                 | Self::MixedOrphan
         )
@@ -101,6 +103,7 @@ async fn workspace_removal_matrix_qualified_pause() {
     }
     verify_paused_removal_replay(ReplayCase::Eligible).await;
     verify_paused_removal_replay(ReplayCase::ChildRefusal).await;
+    verify_paused_removal_replay(ReplayCase::RemovedTreeWithoutAgentProof).await;
     verify_paused_removal_replay(ReplayCase::CorruptLineage).await;
 }
 
@@ -167,7 +170,10 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         tree.agent_id = Some(child.id.clone());
         tree.status = if matches!(
             case,
-            ReplayCase::Eligible | ReplayCase::MixedOrphan | ReplayCase::FencingRollback
+            ReplayCase::Eligible
+                | ReplayCase::MixedOrphan
+                | ReplayCase::FencingRollback
+                | ReplayCase::RemovedTreeWithoutAgentProof
         ) {
             WorktreeStatus::Removed
         } else {
@@ -327,7 +333,10 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     if case == ReplayCase::CorruptLineage {
         assert!(matches!(remove().await, Err(SandboxStoreError::Corrupt(_))));
     } else {
-        let expected = if case == ReplayCase::ChildRefusal {
+        let expected = if matches!(
+            case,
+            ReplayCase::ChildRefusal | ReplayCase::RemovedTreeWithoutAgentProof
+        ) {
             Err(SandboxStoreError::Conflict)
         } else {
             Ok(removing.clone())

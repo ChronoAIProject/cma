@@ -27,6 +27,21 @@ pub(super) fn settle_offline_child(
                 && tree.agent_id.as_ref() == Some(&before.id)
         })
         .ok_or(SandboxStoreError::Conflict)?;
+    if tree.status == WorktreeStatus::Removed {
+        // A removed checkout leaves the Agent slot to qualify independently.
+        let startup = state.agent_startup.get(&before.id);
+        let open_recorded =
+            startup.is_some_and(|state| state.open.is_some() || state.publication.is_some());
+        let never_opened = before.has_no_runtime_effects()
+            && before.work.original_open.is_none()
+            && before.work.worktree_recoveries.is_empty()
+            && before.work.cleanup_not_before.is_none()
+            && before.work.pre_restart_command_order.is_none()
+            && startup.is_none_or(|state| state.receiver_epoch.is_none());
+        if !open_recorded && !never_opened {
+            return Err(SandboxStoreError::Conflict);
+        }
+    }
     let worktree_removal =
         crate::sandbox::store::memory::agent_lifecycle::startup::offline_worktree_materialization(
             state, &before, workspace, tree,
