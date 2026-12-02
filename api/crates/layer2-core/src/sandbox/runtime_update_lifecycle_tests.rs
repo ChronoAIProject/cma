@@ -212,6 +212,11 @@ fn runtime_update_new_owner_work_supersedes_return_to_paused_intent() {
     value
         .begin_revive(SandboxReviveCause::RuntimeLost, NOW.into(), lease.clone())
         .unwrap();
+    value.lifecycle.interruption = Some(SandboxInterruption {
+        cause: SandboxInterruptionCause::RuntimeUnavailable,
+        detected_at: NOW.into(),
+        memory_limit_mib: value.profile.content.memory_mib,
+    });
     value.lifecycle.home_recovery.as_mut().unwrap().resume_pause = Some(SandboxRecoveryPause {
         notice: value.lifecycle.paused_notice.clone(),
     });
@@ -264,7 +269,9 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
     assert!(value.runtime.is_none());
     let recovery = value.in_flight_operation().unwrap();
     assert_eq!(recovery.op_kind, lease.op_kind);
-    assert_ne!(recovery.op_id, lease.op_id);
+    assert_eq!(recovery.op_id, lease.op_id);
+    assert_eq!(recovery.originating_fence(), lease.originating_fence());
+    assert_eq!(recovery.deadline_at_ms, lease.deadline_at_ms);
     assert!(recovery.op_fence > lease.op_fence);
     assert_eq!(
         value.admitted_runtime_update_target(),

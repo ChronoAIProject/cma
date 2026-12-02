@@ -114,9 +114,12 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
         SubjectId::new("owner"),
         crate::Authorization::new([Capability::UseOwnSandboxes]),
     );
+    let actor = ResourceActor::Human {
+        subject: owner.subject.clone(),
+    };
     let workspace_id = workspace(WorkspaceStatus::Ready).id;
     let (selected, parent) = service
-        .authorize_lifecycle_workspace(&owner, None, &workspace_id)
+        .authorize_lifecycle_workspace(&owner, Some(&actor), &workspace_id)
         .await
         .unwrap();
     let input = request(
@@ -126,14 +129,14 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
         },
     );
     let created = service
-        .create_for_lifecycle(&owner, None, &workspace_id, input.clone())
+        .create_for_lifecycle(&owner, Some(&actor), &workspace_id, input.clone())
         .await
         .unwrap();
     assert_eq!(created.workspace_id, selected.id);
     assert_eq!(created.sandbox_id, parent.id);
     assert_eq!(
         service
-            .create_for_lifecycle(&owner, None, &workspace_id, input)
+            .create_for_lifecycle(&owner, Some(&actor), &workspace_id, input)
             .await
             .unwrap()
             .id,

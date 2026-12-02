@@ -18,14 +18,19 @@ mod publication;
 
 impl MongoSandboxStore {
     #[cfg(test)]
-    pub(crate) async fn claimed_prepared_create_fixture(&self, mut parent: Sandbox) -> Sandbox {
+    pub(crate) async fn claimed_create_fixture(
+        &self,
+        mut parent: Sandbox,
+        request: serde_json::Value,
+    ) -> Sandbox {
         use crate::store::{
             CreateResult, LifecycleBehavior, LifecycleInput, MongoAgentLifecycleStore,
         };
         use layer2_core::resource_access::ResourceActor;
 
-        let mut record = read(&super::tests::settled_claimed_doc()).unwrap();
+        let mut record = read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
+        ownership.owner.clone_from(&parent.owner);
         let database = self.client.database(&self.sandboxes.namespace().db);
         let operations = MongoAgentLifecycleStore::open(&database).await.unwrap();
         let result = operations
@@ -36,8 +41,7 @@ impl MongoSandboxStore {
                     behavior: LifecycleBehavior::PromptRepository,
                     managed_agent_instructions: None,
                     setup_message: Some("Use the retained workspace".into()),
-                    request: serde_json::from_value(serde_json::json!({"name":"Prepared fixture"}))
-                        .unwrap(),
+                    request: serde_json::from_value(request).unwrap(),
                     resolved_image: None,
                     capacity: None,
                     sandbox_availability: Default::default(),
@@ -55,7 +59,6 @@ impl MongoSandboxStore {
         ownership.operation_id = operation_id;
         ownership.agent = Some(record.payload.plan.workspaces[0].agents[0].clone());
         parent.id = record.payload.id.clone();
-        parent.owner = ownership.owner.clone();
         parent.origin = SandboxOrigin::Lifecycle {
             operation_id: ownership.operation_id.clone(),
         };
@@ -63,10 +66,7 @@ impl MongoSandboxStore {
         parent.runtime = record.payload.runtime.clone();
         parent.lifecycle.home = record.payload.home.clone();
         parent.lifecycle.runtime_generation_high_water = 1;
-        parent
-            .credential
-            .reaches
-            .clone_from(&record.payload.plan.reaches);
+        parent.credential.reaches = record.payload.plan.reaches.clone();
         parent.work.execution = Some(record.payload.plan.execution);
         parent.work.prepared_installation_digest = record.payload.installed_request_sha256.clone();
         self.native_prepared

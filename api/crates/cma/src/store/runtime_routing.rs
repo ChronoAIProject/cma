@@ -1,5 +1,4 @@
 //! Durable provider choice per Sandbox generation, recorded before external dispatch.
-use futures_util::TryStreamExt;
 use layer3_adapter::{hosted::RuntimeRoutingStore, AdapterError};
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -19,6 +18,7 @@ use super::{
     transaction_terminal::GuardedTerminal as _,
 };
 
+mod reconciliation;
 mod route;
 mod startup;
 
@@ -166,49 +166,6 @@ impl MongoRuntimeRouting {
         self.record_initialization().await
     }
 
-    async fn reconcile_retained_rows(
-        &self,
-        allocate_new: bool,
-        pause: Option<Duration>,
-    ) -> Result<(), String> {
-        let initialized = self.initialized().await?;
-        let mut rows = self
-            .sandboxes
-            .find(doc! {})
-            .sort(doc! {"_id": 1})
-            .hint(Hint::Name("_id_".into()))
-            .batch_size(RECONCILE_BATCH)
-            .await
-            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?;
-        let mut processed = 0;
-        while let Some(row) = rows
-            .try_next()
-            .await
-            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?
-        {
-            if let Some(sandbox) = self.retained_candidate(row).await? {
-                if !allocate_new || !initialized || sandbox.runtime.is_some() {
-                    self.reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
-                        .await?;
-                }
-            }
-            processed += 1;
-            if processed == RECONCILE_BATCH {
-                if let Some(duration) = pause {
-                    tokio::time::sleep(duration).await;
-                }
-                processed = 0;
-            }
-        }
-        let quarantined = self
-            .sandboxes
-            .count_documents(doc! { (super::sandbox_quarantine::FIELD): { "$exists": true } })
-            .await
-            .map_err(|error| startup_io(&error, "cannot count quarantined Sandboxes"))?;
-        metrics::gauge!("cma_retained_sandbox_quarantined").set(quarantined as f64);
-        Ok(())
-    }
-
     async fn recorded(&self, key: &RouteKey<'_>) -> layer3_adapter::Result<Option<Backend>> {
         self.rows
             .find_one(key.filter())
@@ -276,19 +233,10 @@ impl MongoRuntimeRouting {
             }
             let sandbox =
                 super::sandboxes::read_sandbox(&source).map_err(|error| error.to_string())?;
-            let high_water = sandbox.lifecycle.runtime_generation_high_water.max(1);
-            let (generation, backend) = match &sandbox.runtime {
-                Some(runtime) => (
-                    runtime.provision_generation.unwrap_or(high_water),
-                    Some(Backend::from_runtime_id(&runtime.runtime_id)),
-                ),
-                None if !native => (high_water, Some(Backend::Opensandbox)),
-                None if initialized
-                    || sandbox.status == layer2_core::sandbox::SandboxStatus::Retired =>
-                {
-                    return Ok(())
-                }
-                None => (high_water, None),
+            let Some((generation, backend)) =
+                reconciliation::route_target(&sandbox, native, initialized)
+            else {
+                return Ok(());
             };
             let key = RouteKey::new(&self.deployment, id, generation)
                 .map_err(|error| error.to_string())?;

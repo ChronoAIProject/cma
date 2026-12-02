@@ -20,7 +20,8 @@ pub(super) async fn scope<T>(
 pub(super) fn active() -> bool {
     CURRENT.try_with(|_| ()).is_ok()
 }
-pub(super) async fn check_fence() -> mongodb::error::Result<()> {
+/// Renew the current migration lease during a scan between durable effects.
+pub async fn check_fence() -> mongodb::error::Result<()> {
     if let Ok(context) = CURRENT.try_with(Clone::clone) {
         context
             .runner

@@ -116,6 +116,13 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
 pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox {
     let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
     sandbox.id = SandboxId("sbx_operations".into());
+    sandbox.lifecycle.home = Some(Box::new(
+        crate::sandbox::lifecycle_test_support::retained_launch_home(&sandbox.id),
+    ));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    let binding = sandbox.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
     sandbox.revision = 1;
     store.create_sandbox(sandbox.clone()).await.unwrap();
     sandbox

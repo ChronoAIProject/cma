@@ -303,13 +303,18 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
         assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 1);
 
         let successor = execution.worker("successor");
-        for _ in 0..2 {
+        for attempt in 1_u64..=2 {
             assert_eq!(
                 successor.run_scheduled(id).await.unwrap(),
                 Duration::from_secs(1)
             );
-            assert_eq!(store.get_command(id).await.unwrap(), Some(queued.clone()));
+            let current = store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(current.revision, queued.revision + attempt * 2);
+            let mut expected = queued.clone();
+            expected.revision = current.revision;
+            assert_eq!(current, expected);
         }
+        let queued = store.get_command(id).await.unwrap().unwrap();
         assert_eq!(execution.attempts.load(Ordering::SeqCst), 3);
         assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 3);
 

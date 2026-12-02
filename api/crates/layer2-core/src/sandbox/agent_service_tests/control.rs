@@ -234,6 +234,13 @@ async fn agent_control_service_delete_refuses_a_ready_agent_until_stopped() {
     conflicted.status = AgentStatus::Stopped;
     conflicted.stopped_at = Some(NOW.into());
     conflicted.stop_reason = Some(AgentStopReason::Owner);
+    conflicted.hydrate_operation_lease(crate::sandbox::lifecycle::ActiveOpLease::successor(
+        None,
+        format!("start:{}", conflicted.id),
+        crate::sandbox::lifecycle::MajorOpKind::StartAgent,
+        "fixture-member".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+    ));
     conflicted.revision += 1;
     store
         .save_agent(conflicted.revision - 1, conflicted.clone())

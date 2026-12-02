@@ -122,6 +122,12 @@ impl ShardMembership {
         self.router.clone()
     }
 
+    /// The local Outbox lane that commit wakes, relay pokes and placement changes notify.
+    pub(super) fn outbox_wake(&self) -> Arc<Notify> {
+        let [_, _, _, outbox] = &self.wakes;
+        outbox.clone()
+    }
+
     pub(super) fn post_commit_wake(
         &self,
         relay: Option<&Arc<Relay>>,

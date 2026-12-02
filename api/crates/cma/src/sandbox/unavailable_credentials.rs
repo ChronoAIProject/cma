@@ -1,5 +1,6 @@
 //! Fail-closed Sandbox credential authority for trusted local authentication.
 
+#[cfg(test)]
 use std::time::SystemTime;
 
 use layer2_core::sandbox::Sandbox;
@@ -16,6 +17,7 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         Err(unavailable())
     }
 
+    #[cfg(test)]
     async fn issue(
         &self,
         _sandbox: &Sandbox,

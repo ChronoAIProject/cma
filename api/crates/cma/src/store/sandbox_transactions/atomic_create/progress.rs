@@ -361,6 +361,18 @@ pub(in crate::store) fn matches_prepared_agent(
         && lease.phase == OpExecPhase::Executing
 }
 
+/// A prepared child publishes Ready only from its untouched admitted startup.
+pub(in crate::store) fn matches_unpublished_prepared_agent(
+    agent: &layer2_core::sandbox::Agent,
+    lease: &ActiveOpLease,
+) -> bool {
+    matches_prepared_agent(agent, lease)
+        && agent.status == layer2_core::sandbox::AgentStatus::Starting
+        && agent.requested_stop_reason.is_none()
+        && agent.conversation.conversation_id.is_none()
+        && agent.conversation.runtime_generation.is_none()
+}
+
 #[cfg(test)]
 mod create_authority_tests {
     use crate::sandbox::worker::fenced_timeout::{

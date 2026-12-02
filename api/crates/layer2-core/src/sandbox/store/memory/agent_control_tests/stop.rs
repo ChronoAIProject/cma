@@ -120,6 +120,9 @@ async fn agent_control_stop_rejects_unrelated_or_rollback_custody() {
 #[tokio::test]
 async fn agent_control_stop_clears_authority_and_fences_the_prior_worker_commit() {
     let store = ready_store(1).await;
+    super::super::startup_commands::bind_fixture_runtime(
+        store.lock().sandboxes.values_mut().next().unwrap(),
+    );
     let creation = created(store.admit_agent(admission("stop-fence")).await.unwrap());
     let id = &creation.agent.id;
     let sandbox_id = &creation.agent.sandbox_id;

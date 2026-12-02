@@ -6,9 +6,7 @@ fn legacy() -> SandboxUnpublishedRecoverySnapshot {
     assert_eq!(evidence.reservation.generation, 2);
     assert_eq!(evidence.source.provision_generation, Some(1));
     // A historical failed-allocation row lost its original numbered custody.
-    held.sandbox.lifecycle.runtime_provision = None;
-    held.sandbox.lifecycle.home_recovery = None;
-    held.sandbox.lifecycle.failed_provision = None;
+    held.sandbox.lifecycle.cancel_operation();
     held.sandbox.hydrate_operation_lease(None);
     held.sandbox.work.settle(NOW.into());
     held.sandbox
@@ -21,6 +19,7 @@ fn legacy() -> SandboxUnpublishedRecoverySnapshot {
             }),
         )
         .unwrap();
+    held.sandbox.validate().unwrap();
     assert_eq!(
         held.sandbox.lifecycle.suspended_runtime.as_deref(),
         Some(&evidence.source)

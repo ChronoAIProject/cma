@@ -5,21 +5,29 @@ use crate::sandbox::store::{
     AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
 };
 use crate::sandbox::{AgentLogEntry, TypedFailure};
+use std::time::{Duration, SystemTime};
 
 #[tokio::test]
 async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work() {
-    let store = ready_store(1).await;
-    let creation = created(store.admit_agent(admission("startup-hold")).await.unwrap());
+    let store = lifecycle_store(1).await;
+    let now = SystemTime::now();
+    let mut request = admission("startup-hold");
+    request.event_at = crate::rfc3339_at(now);
+    let creation = created(store.admit_agent(request).await.unwrap());
+    let marker = AgentLogKind::LifecycleCapacityExhausted {
+        failure: TypedFailure {
+            class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+            detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+        },
+    };
     {
         let mut state = store.lock();
-        // This fixture exercises retry for Agents with persisted step-based startup.
-        state.agent_startup.remove(&creation.agent.id);
         let logs = state.agent_logs.get_mut(&creation.agent.id).unwrap();
-        for seq in logs.len() as u64 + 1..=10_000 {
+        for seq in logs.len() as u64 + 1..10_000 {
             logs.push(AgentLogEntry {
                 agent_id: creation.agent.id.clone(),
                 seq,
-                appended_at: NOW.into(),
+                appended_at: crate::rfc3339_at(now),
                 kind: AgentLogKind::InitialPreparationFailed {
                     stage: AgentPreparationStage::AddWorktree,
                     failure: TypedFailure {
@@ -29,6 +37,12 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
                 },
             });
         }
+        logs.push(AgentLogEntry {
+            agent_id: creation.agent.id.clone(),
+            seq: 10_000,
+            appended_at: crate::rfc3339_at(now),
+            kind: marker.clone(),
+        });
         state
             .agents
             .get_mut(&creation.agent.id)
@@ -37,27 +51,30 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             .last_seq = 10_000;
     }
     let original = store.lock().agent_logs[&creation.agent.id].clone();
-    let mut at = NOW;
-    for due in [MINUTE, TWO_MINUTES, "2026-09-05T00:03:00Z"] {
-        let current = store
-            .claim_agent_work(&creation.agent.id, "worker", at.into(), due.into())
+    let start = SystemTime::now() + Duration::from_secs(1);
+    for step in 0_u64..3 {
+        let at = start + Duration::from_secs(step * 6);
+        let due = at + Duration::from_secs(6);
+        let at_str = crate::rfc3339_at(at);
+        let due_str = crate::rfc3339_at(due);
+        let claim = claim_startup(&store, &creation.agent, "worker", at)
             .await
-            .unwrap()
             .unwrap();
         let tail = store
-            .agent_log_entry(&current.id, current.conversation.last_seq)
+            .agent_log_entry(&claim.agent.id, claim.agent.conversation.last_seq)
             .await
             .unwrap();
         let mutation = plan_agent_runtime_startup_hold_retry(
-            &current,
+            &claim.agent,
             tail.as_ref(),
             "worker",
-            current.work.lease.as_ref().unwrap().fence,
-            at,
-            due,
+            claim.lease.op_fence,
+            &at_str,
+            &due_str,
         )
         .unwrap();
-        assert_eq!(mutation.agent.conversation.last_seq, 10_001);
+        assert_eq!(mutation.agent.conversation.last_seq, 10_000);
+        assert!(mutation.agent_logs.is_empty());
         let mut forged = mutation.clone();
         forged.fence += 1;
         assert_eq!(
@@ -65,24 +82,16 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             Err(SandboxStoreError::Conflict)
         );
         store.commit_agent_work(mutation).await.unwrap();
-        let held = store.get_agent(&current.id).await.unwrap().unwrap();
+        let held = store.get_agent(&claim.agent.id).await.unwrap().unwrap();
         assert_eq!(held.status, AgentStatus::Starting);
-        assert_eq!(held.work.ready_at, due);
+        assert_eq!(held.work.ready_at, due_str);
+        assert_eq!(held.work.attempts, u32::try_from(step + 1).unwrap());
         assert_eq!(held.work.cleanup_debt, creation.agent.work.cleanup_debt);
         assert_eq!(held.work.original_open, creation.agent.work.original_open);
         assert!(held.failure.is_none());
         let logs = &store.lock().agent_logs[&held.id];
-        assert_eq!(logs.len(), 10_001);
-        assert_eq!(&logs[..10_000], original.as_slice());
-        assert_eq!(
-            logs[10_000].kind,
-            AgentLogKind::LifecycleCapacityExhausted {
-                failure: TypedFailure {
-                    class: AGENT_RUNTIME_STARTUP_HOLD.into(),
-                    detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
-                },
-            }
-        );
-        at = due;
+        assert_eq!(logs.len(), 10_000);
+        assert_eq!(logs.as_slice(), original.as_slice());
+        assert_eq!(logs[9_999].kind, marker);
     }
 }

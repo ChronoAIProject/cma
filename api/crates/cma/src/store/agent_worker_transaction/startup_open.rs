@@ -1,10 +1,86 @@
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
-use layer2_core::sandbox::{Agent, ResolvedAgentSkill};
+use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 use mongodb::bson::{doc, Bson, Document};
 
 pub(crate) const RESOLVED_SKILLS: &str = "startup_open_resolved_skills";
+pub(crate) const RECORD_SKILLS: &str = "record.work.resolved_skills";
+pub(crate) const SKILL_FAILURE: &str = "startup_skill_failure";
+pub(crate) const INVALID_SKILL_PIN: &str =
+    "Agent Open skill pin does not match its profile and payload";
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StartupSkillFailure {
+    Invalid,
+    Missing,
+    NotFound,
+}
+
+impl StartupSkillFailure {
+    pub(crate) fn public_failure(self) -> TypedFailure {
+        let (class, detail) = match self {
+            Self::Invalid => (
+                "agent_skill_invalid",
+                "Resolved Agent skill material is invalid",
+            ),
+            Self::Missing => (
+                "agent_skill_material_missing",
+                "The retained Agent home has no pinned skill material",
+            ),
+            Self::NotFound => (
+                "agent_skill_not_found",
+                "An Agent profile skill is unavailable",
+            ),
+        };
+        TypedFailure {
+            class: class.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {
+    row.get_document("record")
+        .ok()?
+        .get_document("work")
+        .ok()?
+        .get("resolved_skills")
+        .filter(|value| !matches!(value, Bson::Null))
+}
+
+pub(in crate::store) fn matches_new_skill_pin(
+    row: &Document,
+    current: &Agent,
+    claim: &AgentStartupClaim,
+) -> Result<bool, SandboxStoreError> {
+    let (Some(skills), Some(pinned), Some(payload), Some(provenance)) = (
+        current.work.resolved_skills.as_ref(),
+        row.get(RESOLVED_SKILLS),
+        row.get("startup_open_payload"),
+        startup_open_provenance(claim),
+    ) else {
+        return Ok(false);
+    };
+    use super::super::sandbox_mongo::record_bson;
+    let payload: OpenAgentCompletePayload =
+        mongodb::bson::deserialize_from_bson(payload.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let expected_key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    Ok(row.get("startup_open_provenance")
+        == Some(&record_bson(&provenance).map_err(SandboxStoreError::Corrupt)?)
+        && pinned == &record_bson(skills).map_err(SandboxStoreError::Corrupt)?
+        && payload.rt_op_id == expected_key.as_str()
+        && payload.resources.agent_id.as_str() == claim.agent.id.as_str()
+        && payload.resources.worktree.workspace == claim.workspace.name
+        && payload.resources.worktree.name == claim.worktree.name
+        && claim.workspace.resolved_commit.as_ref() == Some(&payload.resources.base)
+        && resolved_skills(row, current, &payload, None).is_ok())
+}
 
 pub(crate) fn resolved_skills(
     row: &Document,
@@ -12,11 +88,7 @@ pub(crate) fn resolved_skills(
     payload: &OpenAgentCompletePayload,
     supplied: Option<&[ResolvedAgentSkill]>,
 ) -> Result<Vec<ResolvedAgentSkill>, SandboxStoreError> {
-    let corrupt = || {
-        SandboxStoreError::Corrupt(
-            "Agent Open skill pin does not match its profile and payload".into(),
-        )
-    };
+    let corrupt = || SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN);
     let pinned = row
         .get(RESOLVED_SKILLS)
         .cloned()
@@ -66,7 +138,7 @@ pub(crate) fn resolved_skills(
     Ok(material)
 }
 
-pub(super) fn startup_open_provenance(
+pub(in crate::store) fn startup_open_provenance(
     claim: &AgentStartupClaim,
 ) -> Option<layer3_adapter::wire::v4::MutationProvenance> {
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};

@@ -4,6 +4,7 @@ use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::{
 };
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
 use mongodb::bson::{doc, Document};
 
 mod batch_tests;
@@ -305,24 +306,19 @@ async fn prepared_pair_debts_recover_through_ordinary_worker_when_proof_is_unava
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effects() {
-    let fixture = Arc::new(PreparedTransferFixture::new().await);
+    let fixture = Arc::new(PreparedTransferFixture::with_automatic_title().await);
     let original = fixture.command().await;
     let receiver = fixture.receiver();
     let (resume, run) = pause_effect(&fixture, &receiver).await;
-    let owner = fixture
-        .store
-        .get_agent(&fixture.agent_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut edited = owner.clone();
-    edited.title = Some("Owner's title during startup".into());
-    edited.revision += 1;
-    fixture
-        .store
-        .save_agent(owner.revision, edited.clone())
-        .await
-        .unwrap();
+    let title = AgentTitle::new("Owner's title during startup").unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .set_user_agent_title(&fixture.agent_id, &title, layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        SetAgentTitleOutcome::Set
+    );
     assert_pending(&fixture, &original).await;
     resume.send(()).unwrap();
     let proof = run.await.unwrap().unwrap();
@@ -338,7 +334,7 @@ async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effec
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(ready.title, edited.title);
+    assert_eq!(ready.title.as_deref(), Some(title.as_str()));
     assert_eq!(receiver.requests.lock().unwrap().len(), 1);
     fixture.database.clone().drop().await.unwrap();
 }

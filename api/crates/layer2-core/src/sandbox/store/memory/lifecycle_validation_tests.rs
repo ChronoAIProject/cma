@@ -252,8 +252,22 @@ async fn restore_scope_defers_only_unstarted_reservations_and_preserves_all_live
             "worktree-intent".into(),
             "a".repeat(64),
         ));
-    let admitted_effect = seed_fixture(current, vec![restored, fresh]).await;
-    assert_rejected_atomically(&admitted_effect, mutation).await;
+    let with_debt = seed_fixture(current.clone(), vec![restored.clone(), fresh.clone()]).await;
+    assert!(!current.restores_agent(&fresh));
+    with_debt
+        .store
+        .commit_sandbox_lifecycle(mutation.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        with_debt.store.get_agent(&fresh.id).await.unwrap(),
+        Some(fresh)
+    );
+
+    let second = test_agent("agt_restore_second", AgentStatus::Paused);
+    assert!(current.restores_agent(&second));
+    let missing_participant = seed_fixture(current, vec![restored, second]).await;
+    assert_rejected_atomically(&missing_participant, mutation).await;
 }
 
 #[tokio::test]
@@ -534,7 +548,8 @@ fn lease_for(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
 }
 
 fn claimed_pause() -> Sandbox {
-    let value = retained_fixture();
+    let mut value = retained_fixture();
+    value.revision = 1;
     value.validate().unwrap();
     value
 }

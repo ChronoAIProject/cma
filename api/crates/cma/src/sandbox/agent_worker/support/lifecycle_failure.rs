@@ -6,6 +6,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
+use crate::store::startup_open::{StartupSkillFailure, RECORD_SKILLS, SKILL_FAILURE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
@@ -89,6 +90,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
+    fn observe_startup_skill_failure(&self, failure: StartupSkillFailure);
 
     async fn publish_open_notice(
         &self,
@@ -135,6 +137,7 @@ impl AgentStartupPersistence for AgentStartupWrites {
             claim,
             scope_is_current,
             startup_hold: std::sync::OnceLock::new(),
+            startup_skill_failure: std::sync::OnceLock::new(),
         })
     }
 }
@@ -225,6 +228,7 @@ struct ScopedTimeout<'a> {
     claim: &'a AgentStartupClaim,
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
     startup_hold: std::sync::OnceLock<i64>,
+    startup_skill_failure: std::sync::OnceLock<StartupSkillFailure>,
 }
 
 pub(in crate::sandbox) struct StartupOpenMaterial {
@@ -267,13 +271,16 @@ fn open_fields_match(row: &Document, witness: &Document) -> bool {
         "startup_open_payload",
         "startup_open_provenance",
         crate::store::startup_open::RESOLVED_SKILLS,
+        SKILL_FAILURE,
     ]
     .into_iter()
     .all(|field| {
         witness
             .get(field)
             .is_none_or(|expected| row.get(field) == Some(expected))
-    })
+    }) && witness
+        .get(RECORD_SKILLS)
+        .is_none_or(|expected| crate::store::startup_open::record_skills(row) == Some(expected))
 }
 
 #[cfg(test)]

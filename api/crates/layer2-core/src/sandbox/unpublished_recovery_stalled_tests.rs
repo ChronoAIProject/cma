@@ -25,9 +25,7 @@ fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
     held.sandbox.lifecycle.runtime_generation_high_water = 16;
     let binding = held.sandbox.runtime.as_mut().unwrap();
     binding.provision_generation = Some(16);
-    if !revive {
-        binding.runtime_version = "image-v2".into();
-    }
+    binding.runtime_version = if revive { "image-v1" } else { "image-v2" }.into();
     held.sandbox
         .lifecycle
         .home_recovery
@@ -203,7 +201,7 @@ fn stalled_reopen_never_bypasses_native_source_and_history_proof() {
             1 => requested.proof.conversations.clear(),
             2 => requested.proof.runtime_generation = 15,
             3 => requested.proof.requires_native_quiescence = false,
-            4 => requested.proof.boot_id = Some("c".repeat(32)),
+            4 => requested.proof.boot_id = Some("f".repeat(32)),
             5 => requested.proof.home_identity = "foreign-home".into(),
             _ => unreachable!(),
         }

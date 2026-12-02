@@ -176,7 +176,10 @@ impl SandboxLifecycleMetadata {
             let operation_allows_home =
                 numbered.is_some() || sandbox.status == SandboxStatus::Paused;
             let interrupted_pause = numbered.is_some_and(|lease| {
-                lease.op_kind == MajorOpKind::ReviveSandbox && self.interruption.is_some()
+                (lease.op_kind == MajorOpKind::ReviveSandbox && self.interruption.is_some())
+                    || (lease.op_kind == MajorOpKind::UpdateSandboxImage
+                        && (self.unpublished_recovery.is_some()
+                            || self.unpublished_recovery_attempted))
             });
             if !operation_allows_home || (recovery.resume_pause.is_some() && !interrupted_pause) {
                 return Err(invalid_lifecycle());
