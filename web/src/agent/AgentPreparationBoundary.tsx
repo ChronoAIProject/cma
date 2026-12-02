@@ -269,18 +269,16 @@ function PreparationHost(
           ) : undefined
         }
         draft={
-          intent ? (
-            <PreparationDraft draft={pendingDraft} />
-          ) : draft ? (
-            <PreparationDraft
-              draft={{
-                text: draft.content,
-                change: draft.setContent,
-                error: draft.error,
-                retryStorage: draft.retryStorage,
-              }}
-            />
-          ) : undefined
+          intent
+            ? pendingDraft
+            : draft
+              ? {
+                  text: draft.content,
+                  change: draft.setContent,
+                  error: draft.error,
+                  retryStorage: draft.retryStorage,
+                }
+              : undefined
         }
       />
     </section>

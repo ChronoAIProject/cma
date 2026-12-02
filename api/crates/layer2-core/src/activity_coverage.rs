@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::{ActivityQuery, Page};
+use crate::{activity::recorded_millis_at_or_after, ActivityQuery, Page};
 
 pub struct ActivityPage<T> {
     pub items: Vec<T>,
@@ -50,7 +50,7 @@ impl ActivityRetention {
         }
         let cutoff = now.checked_sub(time::Duration::days(i64::from(days)))?;
         // Compare at the same precision as the store's inclusive start and exclusive end.
-        let cutoff_ms = cutoff.unix_timestamp_nanos().div_euclid(1_000_000);
+        let cutoff_ms = recorded_millis_at_or_after(cutoff.unix_timestamp_nanos());
         let (from, before) = query.recorded_bounds_ms().ok()?;
         Some(Self {
             days,
@@ -71,9 +71,12 @@ mod tests {
         for (from, before, expected) in [
             (None, None, false),
             (Some("2026-01-01T07:59:59.999+08:00"), None, true),
-            (Some("2026-01-01T08:00:00+08:00"), None, false),
+            (Some("2026-01-01T08:00:00+08:00"), None, true),
+            (Some("2026-01-01T08:00:00.000001+08:00"), None, false),
             (None, Some("2026-01-01T00:00:00Z"), true),
-            (None, Some("2026-01-01T00:00:00.001Z"), false),
+            (None, Some("2026-01-01T00:00:00.000001Z"), true),
+            (None, Some("2026-01-01T00:00:00.001Z"), true),
+            (None, Some("2026-01-01T00:00:00.001001Z"), false),
         ] {
             let policy = ActivityRetention::for_query(
                 Duration::from_secs(86_400),

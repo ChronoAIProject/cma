@@ -10,9 +10,11 @@ impl Dispatcher {
         target: &StoredTarget,
         lease: &mut Lease,
         current: Arc<ResolvedChannel>,
+        acknowledgement_at: Option<tokio::time::Instant>,
     ) -> Result<(), ExecutionError> {
         let generation = if plan.prepares_binding(target) {
-            self.prepare_binding(plan, target, lease).await?
+            self.prepare_binding(plan, target, lease, acknowledgement_at)
+                .await?
         } else {
             None
         };
@@ -29,10 +31,12 @@ impl Dispatcher {
             event_sha256 = %super::super::storage::hash(plan.identity.event_id.as_str().as_bytes()),
             target_sha256 = %super::super::storage::hash(target.id.as_bytes()),
         );
-        let body = self
+        let prepare = self
             .port
             .prepare_at_generation(plan, target, &current, generation)
-            .instrument(span)
+            .instrument(span);
+        let body = self
+            .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, prepare)
             .await?;
         validate_delivery(&body, &current, target)?;
         self.journal.freeze(lease, plan, target, &body).await
