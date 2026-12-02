@@ -19,6 +19,20 @@ async fn startup_migration_provisions_reporting_before_serving() {
         );
     }
 
+    for collection in [
+        "agent_read_observers_v1",
+        "released_runtimes",
+        "released_runtime_transitions",
+        "native_cold_pool_retirements",
+    ] {
+        fixture
+            .db
+            .collection::<Document>(collection)
+            .drop()
+            .await
+            .unwrap();
+    }
+
     let (provider, surface) = mongo_regressions::provider().await;
     let bind = bind_test_address();
     let origin = format!("http://{bind}");

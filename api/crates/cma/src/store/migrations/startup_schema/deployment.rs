@@ -22,6 +22,7 @@ pub(super) struct Preparation {
     coverage: Option<CreationOutcomesConfig>,
     pub(super) containment: bool,
     reclamation: Option<String>,
+    allocation_buckets: bool,
 }
 
 impl Preparation {
@@ -53,7 +54,17 @@ impl Preparation {
             coverage: CreationOutcomesConfig::from_lookup(lookup)?,
             containment: migration_flag(lookup, "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED")?,
             reclamation,
+            allocation_buckets: migration_flag(lookup, "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED")?,
         })
+    }
+
+    fn serving_requirements(&self) -> serving_schema::Requirements {
+        serving_schema::Requirements {
+            allocation_buckets: self.allocation_buckets,
+            shared_observation: true,
+            runtime_release: true,
+            cold_pool_retirement: true,
+        }
     }
 
     pub(super) async fn inspect(&self, db: &Database, serving: &Plan) -> Result<bool> {
@@ -89,11 +100,14 @@ impl Preparation {
                 return Ok(false);
             }
         }
-        serving_schema::inspect(db, serving, true).await
+        serving_schema::inspect(db, serving, self.serving_requirements()).await
     }
 
     pub(super) async fn apply(&self, db: &Database, serving: &Plan) -> Result<()> {
-        serving_schema::apply(db, serving).await?;
+        let requirements = self.serving_requirements();
+        if !serving_schema::inspect(db, serving, requirements).await? {
+            serving_schema::apply(db, serving, requirements).await?;
+        }
         if let Some(deployment) = &self.native {
             MongoRuntimeRouting::prepare_native_cutover(db, deployment)
                 .await

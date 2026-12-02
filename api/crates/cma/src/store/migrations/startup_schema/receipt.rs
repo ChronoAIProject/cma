@@ -1,7 +1,12 @@
 use super::*;
 use mongodb::options::ReadPreference;
 
-pub(crate) async fn verify(db: &Database, config: &crate::config::Config) -> Result<()> {
+pub(crate) async fn verify(
+    db: &Database,
+    config: &crate::config::Config,
+    runtime_release: bool,
+    cold_pool_retirement: bool,
+) -> Result<()> {
     let plan = Plan::load(db).await?;
     let receipt = db.collection::<Document>(atomic_lifecycle::LEDGER);
     let manifest = plan.manifest()?;
@@ -43,7 +48,12 @@ pub(crate) async fn verify(db: &Database, config: &crate::config::Config) -> Res
         || !serving_schema::inspect(
             db,
             &serving,
-            config.usage_metrics.views.allocation_rollups_enabled,
+            serving_schema::Requirements {
+                allocation_buckets: config.usage_metrics.views.allocation_rollups_enabled,
+                shared_observation: config.features.agent_shared_observation,
+                runtime_release,
+                cold_pool_retirement,
+            },
         )
         .await?
     {

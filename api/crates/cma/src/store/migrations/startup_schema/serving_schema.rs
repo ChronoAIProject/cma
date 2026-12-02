@@ -31,37 +31,121 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
         .await
 }
 
-pub(super) async fn inspect(db: &Database, plan: &Plan, allocation_buckets: bool) -> Result<bool> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Requirements {
+    pub(super) allocation_buckets: bool,
+    pub(super) shared_observation: bool,
+    pub(super) runtime_release: bool,
+    pub(super) cold_pool_retirement: bool,
+}
+
+impl Requirements {
+    fn requires(self, collection: &str) -> bool {
+        match collection {
+            allocation_buckets::COLLECTION => self.allocation_buckets,
+            agent_observation::COLLECTION => self.shared_observation,
+            released_runtimes::COLLECTION | released_runtimes::TRANSITIONS_COLLECTION => {
+                self.runtime_release
+            }
+            native_cold_pool_retirements::COLLECTION => self.cold_pool_retirement,
+            _ => true,
+        }
+    }
+}
+
+pub(super) async fn inspect(
+    db: &Database,
+    plan: &Plan,
+    requirements: Requirements,
+) -> Result<bool> {
     if !plan
-        .catalog_present(db, |name| {
-            allocation_buckets || name != allocation_buckets::COLLECTION
-        })
+        .catalog_present(db, |name| requirements.requires(name))
         .await?
     {
         return Ok(false);
     }
-    let mut keys = ReportingStore::CONTROL_KEYS.to_vec();
-    if allocation_buckets {
-        keys.extend(ReportingStore::allocation_control_keys());
+    if !controls_present(db, ReportingStore::CONTROL_KEYS, false).await? {
+        return Ok(false);
     }
-    let expected = keys.len() as u64;
-    let count = db
+    let lanes = ReportingStore::allocation_control_keys();
+    Ok(!requirements.allocation_buckets || controls_present(db, &lanes, true).await?)
+}
+
+async fn controls_present(db: &Database, keys: &[&str], lanes: bool) -> Result<bool> {
+    use futures_util::TryStreamExt;
+
+    let rows = db
         .collection::<Document>(CONTROL)
-        .count_documents(doc! {"_id":{"$in":keys}})
+        .find(doc! {"_id":{"$in":keys}})
         .hint(mongodb::options::Hint::Name("_id_".into()))
         .read_concern(ReadConcern::majority())
         .max_time(IO)
         .await
+        .map_err(startup_io)?
+        .try_collect::<Vec<_>>()
+        .await
         .map_err(startup_io)?;
-    Ok(count == expected)
+    if !rows.iter().all(|row| valid_control(row, lanes)) {
+        return Err("Reporting control row is invalid");
+    }
+    Ok(rows.len() == keys.len())
 }
 
-pub(super) async fn apply(db: &Database, plan: &Plan) -> Result<()> {
-    plan.apply_catalog(db, |_| true).await?;
+fn valid_control(row: &Document, lane: bool) -> bool {
+    row.get_i64("document_schema_version").ok() == Some(1)
+        && row.get_str("holder").is_ok()
+        && if lane {
+            row.get_i64("generation").is_ok_and(|value| value >= 0)
+                && row.get_datetime("lease_until").is_ok()
+                && row.get_datetime("next_at").is_ok()
+        } else {
+            row.get_i64("revision").is_ok_and(|value| value >= 0)
+                && row.get_i64("lease_until").is_ok_and(|value| value >= 0)
+        }
+}
+
+pub(super) async fn apply(db: &Database, plan: &Plan, requirements: Requirements) -> Result<()> {
+    plan.apply_catalog(db, |name| requirements.requires(name))
+        .await?;
     ReportingStore::seed_controls(db)
         .await
         .map_err(startup_io)?;
-    ReportingStore::seed_allocation_bucket_controls(db)
-        .await
-        .map_err(startup_io)
+    if requirements.allocation_buckets {
+        ReportingStore::seed_allocation_bucket_controls(db)
+            .await
+            .map_err(startup_io)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::bson::DateTime;
+
+    #[test]
+    fn reporting_control_validation_preserves_live_leases_and_rejects_drift() {
+        let reporting = doc! {
+            "document_schema_version": 1_i64, "holder": "fixture",
+            "revision": 12_i64, "lease_until": 140_i64,
+        };
+        let lane = doc! {
+            "document_schema_version": 1_i64, "holder": "fixture",
+            "generation": 9_i64, "lease_until": DateTime::from_millis(1_100),
+            "next_at": DateTime::from_millis(2_200), "record": {},
+        };
+        assert!(valid_control(&reporting, false));
+        assert!(valid_control(&lane, true));
+        assert!(!valid_control(&lane, false));
+        assert!(!valid_control(&reporting, true));
+        let mut wrong_version = lane.clone();
+        wrong_version.insert("document_schema_version", 2_i64);
+        assert!(!valid_control(&wrong_version, true));
+        let mut missing_deadline = lane;
+        missing_deadline.remove("next_at");
+        assert!(!valid_control(&missing_deadline, true));
+        let mut invalid_holder = reporting;
+        invalid_holder.insert("holder", 42_i64);
+        assert!(!valid_control(&invalid_holder, false));
+    }
 }
