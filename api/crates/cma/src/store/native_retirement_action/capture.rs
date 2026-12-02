@@ -481,6 +481,7 @@ pub(super) async fn close_agents(
                 }
                 crate::store::agent_commands::ApplyError::Domain(error) => invalid(error),
             })?;
+        super::child_write::settle_retired_agent(store, tx, &next, lease, fence).await?;
         append_in_transaction(
             store,
             tx,
