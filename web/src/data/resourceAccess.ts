@@ -56,18 +56,21 @@ export function useSandboxHierarchy(
   client: ResourceViewsClient,
   id: string,
   onAccessChanged: () => void,
+  enabled = true,
 ) {
   return useResourceQuery(client, {
     key: ['sandbox-hierarchy', id],
     observerOwned: true,
-    read: async (signal) => {
-      try {
-        return await loadSandbox(client, id, signal);
-      } catch (error) {
-        reportDenial(error, signal, onAccessChanged);
-        throw error;
-      }
-    },
+    read: enabled
+      ? async (signal) => {
+          try {
+            return await loadSandbox(client, id, signal);
+          } catch (error) {
+            reportDenial(error, signal, onAccessChanged);
+            throw error;
+          }
+        }
+      : undefined,
   });
 }
 
@@ -76,18 +79,21 @@ export function useWorkspaceHierarchy(
   id: string,
   sandboxId?: string,
   onAccessChanged?: () => void,
+  enabled = true,
 ) {
   return useResourceQuery(client, {
     key: ['workspace-hierarchy', id, sandboxId ?? null],
     observerOwned: true,
-    read: async (signal) => {
-      try {
-        return await loadWorkspace(client, id, signal, sandboxId);
-      } catch (error) {
-        reportDenial(error, signal, onAccessChanged);
-        throw error;
-      }
-    },
+    read: enabled
+      ? async (signal) => {
+          try {
+            return await loadWorkspace(client, id, signal, sandboxId);
+          } catch (error) {
+            reportDenial(error, signal, onAccessChanged);
+            throw error;
+          }
+        }
+      : undefined,
   });
 }
 

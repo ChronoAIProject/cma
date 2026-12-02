@@ -1,5 +1,4 @@
-import { focusTarget } from '../ui/focus';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { toneDot } from '../ui/Badge';
 import { statusLabel, statusTone } from '../vocabulary/status';
 import { AgentMascot, type AgentMascotSize } from '../brand/AgentMascot';
@@ -73,47 +72,6 @@ export function agentSignal(
       ) : null}
     </span>
   );
-}
-
-export function visibleRows(tree: HTMLElement): HTMLElement[] {
-  return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter((row) => {
-    if (row.closest('[role="tree"]') !== tree) return false;
-    const hidden = row.closest('details:not([open]), [hidden], [inert]');
-    return hidden === null || !tree.contains(hidden);
-  });
-}
-
-export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {
-  if (!(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'treeitem')
-    return;
-  const row = event.target;
-  const tree = event.currentTarget;
-  const rows = visibleRows(tree);
-  const at = rows.indexOf(row);
-  const move = (index: number) => {
-    event.preventDefault();
-    focusTarget(rows[index]);
-  };
-  if (event.key === 'ArrowDown') move(at + 1);
-  else if (event.key === 'ArrowUp') move(at - 1);
-  else if (event.key === 'Home') move(0);
-  else if (event.key === 'End') move(rows.length - 1);
-  else if (event.key === 'ArrowRight') {
-    const disclosure = row.querySelector<HTMLButtonElement>('.tree-row__disclosure');
-    if (row.getAttribute('aria-expanded') === 'false') disclosure?.click();
-    else focusTarget(rows.find((candidate) => candidate.dataset.parentId === row.dataset.nodeId));
-    event.preventDefault();
-  } else if (event.key === 'ArrowLeft') {
-    if (row.getAttribute('aria-expanded') === 'true') {
-      row.querySelector<HTMLButtonElement>('.tree-row__disclosure')?.click();
-    } else {
-      focusTarget(rows.find((candidate) => candidate.dataset.nodeId === row.dataset.parentId));
-    }
-    event.preventDefault();
-  } else if (event.key === 'Enter' || event.key === ' ') {
-    row.querySelector<HTMLElement>('.tree-row__label')?.click();
-    event.preventDefault();
-  }
 }
 
 export function activityLabel(value: string, now = Date.now()): string {

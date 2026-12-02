@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
-import { NavigationTree } from '../shell/NavigationTree';
+import { Tree } from '../ui/Tree';
+import { useTreeFocus } from '../shell/useTreeFocus';
 import type { SidebarNewAgent } from '../shell/Sidebar';
 import { useChannelCatalogue } from '../data/services/channels/catalogue';
 import { IconBranchOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -198,6 +199,7 @@ function EventGatewayBody({
   const welcomeHeading = useRef<HTMLHeadingElement>(null);
   const sidebarRoot = useRef<HTMLElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
+  const channelFocus = useTreeFocus(active && !channels.withdrawn, refreshButton);
   const welcomeRecovery = useFocusRecovery({
     rootRef: contentRoot,
     keys: welcomeError ? ['retry'] : [],
@@ -247,41 +249,47 @@ function EventGatewayBody({
           revision={channels.valueRevision}
         />
       ) : null}
-      <NavigationTree className="agent-navigation" aria-label="Channels">
-        {items.map((channel) => (
-          <TreeRow
-            key={channel.record_id}
-            nodeId={`channel:${channel.record_id}`}
-            level={1}
-            layout="line"
-            label={labels.get(channel.record_id) ?? channel.definition.name}
-            icon={null}
-            selected={!creating && current?.record_id === channel.record_id}
-            onNavigate={() => {}}
-            onActivate={() => select(channel.record_id)}
-            meta={
-              <>
-                <ChannelLifecycleStatus
-                  compact
-                  state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
-                  addressAvailable={hasChannelAddress(channel)}
-                  stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
-                />
-                <GatewayRecordMeta
-                  compact
-                  createdAt={
-                    channel.created_at ??
-                    (typeof channel.definition.created_at === 'string'
-                      ? channel.definition.created_at
-                      : undefined)
-                  }
-                  owner={channel.owner ?? channel.definition.owner}
-                />
-              </>
-            }
-          />
-        ))}
-      </NavigationTree>
+      <div {...channelFocus}>
+        <Tree
+          className="agent-navigation"
+          aria-label="Channels"
+          selectedKey={!creating && current ? `channel:${current.record_id}` : undefined}
+        >
+          {items.map((channel) => (
+            <TreeRow
+              key={channel.record_id}
+              nodeId={`channel:${channel.record_id}`}
+              level={1}
+              layout="line"
+              label={labels.get(channel.record_id) ?? channel.definition.name}
+              icon={null}
+              selected={!creating && current?.record_id === channel.record_id}
+              onNavigate={() => {}}
+              onActivate={() => select(channel.record_id)}
+              meta={
+                <>
+                  <ChannelLifecycleStatus
+                    compact
+                    state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
+                    addressAvailable={hasChannelAddress(channel)}
+                    stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
+                  />
+                  <GatewayRecordMeta
+                    compact
+                    createdAt={
+                      channel.created_at ??
+                      (typeof channel.definition.created_at === 'string'
+                        ? channel.definition.created_at
+                        : undefined)
+                    }
+                    owner={channel.owner ?? channel.definition.owner}
+                  />
+                </>
+              }
+            />
+          ))}
+        </Tree>
+      </div>
       {channels.value?.next_cursor ? (
         <Button disabled={channels.busy} onClick={channels.more}>
           Load more channels

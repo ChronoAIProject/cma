@@ -192,7 +192,13 @@ it('puts channels in the sidebar and shows only the selected channel details', a
     'aria-current',
     'page',
   );
-  await userEvent.click(within(sidebar).getByRole('button', { name: /Modern channel/ }));
+  const existing = within(sidebar).getByRole('treeitem', { name: /Existing channel/ });
+  const modern = within(sidebar).getByRole('treeitem', { name: /Modern channel/ });
+  act(() => existing.focus());
+  await userEvent.keyboard('m');
+  expect(modern).toHaveFocus();
+  expect(existing).toHaveAttribute('aria-selected', 'true');
+  await userEvent.keyboard('{Enter}');
   expect(screen.queryByRole('heading', { name: 'Existing channel' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Modern channel' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

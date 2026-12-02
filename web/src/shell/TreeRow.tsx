@@ -1,12 +1,11 @@
 import { focusTarget } from '../ui/focus';
-import { useContext, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import { useTreeCollection } from '../ui/treeCollectionContext';
 import { focusable } from '../ui/plate';
-import { TreeNavigationContext } from './treeNavigationContext';
 import {
   IconChevronDownOutline14,
   IconChevronRightOutline14,
@@ -55,6 +54,7 @@ interface TreeRowProps {
   readonly onActivate?: () => void;
   readonly onAction?: (id: string) => void;
   readonly children?: ReactNode;
+  readonly branchNotice?: ReactNode;
 }
 
 export function TreeRow({
@@ -83,12 +83,11 @@ export function TreeRow({
   onActivate,
   onAction,
   children,
+  branchNotice,
 }: TreeRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuFromRow, setMenuFromRow] = useState(false);
   const collection = useTreeCollection();
-  const legacyRoving = useContext(TreeNavigationContext);
-  const roving = collection || legacyRoving;
   const Disclosure = collection?.TreeDisclosure ?? 'button';
   const Item = collection?.TreeItem;
   const rowRef = useRef<HTMLDivElement>(null);
@@ -127,8 +126,8 @@ export function TreeRow({
     role: 'treeitem',
     'aria-label': accessibleLabel,
     'aria-labelledby': collection && !accessibleLabel ? labelId : undefined,
-    tabIndex: roving ? -1 : 0,
-    'aria-keyshortcuts': roving && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined,
+    tabIndex: collection ? -1 : 0,
+    'aria-keyshortcuts': collection && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined,
     'aria-level': level,
     'aria-expanded': expanded,
     'aria-selected': selected,
@@ -147,7 +146,7 @@ export function TreeRow({
         event.currentTarget.querySelector<HTMLElement>('.tree-row__label')?.click();
         return;
       }
-      if (!roving || actions.length === 0) return;
+      if (!collection || actions.length === 0) return;
       if (menuOpen && event.key === 'Tab') {
         setMenuOpen(false);
         // The portal is after the shell in DOM order, so resume from the row.
@@ -256,7 +255,7 @@ export function TreeRow({
               <button
                 type="button"
                 className="tree-row__menu"
-                tabIndex={roving ? -1 : undefined}
+                tabIndex={collection ? -1 : undefined}
                 aria-label={`Options for ${actionTarget}`}
                 title={`Options for ${label}`}
                 aria-haspopup="menu"
@@ -285,7 +284,14 @@ export function TreeRow({
     'data-layout': layout,
   };
   return Item ? (
-    <Item nodeId={nodeId} label={label} controlsId={controlsId} row={styled} rowRef={rowRef}>
+    <Item
+      nodeId={nodeId}
+      label={label}
+      controlsId={controlsId}
+      row={styled}
+      rowRef={rowRef}
+      branchNotice={branchNotice}
+    >
       {children}
     </Item>
   ) : children === undefined ? (
