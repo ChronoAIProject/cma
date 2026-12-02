@@ -109,11 +109,11 @@ impl HostedBackend for NativeProvider {
         let mut pool = super::super::native_pool_tests::Pools::binding(home);
         assert_eq!(request.image.uri, image.uri);
         pool.spec.image.uri.clone_from(&image.uri);
-        let identity = layer3_adapter::hosted::provider_request_identity(request)?;
-        assert_eq!(identity.sandbox_id, home.sandbox_id);
+        let sandbox_id = &request.metadata["cma/sandbox"];
+        assert_eq!(sandbox_id, &home.sandbox_id);
         let allocation = NativePoolAllocation {
-            sandbox_id: &identity.sandbox_id,
-            generation: identity.generation,
+            sandbox_id,
+            generation: request.metadata["cma/runtime-generation"].parse().unwrap(),
             config_sha256: &pool.config_sha256,
         };
         let permit = self.admission.reserve(&allocation).await?;
