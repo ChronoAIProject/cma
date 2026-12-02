@@ -24,6 +24,9 @@ use tokio::sync::watch;
 mod credential_provider;
 use credential_provider::{Grant, NoHomeEffects, Provider};
 
+#[path = "custody_mongo.rs"]
+mod custody_mongo;
+
 const KEY: &str = "fixture-original-provider-key";
 const MINT: &str = "mint_00000000-0000-4000-8000-000000000001";
 const GRACE: Duration = Duration::from_secs(60);
@@ -40,6 +43,10 @@ struct Fixture {
 
 impl Fixture {
     async fn open() -> Self {
+        Self::open_with_key_material(false).await
+    }
+
+    async fn open_with_key_material(retain_material: bool) -> Self {
         let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
         let peer = Peer::start().await;
         let provider = Arc::new(Provider(Arc::new(KeyIssuer::new(
@@ -78,6 +85,9 @@ impl Fixture {
             )
             .await
             .unwrap();
+        if retain_material {
+            custody_mongo::seed_key_material(&database, &parent).await;
+        }
         let mut child = lifecycle_queue_tests::ready_agent(&parent, now);
         child.conversation.runtime_generation = Some(1);
         store.create_agent(child.clone()).await.unwrap();
@@ -177,6 +187,7 @@ impl Fixture {
                     issuer: self.provider.0.clone(),
                     grants: Arc::new(Grant(self.parent.owner.clone())),
                     exact_keys: Some(self.provider.clone()),
+                    settlement: crate::outbox::credential::CredentialSettlement::Receipts,
                 }),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),
