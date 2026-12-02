@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
@@ -195,10 +196,9 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
-  expect(within(sidebar).getByRole('button', { name: /Modern channel/ })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  expect(
+    within(sidebar).getByRole('button', { name: /Modern channel/, hidden: true }),
+  ).toHaveAttribute('aria-current', 'page');
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 

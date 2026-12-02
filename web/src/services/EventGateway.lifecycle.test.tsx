@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import type { Channel, ChannelListItem } from './channelTypes';
@@ -62,8 +63,9 @@ async function open() {
   return within(await screen.findByRole('dialog', { name: 'Channel settings' }));
 }
 async function refresh() {
+  // Inject a read refresh while the modal keeps the underlying page inert.
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh channel status' }));
+    fireEvent.click(screen.getByText('Refresh channel status', { selector: 'button' }));
   });
 }
 afterEach(() => vi.unstubAllGlobals());
@@ -185,9 +187,8 @@ it.each([
       !ready,
     );
     expect(settings.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
-    const row = within(screen.getByRole('tree', { name: 'Channels' })).getByRole('button', {
-      name: /^Original/,
-    });
+    const tree = within(screen.getByLabelText('Channels', { selector: '[role="tree"]' }));
+    const row = tree.getByRole('button', { name: /^Original/, hidden: true });
     expect(row).toHaveTextContent(ready ? 'Setup complete' : 'Creation incomplete');
     expect(writes()).toHaveLength(0);
   },
@@ -204,7 +205,9 @@ it.each([403, 409, 503])(
       fireEvent.click(settings.getByRole('button', { name: 'Confirm delete' }));
     });
     expect(settings.getByRole('alert')).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible();
+    expect(
+      within(screen.getByLabelText('Original details')).getByText('Original', { selector: 'h1' }),
+    ).toBeVisible();
     expect(writes()).toHaveLength(1);
     expect(writes()[0]?.[0]).toBe(
       '/api/event-gateway/v1/channels/original-channel?expected_version=7',
