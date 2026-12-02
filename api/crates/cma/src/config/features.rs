@@ -300,6 +300,7 @@ impl FeatureFlags {
             bounded_title_reads: flag(lookup, "CHRONO_AGENT_TITLE_BOUNDED_READS_ENABLED")?,
             bounded_response_reads: flag(lookup, "CHRONO_AGENT_RESPONSE_BOUNDED_READS_ENABLED")?,
             active_log_proofs: flag(lookup, "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED")?,
+            legacy_answer_proofs: flag(lookup, "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED")?,
             bounded_transcript_reads: flag(
                 lookup,
                 "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED",
@@ -316,6 +317,7 @@ impl FeatureFlags {
             github_connection_approval: tail.github_connection_approval,
             github_connection_recovery: tail.github_connection_recovery,
             nyxid_resource_request: tail.nyxid_resource_request,
+            create_refusal_evidence: tail.create_refusal_evidence,
             nyxid_proxy: tail.nyxid_proxy,
             nyxid_proxy_require_request_proof: tail.nyxid_proxy_require_request_proof,
             nyxid_proxy_replay_principal: tail.nyxid_proxy_replay_principal,

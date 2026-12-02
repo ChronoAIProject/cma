@@ -13,6 +13,7 @@ export default defineConfig({
   testMatch: [
     'account-usage.check.ts',
     'account-deletion-progress.check.ts',
+    'account-deletion-scope.check.ts',
     'account-quota.check.ts',
     'operations-usage.check.ts',
     'binding-holds.check.ts',
