@@ -377,3 +377,75 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark']) {
+    test(`LOCAL starting Agent title agrees across crew sidebar and detail at ${width}px ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const boundary = new LocalStartup();
+      const setTitle = (title?: string) => {
+        boundary.agent = { ...boundary.agent, status: 'starting', title };
+        boundary.workspace = {
+          ...boundary.workspace,
+          agents: boundary.workspace.agents.map((agent) => ({
+            ...agent,
+            status: 'starting',
+            task_status: 'unknown',
+            title,
+          })),
+        };
+      };
+      setTitle();
+      await boundary.route(page, baseURL!);
+      await page.goto('/agent-manager');
+
+      async function expectCrewAndSidebar(title: string) {
+        const crew = page.getByRole('region', { name: 'Your crew' });
+        const card = crew.getByRole('button', { name: `${title}, Preparing`, exact: true });
+        await expect(card).toBeVisible();
+        await expect(card.locator('strong')).toHaveText(title);
+        const show = page.getByRole('button', { name: 'Show navigation', exact: true });
+        if (await show.isVisible()) await show.click();
+        const tasks = page.getByRole('button', { name: 'Tasks', exact: true });
+        await tasks.click();
+        const row = page
+          .getByRole('treeitem')
+          .filter({ has: page.getByRole('link', { name: new RegExp('^' + title) }) });
+        await expect(row).toContainText('Preparing');
+        await expect(row.locator('.tree-row__name')).toHaveText(title);
+        const agentLink = row.getByRole('link', { name: new RegExp('^' + title) });
+        await expect(agentLink).toHaveAttribute('href', `/agents/${boundary.agent.id}`);
+        if (width === 390)
+          await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
+        return card;
+      }
+
+      let card = await expectCrewAndSidebar('Untitled task');
+      await card.click();
+      await expect(page).toHaveURL(new RegExp(`/agents/${boundary.agent.id}$`));
+      await expect(page.getByRole('heading', { name: 'Untitled task', exact: true })).toBeVisible();
+      await expect(page).toHaveTitle('Untitled task · CMA');
+      await page.goto('/agent-manager');
+      await page.reload();
+      card = await expectCrewAndSidebar('Untitled task');
+      await card.click();
+      await expect(page.getByRole('heading', { name: 'Untitled task', exact: true })).toBeVisible();
+
+      setTitle('Review release notes');
+      await page.goto('/agent-manager');
+      card = await expectCrewAndSidebar('Review release notes');
+      await card.click();
+      await expect(
+        page.getByRole('heading', { name: 'Review release notes', exact: true }),
+      ).toBeVisible();
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
