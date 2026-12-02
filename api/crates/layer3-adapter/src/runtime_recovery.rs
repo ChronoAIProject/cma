@@ -108,10 +108,12 @@ pub trait RuntimeRecovery: Send + Sync {
     }
 
     /// Final provider observation and suspension CAS under the same source proof.
-    /// The caller must already have committed the empty-Agent quiescence receipt.
+    /// The caller must already have committed the empty-Agent quiescence receipt
+    /// and a Suspend permit for the exact controller resource version.
     async fn suspend_nonexecuting_recovery(
         &self,
         _request: &NonexecutingRecoveryVerification,
+        _permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         Err(AdapterError::Rejected(
             "nonexecuting runtime suspension is unsupported".into(),

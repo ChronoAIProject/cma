@@ -146,19 +146,17 @@ impl MongoOperationGrant {
         let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
             return Ok(None);
         };
-        let Some(original) = ReceiverTarget::image_update_original(
-            ctx,
-            &parent,
-            &admitted.original,
-            admitted.generation,
-        ) else {
-            return Ok(None);
-        };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
         let (target, until) = if let Some(dispatch) = dispatch {
-            let Some(target) = original.replacement(ctx, dispatch.runtime_id, dispatch.receiver)
-            else {
+            let Some(target) = ReceiverTarget::image_update_replacement(
+                ctx,
+                &parent,
+                &admitted.original,
+                admitted.generation,
+                dispatch.runtime_id,
+                dispatch.receiver,
+            ) else {
                 return Ok(None);
             };
             let until = match ctx.lease.phase {
@@ -186,6 +184,14 @@ impl MongoOperationGrant {
             };
             (target, until)
         } else {
+            let Some(original) = ReceiverTarget::image_update_original(
+                ctx,
+                &parent,
+                &admitted.original,
+                admitted.generation,
+            ) else {
+                return Ok(None);
+            };
             let prior_launch = match ctx.lease.phase {
                 OpExecPhase::Executing => {
                     self.store

@@ -19,13 +19,30 @@ impl NativeBackend {
                 "fixture stop was interrupted".into(),
             ));
         }
-        if matches!(request, HostedMutation::InitializeWorkspace(_))
-            && self.interrupted_workspace.load(Ordering::SeqCst)
-        {
-            self.calls.push("workspace-indeterminate");
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "staged preparation has no completed identity metadata".into(),
-            ));
+        if let HostedMutation::InitializeWorkspace(request) = request {
+            if self.interrupted_workspace.load(Ordering::SeqCst) {
+                self.workspace_initialization_requests
+                    .lock()
+                    .unwrap()
+                    .push(request.clone());
+                if self.discard_workspace.load(Ordering::SeqCst) {
+                    self.calls.push("workspace-discarded");
+                    let plan = &request.request.workspace;
+                    return Err(layer3_adapter::AdapterError::InitializeWorkspaceDiscarded(
+                        layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence {
+                            rt_op_id: request.request.rt_op_id.clone(),
+                            workspace_id: plan.workspace_id.clone(),
+                            name: plan.name.clone(),
+                            authority_fence: request.authority_fence,
+                            reason: "fixture confirmed staging discard".into(),
+                        },
+                    ));
+                }
+                self.calls.push("workspace-indeterminate");
+                return Err(layer3_adapter::AdapterError::Rejected(
+                    "staged preparation has no completed identity metadata".into(),
+                ));
+            }
         }
         if matches!(
             request,

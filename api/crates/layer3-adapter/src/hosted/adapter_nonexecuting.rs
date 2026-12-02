@@ -1,6 +1,9 @@
+use super::runtime_lifecycle::validate_transition_permit;
 use super::HostedAdapter;
 use crate::hosted::NonexecutingRuntimeProof;
-use crate::{AdapterError, Result, RuntimeAdoptionRequest};
+use crate::{
+    AdapterError, Result, RuntimeAdoptionRequest, RuntimeTransitionAction, RuntimeTransitionPermit,
+};
 
 impl HostedAdapter {
     #[doc(hidden)]
@@ -8,7 +11,9 @@ impl HostedAdapter {
         &self,
         request: &RuntimeAdoptionRequest,
         proof: &NonexecutingRuntimeProof,
+        permit: &RuntimeTransitionPermit,
     ) -> Result<()> {
+        validate_transition_permit(request, permit, Some(RuntimeTransitionAction::Suspend))?;
         tokio::time::timeout(std::time::Duration::from_secs(150), async {
             let home = request
                 .spec
@@ -21,6 +26,18 @@ impl HostedAdapter {
                     )
                 })?;
             home.validate_for(&request.spec.sandbox_id)?;
+            if proof.handle != permit.runtime
+                || proof.sandbox_resource_version != permit.resource_version
+                || home
+                    .receipt
+                    .native_authority
+                    .as_ref()
+                    .is_none_or(|home| home.sandbox_uid != permit.controller_uid)
+            {
+                return Err(AdapterError::Rejected(
+                    "nonexecuting runtime evidence differs from the admitted Suspend permit".into(),
+                ));
+            }
             self.verify_adoption_home_route(request)?;
             self.verify_home(home).await?;
             let rendered = self.retained_request(request, request.generation)?;

@@ -33,6 +33,13 @@ fn record_rollback_failure(
     }) else {
         return;
     };
+    request
+        .failure
+        .get_or_insert_with(|| rollback_failure(cause));
+    state.observed_version = restored_image.into();
+}
+
+fn rollback_failure(cause: RollbackCause) -> TypedFailure {
     let (class, detail) = match cause {
         RollbackCause::EffectRefused => (
             "terminal_validation",
@@ -43,11 +50,45 @@ fn record_rollback_failure(
             "the runtime image update timed out",
         ),
     };
-    request.failure.get_or_insert_with(|| TypedFailure {
+    TypedFailure {
         class: class.into(),
         detail: detail.into(),
-    });
-    state.observed_version = restored_image.into();
+    }
+}
+
+/// Publish the failure while rollback is still in progress. A legacy marker
+/// may already be present without the corresponding owner-visible failure.
+pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
+    row: &Document,
+    ctx: &OperationContext,
+    cause: RollbackCause,
+) -> Result<Option<Sandbox>, ApplyError> {
+    let mut sandbox = super::read_sandbox(row).map_err(ApplyError::Domain)?;
+    let Some(target_image) = sandbox.admitted_runtime_update_target() else {
+        return Ok(None);
+    };
+    let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
+    if target_image != target.target_image {
+        return Err(corrupt(
+            "admitted runtime update request disagrees with target".into(),
+        ));
+    }
+    let lease = sandbox.in_flight_operation().ok_or_else(conflict)?.clone();
+    let request = sandbox.runtime_update_request().ok_or_else(conflict)?;
+    if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
+        && request.failure.is_some()
+    {
+        return Ok(None);
+    }
+    let failure = request
+        .failure
+        .clone()
+        .unwrap_or_else(|| rollback_failure(cause));
+    let at = layer2_core::now_rfc3339().max(sandbox.updated_at.clone());
+    sandbox
+        .park_failed_runtime_update(failure, &lease, at)
+        .map_err(|error| corrupt(error.to_string()))?;
+    Ok(Some(sandbox))
 }
 
 impl MongoSandboxStore {
@@ -77,7 +118,8 @@ impl MongoSandboxStore {
                 target.generation
             }
             (true, SandboxStatus::Active | SandboxStatus::Paused) => {
-                let leg = super::permits::read_rollback(row, &target)?.ok_or_else(conflict)?;
+                let leg =
+                    super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
                 rollback_deadline = Some(leg.deadline_at_ms);
                 if next.status == SandboxStatus::Active {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;
@@ -124,7 +166,7 @@ impl MongoSandboxStore {
             "runtime_generation",
             super::signed(generation, "image update terminal generation").map_err(corrupt)?,
         );
-        fields.insert("op_image_update_result", doc! {
+        let mut result = doc! {
             "request_id": &target.request_id,
             "operation_id": &ctx.lease.op_id,
             "write_fence": super::signed(ctx.lease.op_fence, "image update write fence").map_err(corrupt)?,
@@ -139,7 +181,36 @@ impl MongoSandboxStore {
             "rollback_deadline_at_ms": rollback_deadline,
             "rollback": publication.rollback.is_some(),
             "receipt_sha256": publication.receipt_sha256,
-        });
+        };
+        if let Some(dispatch) = publication.dispatch {
+            if let Some(pause) = current
+                .retained_home_recovery()
+                .and_then(|source| source.resume_pause.as_ref())
+            {
+                result.insert(
+                    "recovery_pause",
+                    super::pause_handoff::recovery_pause_identity(ctx, pause)?,
+                );
+                result.insert(
+                    "owner_epoch",
+                    super::signed(ctx.owner_epoch, "image update owner epoch").map_err(corrupt)?,
+                );
+                result.insert("dispatch_sha256", &dispatch.payload_sha256);
+                if let Some((proof, cause)) = &publication.rollback {
+                    result.insert(
+                        "recovery_rollback_cause",
+                        mongodb::bson::serialize_to_bson(cause)
+                            .map_err(|error| corrupt(error.to_string()))?,
+                    );
+                    result.insert(
+                        "recovery_rollback_proof",
+                        mongodb::bson::serialize_to_bson(proof.observation())
+                            .map_err(|error| corrupt(error.to_string()))?,
+                    );
+                }
+            }
+        }
+        fields.insert("op_image_update_result", result);
         let mutation =
             doc! {"$set": fields, "$unset": {"rollback_image": "", "pending_followup_update": ""}};
         let phases = self.sandbox_phases("rotating");

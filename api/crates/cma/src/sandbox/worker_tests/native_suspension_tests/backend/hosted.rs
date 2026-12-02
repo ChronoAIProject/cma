@@ -93,13 +93,6 @@ impl HostedBackend for NativeBackend {
             pause.entered.notify_one();
             pause.release.notified().await;
         }
-        if self.change_before_suspend.swap(false, Ordering::SeqCst) {
-            self.proof_revision.fetch_add(1, Ordering::SeqCst);
-            return Err(absent());
-        }
-        if self.run_before_suspend.swap(false, Ordering::SeqCst) {
-            self.nonexecuting.store(false, Ordering::SeqCst);
-        }
         self.inspected_generations
             .lock()
             .unwrap()
@@ -117,7 +110,8 @@ impl HostedBackend for NativeBackend {
             "version": 1, "handle": handle,
             "request_sha256": format!("{:x}", Sha256::digest(serde_json::to_vec(request).unwrap())),
             "home_identity": home.identity().unwrap(),
-            "sandbox_generation": 1, "sandbox_resource_version": "1",
+            "sandbox_generation": 1,
+            "sandbox_resource_version": self.proof_revision.load(Ordering::SeqCst).to_string(),
             "pod_name": "original-pod", "pod_uid": "original-pod-uid",
             "pod_resource_version": self.proof_revision.load(Ordering::SeqCst).to_string(),
             "runtime_container_id": "containerd://original", "runtime_restart_count": 691,

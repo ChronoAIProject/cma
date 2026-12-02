@@ -110,7 +110,7 @@ impl MongoSandboxStore {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         let result = self
-            .image_update_permit_in(&mut session, ctx, effect, None, true)
+            .image_update_permit_in(&mut session, ctx, effect, None, None, true)
             .await;
         session.abort_guarded().await.map_err(unavailable)?;
         result.map_err(|error| match error {
@@ -127,10 +127,34 @@ impl MongoSandboxStore {
         effect: ImageUpdateEffect,
         proposed: Option<&ImageUpdatePermit>,
     ) -> Result<Confirmed<Option<ImageUpdatePermit>>, SandboxStoreError> {
+        self.write_image_update_permit(ctx, effect, proposed, None)
+            .await
+    }
+
+    /// Replace a spent controller version only while the same unpublished
+    /// source and exact previous permit still belong to this attempt.
+    pub(crate) async fn refresh_unpublished_suspend_permit(
+        &self,
+        ctx: &OperationContext,
+        effect: ImageUpdateEffect,
+        prior: &ImageUpdatePermit,
+        proposed: &ImageUpdatePermit,
+    ) -> Result<Confirmed<Option<ImageUpdatePermit>>, SandboxStoreError> {
+        self.write_image_update_permit(ctx, effect, Some(proposed), Some(prior))
+            .await
+    }
+
+    async fn write_image_update_permit(
+        &self,
+        ctx: &OperationContext,
+        effect: ImageUpdateEffect,
+        proposed: Option<&ImageUpdatePermit>,
+        refreshing: Option<&ImageUpdatePermit>,
+    ) -> Result<Confirmed<Option<ImageUpdatePermit>>, SandboxStoreError> {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         let result = self
-            .image_update_permit_in(&mut session, ctx, effect, proposed, false)
+            .image_update_permit_in(&mut session, ctx, effect, proposed, refreshing, false)
             .await;
         match result {
             Ok(Confirmed::Applied(Some(permit))) => match commit_transaction(&mut session).await {
@@ -159,6 +183,7 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         effect: ImageUpdateEffect,
         proposed: Option<&ImageUpdatePermit>,
+        refreshing: Option<&ImageUpdatePermit>,
         for_rollback: bool,
     ) -> Result<Confirmed<Option<ImageUpdatePermit>>, ApplyError> {
         if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
@@ -187,7 +212,8 @@ impl MongoSandboxStore {
             return Ok(Confirmed::Superseded);
         };
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-        let rollback = read_rollback(&row, &target)?;
+        let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let rollback = read_rollback(&row, &target, &sandbox)?;
         let mut predicate = predicate;
         if let Some(deadline) = effect
             .deadline(ctx, rollback.as_ref())
@@ -207,7 +233,6 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Superseded);
             }
         }
-        let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
         let field = effect.field();
         let stored = read_permit(&row, effect)?;
         validate_permit(
@@ -218,17 +243,63 @@ impl MongoSandboxStore {
             effect,
             stored.as_ref().or(proposed),
         )?;
-        if let Some(permit) = stored {
-            if proposed.is_some_and(|candidate| candidate != &permit) {
-                return Ok(Confirmed::Superseded);
+        let mut condition = Document::new();
+        match (stored, refreshing) {
+            (Some(permit), None) => {
+                return Ok(if proposed.is_none_or(|candidate| candidate == &permit) {
+                    Confirmed::Replayed(Some(permit))
+                } else {
+                    Confirmed::Superseded
+                });
             }
-            return Ok(Confirmed::Replayed(Some(permit)));
+            (None, None) => {
+                condition.insert(field, doc! {"$exists": false});
+            }
+            (Some(stored), Some(prior)) if &stored == prior => {
+                let candidate = proposed.ok_or_else(conflict)?;
+                if !matches!(
+                    effect,
+                    ImageUpdateEffect::SuspendOriginal | ImageUpdateEffect::SuspendRollbackSource
+                ) || sandbox.runtime.is_some()
+                    || sandbox
+                        .lifecycle
+                        .unpublished_recovery
+                        .as_ref()
+                        .is_none_or(|recovery| {
+                            recovery.proof.boot_id.is_some() || recovery.quiescence.is_none()
+                        })
+                    || row.contains_key(ImageUpdateEffect::StartTarget.field())
+                    || row.contains_key(ImageUpdateEffect::StartAnchor.field())
+                {
+                    return Ok(Confirmed::Superseded);
+                }
+                validate_permit(
+                    ctx,
+                    &sandbox,
+                    &target,
+                    rollback.as_ref(),
+                    effect,
+                    Some(candidate),
+                )?;
+                if candidate == prior {
+                    return Ok(Confirmed::Replayed(Some(stored)));
+                }
+                condition.insert("$expr", doc! {"$eq": [
+                    format!("${field}"),
+                    {"$literal": row.get_document(field).map_err(|error| corrupt(error.to_string()))?},
+                ]});
+                for launch in [
+                    ImageUpdateEffect::StartTarget,
+                    ImageUpdateEffect::StartAnchor,
+                ] {
+                    condition.insert(launch.field(), doc! {"$exists": false});
+                }
+            }
+            _ => return Ok(Confirmed::Superseded),
         }
         let Some(permit) = proposed else {
             return Ok(Confirmed::Replayed(None));
         };
-        let mut condition = Document::new();
-        condition.insert(field, doc! {"$exists": false});
         let mut update = Document::new();
         update.insert(
             field,
@@ -275,9 +346,7 @@ pub(super) fn validate_permit(
     let generation = match effect {
         ImageUpdateEffect::SuspendOriginal
         | ImageUpdateEffect::SuspendRollbackSource
-        | ImageUpdateEffect::StartTarget => {
-            target.original.provision_generation.ok_or_else(conflict)?
-        }
+        | ImageUpdateEffect::StartTarget => target.original_provider_generation(sandbox)?,
         ImageUpdateEffect::SuspendTarget => target.generation,
         ImageUpdateEffect::StartAnchor => {
             rollback
@@ -357,6 +426,7 @@ pub(super) fn reset_permits() -> Document {
 pub(super) fn read_rollback(
     row: &Document,
     target: &ImageUpdateTarget,
+    sandbox: &layer2_core::sandbox::Sandbox,
 ) -> Result<Option<ImageUpdateRollback>, ApplyError> {
     row.get("op_image_update_rollback")
         .map(|value| {
@@ -364,7 +434,9 @@ pub(super) fn read_rollback(
                 .map_err(|error| corrupt(error.to_string()))?;
             if Some(leg.generation) != target.generation.checked_add(1)
                 || leg.deadline_at_ms <= 0
-                || !leg.target_finality.matches(target)
+                || !leg
+                    .target_finality
+                    .matches(target, target.original_provider_generation(sandbox)?)
                 || !closed_target_launch_matches(row, &leg.target_finality.closed_launch)?
             {
                 return Err(corrupt("invalid image rollback reservation".into()));
