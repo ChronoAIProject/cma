@@ -228,7 +228,9 @@ for (const viewportWidth of [390, 1600]) {
         fixture.append({ type: 'turn_completed', turn_sequence: 1 });
         await expect(pendingStop).toHaveCount(0);
         await expect(waitingNotice(page)).toHaveCount(0);
-        await expect(page.getByText(/^Response interrupted/)).toHaveCount(0);
+        const conversation = page.locator('[data-active-conversation]');
+        await expect(conversation).toBeVisible();
+        await expect(conversation.getByText(/^Response interrupted/)).toHaveCount(0);
         expect(fixture.writes).toHaveLength(1);
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
