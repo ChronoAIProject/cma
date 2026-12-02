@@ -96,11 +96,10 @@ async fn assert_refused(
     session.abort_transaction().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn observer_refuses_a_missing_or_mismatched_segmented_log_head() {
-    let (client, name, store) = database().await;
-    let (sandbox, mut agent) = fixture(&store, "sbx_activity_segmented_mismatch").await;
+pub(super) async fn seed_created_open_history(
+    store: &MongoSandboxStore,
+    agent: &mut layer2_core::sandbox::Agent,
+) {
     let created = AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: 1,
@@ -137,10 +136,18 @@ async fn observer_refuses_a_missing_or_mismatched_segmented_log_head() {
         .agents
         .replace_one(
             doc! {"_id":agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
+            crate::store::agents::agent_document(agent).unwrap(),
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn observer_refuses_a_missing_or_mismatched_segmented_log_head() {
+    let (client, name, store) = database().await;
+    let (sandbox, mut agent) = fixture(&store, "sbx_activity_segmented_mismatch").await;
+    seed_created_open_history(&store, &mut agent).await;
     store.install_segmented_control_fixture(&agent).await;
     assert_eq!(observe(&store, &sandbox.id).await.vector.log_heads.len(), 1);
     let heads = &store.segment_logs.heads;

@@ -61,7 +61,8 @@ async fn observer_requires_exact_ready_settlement_for_retained_sandbox_operation
         ("sbx_retained_legacy", false),
         ("sbx_retained_segmented", true),
     ] {
-        let (sandbox, agent) = fixture(&store, id).await;
+        let (sandbox, mut agent) = fixture(&store, id).await;
+        super::refusal_matrix::seed_created_open_history(&store, &mut agent).await;
         if segmented {
             store.install_segmented_control_fixture(&agent).await;
         }
