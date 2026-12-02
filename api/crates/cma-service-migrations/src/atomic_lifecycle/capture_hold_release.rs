@@ -29,17 +29,35 @@ pub(super) async fn release(
         .get_document("checkpoint_capture")
         .map_err(|_| INVALID_HOLD)?;
     let work = hold.get_document("work").map_err(|_| INVALID_HOLD)?;
-    let fences = doc! {
-        "_id": id,
-        "$expr": {"$and": [
-            same_value("$revision", row.get("revision")),
-            same_value("$record.revision", record.get("revision")),
-            same_value("$op_fence", row.get("op_fence")),
-            same_value("$op_lease", row.get("op_lease")),
-            same_value("$record.lifecycle.checkpoint_capture.work.next_fence", work.get("next_fence")),
-            same_value("$record.lifecycle.checkpoint_capture.work.lease", work.get("lease")),
-        ]},
-    };
+    let mut fence_matches = vec![
+        same_value("$revision", row.get("revision")),
+        same_value("$record.revision", record.get("revision")),
+        same_value("$op_fence", row.get("op_fence")),
+        same_value("$op_lease", row.get("op_lease")),
+        same_value(
+            "$record.lifecycle.checkpoint_capture.work.next_fence",
+            work.get("next_fence"),
+        ),
+        same_value(
+            "$record.lifecycle.checkpoint_capture.work.lease",
+            work.get("lease"),
+        ),
+    ];
+    // MongoDB can equate unlike numeric types within otherwise equal documents.
+    if let Ok(lease) = row.get_document("op_lease") {
+        fence_matches.push(same_value("$op_lease.op_fence", lease.get("op_fence")));
+        fence_matches.push(same_value(
+            "$op_lease.admitted_fence",
+            lease.get("admitted_fence"),
+        ));
+    }
+    if let Ok(lease) = work.get_document("lease") {
+        fence_matches.push(same_value(
+            "$record.lifecycle.checkpoint_capture.work.lease.fence",
+            lease.get("fence"),
+        ));
+    }
+    let fences = doc! {"_id": id, "$expr": {"$and": fence_matches}};
     let sandboxes = db.collection::<Document>(SANDBOXES);
     let current_fence = sandboxes
         .find_one(fences.clone())
@@ -60,16 +78,29 @@ pub(super) async fn release(
     {
         return Err(INVALID_HOLD);
     }
-    optional_document(row, "op_lease").map_err(|_| INVALID_HOLD)?;
+    if let Some(lease) = optional_document(row, "op_lease").map_err(|_| INVALID_HOLD)? {
+        let fence = int(lease, "op_fence").map_err(|_| INVALID_HOLD)?;
+        if fence <= 0
+            || (!matches!(lease.get("admitted_fence"), None | Some(Bson::Null))
+                && !(1..=fence).contains(&int(lease, "admitted_fence").map_err(|_| INVALID_HOLD)?))
+        {
+            return Err(INVALID_HOLD);
+        }
+    }
 
     let runtime = hold.get_document("runtime").map_err(|_| INVALID_HOLD)?;
     validate_runtime(runtime)?;
     validate_work(work)?;
-    let epoch = int(hold, "checkpoint_epoch")?;
+    let epoch = int(hold, "checkpoint_epoch").map_err(|_| INVALID_HOLD)?;
     let high_water = lifecycle
         .get("checkpoint_epoch_high_water")
-        .map_or(Ok(0), |_| int(lifecycle, "checkpoint_epoch_high_water"))?;
-    if required_string(record, "id")? != id
+        .map_or(Ok(0), |_| int(lifecycle, "checkpoint_epoch_high_water"))
+        .map_err(|_| INVALID_HOLD)?;
+    let status = required_string(row, "status").map_err(|_| INVALID_HOLD)?;
+    if record.get_str("id").ok() != Some(id)
+        || !matches!(status, "active" | "retiring" | "failed")
+        || record.get_str("status").ok() != Some(status)
+        || !matches!(lifecycle.get("operation"), None | Some(Bson::Null))
         || record.get_document("runtime").ok() != Some(runtime)
         || !matches!(hold.get_str("phase"), Ok("capture" | "resume_writers"))
         || epoch <= 0
@@ -82,7 +113,10 @@ pub(super) async fn release(
     let filter = doc! {"$and": [fences, doc! {
         "$expr": {"$and": [
             same_value("$record.id", record.get("id")),
+            same_value("$status", row.get("status")),
+            same_value("$record.status", record.get("status")),
             same_value("$record.runtime", record.get("runtime")),
+            same_value("$record.lifecycle.operation", lifecycle.get("operation")),
             same_value("$record.lifecycle.next_authority", lifecycle.get("next_authority")),
             same_value("$record.lifecycle.checkpoint_epoch_high_water", lifecycle.get("checkpoint_epoch_high_water")),
             same_value("$record.lifecycle.checkpoint_capture", lifecycle.get("checkpoint_capture")),
@@ -131,8 +165,20 @@ fn same_value(path: &str, value: Option<&Bson>) -> Document {
 
 fn valid_timestamp(row: &Document, key: &str) -> bool {
     row.get_str(key).is_ok_and(|value| {
-        value.len() == 20
-            && value.ends_with('Z')
+        let bytes = value.as_bytes();
+        bytes.len() == 20
+            && bytes
+                .iter()
+                .copied()
+                .enumerate()
+                .all(|(index, byte)| match index {
+                    4 | 7 => byte == b'-',
+                    10 => byte == b'T',
+                    13 | 16 => byte == b':',
+                    17 => matches!(byte, b'0'..=b'5'),
+                    19 => byte == b'Z',
+                    _ => byte.is_ascii_digit(),
+                })
             && DateTime::parse_rfc3339_str(value).is_ok_and(|at| at.timestamp_millis() >= 0)
     })
 }
@@ -183,6 +229,7 @@ fn validate_work(work: &Document) -> Result<()> {
         || !valid_timestamp(work, "ready_at")
         || u32::try_from(attempts).is_err()
         || next_fence <= 0
+        || !work.iter().all(|(key, value)| valid_work_field(key, value))
     {
         return Err(INVALID_HOLD);
     }
@@ -200,6 +247,72 @@ fn validate_work(work: &Document) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn valid_work_field(key: &str, value: &Bson) -> bool {
+    match (key, value) {
+        ("step" | "ready_at" | "attempts" | "next_fence" | "lease", _) => true,
+        (
+            "authority_protocol"
+            | "execution"
+            | "prepared_installation_digest"
+            | "retirement_credential_recovery",
+            Bson::Null,
+        ) => true,
+        ("authority_protocol", Bson::String(protocol)) => protocol == "renewed_v1",
+        ("prepared_installation_digest", Bson::String(_)) => true,
+        ("execution", Bson::Document(execution)) => {
+            execution.len() == 3
+                && int(execution, "command_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
+                && int(execution, "total_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
+                && int(execution, "clone_depth").is_ok_and(|depth| u32::try_from(depth).is_ok())
+        }
+        ("retirement_credential_recovery", Bson::Document(recovery)) => {
+            valid_retirement_recovery(recovery)
+        }
+        _ => false,
+    }
+}
+
+fn valid_retirement_recovery(recovery: &Document) -> bool {
+    int(recovery, "newer_than_ms").is_ok_and(|at| at >= 0)
+        && valid_byte_array(recovery, "expected_scope", 32)
+        && recovery
+            .iter()
+            .all(|(key, value)| match (key.as_str(), value) {
+                ("newer_than_ms" | "expected_scope", _) => true,
+                ("previous_token_generation" | "admitted", Bson::Null) => true,
+                ("previous_token_generation", _) => {
+                    int(recovery, key).is_ok_and(|value| value >= 0)
+                }
+                ("authorization_updated", Bson::Boolean(_)) => true,
+                ("admitted", Bson::Document(admitted)) => valid_retirement_authority(admitted),
+                _ => false,
+            })
+}
+
+fn valid_retirement_authority(admitted: &Document) -> bool {
+    valid_byte_array(admitted, "grant", 16)
+        && valid_byte_array(admitted, "scope", 32)
+        && int(admitted, "granted_at_ms").is_ok_and(|at| at >= 0)
+        && admitted
+            .iter()
+            .all(|(key, value)| match (key.as_str(), value) {
+                ("grant" | "scope" | "granted_at_ms", _) | ("token_generation", Bson::Null) => true,
+                ("token_generation", _) => int(admitted, key).is_ok_and(|value| value >= 0),
+                _ => false,
+            })
+}
+
+fn valid_byte_array(row: &Document, key: &str, len: usize) -> bool {
+    row.get_array(key).is_ok_and(|bytes| {
+        bytes.len() == len
+            && bytes.iter().all(|byte| match byte {
+                Bson::Int32(value) => u8::try_from(*value).is_ok(),
+                Bson::Int64(value) => u8::try_from(*value).is_ok(),
+                _ => false,
+            })
+    })
 }
 
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
@@ -313,19 +426,36 @@ mod tests {
     async fn releases_predecessor_capture_holds_and_preserves_abandonment_evidence() {
         let db = crate::tests::fixture().await;
         let sandboxes = db.collection::<Document>(SANDBOXES);
-        for (id, phase, generation) in [
-            ("sbx_capture", "capture", 0),
-            ("sbx_resume", "resume_writers", 2),
+        for (id, status, phase, generation, high_water) in [
+            ("sbx_capture", "active", "capture", 0, 7_i64),
+            ("sbx_retiring", "retiring", "resume_writers", 2, 9_i64),
+            ("sbx_failed", "failed", "resume_writers", 2, 7_i64),
         ] {
             let mut row = predecessor(id, phase, generation);
-            if phase == "resume_writers" {
+            row.insert("status", status);
+            if status == "retiring" {
                 row.insert("op_fence", 12_i64);
                 row.insert("op_lease", Bson::Null);
-                row.get_document_mut("record")
+            }
+            let record = row.get_document_mut("record").unwrap();
+            record.insert("status", status);
+            let lifecycle = record.get_document_mut("lifecycle").unwrap();
+            if status == "retiring" {
+                lifecycle.insert("checkpoint_epoch_high_water", high_water);
+                lifecycle.insert("operation", Bson::Null);
+            }
+            if status == "failed" {
+                let work = lifecycle
+                    .get_document_mut("checkpoint_capture")
                     .unwrap()
-                    .get_document_mut("lifecycle")
-                    .unwrap()
-                    .insert("checkpoint_epoch_high_water", 9_i64);
+                    .get_document_mut("work")
+                    .unwrap();
+                work.extend(doc! {
+                    "authority_protocol": "renewed_v1",
+                    "execution": {"command_timeout_seconds": 600_i64, "total_timeout_seconds": 1_800_i64, "clone_depth": 50_i32},
+                    "prepared_installation_digest": "a".repeat(64),
+                    "retirement_credential_recovery": {"newer_than_ms": 42_i64, "expected_scope": vec![1_i32; 32]},
+                });
             }
             sandboxes.insert_one(row.clone()).await.unwrap();
             let mut transaction = crate::transaction::start(&db).await.unwrap();
@@ -345,11 +475,6 @@ mod tests {
             record.insert("revision", 5_i64);
             let lifecycle = record.get_document_mut("lifecycle").unwrap();
             let hold = lifecycle.remove("checkpoint_capture").unwrap();
-            let high_water = if phase == "resume_writers" {
-                9_i64
-            } else {
-                7_i64
-            };
             lifecycle.insert("checkpoint_epoch_high_water", high_water);
             assert_eq!(after, expected);
             assert_eq!(outcome.get_str("outcome").unwrap(), "abandoned");
@@ -408,7 +533,7 @@ mod tests {
     async fn compares_whole_fence_fields_before_inspecting_the_predecessor_token() {
         let db = crate::tests::fixture().await;
         let sandboxes = db.collection::<Document>(SANDBOXES);
-        let lease = doc! {"op_id": "$fixture-op", "op_fence": 7_i64};
+        let lease = doc! {"op_id": "$fixture-op", "op_fence": 7_i64, "admitted_fence": 6_i64};
         for (name, original, change) in [
             (
                 "outer_revision_array",
@@ -451,6 +576,21 @@ mod tests {
                 doc! {"$set": {"op_lease": [&lease]}},
             ),
             (
+                "lease_fence_numeric_type",
+                doc! {"op_lease": &lease},
+                doc! {"$set": {"op_lease.op_fence": 7.0}},
+            ),
+            (
+                "admitted_fence_numeric_type",
+                doc! {"op_lease": &lease},
+                doc! {"$set": {"op_lease.admitted_fence": 6.0}},
+            ),
+            (
+                "work_lease_fence_numeric_type",
+                doc! {},
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.lease.fence": 4.0}},
+            ),
+            (
                 "null_lease_array",
                 doc! {"op_lease": Bson::Null},
                 doc! {"$set": {"op_lease": [Bson::Null]}},
@@ -489,10 +629,48 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+    async fn guards_parent_status_and_lifecycle_operation_in_the_release_write() {
+        let db = crate::tests::fixture().await;
+        let sandboxes = db.collection::<Document>(SANDBOXES);
+        for (id, change) in [
+            ("stored_status_changed", doc! {"status": "paused"}),
+            ("record_status_changed", doc! {"record.status": "failed"}),
+            (
+                "operation_admitted",
+                doc! {"record.lifecycle.operation": {"purpose": "pause"}},
+            ),
+        ] {
+            let snapshot = predecessor(id, "capture", 0);
+            let key = doc! {"_id": id};
+            sandboxes.insert_one(&snapshot).await.unwrap();
+            sandboxes
+                .update_one(key.clone(), doc! {"$set": change})
+                .await
+                .unwrap();
+            let current = sandboxes.find_one(key).await.unwrap().unwrap();
+            assert_refused(&db, &snapshot, &current, STALE_HOLD).await;
+        }
+        db.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
     async fn refuses_malformed_capture_holds_without_changing_checkpoint_history() {
         let db = crate::tests::fixture().await;
         let sandboxes = db.collection::<Document>(SANDBOXES);
         for (name, change) in [
+            (
+                "paused_parent",
+                doc! {"$set": {"status": "paused", "record.status": "paused"}},
+            ),
+            (
+                "conflicting_status",
+                doc! {"$set": {"record.status": "failed"}},
+            ),
+            (
+                "competing_lifecycle_operation",
+                doc! {"$set": {"record.lifecycle.operation": {"purpose": "pause"}}},
+            ),
             (
                 "empty_runtimes",
                 doc! {"$set": {"record.runtime": {}, "record.lifecycle.checkpoint_capture.runtime": {}}},
@@ -507,6 +685,13 @@ mod tests {
                 "invalid_bound_at",
                 doc! {"$set": {
                     "record.runtime.bound_at": "invalid", "record.lifecycle.checkpoint_capture.runtime.bound_at": "invalid",
+                }},
+            ),
+            (
+                "space_bound_at",
+                doc! {"$set": {
+                    "record.runtime.bound_at": "2026-09-05 00:30:00Z",
+                    "record.lifecycle.checkpoint_capture.runtime.bound_at": "2026-09-05 00:30:00Z",
                 }},
             ),
             (
@@ -538,6 +723,14 @@ mod tests {
                 doc! {"$set": {"record.lifecycle.checkpoint_capture.work.ready_at": "2026-02-30T00:30:00Z"}},
             ),
             (
+                "space_ready_at",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.ready_at": "2026-09-05 00:30:00Z"}},
+            ),
+            (
+                "leap_second_ready_at",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.ready_at": "2026-09-05T00:30:60Z"}},
+            ),
+            (
                 "missing_attempts",
                 doc! {"$unset": {"record.lifecycle.checkpoint_capture.work.attempts": ""}},
             ),
@@ -548,6 +741,34 @@ mod tests {
             (
                 "out_of_range_attempts",
                 doc! {"$set": {"record.lifecycle.checkpoint_capture.work.attempts": i64::from(u32::MAX) + 1}},
+            ),
+            (
+                "unknown_work_field",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.unknown": Bson::Null}},
+            ),
+            (
+                "wrong_authority_protocol",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.authority_protocol": "unknown"}},
+            ),
+            (
+                "non_document_execution",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.execution": "invalid"}},
+            ),
+            (
+                "invalid_nested_execution",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.execution": {
+                    "command_timeout_seconds": 600_i64, "total_timeout_seconds": 1_800_i64, "clone_depth": 50.0,
+                }}},
+            ),
+            (
+                "non_string_installation_digest",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.prepared_installation_digest": 1_i64}},
+            ),
+            (
+                "invalid_retirement_recovery",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.work.retirement_credential_recovery": {
+                    "newer_than_ms": 42_i64, "expected_scope": vec![1_i32; 31],
+                }}},
             ),
             (
                 "mixed_capture_id",
@@ -561,8 +782,16 @@ mod tests {
                 "forged_token",
                 doc! {"$set": {"record.lifecycle.checkpoint_capture.authority.writer_resume_token": "forged"}},
             ),
+            (
+                "space_requested_at",
+                doc! {"$set": {"record.lifecycle.checkpoint_capture.authority.requested_at": "2026-09-05 00:30:00Z"}},
+            ),
             ("malformed_fence", doc! {"$set": {"op_fence": [7_i64]}}),
             ("malformed_lease", doc! {"$set": {"op_lease": [Bson::Null]}}),
+            (
+                "malformed_op_lease_fence",
+                doc! {"$set": {"op_lease": {"op_fence": 7.0}}},
+            ),
             (
                 "malformed_outer_revision",
                 doc! {"$set": {"revision": [4_i64]}},
