@@ -5,6 +5,8 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
 };
 
+mod local_route;
+
 pub(super) async fn guarded_pause(harness: &Harness, now: SystemTime) -> Sandbox {
     let at = rfc3339_at(now);
     let active = harness
@@ -239,6 +241,9 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
         claim_memory_startup, memory_startup_receipt,
     };
     use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer2_core::sandbox::binding::{
+        BindingConversationState, BindingState, BindingStore as _,
+    };
     use layer2_core::sandbox::store::AgentStartupPublication;
     use layer2_core::sandbox::QueuedAgentMessage;
 
@@ -318,6 +323,15 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
     let command = reserve_offline_command(store, &materialized, &active).await;
     let command_id = &command.receipt.envelope.command_id;
     assert_eq!(command.status, AgentResponseStatus::Queued);
+    let (binding, conversation) = local_route::seed(store, &materialized).await;
+    let read_binding = || store.binding(&binding.binding_id);
+    let read_conversation = || {
+        store.binding_conversation(
+            &binding.binding_id,
+            binding.generation,
+            &conversation.conversation_id,
+        )
+    };
     let parent = guarded_pause(&harness, SystemTime::now()).await;
     let workspace = store
         .get_workspace(&harness.workspace.id)
@@ -363,6 +377,11 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
             store.get_command(command_id).await.unwrap().as_ref(),
             Some(&command)
         );
+        assert_eq!(read_binding().await.unwrap().as_ref(), Some(&binding));
+        assert_eq!(
+            read_conversation().await.unwrap().as_ref(),
+            Some(&conversation)
+        );
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
             events
@@ -403,6 +422,12 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
     assert_eq!(interrupted.status, AgentResponseStatus::Cancelled);
     assert_eq!(interrupted.revision, command.revision + 1);
     assert!(interrupted.work.lease.is_none());
+    let retired = read_binding().await.unwrap().unwrap();
+    let retiring = read_conversation().await.unwrap().unwrap();
+    assert_eq!(retired.state, BindingState::Retired);
+    assert_eq!(retired.revision, binding.revision + 1);
+    assert_eq!(retiring.state, BindingConversationState::Retiring);
+    assert_eq!(retiring.revision, conversation.revision + 1);
     let paths = store.pending_workspace_removal_paths(&parent).unwrap();
     assert_eq!(
         paths
@@ -427,6 +452,8 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
         store.get_command(command_id).await.unwrap(),
         Some(interrupted)
     );
+    assert_eq!(read_binding().await.unwrap(), Some(retired));
+    assert_eq!(read_conversation().await.unwrap(), Some(retiring));
     assert_eq!(harness.backend.requests().await.len(), requests);
 }
 
