@@ -117,9 +117,20 @@ impl MongoSandboxStore {
             .await
             .map_err(database_error)?
             .ok_or(SandboxStoreError::Conflict)?;
-        if crate::store::agents::read_agent(&row)? != *agent {
+        let mut claimed = agent.clone();
+        if !agent.operation_lease().is_some_and(|prior| {
+            prior.op_id == lease.op_id
+                && prior.op_kind == lease.op_kind
+                && prior.originating_fence() == lease.originating_fence()
+                && prior.op_fence <= lease.op_fence
+        }) {
             return Ok(TransitionOutcome::Superseded);
         }
+        claimed.hydrate_operation_lease(Some(lease.clone()));
+        if crate::store::agents::read_agent(&row)? != claimed {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        let agent = &claimed;
         let tail_digest = observed_tail.map(publication::result_digest).transpose()?;
 
         let mut next = agent.clone();
@@ -244,6 +255,7 @@ impl MongoSandboxStore {
                 );
                 fields.insert(RETRY_FIELD, &retry);
                 fields.insert(INTEGRITY_FIELD, prepared.integrity);
+                fields.insert("last_seq", published_seq);
                 let filter = crate::store::work_schema::for_collection(&self.agents, filter);
                 let result = self
                     .agents
