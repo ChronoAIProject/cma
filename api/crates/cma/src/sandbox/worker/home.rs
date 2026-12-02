@@ -1,9 +1,11 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
+use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
+use tokio::time::Instant;
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::native_create::{provider_failure, retry};
@@ -21,6 +23,7 @@ impl SandboxWorker {
         if parent.runtime.is_some() {
             return Ok(());
         }
+        let started = Instant::now();
         confirm_allocation_dispatch(store, ctx).await?;
         if parent.work.execution.is_none() {
             parent.work.execution = Some(self.config.execution);
@@ -74,15 +77,23 @@ impl SandboxWorker {
                     store.begin_cold_home_dispatch(ctx, &home.request).await,
                 )?;
             }
+            let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
+                cold_home_recheck_deadline(store, ctx, &parent).await?
+            } else {
+                None
+            };
             require_sandbox_provider_placement(ctx)?;
-            let Some(next) = crate::sandbox::home::next_home(
-                adapter,
-                &parent.id,
-                parent.lifecycle.home.as_deref(),
-                None,
+            let Some(next) = with_initial_native_home_readiness_recheck(
+                recheck_deadline,
+                crate::sandbox::home::next_home(
+                    adapter,
+                    &parent.id,
+                    parent.lifecycle.home.as_deref(),
+                    None,
+                ),
             )
             .await
-            .map_err(|error| provider_failure(ctx, error))?
+            .map_err(|error| self.cold_home_failure(&parent, ctx, error, started.elapsed()))?
             else {
                 break;
             };
@@ -131,6 +142,36 @@ impl SandboxWorker {
         parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
         save_progress(store, ctx, &mut parent).await
     }
+}
+
+async fn cold_home_recheck_deadline(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    parent: &Sandbox,
+) -> Result<Option<Instant>, PhaseBError> {
+    // Sample time before the read so the read's latency consumes the lease budget.
+    let sampled_at = Instant::now();
+    let now_ms = store
+        .sandbox_phases("provisioning")
+        .server_time_ms()
+        .await
+        .map_err(|_| retry(ctx))?;
+    let current = store
+        .read_executing_create(ctx)
+        .await
+        .map_err(|_| retry(ctx))?
+        .ok_or(PhaseBError::CustodyLost)?;
+    if current.runtime.is_some() || current.lifecycle.home != parent.lifecycle.home {
+        return Err(retry(ctx));
+    }
+    let lease = current.operation_lease().ok_or(PhaseBError::CustodyLost)?;
+    let remaining_ms = lease
+        .lease_until_ms
+        .min(lease.deadline_at_ms)
+        .saturating_sub(now_ms);
+    Ok(u64::try_from(remaining_ms)
+        .ok()
+        .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
 }
 
 async fn confirm_allocation_dispatch(
