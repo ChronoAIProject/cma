@@ -205,13 +205,15 @@ async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_faile
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard() {
     use crate::sandbox::binding_lifecycle_test_support::WorkspaceWorker;
+    use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
     use layer2_core::sandbox::store::WorkspaceWorkerStore;
     use layer2_core::sandbox::SandboxCredentialAuthority;
     use mongodb::bson::doc;
     use std::time::{Duration, SystemTime};
 
-    let (client, name, store) = database("prepare_recovery_fence").await;
+    let (client, name, _) = database("prepare_recovery_fence").await;
+    let (store, selectors) = guarded_effects::observe_workspace_writes(&name).await;
     let mut parent = sandbox(
         "sbx_discard",
         "owner",
@@ -304,10 +306,17 @@ async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard(
         pending
     );
 
+    selectors.lock().unwrap().clear();
     let discarded = store
         .publish_workspace_initialization_discard(&claim, &parent, &rollback, &at)
         .await
         .unwrap();
+    guarded_effects::assert_workspace_write_selector(
+        &selectors.lock().unwrap(),
+        &claim,
+        &rollback,
+        "workspace_effect_target",
+    );
     assert_eq!(discarded.status, WorkspaceStatus::Failed);
     let settled = store
         .workspaces
@@ -315,20 +324,44 @@ async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard(
         .await
         .unwrap()
         .unwrap();
-    assert!(!settled.contains_key("op_lease"));
+    for field in [
+        "op_lease",
+        "workspace_operation_claim",
+        "workspace_effect_target",
+    ] {
+        assert!(!settled.contains_key(field), "retained {field}");
+    }
+    assert_eq!(
+        settled
+            .get_document(DISCARDED_INITIALIZATION_LEASE)
+            .unwrap(),
+        pending.get_document("op_lease").unwrap()
+    );
     let recovered = store
-        .begin_workspace_prepare_recovery(&original.id, &actor, "second", at)
+        .begin_workspace_prepare_recovery(&original.id, &actor, "second", at.clone())
         .await
         .unwrap();
     assert_eq!(recovered.status, WorkspaceStatus::Preparing);
     assert_eq!(recovered.revision, discarded.revision + 1);
-    let row = store.workspaces.find_one(id).await.unwrap().unwrap();
+    let row = store
+        .workspaces
+        .find_one(id.clone())
+        .await
+        .unwrap()
+        .unwrap();
     let successor: ActiveOpLease =
         mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
             .unwrap();
     assert_eq!(successor.op_kind, rollback.op_kind);
     assert_eq!(successor.op_fence, rollback.op_fence + 1);
     assert_eq!(successor.op_id, "second");
+    assert_eq!(
+        store
+            .publish_workspace_initialization_discard(&claim, &parent, &rollback, &at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(store.workspaces.find_one(id).await.unwrap().unwrap(), row);
 
     let store = std::sync::Arc::new(store);
     let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);

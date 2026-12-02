@@ -325,22 +325,27 @@ async fn publish_effect(
         time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
     }
     let work = crate::store::work_claim_authority::workspace_claim(claimed).map_err(domain)?;
-    let publication_filter = doc! {"$and": [work, {
-        "_id": id,
-        "status": from,
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_kind": operation,
-        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        "workspace_effect_target": target,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "channel_reuse_cleanup_execution": {"$exists": false},
-        "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        "$expr": {"$and": time_guards},
-    }]};
+    let revision = signed(claimed.revision, "Workspace publication revision")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+    let publication_filter = lifecycle_admission_filter(
+        id,
+        Some(lease.op_fence),
+        from,
+        doc! {"$and": [work, {
+            "revision": revision,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": operation,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
+            "workspace_effect_target": target,
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and": time_guards},
+        }]},
+    )
+    .map_err(guard_error)?;
     let row = store
         .workspaces
         .find_one(publication_filter.clone())
