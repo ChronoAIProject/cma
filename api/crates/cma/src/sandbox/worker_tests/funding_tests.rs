@@ -196,7 +196,12 @@ mod mongo {
         let outcome = FencedTimeoutGuard::new(&phases, &clock)
             .run(
                 &claim,
-                worker.execute_cold_create(&store, Some(&credentials.controller), &custody, &claim),
+                worker.execute_cold_create_in_fixture_scope(
+                    &store,
+                    Some(&credentials.controller),
+                    &custody,
+                    &claim,
+                ),
                 async |rollback| {
                     assert!(denied, "funded control reached rollback");
                     assert!(adapter.runtime_inventory().await.unwrap().is_empty());

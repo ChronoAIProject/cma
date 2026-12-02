@@ -1,8 +1,9 @@
 //! Admit destructive Agent controls and seal the command lane in one transaction.
 
+use super::restart_publication::RecordedRestart;
 use super::*;
 use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
-use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
+use crate::store::agent_log_integrity::AppendCapacity;
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,
@@ -17,6 +18,8 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageDelivery, FirstMessageFailure,
 };
 use mongodb::bson::{Bson, Document};
+
+mod workspace;
 
 pub(super) async fn schedule(
     store: &MongoSandboxStore,
@@ -37,12 +40,16 @@ pub(super) async fn schedule(
     for attempt in 0..CONTROL_ATTEMPTS {
         super::super::contention::backoff(attempt).await;
         let mut tx = store.client.start_session().await.map_err(unavailable)?;
-        let scope = match TransactionScope::start(&mut tx).await {
+        let mut scope = match TransactionScope::start(&mut tx).await {
             Ok(scope) => scope,
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (result, recorded) = match admit_control(store, &operation, scope).await {
+        let admission = async {
+            let current = scope.control_snapshot(store, target).await?;
+            admit_control(store, &operation, &mut scope, current, false).await
+        };
+        let (result, recorded) = match admission.await {
             Ok(result) => result,
             Err(error) => {
                 tx.abort_guarded().await.map_err(unavailable)?;
@@ -85,16 +92,11 @@ pub(super) async fn schedule(
 async fn admit_control(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
-    mut scope: TransactionScope<'_>,
-) -> Result<
-    (
-        AgentControlResult,
-        Vec<restart_publication::RecordedRestart>,
-    ),
-    ApplyError,
-> {
+    scope: &mut TransactionScope<'_>,
+    current: ControlSnapshot,
+    workspace_control: bool,
+) -> Result<(AgentControlResult, Vec<RecordedRestart>), ApplyError> {
     let target = operation.request.target();
-    let current = scope.control_snapshot(store, target).await?;
     let status = current.agent.status;
     let (kind, request_at, intent, reason) = match &operation.request {
         ControlRequest::Stop(request) => (
@@ -110,7 +112,12 @@ async fn admit_control(
             None,
         ),
     };
-    let decision = admit(AdmissionState::new(current.sandbox.status), intent);
+    let decision =
+        if workspace_control && kind == MajorOpKind::StopAgent && status == AgentStatus::Paused {
+            AdmissionDecision::Preempt
+        } else {
+            admit(AdmissionState::new(current.sandbox.status), intent)
+        };
     let retirement_replay = operation.request.replays_retirement_stop(&current);
     if decision == AdmissionDecision::Idempotent || retirement_replay {
         if kind == MajorOpKind::DeleteAgent {
@@ -141,6 +148,13 @@ async fn admit_control(
         return Err(conflict());
     }
 
+    let offline = if kind == MajorOpKind::DeleteAgent
+        && current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
+    {
+        Some(workspace::qualify_offline_delete(store, scope, &current, workspace_control).await?)
+    } else {
+        None
+    };
     let (previous_fence, previous_lease) = control_predecessor(&current.row)?;
     let admitted_at = layer2_core::seconds_from_rfc3339(request_at)
         .and_then(|seconds| seconds.checked_mul(1000))
@@ -173,6 +187,9 @@ async fn admit_control(
     lease.lease_until_ms = 0;
 
     let (mut next, mut logs) = seal_conversation(&current.agent, reason, request_at, &lease)?;
+    if offline.is_some() && status == AgentStatus::Stopping {
+        workspace::preserve_offline_stop(&current.agent, &mut next, request_at)?;
+    }
     if current.agent.conversation.active_turn.is_some() {
         crate::store::agent_conversation_store::checkpoint::finish_published_text(
             &current.row,
@@ -222,7 +239,7 @@ async fn admit_control(
     };
     let recorded = restart_publication::record_in_scope(
         store,
-        &mut scope,
+        scope,
         &current.row,
         PublicationInput {
             operation: &identity,
@@ -240,27 +257,19 @@ async fn admit_control(
         .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
         .await?;
     let mut recorded = Vec::from_iter(recorded);
-    if kind == MajorOpKind::DeleteAgent
-        && current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
-    {
-        let finality = super::delete::paused_finality(store, &mut scope, &current)
-            .await
-            .map_err(storage_error)?;
-        let (_, history) = store
-            .settle_child_delete(
-                &mut scope,
-                &layer2_core::sandbox::store::AgentControlTarget::from(&next),
-                &lease,
-                finality,
-                request_at,
-            )
-            .await
-            .map_err(|error| match error {
-                TransactionLogError::Domain(error) => storage_error(error),
-                TransactionLogError::Driver(error) => ApplyError::Driver(error),
-            })?;
-        recorded.push(history.ok_or_else(conflict)?);
-        next = scope.control_snapshot(store, target).await?.agent;
+    if let Some(finality) = offline {
+        let (deleted, history) = workspace::settle_offline_delete(
+            store,
+            scope,
+            &next,
+            &lease,
+            finality,
+            request_at,
+            workspace_control,
+        )
+        .await?;
+        recorded.push(history);
+        next = deleted;
     }
     Ok((AgentControlResult::Scheduled(next), recorded))
 }

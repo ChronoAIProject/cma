@@ -58,8 +58,16 @@ fn workspace_corrupt(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }
 
-fn workspace_id(keys: &DeterministicKeyTree, action: &str) -> WorkspaceId {
-    WorkspaceId(format!("wks_{}", keys.supervisor_operation_key(action)))
+fn legacy_workspace_id(keys: &DeterministicKeyTree, index: u16) -> WorkspaceId {
+    let key = match index {
+        0 => keys.supervisor_operation_key("default-workspace"),
+        index => keys.supervisor_operation_key(&format!("profile-workspace-{index}")),
+    };
+    WorkspaceId(format!("wks_{key}"))
+}
+
+fn matches_workspace_pin(saved: &WorkspaceId, keys: &DeterministicKeyTree, index: u16) -> bool {
+    saved == &keys.bootstrap_workspace_id(index) || saved == &legacy_workspace_id(keys, index)
 }
 
 pub(super) async fn qualify_launch_workspace(
@@ -95,12 +103,11 @@ pub(super) async fn qualify_launch_workspace(
         &lineage.op_id,
         lineage.originating_fence,
     );
-    let default_id = workspace_id(&original, "default-workspace");
     let references = &current.profile.content.workspace_profiles;
     let pin: LaunchWorkspacePin = match row.get(LAUNCH_WORKSPACE_PIN) {
         Some(stored) => bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?,
         None if can_reconstruct => LaunchWorkspacePin {
-            id: default_id.clone(),
+            id: original.bootstrap_workspace_id(0),
             profile: read_admitted_workspace_profile(
                 store,
                 &mut *session,
@@ -110,7 +117,9 @@ pub(super) async fn qualify_launch_workspace(
         },
         None => return Err(workspace_conflict()),
     };
-    if pin.id != default_id || !valid_admitted_workspace_profile(&pin.profile, references.first()) {
+    if !matches_workspace_pin(&pin.id, &original, 0)
+        || !valid_admitted_workspace_profile(&pin.profile, references.first())
+    {
         return Err(workspace_conflict());
     }
 
@@ -133,10 +142,13 @@ pub(super) async fn qualify_launch_workspace(
     let mut reservations = Vec::with_capacity(later.len());
     for (offset, reference) in later.enumerate() {
         let index = u16::try_from(offset + 1).map_err(workspace_corrupt)?;
-        let action = format!("profile-workspace-{index}");
+        let mut id = keys.bootstrap_workspace_id(index);
         let profile = if let Some(saved) = prior.as_ref().and_then(|items| items.get(offset)) {
-            if saved.index != index || saved.id != workspace_id(&prior_keys, &action) {
+            if saved.index != index || !matches_workspace_pin(&saved.id, &prior_keys, index) {
                 return Err(workspace_conflict());
+            }
+            if prior_keys == keys {
+                id = saved.id.clone();
             }
             saved.profile.clone()
         } else {
@@ -145,21 +157,22 @@ pub(super) async fn qualify_launch_workspace(
         if !valid_admitted_workspace_profile(&profile, Some(reference)) {
             return Err(workspace_conflict());
         }
-        reservations.push(AdditionalLaunchWorkspace {
-            index,
-            id: workspace_id(&keys, &action),
-            profile,
-        });
+        reservations.push(AdditionalLaunchWorkspace { index, id, profile });
     }
 
     // Phase C inserts these rows. An existing row at a reserved ID or profile
     // index would prevent that publication, regardless of the Launch's separate Workspace.
-    let mut reserved_ids = vec![pin.id.as_str().to_owned()];
+    let mut reserved_ids = vec![
+        pin.id.0.clone(),
+        original.bootstrap_workspace_id(0).0,
+        legacy_workspace_id(&original, 0).0,
+    ];
     for item in &reservations {
-        let action = format!("profile-workspace-{}", item.index);
-        reserved_ids.push(item.id.as_str().to_owned());
-        reserved_ids.push(workspace_id(&prior_keys, &action).0);
-        reserved_ids.push(workspace_id(&original, &action).0);
+        reserved_ids.push(item.id.0.clone());
+        for prior in [&prior_keys, &original] {
+            reserved_ids.push(prior.bootstrap_workspace_id(item.index).0);
+            reserved_ids.push(legacy_workspace_id(prior, item.index).0);
+        }
     }
     let reserved_indices = reservations
         .iter()
@@ -402,95 +415,5 @@ pub(super) async fn reconcile(
 }
 
 #[cfg(test)]
-mod launch_repair_tests {
-    use super::*;
-    use crate::store::sandbox_mongo_integration_tests::{
-        native_home_fixture::native_home, sandbox,
-    };
-    use layer2_core::sandbox::RuntimeBinding;
-
-    #[test]
-    fn launch_repair_reserves_epoch_one_only_without_a_numbered_predecessor() {
-        for missing in [None, Some(&Bson::Null)] {
-            assert_eq!(launch_repair_epoch(missing, false).unwrap(), 1);
-            assert!(launch_repair_epoch(missing, true).is_err());
-        }
-        assert_eq!(launch_repair_epoch(Some(&Bson::Int32(7)), true).unwrap(), 8);
-        assert_eq!(launch_repair_epoch(Some(&Bson::Int64(7)), true).unwrap(), 8);
-        assert!(launch_repair_epoch(Some(&Bson::Int64(i64::MAX)), true).is_err());
-        assert!(launch_repair_epoch(Some(&Bson::Int64(0)), true).is_err());
-    }
-
-    #[test]
-    fn launch_repair_rejects_an_incomplete_or_foreign_controller() {
-        let allocation_id = "sbx-fixture";
-        let expected = ProviderObjectVersion {
-            uid: "controller".into(),
-            resource_version: "9".into(),
-        };
-        let row = |id: &str, controller: &ProviderObjectVersion| {
-            doc! { "op_quiescence_target": {
-                "kind": "allocation", "allocation_id": id, "claim": Bson::Null,
-                "controller": bson::serialize_to_document(controller).unwrap(),
-            } }
-        };
-        assert_eq!(
-            launch_repair_controller(&row(allocation_id, &expected), allocation_id, None).unwrap(),
-            Some(expected.clone())
-        );
-        assert_eq!(
-            launch_repair_controller(&doc! {}, allocation_id, None).unwrap(),
-            None
-        );
-        assert!(launch_repair_controller(&row("foreign", &expected), allocation_id, None).is_err());
-        for incomplete in [
-            ProviderObjectVersion {
-                uid: String::new(),
-                ..expected.clone()
-            },
-            ProviderObjectVersion {
-                resource_version: String::new(),
-                ..expected.clone()
-            },
-        ] {
-            assert!(launch_repair_controller(
-                &row(allocation_id, &incomplete),
-                allocation_id,
-                None
-            )
-            .is_err());
-        }
-    }
-
-    #[test]
-    fn launch_repair_requires_the_native_claim_receipt_and_generation_to_agree() {
-        let mut model = sandbox("sbx_fixture_repair");
-        model.runtime = Some(RuntimeBinding {
-            runtime_id: "runtime".into(),
-            runtime_version: "image".into(),
-            bound_at: "2026-09-05T00:00:00Z".into(),
-            provision_generation: Some(1),
-            boot_id: Some("a".repeat(32)),
-        });
-        model.lifecycle.home = Some(Box::new(native_home(&model.id)));
-        assert!(matches!(launch_repair_target(&doc! {}, &model).unwrap(),
-            QuiescenceTarget::Allocation { claim: Some(ref claim), .. } if claim.uid == "claim-uid"));
-        let mut wrong_generation = model.clone();
-        wrong_generation
-            .runtime
-            .as_mut()
-            .unwrap()
-            .provision_generation = Some(2);
-        assert!(launch_repair_target(&doc! {}, &wrong_generation).is_err());
-        let mut wrong_claim = model;
-        let home = wrong_claim.lifecycle.home.as_mut().unwrap();
-        home.native_pool
-            .as_mut()
-            .unwrap()
-            .claim
-            .as_mut()
-            .unwrap()
-            .uid = "foreign".into();
-        assert!(launch_repair_target(&doc! {}, &wrong_claim).is_err());
-    }
-}
+#[path = "readback/launch_repair_tests.rs"]
+mod launch_repair_tests;

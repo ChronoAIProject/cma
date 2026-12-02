@@ -40,6 +40,32 @@ impl ReceiverTarget {
         Self::allocated_receiver(ctx, binding, attachment)
     }
 
+    /// The cold reader has pinned the original dispatch marker and native
+    /// attachment on the exact live Create row.
+    pub(super) fn cold_native_create(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || sandbox.status != SandboxStatus::Provisioning
+            || sandbox.operation_lease() != Some(&ctx.lease)
+            || sandbox.id != ctx.sandbox_id
+        {
+            return None;
+        }
+        let binding = sandbox.runtime.as_ref()?;
+        if binding.provision_generation != Some(ctx.runtime_generation) || !binding.valid_boot_id()
+        {
+            return None;
+        }
+        let attachment = sandbox.lifecycle.home.as_ref()?.attachment()?;
+        let origin = attachment.receipt.native_authority.as_ref()?;
+        let name = origin.claim.sandbox_name.as_deref()?;
+        let bound_handle = format!("agent-sandbox:{name}:{}", origin.sandbox_uid);
+        if binding.runtime_id != bound_handle {
+            return None;
+        }
+        Self::allocated_receiver(ctx, binding, attachment)
+    }
+
     /// B3 pins the verified boot to the persisted Resume permit. The stopped
     /// source cannot supply receiver authority for a replacement generation.
     pub(super) fn revive_replacement(

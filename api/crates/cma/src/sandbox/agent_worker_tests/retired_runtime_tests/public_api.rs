@@ -219,3 +219,281 @@ async fn public_owner_controls_and_retirement_preserve_provider_finality() {
         fixture.database.drop().await.unwrap();
     }
 }
+
+pub(super) async fn pin_bootstrap_open(
+    fixture: &ScopedDeleteFixture,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+) {
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+    };
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: claim
+            .lease
+            .effect_keys(claim.agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete")
+            .to_string(),
+        resources: AgentResourcePlan {
+            agent_id: AgentSlot::new(claim.agent.id.as_str()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.name.clone(),
+                name: claim.worktree.name.clone(),
+            },
+            base: claim.workspace.resolved_commit.clone().unwrap(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    fixture
+        .harness
+        .store
+        .scoped_agent_startup_writes()
+        .unwrap()
+        .pin_fixture_startup_open(claim, &payload)
+        .await
+        .unwrap();
+}
+
+pub(super) async fn finish_pinned_bootstrap_controls(
+    fixture: &ScopedDeleteFixture,
+    source: &Harness,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
+) {
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
+    use layer3_adapter::wire::{
+        v4::{MutationProvenance, PurgeAgentSlotPayload, WorktreeTarget},
+        FencedRequest,
+    };
+    use mongodb::bson::doc;
+
+    let store = &fixture.harness.store;
+    let id = &candidate.id;
+    let stopping = fixture.harness.stored(id).await;
+    let history = store.agent_log(id, 0, 32).await.unwrap();
+    let pinned = fixture.row(id).await;
+    let (_, parent, workspace, worktree, stop, status, _) = store
+        .claim_scoped_agent_control(scope, candidate, SystemTime::now())
+        .await
+        .unwrap()
+        .expect("durably pinned Open requires physical Stop");
+    let claimed = fixture.harness.stored(id).await;
+    assert_eq!(status, AgentStatus::Stopping);
+    assert_eq!(claimed.revision, stopping.revision);
+    assert_eq!(claimed.operation_lease(), Some(&stop));
+    assert_eq!(store.agent_log(id, 0, 32).await.unwrap(), history);
+    let row = fixture.row(id).await;
+    assert!(!row.contains_key("agent_stop_finality"));
+    for field in ["startup_open_payload", "startup_open_provenance"] {
+        assert_eq!(
+            row.get_document(field).unwrap(),
+            pinned.get_document(field).unwrap()
+        );
+    }
+    let (runtime, ack) = bootstrap_stop_ack(source, id, &workspace.id, &stop).await;
+    let provenance = |lease: &ActiveOpLease| MutationProvenance {
+        originating_fence: lease.originating_fence(),
+        runtime: runtime.clone(),
+        workspace_id: Some(workspace.id.to_string()),
+    };
+    assert_eq!(
+        store
+            .settle_scoped_owner_stop(
+                &claimed,
+                &stop,
+                &ack,
+                &AgentWorkPublicationParents {
+                    sandbox_revision: parent.revision,
+                    workspace_revision: workspace.revision,
+                    worktree_revision: worktree.revision,
+                    lineage: AgentWorkPublicationLineage::Authorized,
+                },
+                layer2_core::now_rfc3339()
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let stopped = fixture.harness.stored(id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+    assert_eq!(
+        stopped.conversation.last_seq,
+        stopping.conversation.last_seq + 1
+    );
+    assert!(matches!(
+        store
+            .agent_log_entry(id, stopped.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap()
+            .kind,
+        AgentLogKind::Stopped { .. }
+    ));
+    assert_ne!(
+        fixture
+            .row(id)
+            .await
+            .get_document("agent_stop_finality")
+            .unwrap(),
+        &doc! {"kind": "undispatched"}
+    );
+
+    let request = AgentDeleteRequest {
+        target: AgentControlTarget::from(&stopped),
+        requested_at: layer2_core::now_rfc3339(),
+    };
+    store.schedule_agent_delete(request.clone()).await.unwrap();
+    let deleting = fixture.harness.stored(id).await;
+    let (_, _, _, tree, delete, status, _) = store
+        .claim_scoped_agent_control(scope, candidate, SystemTime::now())
+        .await
+        .unwrap()
+        .expect("durably pinned Open requires physical Delete");
+    assert_eq!(status, AgentStatus::Deleting);
+    let claimed = fixture.harness.stored(id).await;
+    assert_eq!(claimed.operation_lease(), Some(&delete));
+    assert_eq!(claimed.revision, deleting.revision);
+    assert_eq!(
+        claimed.conversation.last_seq,
+        deleting.conversation.last_seq
+    );
+    assert!(!fixture.row(id).await.contains_key("agent_delete_finality"));
+    let purge = FencedRequest::new_v4(
+        delete.op_fence,
+        PurgeAgentSlotPayload {
+            rt_op_id: delete
+                .effect_keys(id.as_str())
+                .supervisor_operation_key("purge_agent_slot")
+                .to_string(),
+            slot: AgentSlot::new(id.as_str()),
+            worktree: Some(WorktreeTarget {
+                workspace: workspace.name.clone(),
+                name: tree.name,
+            }),
+        },
+        provenance(&delete),
+    );
+    let reply = source
+        .adapter
+        .purge_agent_slot(&source.runtime, &purge)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .finish_active_agent_delete(
+                &claimed,
+                &delete,
+                &purge,
+                &reply,
+                &layer2_core::now_rfc3339()
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let deleted = fixture.harness.stored(id).await;
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert_eq!(
+        store
+            .get_worktree(&deleted.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Removed
+    );
+    fixture
+        .assert_deleted_replay_and_history(request, &stopped, &deleted)
+        .await;
+}
+
+pub(super) async fn bootstrap_stop_ack(
+    source: &Harness,
+    id: &AgentId,
+    workspace: &layer2_core::WorkspaceId,
+    stop: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> (
+    RuntimeIdentity,
+    crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
+) {
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use layer3_adapter::wire::{v4::StopAgentPayload, FencedRequest};
+    let state = source
+        .adapter
+        .runtime_status(&source.runtime)
+        .await
+        .unwrap();
+    let runtime = RuntimeIdentity {
+        sandbox_id: state.sandbox_id,
+        generation: state.generation,
+        home_identity: state.home_identity,
+        boot_id: state.boot_id,
+    };
+    let provenance = MutationProvenance {
+        originating_fence: stop.originating_fence(),
+        runtime: runtime.clone(),
+        workspace_id: Some(workspace.to_string()),
+    };
+    let request = FencedRequest::new_v4(
+        stop.op_fence,
+        StopAgentPayload {
+            rt_op_id: stop
+                .effect_keys(id.as_str())
+                .supervisor_operation_key("stop_agent")
+                .to_string(),
+            slot: AgentSlot::new(id.as_str()),
+        },
+        provenance,
+    );
+    let reply = source
+        .adapter
+        .stop_agent(&source.runtime, &request)
+        .await
+        .unwrap();
+    let ack = DurableAgentControlReceipt::stop(&request, reply).unwrap();
+    (runtime, ack)
+}
+
+pub(super) async fn publish_bootstrap_workspace_profile(
+    fixture: &ScopedDeleteFixture,
+    workspace: &Workspace,
+) -> layer2_core::profiles::WorkspaceProfileSnapshot {
+    use layer2_core::profiles::{ProfileVisibility, WorkspaceProfile, WorkspaceProfileStore};
+    let profiles =
+        crate::store::MongoProfileStore::open(fixture.database.client(), fixture.database.name())
+            .await
+            .unwrap();
+    let at = layer2_core::now_rfc3339();
+    profiles
+        .create_workspace_profile(WorkspaceProfile {
+            internal: false,
+            id: workspace.profile.id.clone(),
+            owner: workspace.owner.clone(),
+            name: "Bootstrap Workspace".into(),
+            description: String::new(),
+            visibility: ProfileVisibility::Private,
+            forked_from: None,
+            uses_count: 0,
+            draft: workspace.profile.content.clone(),
+            draft_version: 1,
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            retired_at: None,
+        })
+        .await
+        .unwrap();
+    let published = profiles
+        .publish_workspace_profile(&workspace.profile.id, 1, at)
+        .await
+        .unwrap();
+    layer2_core::profiles::WorkspaceProfileSnapshot::from(&published)
+}

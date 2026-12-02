@@ -9,7 +9,11 @@ use layer2_core::sandbox::{
     SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
     WorkspaceWorkState,
 };
+use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::{bson::doc, ClientSession};
+
+#[path = "admission_startup_seal.rs"]
+mod startup_seal;
 
 impl MongoSandboxStore {
     /// Transfer the original prepared IDs in the parent admission transaction.
@@ -125,8 +129,6 @@ impl MongoSandboxStore {
         let mut ready_view = workspace.clone();
         ready_view.status = WorkspaceStatus::Ready;
         let mut creation = admission.materialize(&ready_view).map_err(domain)?;
-        creation.agent.work.resolved_skills = original_agent.skills.clone();
-        creation.agent.work.warm_conversation_id = original_agent.conversation_id.clone();
         creation.agent.work.settle(at.into());
         workspace.next_worktree_number = 2;
         let mut workspace_row =
@@ -201,6 +203,15 @@ impl MongoSandboxStore {
         if startup_command.is_none() && admission.first_message.is_some() {
             return Err(conflict());
         }
+        // The held first command is admitted before the prepared effects become
+        // part of the owned Agent. The same transaction seals both together.
+        creation.agent.work.resolved_skills = original_agent.skills.clone();
+        creation.agent.work.warm_conversation_id = original_agent.conversation_id.clone();
+        creation
+            .agent
+            .work
+            .validate_resolved_skills(&creation.agent.profile.content.skills)
+            .map_err(corrupt)?;
         self.seal_create_startup(&admission, &creation.agent, startup_command, session)
             .await?;
         owned.agent = Some(admission.profile);
@@ -216,67 +227,6 @@ impl MongoSandboxStore {
         }
         Ok(())
     }
-
-    async fn seal_create_startup(
-        &self,
-        admission: &AgentAdmission,
-        agent: &layer2_core::sandbox::Agent,
-        command: Option<&layer2_core::sandbox::agent_io::AdmissionReceipt>,
-        session: &mut ClientSession,
-    ) -> Result<(), AdmissionError> {
-        use crate::store::agent_admission::input_evidence;
-        use crate::store::sandbox_mongo::record_bson;
-        use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-        let op_id = crate::store::agents::startup_operation_id(
-            &admission.origin,
-            &admission.owner,
-            &admission.creation_key,
-        );
-        let mut hold = None;
-        if let Some(command) = command {
-            let key = format!("command:{}", command.envelope.command_id);
-            let row = self
-                .model_budget
-                .find_one(doc! {"_id": &key})
-                .session(&mut *session)
-                .await
-                .map_err(AdmissionError::Driver)?;
-            if let Some(row) = row {
-                let reservation = row.get_document("record").map_err(corrupt)?;
-                if reservation.get_str("agent_id").ok() != Some(agent.id.as_str())
-                    || reservation.get_str("owner").ok() != Some(agent.owner.as_str())
-                    || reservation.get_document("reservation").is_err()
-                {
-                    return Err(domain(SandboxStoreError::Conflict));
-                }
-                hold = Some(key);
-            }
-        }
-        let fields = doc! {
-            "startup_command": record_bson(&command).map_err(corrupt)?,
-            "startup_command_hold": record_bson(&hold).map_err(corrupt)?,
-            "startup_first_input": input_evidence(admission).map_err(domain)?,
-            "startup_command_origin": {"op_id": &op_id, "originating_fence": 1_i64},
-        };
-        let update = cma_am_mongo_primitives::guarded::transition_with_fence_where(
-            &self.agents,
-            session,
-            agent.id.as_str(),
-            1,
-            "starting",
-            doc! {"op_lease.op_id": &op_id, "startup_command": {"$exists": false}},
-            doc! {"$set": fields},
-        )
-        .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => AdmissionError::Driver(error),
-            GuardedWriteError::Invalid(message) => corrupt(message),
-        })?;
-        if update != TransitionOutcome::Applied {
-            return Err(domain(SandboxStoreError::Conflict));
-        }
-        Ok(())
-    }
 }
 
 const ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
@@ -285,7 +235,7 @@ const ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
 #[serde(deny_unknown_fields)]
 struct AdditionalWorkspace {
     index: u16,
-    id: layer2_core::WorkspaceId,
+    id: WorkspaceId,
     profile: layer2_core::profiles::WorkspaceProfileSnapshot,
 }
 
@@ -319,12 +269,10 @@ pub(super) async fn pin_additional_workspaces(
             return Err(domain(SandboxStoreError::Conflict));
         }
         revision.content.validate().map_err(corrupt)?;
-        let key = ctx
-            .keys()
-            .supervisor_operation_key(&format!("profile-workspace-{index}"));
+        let index = u16::try_from(index).map_err(corrupt)?;
         workspaces.push(AdditionalWorkspace {
-            index: u16::try_from(index).map_err(corrupt)?,
-            id: layer2_core::WorkspaceId(format!("wks_{key}")),
+            index,
+            id: ctx.keys().bootstrap_workspace_id(index),
             profile: layer2_core::profiles::WorkspaceProfileSnapshot::from(&revision),
         });
     }
@@ -391,6 +339,19 @@ impl AdditionalWorkspace {
     }
 }
 
+fn matches_additional_workspace_id(
+    id: &WorkspaceId,
+    keys: &DeterministicKeyTree,
+    index: u16,
+) -> bool {
+    if id == &keys.bootstrap_workspace_id(index) {
+        return true;
+    }
+    // Existing reservations keep their original full-width identity on replay.
+    let original = keys.supervisor_operation_key(&format!("profile-workspace-{index}"));
+    id.as_str() == format!("wks_{original}")
+}
+
 /// Publish discoverable numbered Workspace operations with the Active parent.
 /// This hands preparation to the Workspace worker under the original profile order.
 pub(crate) async fn publish_additional_workspaces(
@@ -417,13 +378,11 @@ pub(crate) async fn publish_additional_workspaces(
         return Err(conflict());
     }
     let mut events = Vec::with_capacity(workspaces.len());
+    let keys = ctx.keys();
     for (offset, (reservation, reference)) in workspaces.into_iter().zip(references).enumerate() {
         let index = offset + 1;
-        let key = ctx
-            .keys()
-            .supervisor_operation_key(&format!("profile-workspace-{index}"));
         if usize::from(reservation.index) != index
-            || reservation.id.as_str() != format!("wks_{key}")
+            || !matches_additional_workspace_id(&reservation.id, &keys, reservation.index)
             || reservation.profile.id != reference.id
             || reservation.profile.revision != reference.revision
         {
@@ -495,5 +454,26 @@ impl MongoSandboxStore {
                 resolved_commit,
             },
         ])
+    }
+}
+
+#[cfg(test)]
+mod workspace_identity_tests {
+    use super::*;
+
+    #[test]
+    fn additional_workspace_readback_preserves_exact_historical_identity() {
+        let keys = DeterministicKeyTree::new("sandbox", "create:sandbox", 1);
+        let other = DeterministicKeyTree::new("other", "create:other", 1);
+        let current = keys.bootstrap_workspace_id(1);
+        let original = keys.supervisor_operation_key("profile-workspace-1");
+        let historical = WorkspaceId(format!("wks_{original}"));
+
+        assert_eq!(current.as_str().len(), 64);
+        for id in [current, historical] {
+            assert!(matches_additional_workspace_id(&id, &keys, 1));
+            assert!(!matches_additional_workspace_id(&id, &keys, 2));
+            assert!(!matches_additional_workspace_id(&id, &other, 1));
+        }
     }
 }

@@ -49,7 +49,7 @@ struct RuntimeState {
     suspended: bool,
     image: String,
     suspend_keys: BTreeMap<u64, String>,
-    upgrade_key: Option<String>,
+    upgrade_keys: BTreeMap<u64, String>,
     fenced_launches: BTreeSet<String>,
     park_key: Option<String>,
     batch: Option<RestoreAndReopenBatchReceipt>,
@@ -84,7 +84,7 @@ impl UpdateRuntime {
                 suspended: false,
                 image: runtime.runtime_version.clone(),
                 suspend_keys: BTreeMap::new(),
-                upgrade_key: None,
+                upgrade_keys: BTreeMap::new(),
                 fenced_launches: BTreeSet::new(),
                 park_key: None,
                 batch: None,
@@ -112,7 +112,7 @@ impl UpdateRuntime {
         let state = self.state.lock().unwrap();
         (
             state.suspend_keys.len(),
-            usize::from(state.upgrade_key.is_some()),
+            state.upgrade_keys.len(),
             state.batch_attempts,
             state.batch_executions,
         )
@@ -129,6 +129,10 @@ impl UpdateRuntime {
 
     pub(super) fn accept_next_batch_reply(&self) {
         self.lose_batch.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn lose_next_upgrade_reply(&self) {
+        self.lose_upgrade.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn hold_resume_permit(&self, operation_id: String) {
@@ -422,7 +426,7 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
                 "fixture did not apply the admitted launch".into(),
             ));
         }
-        if let Some(key) = &state.upgrade_key {
+        if let Some(key) = state.upgrade_keys.get(&successor.generation) {
             assert_eq!(key, admission.operation_id);
             assert_eq!(state.generation, successor.generation);
         } else {
@@ -431,8 +435,15 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
             state.suspended = false;
             state.generation = successor.generation;
             state.image = admission.target_image.into();
-            state.boot = "b".repeat(32);
-            state.upgrade_key = Some(admission.operation_id.into());
+            state.boot = if state.upgrade_keys.is_empty() {
+                "b"
+            } else {
+                "d"
+            }
+            .repeat(32);
+            state
+                .upgrade_keys
+                .insert(successor.generation, admission.operation_id.into());
         }
         if self.lose_upgrade.swap(false, Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(
