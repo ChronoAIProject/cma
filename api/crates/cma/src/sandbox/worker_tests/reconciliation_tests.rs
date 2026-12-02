@@ -3,8 +3,12 @@ use super::*;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
 use layer2_core::sandbox::AgentLogKind;
 
+use super::native_suspension_tests::runtime_image as pinned_runtime_image;
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::sandbox_spec;
+
+const RECONCILIATION_NEW_IMAGE: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const RECONCILIATION_ROLLBACK_IMAGE: &str = "registry.example/runtime@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 fn reconciler(harness: &Harness, adapter: Arc<dyn SandboxAdapter>) -> SandboxReconciler {
     SandboxReconciler::new(
@@ -73,7 +77,7 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
     let (active, now) = fixture.active().await;
-    let adapter = fresh_adapter(harness, Some("registry.example/runtime:new"));
+    let adapter = fixture.adapter(RECONCILIATION_NEW_IMAGE);
     let runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     assert!(adapter.resources(&runtime).await.is_err());
     let reconciler = fixture.reconciler(adapter.clone());
@@ -92,7 +96,7 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
     }
     assert_eq!(harness.backend.requests().await, before_requests);
 
-    let rollback = fresh_adapter(harness, Some("registry.example/runtime:rollback"));
+    let rollback = fixture.adapter(RECONCILIATION_ROLLBACK_IMAGE);
     fixture
         .reconciler(rollback.clone())
         .run_due(now + Duration::from_secs(60))
@@ -112,7 +116,7 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
     let (retained, now) = fixture.active().await;
     let old_runtime = RuntimeHandle(retained.runtime.as_ref().unwrap().runtime_id.clone());
     let old_snapshot = harness.backend.snapshot(&old_runtime).await.unwrap();
-    let new_image = "registry.example/runtime:new";
+    let new_image = RECONCILIATION_NEW_IMAGE;
     let upgraded = fixture.adapter(new_image);
     fixture
         .reconciler(upgraded.clone())
@@ -136,7 +140,7 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
     assert_eq!(new_snapshot.request.image.uri, new_image);
     assert_ne!(old_snapshot.request.image.uri, new_image);
 
-    for adapter in [upgraded, fixture.adapter(&runtime_image())] {
+    for adapter in [upgraded, fixture.adapter(&pinned_runtime_image())] {
         let before_requests = harness.backend.requests().await;
         fixture
             .reconciler(adapter.clone())
@@ -165,7 +169,7 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
     harness.backend.record_credential_requests();
-    let old_image = runtime_image();
+    let old_image = pinned_runtime_image();
     let pending = fixture
         .prepare_create(&old_image, fixture.adapter(&old_image))
         .await;
@@ -178,14 +182,14 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
     );
     assert!(!installing.credential.delivered);
     assert!(harness.backend.bootstrap_requests().is_empty());
-    let adapter = fixture.adapter("registry.example/runtime:new");
+    let adapter = fixture.adapter(RECONCILIATION_NEW_IMAGE);
     fixture
         .reconciler(adapter.clone())
         .initialize(now)
         .await
         .unwrap();
     let active = fixture
-        .finish_create(pending, "registry.example/runtime:new", adapter.clone())
+        .finish_create(pending, RECONCILIATION_NEW_IMAGE, adapter.clone())
         .await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(active.runtime, installing.runtime);
@@ -198,9 +202,12 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
 async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
-    let (active, _initial_now) = fixture.active().await;
+    let (mut active, _initial_now) = fixture.active_snapshot().await;
+    active.lifecycle.home = None;
+    fixture.seed(&active).await;
     let runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     harness.adapter.teardown(&runtime).await.unwrap();
+    fixture.homes.0.lock().unwrap().clear();
     let durable = stamp_time(&active.updated_at);
     if let Ok(delay) = durable
         .duration_since(SystemTime::now())
@@ -209,7 +216,7 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
         tokio::time::sleep(delay).await;
     }
     let now = SystemTime::now();
-    let reconciler = fixture.reconciler(fresh_adapter(harness, None));
+    let reconciler = fixture.reconciler(fixture.adapter(&pinned_runtime_image()));
     reconciler.initialize(now).await.unwrap();
     let failed = fixture.stored(&active.id).await;
     assert_eq!(failed.status, SandboxStatus::Failed);
@@ -254,7 +261,7 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
     let policy = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
     let reconciler = SandboxReconciler::new(
         fixture.store.clone(),
-        fresh_adapter(harness, None),
+        fixture.adapter(&pinned_runtime_image()),
         policy.clone(),
         "test".into(),
     );
@@ -329,7 +336,7 @@ async fn obsolete_provider_generation_is_reclaimed_below_durable_high_water() {
     );
     active.lifecycle.runtime_generation_high_water = 2;
     fixture.seed(&active).await;
-    let adapter = fresh_adapter(harness, None);
+    let adapter = fixture.adapter(&pinned_runtime_image());
     fixture.reconciler(adapter).initialize(now).await.unwrap();
     assert!(harness.backend.snapshot(&old).await.is_err());
     assert!(harness.backend.snapshot(&replacement).await.is_ok());
@@ -342,7 +349,7 @@ async fn obsolete_provider_generation_is_reclaimed_below_durable_high_water() {
 async fn newer_unbound_generation_is_not_reclaimed_during_provisioning() {
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
-    let image = runtime_image();
+    let image = pinned_runtime_image();
     let adapter = fixture.adapter(&image);
     let create = fixture.prepare_create(&image, adapter.clone()).await;
     let active = create.sandbox;
@@ -416,6 +423,8 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
             .await
             .unwrap();
         current.runtime = None;
+        current.lifecycle.home = None;
+        fixture.homes.0.lock().unwrap().clear();
         current.status = status;
         current.work.settle(rfc3339_at(now));
         current.lifecycle.checkpoints.latest = Some(
@@ -436,7 +445,7 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         }
         fixture.seed(&current).await;
         fixture
-            .reconciler(fresh_adapter(harness, None))
+            .reconciler(fixture.adapter(&pinned_runtime_image()))
             .initialize(now)
             .await
             .unwrap();
