@@ -206,15 +206,17 @@ async fn runtime_loss_restores_verified_home_and_holds_historical_unknowns() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_and_rollback() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (active, now) = active_with_exact_image(&harness).await;
-    let adapter = fresh_adapter(&harness, Some("registry.example/runtime:new"));
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let (active, now) = fixture.active().await;
+    let adapter = fresh_adapter(harness, Some("registry.example/runtime:new"));
     let runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     assert!(adapter.resources(&runtime).await.is_err());
-    let reconciler = reconciler(&harness, adapter.clone());
+    let reconciler = fixture.reconciler(adapter.clone());
     reconciler.initialize(now).await.unwrap();
-    assert_eq!(harness.stored(&active.id).await, active);
+    assert_eq!(fixture.stored(&active.id).await, active);
     adapter.resources(&runtime).await.unwrap();
 
     let before_requests = harness.backend.requests().await;
@@ -223,40 +225,44 @@ async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_an
             .run_due(now + Duration::from_secs(tick * 15))
             .await
             .unwrap();
-        assert_eq!(harness.stored(&active.id).await, active);
+        assert_eq!(fixture.stored(&active.id).await, active);
         assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 1);
     }
     assert_eq!(harness.backend.requests().await, before_requests);
 
-    let rollback = fresh_adapter(&harness, Some("registry.example/runtime:rollback"));
-    self::reconciler(&harness, rollback.clone())
+    let rollback = fresh_adapter(harness, Some("registry.example/runtime:rollback"));
+    fixture
+        .reconciler(rollback.clone())
         .run_due(now + Duration::from_secs(60))
         .await
         .unwrap();
-    assert_eq!(harness.stored(&active.id).await, active);
+    assert_eq!(fixture.stored(&active.id).await, active);
     assert_eq!(harness.backend.requests().await, before_requests);
     rollback.resources(&runtime).await.unwrap();
+    fixture.close().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (retained, now) = active_with_exact_image(&harness).await;
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let (retained, now) = fixture.active().await;
     let old_runtime = RuntimeHandle(retained.runtime.as_ref().unwrap().runtime_id.clone());
     let old_snapshot = harness.backend.snapshot(&old_runtime).await.unwrap();
     let new_image = "registry.example/runtime:new";
-    let upgraded = fresh_adapter(&harness, Some(new_image));
-    reconciler(&harness, upgraded.clone())
+    let upgraded = fixture.adapter(new_image);
+    fixture
+        .reconciler(upgraded.clone())
         .initialize(now)
         .await
         .unwrap();
 
-    let created = harness.create().await;
-    let worker = harness.worker_with_runtime_image("new-worker", upgraded.clone(), new_image);
-    for _ in 0..8 {
-        worker.run_one(&created.id, now).await.unwrap();
-    }
-    let allocated = harness.stored(&created.id).await;
+    let pending = fixture.prepare_create(new_image, upgraded.clone()).await;
+    let id = pending.sandbox.id.clone();
+    let allocated = fixture
+        .finish_create(pending, new_image, upgraded.clone())
+        .await;
     assert_eq!(allocated.status, SandboxStatus::Active);
     assert_eq!(
         allocated.runtime.as_ref().unwrap().runtime_version,
@@ -268,14 +274,15 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
     assert_eq!(new_snapshot.request.image.uri, new_image);
     assert_ne!(old_snapshot.request.image.uri, new_image);
 
-    for adapter in [upgraded, fresh_adapter(&harness, None)] {
+    for adapter in [upgraded, fixture.adapter(&runtime_image())] {
         let before_requests = harness.backend.requests().await;
-        reconciler(&harness, adapter.clone())
+        fixture
+            .reconciler(adapter.clone())
             .run_due(now + Duration::from_secs(15))
             .await
             .unwrap();
-        assert_eq!(harness.stored(&retained.id).await, retained);
-        assert_eq!(harness.stored(&created.id).await, allocated);
+        assert_eq!(fixture.stored(&retained.id).await, retained);
+        assert_eq!(fixture.stored(&id).await, allocated);
         assert_eq!(
             harness.backend.snapshot(&old_runtime).await.unwrap(),
             old_snapshot
@@ -287,19 +294,21 @@ async fn new_allocations_use_the_new_image_while_both_cohorts_survive_rollback()
         assert_eq!(harness.backend.requests().await, before_requests);
         assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 2);
     }
+    fixture.close().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn startup_during_install_continues_on_the_adopted_old_image() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
     harness.backend.record_credential_requests();
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let mut installing = harness.stored(&created.id).await;
-    while installing.runtime.is_none() {
-        harness.run(&created.id, now).await;
-        installing = harness.stored(&created.id).await;
-    }
+    let old_image = runtime_image();
+    let pending = fixture
+        .prepare_create(&old_image, fixture.adapter(&old_image))
+        .await;
+    let installing = pending.sandbox.clone();
+    let now = SystemTime::now();
     assert_eq!(installing.status, SandboxStatus::Provisioning);
     assert_eq!(
         installing.in_flight_operation().unwrap().op_kind,
@@ -307,34 +316,27 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
     );
     assert!(!installing.credential.delivered);
     assert!(harness.backend.bootstrap_requests().is_empty());
-    let revision = installing.revision;
-    installing.runtime.as_mut().unwrap().runtime_version =
-        CodexSandboxSpec::default().deployment.image.uri;
-    installing.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, installing.clone())
-        .await
-        .unwrap();
-    let adapter = fresh_adapter(&harness, Some("registry.example/runtime:new"));
-    reconciler(&harness, adapter.clone())
+    let adapter = fixture.adapter("registry.example/runtime:new");
+    fixture
+        .reconciler(adapter.clone())
         .initialize(now)
         .await
         .unwrap();
-    let worker = harness.worker_with_adapter("replacement-worker", adapter.clone());
-    for _ in 0..4 {
-        worker.run_one(&created.id, now).await.unwrap();
-    }
-    let active = harness.stored(&created.id).await;
+    let active = fixture
+        .finish_create(pending, "registry.example/runtime:new", adapter.clone())
+        .await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(active.runtime, installing.runtime);
     assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 1);
+    fixture.close().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (active, _initial_now) = active_with_exact_image(&harness).await;
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let (active, _initial_now) = fixture.active().await;
     let runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     harness.adapter.teardown(&runtime).await.unwrap();
     let durable = stamp_time(&active.updated_at);
@@ -345,24 +347,26 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
         tokio::time::sleep(delay).await;
     }
     let now = SystemTime::now();
-    let reconciler = reconciler(&harness, fresh_adapter(&harness, None));
+    let reconciler = fixture.reconciler(fresh_adapter(harness, None));
     reconciler.initialize(now).await.unwrap();
-    let failed = harness.stored(&active.id).await;
+    let failed = fixture.stored(&active.id).await;
     assert_eq!(failed.status, SandboxStatus::Failed);
     assert_eq!(failed.failure.as_ref().unwrap().class, "runtime_lost");
     assert!(failed.runtime.is_none());
     reconciler.initialize(now).await.unwrap();
-    assert_eq!(harness.stored(&active.id).await, failed);
+    assert_eq!(fixture.stored(&active.id).await, failed);
+    fixture.close().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn continuous_reconciliation_uses_live_inactivity_policy() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (active, now) = active_with_exact_image(&harness).await;
-    let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
-    agent.conversation.last_seq = 1;
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    harness
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let (active, now) = fixture.active().await;
+    let agent = lifecycle_queue_tests::ready_agent(&active, now);
+    fixture.store.create_agent(agent.clone()).await.unwrap();
+    fixture
         .store
         .append_agent_log(
             &agent.id,
@@ -374,10 +378,21 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conversation
+            .last_seq,
+        1
+    );
     let policy = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
     let reconciler = SandboxReconciler::new(
-        harness.store.clone(),
-        fresh_adapter(&harness, None),
+        fixture.store.clone(),
+        fresh_adapter(harness, None),
         policy.clone(),
         "test".into(),
     );
@@ -386,7 +401,7 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
         .await
         .unwrap();
     assert_eq!(
-        harness.stored(&active.id).await.status,
+        fixture.stored(&active.id).await.status,
         SandboxStatus::Active
     );
     policy.0.lock().unwrap().inactivity_pause_after_seconds = 600;
@@ -394,13 +409,14 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
         .run_due(now + Duration::from_secs(800))
         .await
         .unwrap();
-    let pausing = harness.stored(&active.id).await;
+    let pausing = fixture.stored(&active.id).await;
     assert_eq!(pausing.status, SandboxStatus::Pausing);
     assert!(pausing
         .lifecycle
         .paused_notice
         .unwrap()
         .contains("10 minutes"));
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -425,9 +441,11 @@ async fn startup_reclaims_only_provider_rows_without_a_durable_sandbox() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn obsolete_provider_generation_is_reclaimed_below_durable_high_water() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (mut active, now) = active_with_exact_image(&harness).await;
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let (mut active, now) = fixture.active_snapshot().await;
     let old = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
     let replacement = harness
         .adapter
@@ -437,42 +455,57 @@ async fn obsolete_provider_generation_is_reclaimed_below_durable_high_water() {
         ))
         .await
         .unwrap();
-    let revision = active.revision;
     active.runtime.as_mut().unwrap().runtime_id = replacement.0.clone();
     active.runtime.as_mut().unwrap().provision_generation = Some(2);
+    active.runtime.as_mut().unwrap().boot_id = Some(
+        harness
+            .adapter
+            .runtime_status(&replacement)
+            .await
+            .unwrap()
+            .boot_id,
+    );
     active.lifecycle.runtime_generation_high_water = 2;
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    let adapter = fresh_adapter(&harness, None);
-    reconciler(&harness, adapter).initialize(now).await.unwrap();
+    fixture.seed(&active).await;
+    let adapter = fresh_adapter(harness, None);
+    fixture.reconciler(adapter).initialize(now).await.unwrap();
     assert!(harness.backend.snapshot(&old).await.is_err());
     assert!(harness.backend.snapshot(&replacement).await.is_ok());
-    assert_eq!(harness.stored(&active.id).await, active);
+    assert_eq!(fixture.stored(&active.id).await, active);
+    fixture.close().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn newer_unbound_generation_is_not_reclaimed_during_provisioning() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (active, now) = active_with_exact_image(&harness).await;
-    let pending = harness
-        .adapter
+    let fixture = inventory::MongoReconciliation::open().await;
+    let harness = &fixture.harness;
+    let image = runtime_image();
+    let adapter = fixture.adapter(&image);
+    let create = fixture.prepare_create(&image, adapter.clone()).await;
+    let active = create.sandbox;
+    assert_eq!(active.status, SandboxStatus::Provisioning);
+    assert_eq!(
+        active.in_flight_operation().unwrap().op_fence,
+        create.ctx.lease.op_fence
+    );
+    let now = SystemTime::now();
+    let pending = adapter
         .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
             2,
             sandbox_spec(&active, "test").unwrap(),
         ))
         .await
         .unwrap();
-    reconciler(&harness, fresh_adapter(&harness, None))
+    fixture
+        .reconciler(adapter.clone())
         .initialize(now)
         .await
         .unwrap();
     assert!(harness.backend.snapshot(&pending).await.is_ok());
-    assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 2);
-    assert_eq!(harness.stored(&active.id).await, active);
+    assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 2);
+    assert_eq!(fixture.stored(&active.id).await, active);
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -501,14 +534,16 @@ async fn startup_completes_global_pagination_before_reclaiming() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer_allocations() {
     for status in [
         SandboxStatus::Paused,
         SandboxStatus::Retiring,
         SandboxStatus::Retired,
     ] {
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        let (mut current, now) = active_with_exact_image(&harness).await;
+        let fixture = inventory::MongoReconciliation::open().await;
+        let harness = &fixture.harness;
+        let (mut current, now) = fixture.active_snapshot().await;
         let obsolete = RuntimeHandle(current.runtime.as_ref().unwrap().runtime_id.clone());
         let newer = harness
             .adapter
@@ -518,7 +553,6 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
             ))
             .await
             .unwrap();
-        let revision = current.revision;
         current.runtime = None;
         current.status = status;
         current.work.settle(rfc3339_at(now));
@@ -538,13 +572,9 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
         if status == SandboxStatus::Retired {
             current.retired_at = Some(rfc3339_at(now));
         }
-        current.revision += 1;
-        harness
-            .store
-            .save_sandbox(revision, current.clone())
-            .await
-            .unwrap();
-        reconciler(&harness, fresh_adapter(&harness, None))
+        fixture.seed(&current).await;
+        fixture
+            .reconciler(fresh_adapter(harness, None))
             .initialize(now)
             .await
             .unwrap();
@@ -553,7 +583,8 @@ async fn settled_unbound_parents_reclaim_equal_generation_without_touching_newer
             "{status:?}"
         );
         assert!(harness.backend.snapshot(&newer).await.is_ok(), "{status:?}");
-        assert_eq!(harness.stored(&current.id).await, current);
+        assert_eq!(fixture.stored(&current.id).await, current);
+        fixture.close().await;
     }
 }
 
