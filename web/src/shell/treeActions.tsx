@@ -1,5 +1,9 @@
 import type { AgentStatus, SandboxSummary, WorkspaceDetail } from '../api/types';
-import { sandboxChildrenAvailable, sandboxLifecycleAction } from '../sandbox/lifecycle';
+import {
+  sandboxCheckpointCaptureHeld,
+  sandboxChildrenAvailable,
+  sandboxLifecycleAction,
+} from '../sandbox/lifecycle';
 import { sandboxDeletionReason, workspaceDeletionReason } from '../sandbox/deletionEligibility';
 import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import {
@@ -152,9 +156,13 @@ export function agentActions(
     viewerId !== undefined &&
     sandbox.owner === viewerId &&
     permissions.deleteSandbox &&
-    sandboxHasParkedRuntimeUpdate(sandbox);
+    sandboxHasParkedRuntimeUpdate(sandbox) &&
+    sandbox.lifecycle?.result?.actions.includes('retire') === true;
   const environmentDeletionReason = canOfferEnvironmentDeletion
-    ? sandboxDeletionReason(sandbox, { busy, stale })
+    ? (sandboxDeletionReason(sandbox, { busy, stale }) ??
+      (sandboxCheckpointCaptureHeld(sandbox)
+        ? 'Wait for the Sandbox to finish saving.'
+        : undefined))
     : undefined;
   const recoveryReason =
     canReviewUpdate && !busy
@@ -221,6 +229,7 @@ export function agentActions(
         reason:
           guidanceEnabled &&
           permissions.deleteSandbox &&
+          !sandboxCheckpointCaptureHeld(sandbox) &&
           sandboxDeletionReason(sandbox) === undefined
             ? 'To delete the Sandbox and all its Workspaces and Agents, open its page and choose Delete Sandbox.'
             : undefined,
@@ -274,7 +283,7 @@ function agentDeletionBlock({ sandbox, stale, busy }: AgentActionContext): strin
   if (sandbox.status === 'retired') return 'The Sandbox has been deleted.';
   if (busy) return ACTION_BUSY;
   if (
-    (sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.purpose === 'revive') &&
+    (sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.opKind === 'revive_sandbox') &&
     !sandboxHasParkedRuntimeUpdate(sandbox)
   )
     return 'Wait for the Sandbox to finish resuming.';
