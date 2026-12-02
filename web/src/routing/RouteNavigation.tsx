@@ -28,7 +28,10 @@ export function RouteNavigation({
       path,
       returnPath,
       sequence: arrival.sequence + 1,
-      restoreFocus: path === arrival.returnPath,
+      restoreFocus:
+        path === arrival.returnPath ||
+        // Authenticated home canonicalization should leave the skip link first in the tab order.
+        (arrival.path === routePath({ kind: 'home' }) && route.kind === 'agent_manager'),
     });
   }
   const [announcement, setAnnouncement] = useState<{ sequence: number; title: string }>();
