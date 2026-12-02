@@ -16,6 +16,7 @@ function SourceWizard({ fixture }: { readonly fixture: ReturnType<typeof publish
   const [document, setDocument] = useState<TriggerDocument>(initial);
   return (
     <TriggerWizard
+      owner="fixture-owner"
       client={fixture.client}
       document={document}
       initialStep={3}
@@ -142,7 +143,9 @@ it('stores the pending source before the first Save draft changes route', async 
   const user = userEvent.setup();
   const fixture = publisherFixture();
   const navigate = vi.fn<(route: AppRoute) => void>();
-  render(<TriggerPublisherPage client={fixture.client} onNavigate={navigate} />);
+  render(
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />,
+  );
   await next(user);
   await next(user);
   await user.type(screen.getByRole('textbox', { name: 'title' }), 'Draft with source');

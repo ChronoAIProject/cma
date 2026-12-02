@@ -22,16 +22,18 @@ def needs(**overrides):
 
 
 class WebResultTests(unittest.TestCase):
-    def test_all_five_successes_pass(self):
+    def test_all_six_successes_pass(self):
         self.assertIsNone(web_result.check(needs()))
 
     def test_skipped_cancelled_or_failed_children_fail(self):
         for result in ("skipped", "cancelled", "failure", "", "SUCCESS"):
             with self.subTest(result=result):
                 self.assertIn("web-conversation", web_result.check(needs(web_conversation=result)))
+                self.assertIn("web-screenshots", web_result.check(needs(web_screenshots=result)))
 
     def test_absent_extra_or_malformed_needs_fail(self):
         self.assertIsNotNone(web_result.check(needs(web_design=None)))
+        self.assertIsNotNone(web_result.check(needs(web_screenshots=None)))
         self.assertIsNotNone(web_result.check(dict(needs(), extra={"result": "success"})))
         for value in (None, [], "success", {"web": "success"}):
             with self.subTest(value=value):
@@ -39,7 +41,7 @@ class WebResultTests(unittest.TestCase):
 
     def test_entrypoint_exit_codes_and_diagnostics(self):
         cases = (
-            ("success", json.dumps(needs()), 0, "PASS web result: all 5 Web jobs succeeded"),
+            ("success", json.dumps(needs()), 0, "PASS web result: all 6 Web jobs succeeded"),
             ("missing job", json.dumps(needs(web=None)), 1, "Web result must need exactly"),
             ("invalid JSON", "not json", 1, "Web result must need exactly"),
             ("failed job", json.dumps(needs(web="failure")), 1, "Web jobs did not succeed: web"),

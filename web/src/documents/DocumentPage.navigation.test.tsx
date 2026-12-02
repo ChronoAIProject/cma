@@ -176,6 +176,7 @@ it('allows a pending save to finish while Stay keeps the same editor', async () 
   back();
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
   expect(screen.getByLabelText('Document content')).toBe(body);
+  await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
   await act(async () =>
     finish({ ...view, title: 'Changed title', revision: 4, source_revision: 4 }),
   );
@@ -201,6 +202,7 @@ it.each([401, 403, 404])(
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     back();
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
     await act(async () => refuse(new DocumentError('Access unavailable', status)));
     expect(screen.queryByLabelText('Document content')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stay' })).not.toBeInTheDocument();

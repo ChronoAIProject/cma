@@ -2,7 +2,8 @@ import { lazy, useState, type ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { createSuspenseQueryFixture } from '../data/queryFixtures.test-support';
+import { useRouteQueryFixture } from '../data/testing/routeQuery.test-support';
+import { renderWithQueryClient } from '../test/query';
 import { RouteBoundary } from './RouteBoundary';
 import { RouteNavigation } from './RouteNavigation';
 import type { AppRoute } from './routes';
@@ -80,16 +81,13 @@ it('resets the failed query before a route retry', async () => {
     .fn<() => Promise<string>>()
     .mockRejectedValueOnce(new Error('Fixture network failure'))
     .mockResolvedValueOnce('Loaded documentation');
-  const { Provider, useValue, dispose } = createSuspenseQueryFixture('documentation', queryFn);
   function Documentation() {
-    return <h1>{useValue()}</h1>;
+    return <h1>{useRouteQueryFixture(queryFn)}</h1>;
   }
-  const { unmount } = render(
-    <Provider>
-      <NavigationFixture>
-        <Documentation />
-      </NavigationFixture>
-    </Provider>,
+  renderWithQueryClient(
+    <NavigationFixture>
+      <Documentation />
+    </NavigationFixture>,
   );
   await user.click(screen.getByRole('button', { name: 'Open documentation' }));
   const retry = await screen.findByRole('button', { name: 'Retry' });
@@ -102,6 +100,4 @@ it('resets the failed query before a route retry', async () => {
   expect(queryFn).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: 'Loaded documentation' })).toHaveFocus();
   expect(document.title).toBe('Loaded documentation · CMA');
-  unmount();
-  dispose();
 });

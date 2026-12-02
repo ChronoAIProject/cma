@@ -183,6 +183,7 @@ export function PresentationStep({
         value={value.quick_messages ?? []}
         disabled={disabled}
         error={errors.quick_messages}
+        errors={errors}
         onChange={(quick_messages) => onChange({ ...value, quick_messages })}
       />
       <fieldset className="trigger-badge-options" disabled={disabled}>

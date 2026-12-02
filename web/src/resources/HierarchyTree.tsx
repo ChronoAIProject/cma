@@ -1,9 +1,5 @@
-import { useCallback, useId, useMemo } from 'react';
-import {
-  ApiError,
-  type AccessibleSandboxSummary,
-  type AccessibleWorkspaceSummary,
-} from '@cma/client';
+import { useCallback, useId } from 'react';
+import { type AccessibleSandboxSummary, type AccessibleWorkspaceSummary } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
 import { stateMeta } from '../shell/treePresentation';
@@ -12,8 +8,7 @@ import { resourceCount } from '../vocabulary/count';
 import type { ResourceViewsClient } from './client';
 import type { AccessSummaryState } from './accessSummary';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { loadSandbox, loadWorkspace } from './loadHierarchy';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useSandboxHierarchy, useWorkspaceHierarchy } from '../data/resourceAccess';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
@@ -31,12 +26,6 @@ interface BranchProps {
   readonly route: AppRoute;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged: () => void;
-}
-
-function denied(error: unknown, signal: AbortSignal) {
-  return (
-    !signal.aborted && error instanceof ApiError && [401, 403, 404, 409].includes(error.status)
-  );
 }
 
 /** Same rows as Personal, populated only by the authorized hierarchy projection. */
@@ -110,18 +99,7 @@ function SandboxChildren({
   readonly sandbox: AccessibleSandboxSummary;
 }) {
   const { id } = sandbox;
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadSandbox(client, id, signal);
-      } catch (error) {
-        if (denied(error, signal)) onAccessChanged();
-        throw error;
-      }
-    },
-    [client, id, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useSandboxHierarchy(client, id, onAccessChanged);
   if (current.state.status === 'loading')
     return (
       <p className="resource-tree__notice" role="status">
@@ -225,18 +203,7 @@ function WorkspaceChildren({
   readonly sandbox: AccessibleSandboxSummary;
 }) {
   const sandboxId = sandbox.id;
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadWorkspace(client, id, signal, sandboxId);
-      } catch (error) {
-        if (denied(error, signal)) onAccessChanged();
-        throw error;
-      }
-    },
-    [client, id, sandboxId, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useWorkspaceHierarchy(client, id, sandboxId, onAccessChanged);
   const channelFacts = useChannelFacts(
     client,
     current.state.status === 'ready'

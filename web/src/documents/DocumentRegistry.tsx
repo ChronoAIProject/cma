@@ -1,3 +1,5 @@
+import { useDocumentQuery, useDocumentSearch } from '../data/documents/query';
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
@@ -35,7 +37,7 @@ export function DocumentRegistry({
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
-  const [items, setItems] = useState<readonly DocumentView[]>([]);
+  const [retainedItems, setItems] = useState<readonly DocumentView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
@@ -51,7 +53,7 @@ export function DocumentRegistry({
   });
   const deleted = useRef(false);
   const returnAfterDelete = useCallback(() => (deleted.current ? searchInput.current : null), []);
-  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
+  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision, viewer);
   const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
   const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
@@ -61,47 +63,60 @@ export function DocumentRegistry({
   const { recovery, error: recoveryError } = saved;
   const intent = recovery?.request;
   const refused = documentWriteRefused(recovery?.status);
-  const mutation = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => mutation.current?.abort(), []);
+  const mutation = useDocumentRequest(client, viewer);
+  const runCreate = useDocumentCommand<DocumentView>();
+  const settledQuery = useDocumentSearch(normalizedQuery);
+  const list = useDocumentQuery(
+    client,
+    ['list', scope, normalizedQuery, cursor, reload],
+    normalizedQuery === settledQuery
+      ? (signal) => client.list({ scope, q: normalizedQuery || undefined, cursor, signal })
+      : undefined,
+    viewer,
+  );
+  const [listGeneration, setListGeneration] = useState(list.generation);
+  if (listGeneration !== list.generation) {
+    setListGeneration(list.generation);
+    setCursor(undefined);
+    setItems([]);
+    setNext(null);
+    setError(undefined);
+    setLoading(true);
+  }
+  const items = list.enabled && listGeneration === list.generation ? retainedItems : [];
+  const { data: page, error: listError, pending: listPending } = list;
+  const [lastRead, setLastRead] = useState({ cursor, listError, listPending, page });
+  if (
+    lastRead.cursor !== cursor ||
+    lastRead.listError !== listError ||
+    lastRead.listPending !== listPending ||
+    lastRead.page !== page
+  ) {
+    setLastRead({ cursor, listError, listPending, page });
+    setLoading(listPending);
+    if (page) {
+      setItems((previous) =>
+        cursor
+          ? [...new Map([...previous, ...page.items].map((item) => [item.id, item])).values()]
+          : page.items,
+      );
+      setNext(page.next);
+      setError(undefined);
+    } else if (listError) {
+      const status = listError instanceof DocumentError ? listError.status : undefined;
+      if (status !== undefined && [401, 403, 404].includes(status)) {
+        setItems([]);
+        setNext(null);
+      }
+      setError('Couldn’t load Artifacts. Check your connection and try again.');
+    }
+  }
   useEffect(() => {
-    const request = new AbortController();
-    const timer = setTimeout(
-      () => {
-        setLoading(true);
-        void client
-          .list({ scope, q: normalizedQuery || undefined, cursor, signal: request.signal })
-          .then(
-            (page) => {
-              if (request.signal.aborted) return;
-              setItems((previous) =>
-                cursor
-                  ? [
-                      ...previous,
-                      ...page.items.filter((item) => !previous.some((old) => old.id === item.id)),
-                    ]
-                  : page.items,
-              );
-              setNext(page.next);
-              setError(undefined);
-              setLoading(false);
-            },
-            (cause) => {
-              if (request.signal.aborted) return;
-              console.warn('Artifact list read failed.', {
-                status: cause instanceof DocumentError ? cause.status : undefined,
-              });
-              setError('Couldn’t load Artifacts. Check your connection and try again.');
-              setLoading(false);
-            },
-          );
-      },
-      normalizedQuery ? 200 : 0,
-    );
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  }, [client, scope, normalizedQuery, cursor, reload]);
+    if (listError)
+      console.warn('Artifact list read failed.', {
+        status: listError instanceof DocumentError ? listError.status : undefined,
+      });
+  }, [listError]);
   const resetList = () => {
     setCursor(undefined);
     setNext(null);
@@ -111,7 +126,7 @@ export function DocumentRegistry({
   };
   const createDocument = async () => {
     if (
-      mutation.current ||
+      mutation.pending() ||
       !canCreate ||
       recoveryError ||
       !title.trim() ||
@@ -129,15 +144,16 @@ export function DocumentRegistry({
       setSaved({ recovery, error: storageError });
       return;
     }
-    const request = new AbortController();
-    mutation.current = request;
+    const request = mutation.begin();
+    if (!request) return;
     setSaved({ recovery: pending });
     setBusy(true);
     setCreateError(undefined);
     try {
-      const document = await client.create(
-        { title: retained.title, markdown: '# Untitled\n' },
-        { idempotencyKey: retained.key, signal: request.signal },
+      const document = await runCreate(
+        (options) => client.create({ title: retained.title, markdown: '# Untitled\n' }, options),
+        request.signal,
+        retained.key,
       );
       if (!request.signal.aborted) {
         const storageError = writeCreationRecovery(viewer);
@@ -171,7 +187,7 @@ export function DocumentRegistry({
       }
     } finally {
       if (!request.signal.aborted) setBusy(false);
-      mutation.current = undefined;
+      request.finish();
     }
   };
   const empty = emptyState(scope, normalizedQuery);
