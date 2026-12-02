@@ -338,7 +338,7 @@ for (const settings of [
       const rows = tree.getByRole('treeitem');
       await expect(rows).toHaveCount(4);
       for (let index = 0; index < 2; index++)
-        await conciseRow(rows.nth(index), 'Updates', settings.date);
+        await conciseRow(rows.nth(index), `Updates · Channel ${index + 1}`, settings.date);
       for (let index = 2; index < 4; index++) {
         await expect(rows.nth(index)).toHaveAccessibleName(
           `${index === 2 ? 'invalid' : 'missing'} date , Created Not reported`,
@@ -387,6 +387,10 @@ for (const settings of [
         page.getByRole('heading', { name: 'Research assistant', exact: true }),
       ).toBeVisible();
       await expect(page.getByText('Active', { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'Research assistant', exact: true }),
+      ).toBeFocused();
+      await consumerRows.nth(1).focus();
       await page.keyboard.press('ArrowUp');
       await expect(consumerRows.nth(0)).toBeFocused();
       await page.keyboard.press('Enter');
