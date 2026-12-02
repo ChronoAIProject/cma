@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { TimeoutError, type SuggestedReplyReading } from '@cma/client';
+import { ApiError, TimeoutError, type SuggestedReplyReading } from '@cma/client';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { CmaClientProvider } from '../api/context';
 import type { ConversationState } from './conversation';
@@ -281,3 +281,13 @@ it.each(['viewer', 'agent', 'answer', 'disabled'] as const)(
     expect(view.result.current).toBeUndefined();
   },
 );
+
+it('stops on a permanent read refusal and leaves the suggestions empty', async () => {
+  const read = vi.fn<Read>().mockRejectedValue(new ApiError(403, 'Suggestions denied'));
+  const hook = mount(read);
+  await advance(1);
+  expect(read).toHaveBeenCalledOnce();
+  await advance(75_000);
+  expect(read).toHaveBeenCalledOnce();
+  expect(hook.result.current).toBeUndefined();
+});
