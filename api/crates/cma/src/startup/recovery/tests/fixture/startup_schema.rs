@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::migrations::startup_schema;
 
+mod migration_effects;
+
 pub(super) const READINESS_TEST: &str =
     "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
 

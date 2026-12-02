@@ -515,6 +515,7 @@ pub(super) mod mongo {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn confirmed_ambiguous_marker_preserves_terminal_startup_refusal() {
         let fixture = Fixture::start(0, false).await;
+        fixture.verify_cli_migration_effects().await;
         let completion = format!("completed:{}", atomic_lifecycle::MIGRATION_ID);
         fixture
             .db

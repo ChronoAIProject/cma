@@ -102,10 +102,12 @@ impl Preparation {
                 })?;
         }
         if self.admissions {
-            effect(db, mongodb::bson::doc! {"prepareRegistrationCapacity":{"collection":"sandbox_admissions","id":{"scope":"registration_capacity"}}}, async {
-                MongoRegistrationCapacityStore::prepare_activation(db, self.settings).await
-            })
-            .await?;
+            MongoRegistrationCapacityStore::prepare_activation(db, self.settings)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "registration capacity preparation failed");
+                    "startup migration prerequisite failed"
+                })?;
         }
         if let Some(config) = &self.coverage {
             CreationOutcomes::prepare_coverage(db, config.clone(), self.containment)
@@ -116,31 +118,16 @@ impl Preparation {
                 })?;
         }
         if let Some(namespace) = &self.reclamation {
-            effect(db, mongodb::bson::doc! {"prepareDocumentReclamation":{"collection":crate::document_artifacts::QUOTA_COLLECTION,"namespace_sha256":namespace}}, async {
-                crate::document_artifacts::MongoDocumentStore::new(db.clone())
-                    .prepare_reclamation(namespace.clone())
-                    .await
-            })
-            .await?;
+            crate::document_artifacts::MongoDocumentStore::new(db.clone())
+                .prepare_reclamation(namespace.clone())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "document reclamation preparation failed");
+                    "startup migration prerequisite failed"
+                })?;
         }
         Ok(())
     }
-}
-
-async fn effect<E: std::fmt::Display>(
-    db: &Database,
-    command: mongodb::bson::Document,
-    work: impl std::future::Future<Output = std::result::Result<(), E>>,
-) -> Result<()> {
-    cma_service_migrations::effect(db, command, async {
-        work.await
-            .map_err(|error| mongodb::error::Error::custom(error.to_string()))
-    })
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, "startup migration prerequisite failed");
-        "startup migration prerequisite failed"
-    })
 }
 
 pub(super) fn migration_actions(collection: &str, actions: &mut Vec<&str>, apply: bool) {

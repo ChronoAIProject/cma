@@ -59,6 +59,25 @@ pub(super) fn historical_sandbox(number: u32) -> Document {
         "revision": 1_i64, "last_seq": 1_i64, "record": record,
     }
 }
+
+fn retained_runtime_sandbox() -> Document {
+    let mut source = historical_sandbox(0);
+    source.insert("runtime_version", "fixture-image");
+    let record = source.get_document_mut("record").unwrap();
+    record.insert(
+        "runtime",
+        doc! {
+            "runtime_id": "agent-sandbox:fixture:retained", "runtime_version": "fixture-image",
+            "bound_at": "2020-01-01T00:00:00Z",
+        },
+    );
+    record.insert(
+        "lifecycle",
+        doc! {"next_authority": 1_i64, "runtime_generation_high_water": 1_i64},
+    );
+    source
+}
+
 async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> url::Url {
     let role_name = role.get_str("createRole").unwrap().to_owned();
     db.run_command(role).await.unwrap();
@@ -87,6 +106,7 @@ pub(in crate::startup::recovery) struct Fixture {
     pub uri: String,
     pub(super) migration_db: Database,
     migration_uri: url::Url,
+    operator_uri: url::Url,
     auth_key: String,
     files: std::path::PathBuf,
 }
@@ -215,22 +235,11 @@ impl Fixture {
         use layer3_adapter::{hosted::RuntimeRoutingStore, provider_request_digest};
 
         let id = "sbx_fixture_00000";
-        let mut source = historical_sandbox(0);
-        source.insert("runtime_version", "fixture-image");
-        let record = source.get_document_mut("record").unwrap();
-        record.insert(
-            "runtime",
-            doc! {
-                "runtime_id": "agent-sandbox:fixture:retained", "runtime_version": "fixture-image",
-                "bound_at": "2020-01-01T00:00:00Z",
-            },
-        );
-        record.insert(
-            "lifecycle",
-            doc! {"next_authority": 1_i64, "runtime_generation_high_water": 1_i64},
-        );
         let sandboxes = self.db.collection::<Document>("sandboxes");
-        sandboxes.insert_one(source).await.unwrap();
+        sandboxes
+            .insert_one(retained_runtime_sandbox())
+            .await
+            .unwrap();
 
         let operation = self
             .pause_update("sandboxes", |actor| async move {
@@ -362,6 +371,7 @@ impl Fixture {
             db,
             migration_db,
             migration_uri,
+            operator_uri,
             uri: uri.to_string(),
             auth_key: base64::engine::general_purpose::STANDARD.encode(id.as_bytes()),
             files,

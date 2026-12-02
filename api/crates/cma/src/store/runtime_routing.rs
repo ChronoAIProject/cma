@@ -304,20 +304,10 @@ impl MongoRuntimeRouting {
                 Dependency::record_startup_io(false);
                 LEGACY_CHOICE_REQUIRED
             })?;
-            let database = self.rows.client().database(&self.rows.namespace().db);
-            let persisted = cma_service_migrations::effect(
-                &database,
-                doc! {"writeRetainedRuntimeRoute":{
-                    "collection":COLLECTION, "deployment":&self.deployment, "route":key.filter(),
-                }},
-                async {
-                    self.persist_fenced(&key, backend, &source)
-                        .await
-                        .map_err(|error| mongodb::error::Error::custom(error.to_string()))
-                },
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+            let persisted = self
+                .persist_fenced(&key, backend, &source)
+                .await
+                .map_err(|error| error.to_string())?;
             if persisted.is_some() {
                 return Ok(());
             }
@@ -361,7 +351,7 @@ impl MongoRuntimeRouting {
                 return Ok::<_, Error>(None);
             }
             self.rows
-                .find_one_and_update(key.filter(), update)
+                .find_one_and_update(key.filter(), update.clone())
                 .upsert(true)
                 .return_document(ReturnDocument::After)
                 .session(&mut session)
@@ -387,14 +377,30 @@ impl MongoRuntimeRouting {
                 return Err(error);
             }
         };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Some(backend)),
-            CommitOutcome::Retry(_) => Ok(None),
-            CommitOutcome::Unknown(_) => {
-                Ok(self.recorded(key).await?.map(Backend::is_agent_sandbox))
-            }
-            CommitOutcome::Failed(error) => Err(route_io(error)),
-        }
+        let database = self.rows.client().database(&self.rows.namespace().db);
+        cma_service_migrations::effect(
+            &database,
+            doc! {"writeRetainedRuntimeRoute":{
+                "collection":COLLECTION, "deployment":&self.deployment, "route":key.filter(),
+                "update":update,
+            }},
+            async {
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Ok(Some(backend)),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Unknown(error) => match self.recorded(key).await {
+                        Ok(Some(recorded)) => Ok(Some(recorded.is_agent_sandbox())),
+                        Ok(None) => Err(Error::custom(format!(
+                            "retained runtime route commit remains unconfirmed: {error}"
+                        ))),
+                        Err(read_error) => Err(Error::custom(read_error.to_string())),
+                    },
+                    CommitOutcome::Failed(error) => Err(error),
+                }
+            },
+        )
+        .await
+        .map_err(route_io)
     }
 }
 #[async_trait::async_trait]
