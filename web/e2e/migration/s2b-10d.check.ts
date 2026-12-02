@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from '../agent-startup-fixtures';
 
-test.use({ baseURL: process.env.CMA_E2E_BASE_URL ?? 'http://127.0.0.1:4173' });
-
 test('checks prompt support once per menu opening and discards a closed menu read', async ({
   page,
   baseURL,
