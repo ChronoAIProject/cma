@@ -451,15 +451,6 @@ async fn apply_attempt(
 }
 
 impl MongoSandboxStore {
-    pub(crate) async fn settle_retirement_action(
-        &self,
-        request: SandboxRuntimeLossRequest,
-        action: &RetirementAction,
-    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
-        validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, Some(action), false).await
-    }
-
     pub(crate) fn with_runtime_loss_bounded_proof(mut self, enabled: bool) -> Self {
         self.runtime_loss_bounded_proof_enabled = enabled;
         self

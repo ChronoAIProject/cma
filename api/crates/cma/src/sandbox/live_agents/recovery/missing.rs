@@ -47,10 +47,7 @@ impl LiveAgentRegistry {
                 "stale_owner"
             }
             Some(entry) if !entry.published => "unpublished",
-            Some(entry) if entry.input.sender().is_none() => match entry.input {
-                super::super::AttachmentInput::Opening => "missing_sender",
-                super::super::AttachmentInput::Connected { .. } => "closed_sender",
-            },
+            Some(entry) if entry.input.sender().is_none() => "closed_sender",
             Some(_) => return None,
             None if state.staged.contains_key(&target.agent_id) => "unpublished",
             None => "missing_receiver",
