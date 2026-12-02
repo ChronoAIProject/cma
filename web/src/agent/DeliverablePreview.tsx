@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { fileBase64 } from '../api/agentFiles';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusTarget } from '../ui/focus';
 import { Modal } from '../ui/Modal';
 import { FilePreview, imageType, textContent } from './files/FilePreview';
 import { ImagePreview } from './files/ImagePreview';
@@ -30,7 +32,7 @@ export function DeliverablePreview({
   const { item, access, answerId } = selected;
   const readDetail = useAgentDetailRequest(access.agentId);
   useEffect(() => {
-    root.current?.querySelector('button')?.focus({ preventScroll: true });
+    focusTarget(root.current?.querySelector('button'), { preventScroll: true });
     return () => pending.current?.abort();
   }, [selected]);
   async function download() {
@@ -116,18 +118,30 @@ export function DeliverablePreview({
           ) : null}
         </div>
         {value && value.status !== 'error' && content ? (
-          <p role="status">{statusText[value.status]}</p>
+          <AsyncStatus as="p" live="polite">
+            {statusText[value.status]}
+          </AsyncStatus>
         ) : null}
         {reading.state.status === 'error' || value?.status === 'error' ? (
-          <p role="status">Preview failed; retry.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview failed; retry.
+          </AsyncStatus>
         ) : !value ? (
-          <p role="status">Loading preview…</p>
+          <AsyncStatus as="p" live="polite">
+            Loading preview…
+          </AsyncStatus>
         ) : value.tooLarge ? (
-          <p role="status">Preview exceeds the 1 MiB limit. Download to view this file.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview exceeds the 1 MiB limit. Download to view this file.
+          </AsyncStatus>
         ) : value.unsupported ? (
-          <p role="status">Preview is not supported; download to view this file.</p>
+          <AsyncStatus as="p" live="polite">
+            Preview is not supported; download to view this file.
+          </AsyncStatus>
         ) : !content ? (
-          <p role="status">{statusText[value.status as keyof typeof statusText]}</p>
+          <AsyncStatus as="p" live="polite">
+            {statusText[value.status as keyof typeof statusText]}
+          </AsyncStatus>
         ) : imageMime ? (
           <DeliverableImagePreview
             name={item.reference.name}
