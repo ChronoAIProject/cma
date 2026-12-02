@@ -1,54 +1,10 @@
 use super::*;
 use crate::sandbox::{lifecycle::OpExecPhase, WorkspaceStatus};
-use layer3_adapter::HomeVolumeRequest;
+use layer3_adapter::{HomeVolumeRequest, RuntimeTransitionPermit};
 
 mod due;
 
 impl InMemorySandboxStore {
-    /// Acquire the current numbered operation against the supplied store clock.
-    /// A takeover retains the admitted deadline and original effect keys.
-    pub fn claim_numbered_sandbox_operation(
-        &self,
-        id: &SandboxId,
-        member: &str,
-        now_ms: i64,
-    ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let mut state = self.lock();
-        let Some(current) = state.sandboxes.get_mut(id) else {
-            return Ok(None);
-        };
-        if current.retirement_archive_pending() || current.lifecycle.checkpoint_capture.is_some() {
-            return Ok(None);
-        }
-        let Some(lease) = current.in_flight_operation() else {
-            return Ok(None);
-        };
-        let ready_at = crate::seconds_from_rfc3339(&current.work.ready_at)
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid sandbox work time".into()))?;
-        if i128::from(ready_at) * 1_000 > i128::from(now_ms) {
-            return Ok(None);
-        }
-        let local = lease.owner_member == member;
-        let unassigned_create = lease.owner_member == CREATE_ADMISSION_MEMBER
-            && lease.op_kind == MajorOpKind::ProvisionSandbox
-            && lease.op_fence == 1
-            && lease.phase == OpExecPhase::Executing
-            && current.revision == 1
-            && current.runtime.is_none()
-            && current.lifecycle.home.is_none();
-        if lease.lease_until_ms > now_ms && (local || !unassigned_create) {
-            return Ok(local.then(|| current.clone()));
-        }
-        let next = if local {
-            lease.reacquire_expired(now_ms)
-        } else {
-            lease.take_over(member.to_owned(), now_ms)
-        }
-        .ok_or(SandboxStoreError::Conflict)?;
-        current.hydrate_operation_lease(Some(next));
-        Ok(Some(current.clone()))
-    }
-
     /// Return a snapshot only while the exact executing claim can publish.
     pub fn read_numbered_sandbox_execution(
         &self,
@@ -78,6 +34,39 @@ impl InMemorySandboxStore {
             row.hydrate_operation_lease(Some(renewed.clone()));
             Some(renewed)
         }))
+    }
+
+    /// Read or reserve the provider version before dispatching a retained transition.
+    pub fn numbered_retained_transition_permit(
+        &self,
+        expected: &Sandbox,
+        lease: &ActiveOpLease,
+        now_ms: i64,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        let mut state = self.lock();
+        let current = state
+            .sandboxes
+            .get(&expected.id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if current != expected
+            || !holds_execution(current, lease, now_ms)
+            || !matches!(
+                lease.op_kind,
+                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let key = operation_custody_key(&expected.id, lease);
+        let permits = &mut state.sandbox_numbered_retained_permits;
+        if let Some(permit) = permits.get(&key) {
+            return Ok(Some(permit.clone()));
+        }
+        if let Some(permit) = proposed {
+            permits.insert(key, permit.clone());
+        }
+        Ok(proposed.cloned())
     }
 
     /// Publish progress under the exact numbered lease and aggregate revision.
@@ -129,7 +118,7 @@ impl InMemorySandboxStore {
         }
         let dispatch = state
             .sandbox_numbered_cold_dispatch
-            .entry(cold_dispatch_key(id, lease))
+            .entry(operation_custody_key(id, lease))
             .or_default();
         match home {
             Some(request) if dispatch.1.as_ref().is_none_or(|stored| stored == request) => {
@@ -184,7 +173,7 @@ impl InMemorySandboxStore {
         }
         Ok(state
             .sandbox_numbered_cold_dispatch
-            .get(&cold_dispatch_key(id, lease))
+            .get(&operation_custody_key(id, lease))
             .cloned()
             .unwrap_or_default())
     }
@@ -252,7 +241,7 @@ impl InMemorySandboxStore {
         };
         let at = proposed.updated_at.clone();
         let id = proposed.id.clone();
-        let dispatch = cold_dispatch_key(&id, current_lease);
+        let dispatch = operation_custody_key(&id, current_lease);
         let mut candidate = state.clone();
         for workspace in workspaces {
             if !matches!(
@@ -309,6 +298,9 @@ impl InMemorySandboxStore {
         save_record!(candidate, sandboxes, id.clone(), claimed.revision, proposed)?;
         append_sandbox_event(&mut candidate, &id, at, event)?;
         candidate.sandbox_numbered_cold_dispatch.remove(&dispatch);
+        candidate
+            .sandbox_numbered_retained_permits
+            .remove(&dispatch);
         *state = candidate;
         Ok(())
     }
@@ -326,7 +318,7 @@ impl InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(id) else {
             return Ok(false);
         };
-        let key = cold_dispatch_key(id, lease);
+        let key = operation_custody_key(id, lease);
         if lease.op_kind != MajorOpKind::ProvisionSandbox
             || lease.phase != OpExecPhase::FencingRollback
             || Some(lease) != current.in_flight_operation()
@@ -359,7 +351,7 @@ impl InMemorySandboxStore {
     }
 }
 
-fn cold_dispatch_key(id: &SandboxId, lease: &ActiveOpLease) -> (SandboxId, String, u64) {
+fn operation_custody_key(id: &SandboxId, lease: &ActiveOpLease) -> (SandboxId, String, u64) {
     (id.clone(), lease.op_id.clone(), lease.originating_fence())
 }
 
@@ -416,6 +408,12 @@ mod tests {
         .unwrap();
         provisioning.hydrate_operation_lease(Some(lease.clone()));
         store.create_sandbox(provisioning.clone()).await.unwrap();
+        assert!(store
+            .claim_numbered_sandbox_operation_for(&provisioning.id, "first", now, |kind| {
+                kind == MajorOpKind::ReviveSandbox
+            })
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .claim_numbered_sandbox_operation(&provisioning.id, "first", now)
