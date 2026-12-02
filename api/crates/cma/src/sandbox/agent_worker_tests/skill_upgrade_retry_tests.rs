@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::agent_worker_tests::startup_scheduling_tests::install_memory_startup;
+use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
@@ -51,6 +53,43 @@ impl HostedBackend for LoseFirstInstallReply {
     }
 }
 
+async fn start_agent_for_skill_retry(
+    skills: Arc<dyn AgentSkillResolver>,
+    key: &str,
+) -> (Harness, Agent, Arc<OwnershipCoordinator>) {
+    let (harness, ownership, coordinator) = Harness::with_scoped_startup(skills).await;
+    let admitted = harness.admit(key, vec![reference("1.0")]).await;
+    ownership.set_parent(admitted.id.clone(), admitted.sandbox_id);
+    let ready = harness.drive_ready(&admitted.id).await;
+    (harness, ready, coordinator)
+}
+
+fn restarted_skill_worker(
+    harness: &Harness,
+    skills: Arc<dyn AgentSkillResolver>,
+    coordinator: Arc<OwnershipCoordinator>,
+) -> Arc<AgentWorker> {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(coordinator.clone());
+    let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
+        .with_ownership(Some(coordinator));
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills,
+            registry: registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), registry),
+        },
+        config,
+    );
+    install_memory_startup(&worker, harness.store.clone());
+    worker
+}
+
 #[tokio::test]
 async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_input() {
     let skills = ScriptedSkills::new(
@@ -60,11 +99,8 @@ async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_
             ))
         })),
     );
-    let harness = Harness::with_upgrade_support(skills.clone()).await;
-    let admitted = harness
-        .admit("bounded-upgrade", vec![reference("1.0")])
-        .await;
-    let ready = harness.drive_ready(&admitted.id).await;
+    let (harness, ready, coordinator) =
+        start_agent_for_skill_retry(skills.clone(), "bounded-upgrade").await;
     let caller = Caller::new(
         ready.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
@@ -78,10 +114,12 @@ async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_
     let now = SystemTime::now();
     for attempt in 0..5 {
         // Recreate the worker each time: the budget lives in retained work state.
-        restarted(&harness, skills.clone())
-            .run_one(&ready.id, now + Duration::from_secs(2 * attempt))
-            .await
-            .unwrap();
+        assert!(
+            restarted_skill_worker(&harness, skills.clone(), coordinator.clone())
+                .run_one(&ready.id, now + Duration::from_secs(2 * attempt))
+                .await
+                .unwrap()
+        );
         let state = harness.stored(&ready.id).await;
         if attempt == 1 {
             assert_eq!(state.work.live_skills[0].preparation_retries, 2);
@@ -116,17 +154,14 @@ async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_
         "1.0"
     );
     assert_eq!(skills.calls.load(Ordering::Relaxed), 6);
-    assert!(matches!(
-        operations
-            .send_message(
-                &caller,
-                &ready.id,
-                "Continue after preparation failure.".into()
-            )
-            .await
-            .unwrap(),
-        layer2_core::sandbox::AgentMessageOutcome::Dispatched(_)
-    ));
+    assert_input_dispatches(
+        &operations,
+        &coordinator,
+        &caller,
+        &ready,
+        "Continue after preparation failure.",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -135,11 +170,8 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
         vec![runtime_skill("1.0", 'a', "old")],
         vec![runtime_skill("1.1", 'b', "new")],
     ]);
-    let mut harness = Harness::with_upgrade_support(versions.clone()).await;
-    let admitted = harness
-        .admit("confirmed-upgrade", vec![reference("1.0")])
-        .await;
-    let ready = harness.drive_ready(&admitted.id).await;
+    let (mut harness, ready, coordinator) =
+        start_agent_for_skill_retry(versions.clone(), "confirmed-upgrade").await;
     let caller = Caller::new(
         ready.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
@@ -170,30 +202,19 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
             sandbox.lifecycle.home.as_deref().unwrap(),
         ),
     );
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: versions,
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
-        },
-        config,
-    );
+    let worker = restarted_skill_worker(&harness, versions, coordinator.clone());
     assert!(worker.run_one(&ready.id, SystemTime::now()).await.unwrap());
     assert_eq!(
         harness.stored(&ready.id).await.work.live_skills[0].status,
         AgentSkillInstallStatus::Pending
     );
     assert_eq!(harness.backend.install_skill_requests().len(), 1);
-    restarted(&harness, Versions::new(vec![]))
-        .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
-        .await
-        .unwrap();
+    assert!(
+        restarted_skill_worker(&harness, Versions::new(vec![]), coordinator.clone())
+            .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
+            .await
+            .unwrap()
+    );
     let installed = harness.stored(&ready.id).await;
     let requests = harness.backend.install_skill_requests();
     let [(first_handle, first), (replay_handle, replay)] = requests.as_slice() else {
@@ -210,11 +231,38 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
             .version,
         "1.1"
     );
+    assert_input_dispatches(
+        &operations,
+        &coordinator,
+        &caller,
+        &ready,
+        "Continue with the new version.",
+    )
+    .await;
+}
+
+async fn assert_input_dispatches(
+    operations: &AgentOperationService,
+    coordinator: &OwnershipCoordinator,
+    caller: &Caller,
+    agent: &Agent,
+    message: &str,
+) {
+    let owner = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let outcome = owner
+        .run(operations.send_message(caller, &agent.id, message.into()))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(
-        operations
-            .send_message(&caller, &ready.id, "Continue with the new version.".into())
-            .await
-            .unwrap(),
+        outcome,
         layer2_core::sandbox::AgentMessageOutcome::Dispatched(_)
     ));
 }
