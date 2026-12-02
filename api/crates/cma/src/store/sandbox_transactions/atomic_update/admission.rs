@@ -367,6 +367,20 @@ impl MongoSandboxStore {
         if let Some(evidence) = evidence {
             copy_maintenance_evidence(&mut next, evidence);
         }
+        if current.pending_followup_update() == Some(request.target_image) {
+            if let Some(retained) = next
+                .lifecycle
+                .runtime_update
+                .as_mut()
+                .and_then(|state| state.request.as_mut())
+                .filter(|retained| retained.target_version == request.target_image)
+            {
+                if retained.completed_at.is_some() || retained.failure.is_some() {
+                    return Err(conflict());
+                }
+                retained.started_at = Some(request.at.into());
+            }
+        }
         next.validate()
             .map_err(|error| corrupt(error.to_string()))?;
         let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;

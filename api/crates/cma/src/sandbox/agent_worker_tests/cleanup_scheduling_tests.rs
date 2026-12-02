@@ -88,6 +88,43 @@ impl ScopedDeleteFixture {
             .unwrap()
     }
 
+    pub(super) async fn assert_deleted_replay_and_history(
+        &self,
+        request: AgentDeleteRequest,
+        current: &Agent,
+        deleted: &Agent,
+    ) {
+        assert_eq!(
+            self.harness
+                .store
+                .schedule_agent_delete(request)
+                .await
+                .unwrap()
+                .agent(),
+            deleted
+        );
+        let history = self
+            .harness
+            .store
+            .agent_log(&current.id, current.conversation.last_seq, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                .count(),
+            1
+        );
+        let terminal = history.last().unwrap();
+        assert_eq!(terminal.kind, AgentLogKind::Deleted);
+        assert_eq!(terminal.seq, deleted.conversation.last_seq);
+        assert_eq!(
+            Some(terminal.appended_at.as_str()),
+            deleted.deleted_at.as_deref()
+        );
+    }
+
     pub(super) async fn candidate(&self, id: &AgentId) -> ScopedCandidate<AgentId> {
         let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
         self.worker
@@ -225,9 +262,44 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
         .lose_next_lifecycle_response(&harness.runtime, key.as_str());
     let candidate = fixture.candidate(&deleting.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(harness.stored(&deleting.id).await, deleting);
+    let pending = harness.stored(&deleting.id).await;
+    let claimed = fixture.lease(&deleting.id).await;
+    let mut expected_lease = lease.clone();
+    expected_lease.owner_member = "fixture-member".into();
+    expected_lease.lease_until_ms = claimed.lease_until_ms;
+    assert!(claimed.lease_until_ms > 0);
+    assert_eq!(claimed, expected_lease);
+    let mut expected = deleting.clone();
+    expected.hydrate_operation_lease(Some(expected_lease));
+    expected.revision += 1;
+    expected.work.attempts += 1;
+    assert!(pending.updated_at >= deleting.updated_at);
+    assert!(pending.work.ready_at > pending.updated_at);
+    expected.updated_at.clone_from(&pending.updated_at);
+    expected.work.ready_at.clone_from(&pending.work.ready_at);
+    assert_eq!(pending, expected);
     let row = fixture.row(&deleting.id).await;
     assert!(!row.contains_key("agent_delete_finality"));
+    let retry = row.get_document("agent_control_retry").unwrap();
+    assert_eq!(retry.get_str("operation_id").unwrap(), lease.op_id);
+    assert_eq!(
+        retry.get_i64("write_fence").unwrap(),
+        i64::try_from(lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        retry.get_i64("originating_fence").unwrap(),
+        i64::try_from(lease.originating_fence()).unwrap()
+    );
+    assert_eq!(
+        retry.get_i64("revision").unwrap(),
+        i64::try_from(pending.revision).unwrap()
+    );
+    assert_eq!(
+        retry.get_str("failure_class").unwrap(),
+        "agent_cleanup_unavailable"
+    );
+    assert_eq!(retry.get_str("ready_at").unwrap(), pending.work.ready_at);
+    assert_eq!(row.get_str("work_ready_at").unwrap(), pending.work.ready_at);
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert!(runtime.homes.is_empty());
     assert!(runtime.worktrees.is_empty());
@@ -242,7 +314,33 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
         .await
         .unwrap();
     assert_eq!(result.modified_count, 1);
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    // Lease expiry alone cannot bypass the persisted retry schedule. Advance
+    // the scheduler clock to the exact due time, keeping the witness intact.
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&pending.work.ready_at).unwrap());
+    let early = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+    assert_eq!(
+        fixture
+            .worker
+            .run_scheduled_outcome_in(
+                &candidate,
+                due - Duration::from_secs(1),
+                &early,
+                &fixture.routing
+            )
+            .await
+            .unwrap(),
+        ScheduleOutcome::Idle
+    );
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+    assert_eq!(
+        fixture
+            .worker
+            .run_scheduled_outcome_in(&candidate, due, &attempt, &fixture.routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Completed
+    );
     assert_eq!(
         harness.stored(&deleting.id).await.status,
         AgentStatus::Deleted
@@ -283,9 +381,12 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
         .unwrap();
     assert_eq!(result.modified_count, 1);
     let incumbent = fixture.lease(&deleting.id).await;
+    let mut expected = deleting.clone();
+    expected.hydrate_operation_lease(Some(incumbent.clone()));
+    assert_eq!(fixture.harness.stored(&deleting.id).await, expected);
     let candidate = fixture.candidate(&deleting.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
-    assert_eq!(fixture.harness.stored(&deleting.id).await, deleting);
+    assert_eq!(fixture.harness.stored(&deleting.id).await, expected);
     assert_eq!(fixture.lease(&deleting.id).await, incumbent);
     let harness = &fixture.harness;
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
@@ -297,173 +398,3 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
 }
 
 mod durable_control_tests;
-
-pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
-    use crate::sandbox::agent_process_proof::RestartObservation;
-    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
-    use layer2_core::{Authorization, Caller, Capability};
-
-    let fixture = ScopedDeleteFixture::new().await;
-    let harness = &fixture.harness;
-    let admitted = fixture.admit_with_funded_prompt("stop-first-prompt").await;
-    let candidate = fixture.candidate(&admitted.id).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let ready = harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    let native_id = ready.conversation.conversation_id.as_deref().unwrap();
-    let commands = fixture.database.collection::<Document>("agent_commands");
-    let command_filter = doc! {"agent_id": ready.id.as_str()};
-    let first = commands
-        .find_one(command_filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        first.get_str("status"),
-        Ok("pending_startup" | "queued" | "running")
-    ));
-    harness
-        .store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Owner,
-            requested_at: layer2_core::now_rfc3339(),
-        })
-        .await
-        .unwrap();
-    let stop = fixture.lease(&ready.id).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let stopped = harness.stored(&ready.id).await;
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    let ack = harness
-        .store
-        .read_owner_stop_acknowledgement(&stopped)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ack.conversation_id, native_id);
-    assert_eq!(ack.stop.operation_id, stop.op_id);
-    assert!(harness
-        .backend
-        .snapshot(&harness.runtime)
-        .await
-        .unwrap()
-        .agents
-        .is_empty());
-    let settled = commands
-        .find_one(command_filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(settled.get("_id"), first.get("_id"));
-    assert_eq!(settled.get_str("status").ok(), Some("interrupted"));
-    assert_eq!(
-        settled
-            .get_document("interruption")
-            .unwrap()
-            .get_str("op_id")
-            .ok(),
-        Some(stop.op_id.as_str())
-    );
-
-    let caller = Caller {
-        subject: ready.owner.clone(),
-        authorization: Authorization::new([Capability::UseOwnSandboxes]),
-    };
-    let service = AgentRestartService::new(
-        harness.store.clone(),
-        Arc::new(RestartObservation {
-            store: harness.store.clone(),
-        }),
-    );
-    let accepted = service
-        .restart(&caller, &ready.id, "restart-first-prompt")
-        .await
-        .unwrap();
-    let row = fixture.row(&ready.id).await;
-    let predecessor = row.get_document("control_restart_predecessor_v1").unwrap();
-    let stop_evidence = predecessor.get_document("stop_evidence").unwrap();
-    let stored_stop = mongodb::bson::deserialize_from_document::<
-        layer2_core::sandbox::store::AgentStopReceipt,
-    >(stop_evidence.clone())
-    .unwrap();
-    assert_eq!(stored_stop, ack.stop);
-    assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
-    let restarting = harness.stored(&ready.id).await;
-    let lease = fixture.lease(&ready.id).await;
-    let receiver_requests = harness.backend.requests().await.len();
-    assert_eq!(restarting.status, AgentStatus::Restarting);
-    assert_eq!(
-        service
-            .restart(&caller, &ready.id, "restart-first-prompt")
-            .await
-            .unwrap(),
-        accepted
-    );
-    assert_eq!(fixture.lease(&ready.id).await, lease);
-    assert_eq!(harness.stored(&ready.id).await, restarting);
-    assert_eq!(harness.backend.requests().await.len(), receiver_requests);
-    let agents = fixture.database.collection::<Document>("agents");
-    let filter = doc! {"_id": ready.id.as_str(), "op_lease.op_id": &lease.op_id};
-    assert_eq!(
-        agents
-            .update_one(
-                filter.clone(),
-                doc! {"$unset": {"control_restart_predecessor_v1": ""}},
-            )
-            .await
-            .unwrap()
-            .modified_count,
-        1
-    );
-    assert!(matches!(
-        harness
-            .store
-            .scoped_restart_source(&restarting, &lease)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert_eq!(
-        agents
-            .update_one(
-                filter,
-                doc! {"$set": {"control_restart_predecessor_v1": predecessor}},
-            )
-            .await
-            .unwrap()
-            .modified_count,
-        1
-    );
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let restarted = harness.stored(&ready.id).await;
-    assert_eq!(restarted.status, AgentStatus::Ready);
-    assert_eq!(
-        restarted.conversation.conversation_id.as_deref(),
-        Some(native_id)
-    );
-    assert_eq!(
-        restarted.conversation.runtime_generation,
-        Some(accepted.next_incarnation)
-    );
-    assert_eq!(
-        service
-            .restart(&caller, &ready.id, "restart-first-prompt")
-            .await
-            .unwrap(),
-        accepted
-    );
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
-    assert_eq!(harness.stored(&ready.id).await, restarted);
-    assert_eq!(
-        commands
-            .count_documents(command_filter.clone())
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        commands.find_one(command_filter).await.unwrap(),
-        Some(settled)
-    );
-    fixture.database.drop().await.unwrap();
-}

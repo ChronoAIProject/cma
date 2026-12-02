@@ -32,6 +32,7 @@ pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
+pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
     live_restart_expression as restart_live_lease_expression, load_restart_connection,

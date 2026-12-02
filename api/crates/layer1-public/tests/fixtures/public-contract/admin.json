@@ -751,9 +751,6 @@
               "sign_in": "not_required"
             },
             "work": {
-              "step": {
-                "kind": "wait_for_credential_rotation"
-              },
               "ready_at": "2026-09-05T00:00:00Z",
               "next_fence": 1,
               "attempts": 0
@@ -1240,9 +1237,6 @@
             "sign_in": "not_required"
           },
           "work": {
-            "step": {
-              "kind": "stop_agents"
-            },
             "ready_at": "2026-09-05T00:00:00Z",
             "next_fence": 1,
             "attempts": 0
