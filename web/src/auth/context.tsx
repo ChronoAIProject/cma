@@ -17,6 +17,7 @@ import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainTaskViewer } from '../create/taskIdentity';
 import { retainAgentDraftOwner } from '../agent/draftIdentity';
 import { clearAgentTransport } from '../agent/transport/journal';
+import { tabStorage } from '../state/tabStorage';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
@@ -73,7 +74,7 @@ function clearSignedOutTab() {
   retainPreparationDraftOwner();
   clearNewChannelDraft();
   try {
-    clearAgentTransport(sessionStorage);
+    clearAgentTransport(tabStorage());
   } catch {
     // A storage failure must not keep the protected view mounted.
   }
