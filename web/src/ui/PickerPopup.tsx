@@ -1,19 +1,25 @@
 import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-aria';
 import { PopoverContext } from 'react-aria-components/Popover';
 import { SelectStateContext } from 'react-aria-components/Select';
-import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 export function PickerPopup({ children }: { readonly children: ReactNode }) {
   const select = useContext(SelectStateContext);
   const context = useContext(PopoverContext);
   const triggerRef = context && 'triggerRef' in context ? context.triggerRef : undefined;
+  const [modal, setModal] = useState<HTMLElement | null>();
+  useLayoutEffect(() => {
+    // Modals hide body-level siblings. Place the list inside the modal
+    // wrapper, outside its scrolling card, so its options stay accessible.
+    setModal(triggerRef?.current?.closest<HTMLElement>('.react-aria-Modal') ?? null);
+  }, [triggerRef]);
 
   // Select first renders its children without its state to build the collection.
   if (!select) return children;
-  if (!select.isOpen || !triggerRef) return null;
+  if (!select.isOpen || !triggerRef || modal === undefined) return null;
 
   return (
-    <OpenPickerPopup triggerRef={triggerRef} close={select.close}>
+    <OpenPickerPopup triggerRef={triggerRef} close={select.close} modal={modal}>
       {children}
     </OpenPickerPopup>
   );
@@ -22,10 +28,12 @@ export function PickerPopup({ children }: { readonly children: ReactNode }) {
 function OpenPickerPopup({
   triggerRef,
   close,
+  modal,
   children,
 }: {
   readonly triggerRef: React.RefObject<Element | null>;
   readonly close: () => void;
+  readonly modal: HTMLElement | null;
   readonly children: ReactNode;
 }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -74,9 +82,6 @@ function OpenPickerPopup({
     };
   }, [triggerRef, updatePosition]);
 
-  // A modal hides body-level siblings from assistive technology. Give its
-  // Picker a portal inside the modal wrapper, outside the scrolling card.
-  const modal = triggerRef.current?.closest<HTMLElement>('.react-aria-Modal');
   return (
     <Overlay portalContainer={modal ?? undefined}>
       <div
