@@ -101,6 +101,7 @@ it.each([false, true])(
     render(<ConnectionWizard target={target} client={client} repositoryRecovery onReady={ready} />);
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+    await flush();
     const active = vi.mocked(client.start).mock.calls[0]![1];
     vi.mocked(client.check).mockResolvedValue({
       ...report(),
@@ -378,7 +379,13 @@ it('cancels a late start response without navigating or continuing', async () =>
   const cancel = vi.fn();
   render(<ConnectionWizard target={target} client={client} onReady={ready} onCancel={cancel} />);
   await flush();
-  fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  const connect = screen.getByRole('button', { name: 'Connect all' });
+  fireEvent.click(connect);
+  fireEvent.click(connect);
+  await flush();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.start).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Preparing sign-in…' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   const started = {
     ...vi.mocked(client.start).mock.calls[0]![1],
@@ -441,6 +448,7 @@ it('fences pending starts when the selected sandbox changes', async () => {
   const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  await flush();
   view.rerender(
     <ConnectionWizard
       target={{ type: 'sandbox', id: 'different' }}
