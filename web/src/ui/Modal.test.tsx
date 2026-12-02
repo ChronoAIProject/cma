@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -216,6 +216,35 @@ describe('the dialog', () => {
     expect(drawer).toHaveFocus();
     await user.tab({ shift: true });
     expect(drawer).toHaveFocus();
+  });
+
+  it('keeps focus on the destination when closing a drawer commits navigation', () => {
+    function Navigation({ open }: { open: boolean }) {
+      const drawer = useRef<HTMLDivElement>(null);
+      const opener = useRef<HTMLButtonElement>(null);
+      const destination = useRef<HTMLHeadingElement>(null);
+      usePlateFocus(drawer, vi.fn(), open, () => opener.current);
+      useLayoutEffect(() => {
+        if (!open) destination.current?.focus();
+      }, [open]);
+      return (
+        <>
+          <button ref={opener}>Open navigation</button>
+          <div ref={drawer} hidden={!open}>
+            <button>Navigate</button>
+          </div>
+          {!open && (
+            <h1 ref={destination} tabIndex={-1}>
+              Destination
+            </h1>
+          )}
+        </>
+      );
+    }
+    const { rerender } = render(<Navigation open />);
+    expect(screen.getByRole('button', { name: 'Navigate' })).toHaveFocus();
+    rerender(<Navigation open={false} />);
+    expect(screen.getByRole('heading', { name: 'Destination' })).toHaveFocus();
   });
 
   it('keeps focus inside a controlled field when its owner re-renders', async () => {
