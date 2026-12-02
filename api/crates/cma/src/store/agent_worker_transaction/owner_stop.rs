@@ -78,13 +78,12 @@ impl MongoSandboxStore {
             },
         };
         use cma_am_mongo_primitives::guarded::{
-            lifecycle_admission_filter, preempt_with_fence, transition_with_fence_where,
-            FenceCheck, PreemptionOutcome, TransitionOutcome,
+            lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRuntimeLineage, AgentWorkPublicationLineage},
-            AgentStatus, AgentStopReason, SandboxEventKind, WorktreeStatus,
+            AgentStatus, AgentStopReason,
         };
 
         if lease.op_kind != MajorOpKind::StopAgent
@@ -297,44 +296,13 @@ impl MongoSandboxStore {
                 return Ok(outcome);
             }
         }
-        if current.worktree.status == WorktreeStatus::Creating {
-            let mut worktree = current.worktree;
-            worktree
-                .transition(WorktreeStatus::Failed)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            let fields = crate::store::worktrees::worktree_replacement_fields(&worktree)?;
-            let outcome = preempt_with_fence(
-                &self.worktrees,
-                tx,
-                worktree.id.as_str(),
-                doc! {},
-                doc! {"$set": fields},
-            )
-            .await
-            .map_err(scoped_unavailable)?;
-            if !matches!(outcome, PreemptionOutcome::Applied { .. }) {
-                tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                return Ok(TransitionOutcome::Superseded);
-            }
+        let companions = self
+            .finish_stop_companions(tx, &current, &stopped.updated_at)
+            .await?;
+        if companions != TransitionOutcome::Applied {
+            tx.abort_guarded().await.map_err(scoped_unavailable)?;
+            return Ok(companions);
         }
-        crate::store::sandbox_events::append_in_transaction(
-            self,
-            tx,
-            &agent.sandbox_id,
-            stopped.updated_at.clone(),
-            SandboxEventKind::AgentStatusChanged {
-                agent_id: agent.id.clone(),
-                from: AgentStatus::Stopping,
-                to: AgentStatus::Stopped,
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
-            crate::store::sandbox_events::TransactionEventError::Driver(error) => {
-                scoped_unavailable(error)
-            }
-        })?;
         match commit_transaction(tx).await {
             CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
             CommitOutcome::Unknown(_) => {
@@ -367,6 +335,59 @@ impl MongoSandboxStore {
                 Err(scoped_unavailable(error))
             }
         }
+    }
+
+    /// Stage the Worktree and Sandbox writes after the guarded Agent Stop write.
+    /// The caller owns the fenced settlement transaction and its commit.
+    pub(in crate::store) async fn finish_stop_companions(
+        &self,
+        tx: &mut mongodb::ClientSession,
+        snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
+        at: &str,
+    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        use cma_am_mongo_primitives::guarded::{
+            preempt_with_fence, PreemptionOutcome, TransitionOutcome,
+        };
+        use layer2_core::sandbox::{SandboxEventKind, WorktreeStatus};
+
+        if snapshot.worktree.status == WorktreeStatus::Creating {
+            let mut worktree = snapshot.worktree.clone();
+            worktree
+                .transition(WorktreeStatus::Failed)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let fields = crate::store::worktrees::worktree_replacement_fields(&worktree)?;
+            let outcome = preempt_with_fence(
+                &self.worktrees,
+                tx,
+                worktree.id.as_str(),
+                doc! {},
+                doc! {"$set": fields},
+            )
+            .await
+            .map_err(scoped_unavailable)?;
+            if !matches!(outcome, PreemptionOutcome::Applied { .. }) {
+                return Ok(TransitionOutcome::Superseded);
+            }
+        }
+        crate::store::sandbox_events::append_in_transaction(
+            self,
+            tx,
+            &snapshot.agent.sandbox_id,
+            at.to_owned(),
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: snapshot.agent.id.clone(),
+                from: AgentStatus::Stopping,
+                to: AgentStatus::Stopped,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+            crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+                scoped_unavailable(error)
+            }
+        })?;
+        Ok(TransitionOutcome::Applied)
     }
 }
 
