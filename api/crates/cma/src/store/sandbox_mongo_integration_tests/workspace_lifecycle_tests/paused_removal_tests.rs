@@ -469,9 +469,9 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .unwrap();
 
     let (mut unopened_tree, mut unopened) = worktree_and_agent(&parent.id);
-    unopened.id = "agt_cascade_never_opened".into();
+    unopened.id = layer2_core::AgentId("agt_cascade_never_opened".into());
     unopened.creation_key = "cascade-never-opened".into();
-    unopened_tree.id = "wkt_cascade_never_opened".into();
+    unopened_tree.id = layer2_core::WorktreeId("wkt_cascade_never_opened".into());
     unopened_tree.agent_id = Some(unopened.id.clone());
     unopened_tree.name = "wt-2".into();
     unopened_tree.path = format!("{}/.worktrees/{}", removed.path, unopened_tree.name);
