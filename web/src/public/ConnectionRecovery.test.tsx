@@ -214,6 +214,7 @@ it.each([false, true])(
     expect(screen.queryByRole('dialog', { name: 'Review and continue' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Verify connections' })).toBeDisabled();
     expect(client.requests.start).not.toHaveBeenCalled();
+    await act(async () => vi.dynamicImportSettled());
     fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
     await act(async () => undefined);
     for (const service of services) {

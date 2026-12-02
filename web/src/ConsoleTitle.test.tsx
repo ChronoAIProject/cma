@@ -40,6 +40,7 @@ it('adopts a title generated after the completed first turn without reloading or
       />
     </CmaClientProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('heading', { name: 'Untitled task' })).toBeInTheDocument();
   const composer = screen.getByRole('textbox', { name: 'Message' });
@@ -113,6 +114,7 @@ it('shares setup filtering and live native titles across header, document and si
       />
     </CmaClientProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   const expectTitle = (title: string) => {
     expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();

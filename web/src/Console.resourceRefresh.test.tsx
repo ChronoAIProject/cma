@@ -80,6 +80,7 @@ it.each([false, true])(
         />
       </CmaClientProvider>,
     );
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
     const panel = screen.getByTestId('desktop');
@@ -166,6 +167,7 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
       />
     </CmaClientProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
   const panel = screen.getByTestId('desktop');
@@ -227,6 +229,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
       />
     </CmaClientProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
   fireEvent.click(screen.getByRole('button', { name: /Options for.*chrono-bot/ }));
