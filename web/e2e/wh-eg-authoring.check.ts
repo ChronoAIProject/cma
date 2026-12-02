@@ -120,7 +120,7 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
   const choose = async (name: string, value: string) => {
     await page.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
   };
   await page.getByLabel('Channel name', { exact: true }).fill('Retained authoring draft');
   await page.getByLabel('Provider agent key', { exact: true }).fill('synthetic-provider');
@@ -262,7 +262,7 @@ test('LOCAL canceling New channel removes the beforeunload guard and discards th
   const createSection = page.locator('.gateway-detail--create');
   const choose = async (name: string, value: string) => {
     await createSection.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
   };
 
   // 1. Open New channel and edit the draft (name, producer type/fields, credentials).

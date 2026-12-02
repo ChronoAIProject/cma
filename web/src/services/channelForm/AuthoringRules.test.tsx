@@ -33,7 +33,7 @@ function newChannel() {
 }
 function choose(label: string, option: string) {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+  fireEvent.click(screen.getByRole('option', { name: option }));
 }
 
 it('refuses partition shapes with the exact pointer and message the v1 gateway returns', () => {
@@ -100,8 +100,8 @@ it('defaults a new Custom event channel to a grouping the gateway accepts', asyn
   expect(screen.queryByRole('button', { name: 'Group custom events by' })).not.toBeInTheDocument();
   fireEvent.click(grouping);
   for (const name of [/Each sender in each conversation/, /^Each conversation/, /Each thread/])
-    expect(screen.getByRole('menuitemradio', { name })).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('menuitemradio', { name: /Each event subject/ })).not.toHaveAttribute(
+    expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /Each event subject/ })).not.toHaveAttribute(
     'aria-disabled',
     'true',
   );
@@ -137,7 +137,7 @@ it('offers each single-use reply destination once', () => {
     'Synchronous response',
   );
   fireEvent.click(screen.getByRole('button', { name: 'Destination 2 type' }));
-  const original = screen.getByRole('menuitemradio', { name: /Original conversation/ });
+  const original = screen.getByRole('option', { name: /Original conversation/ });
   expect(original).toHaveAttribute('aria-disabled', 'true');
   expect(original).toHaveTextContent('Already used by destination 1.');
 });

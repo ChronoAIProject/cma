@@ -176,11 +176,11 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   );
   entries.push(await entry());
   await wizard.getByRole('button', { name: 'Event Gateway connection', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Research channel', exact: true }).click();
+  await page.getByRole('option', { name: 'Research channel', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Admission policy', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Private chats only', exact: true }).click();
+  await page.getByRole('option', { name: 'Private chats only', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Create consumer', exact: true }).click();
   await expect(page).toHaveURL(/\/bots\/bot_history$/);

@@ -228,13 +228,13 @@ describe('Routing rule editor validation', () => {
     // Already-targeted consumer is marked unavailable in the picker menu and cannot be picked.
     const secondTarget = within(targetsGroup).getByRole('button', { name: 'Rule 1 target IDs 2' });
     await user.click(secondTarget);
-    const alreadyTargeted = screen.getByRole('menuitemradio', {
+    const alreadyTargeted = screen.getByRole('option', {
       name: /lead \(default\).*Already targeted/,
     });
     expect(alreadyTargeted).toHaveAttribute('aria-disabled', 'true');
     await user.click(alreadyTargeted);
     expect(secondTarget).toHaveTextContent(`Reviewer (${reviewerId})`);
-    await user.click(screen.getByRole('menuitemradio', { name: `Nyx (${nyxId}, pending)` }));
+    await user.click(screen.getByRole('option', { name: `Nyx (${nyxId}, pending)` }));
     expect(save).toBeEnabled();
 
     // Lowering max_targets below the rule's target count flags overflow and disables Save routing.
@@ -289,7 +289,7 @@ describe('Routing rule editor validation', () => {
         await user.click(screen.getByRole('button', { name: 'Remove Rule 1 target IDs 2' }));
       } else {
         await user.click(offending);
-        await user.click(screen.getByRole('menuitemradio', { name: `Reviewer (${reviewerId})` }));
+        await user.click(screen.getByRole('option', { name: `Reviewer (${reviewerId})` }));
       }
       expect(screen.queryByText(expectedMessage)).not.toBeInTheDocument();
       expect(save).toBeEnabled();

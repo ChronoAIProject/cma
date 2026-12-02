@@ -202,7 +202,7 @@ for (const theme of ['light', 'dark'] as const) {
           const currentText = (await picker.textContent())?.trim();
           if (currentText !== mode.label) {
             await picker.click();
-            await page.getByRole('menuitemradio', { name: mode.label, exact: true }).click();
+            await page.getByRole('option', { name: mode.label, exact: true }).click();
           }
           await expect(chart.getByRole('img', { name: mode.ariaLabel })).toBeVisible();
           await assertLabelsInsideSvg(dialog, chart);

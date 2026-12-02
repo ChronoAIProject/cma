@@ -175,7 +175,7 @@ it('keeps saved connection admission when switching back to an unsaved producer 
   rerender(view('channel'));
   fireEvent.click(screen.getByLabelText('Override connection admission'));
   fireEvent.click(screen.getByRole('button', { name: 'Connection admission policy' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Allowed senders' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Allowed senders' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
   rerender(view('producer'));

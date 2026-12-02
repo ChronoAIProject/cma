@@ -222,7 +222,7 @@ function registerUsageSandboxScopeCases() {
         await scope.click();
         await filters.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
         await page
-          .getByRole('menuitemradio', { name: `${name} (${sandbox.sandbox_id})`, exact: true })
+          .getByRole('option', { name: `${name} (${sandbox.sandbox_id})`, exact: true })
           .click();
         const selected = filters.getByRole('button', { name: `Sandbox: ${name}`, exact: true });
         await expect(selected.getByText(name, { exact: true })).toHaveAttribute('title', name);

@@ -90,7 +90,7 @@ it('requires a new explicit binding after switching regions', () => {
     </RelayCapabilitiesContext>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'feishu' }));
+  fireEvent.click(screen.getByRole('option', { name: 'feishu' }));
   expect(onChange).toHaveBeenCalledWith({ ...source, platform: 'feishu' });
 });
 it('gates changed source bindings at submission while preserving saved records and removal', () => {

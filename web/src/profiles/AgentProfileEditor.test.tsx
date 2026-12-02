@@ -110,7 +110,7 @@ describe('Agent profile editing', () => {
     await actor.click(await screen.findByRole('button', { name: 'Add Research' }));
     expect(screen.getByRole('button', { name: 'Version for Research' })).toHaveTextContent('1.2');
     await actor.click(screen.getByRole('button', { name: 'Version for Research' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: '1.1' }));
+    await actor.click(screen.getByRole('option', { name: '1.1' }));
     await actor.click(screen.getByRole('radio', { name: 'Very high' }));
     await actor.click(screen.getByRole('radio', { name: 'Autonomous' }));
     await actor.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -289,10 +289,7 @@ describe('Agent profile publication and sharing', () => {
     );
     await screen.findByRole('heading', { name: AGENT_PROFILE.name });
     await actor.click(screen.getByRole('button', { name: 'Visibility' }));
-    expect(screen.getByRole('menuitemradio', { name: /Public/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.getByRole('option', { name: /Public/ })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByText('Publish a revision first.')).toBeInTheDocument();
   });
 
@@ -309,7 +306,7 @@ describe('Agent profile publication and sharing', () => {
     );
     await screen.findByRole('heading', { name: AGENT_PROFILE.name });
     await actor.click(screen.getByRole('button', { name: 'Visibility' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: 'Public' }));
+    await actor.click(screen.getByRole('option', { name: 'Public' }));
     await screen.findByText('Sharing updated.');
     expect(setProfileVisibility).toHaveBeenCalledWith(
       AGENT_PROFILE.id,
