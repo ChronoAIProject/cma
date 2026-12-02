@@ -5,7 +5,8 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::MigrationRuntime;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use futures_util::TryStreamExt;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, AgentLogStore, RuntimeActivityCoverage, RuntimeActivityObservation,
     RuntimeActivityProof, RuntimeActivitySourceContext, RuntimeMigrationAdmissionBasis,
@@ -18,7 +19,10 @@ use layer2_core::sandbox::{
     RuntimeMigrationAuthorityEntry, RuntimeMigrationIdentity, RuntimeMigrationPolicy,
     RuntimeMigrationTarget, Workspace, Worktree, WorktreeStatus,
 };
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{self, doc, Document};
+use mongodb::change_stream::event::ChangeStreamEvent;
+use mongodb::change_stream::ChangeStream;
+use mongodb::options::FullDocumentType;
 
 const POLICY: &str = "fixture-qualified-custom-policy";
 
@@ -277,29 +281,77 @@ impl CustomMongo {
         let parked = self.child().await;
         assert_eq!(parked.status, AgentStatus::Paused);
         assert!(parked.operation_fence() > 0);
+        // The publisher immediately admits Op 8 once Op 7 commits. Capture
+        // the Sandbox and Agent as they were at the Op 7 commit.
+        let mut sandbox =
+            watch_revive_publication(&self.db, "sandboxes", reviving.id.as_str(), "active").await;
+        let mut child =
+            watch_revive_publication(&self.db, "agents", parked.id.as_str(), "ready").await;
         runtime.accept_batch_reply();
-        let active = runtime.revive(&revive).await;
+        let rotating = runtime.revive(&revive).await;
+        let (sandbox, child) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::try_join!(sandbox.try_next(), child.try_next())
+        })
+        .await
+        .expect("both committed Op 7 changes must reach the streams")
+        .unwrap();
+        let sandbox = sandbox.expect("Op 7 Sandbox post-image");
+        let child = child.expect("Op 7 Agent post-image");
+        let publication_time = sandbox.cluster_time.expect("Op 7 commit timestamp");
+        assert_eq!(child.cluster_time, Some(publication_time));
+        let sandbox = sandbox.full_document.unwrap();
+        let child = child.full_document.unwrap();
+        let mut active: Sandbox =
+            bson::deserialize_from_document(sandbox.get_document("record").unwrap().clone())
+                .unwrap();
         assert_eq!(active.status, SandboxStatus::Active);
-        let reopened = self.child().await;
+        let published_lease: ActiveOpLease =
+            bson::deserialize_from_document(sandbox.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        assert_eq!(published_lease, revive.lease);
+        active.hydrate_operation_lease(Some(published_lease));
+        assert!(active.in_flight_operation().is_none());
+        let reopened: Agent =
+            bson::deserialize_from_document(child.get_document("record").unwrap().clone()).unwrap();
         assert_eq!(reopened.status, AgentStatus::Ready);
         assert!(reopened.work.is_settled());
-        assert_eq!(reopened.operation_fence(), parked.operation_fence());
+        let child_lease: ActiveOpLease =
+            bson::deserialize_from_document(child.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        assert_eq!(Some(&child_lease), parked.operation_lease());
+        assert_eq!(child_lease.op_fence, parked.operation_fence());
+        assert_eq!(
+            child.get_document("agent_settled_operation").unwrap(),
+            &doc! {
+                "operation_id": &child_lease.op_id,
+                "op_fence": i64::try_from(child_lease.op_fence).unwrap(),
+                "observation_generation": i64::try_from(reopened.revision).unwrap(),
+            }
+        );
         assert_eq!(
             active.runtime.as_ref().unwrap().runtime_version,
             admission.migration.expected_image
         );
-        assert_eq!(
-            active.pending_followup_update(),
-            reviving.pending_followup_update()
-        );
-        let update = self
-            .store
-            .admit_image_update_followup_fixture(&active, &revive)
-            .await;
+        let pending_target = sandbox.get_str("pending_followup_update").unwrap();
+        assert_eq!(Some(pending_target), reviving.pending_followup_update());
+        active
+            .hydrate_pending_followup_update(Some(pending_target.to_owned()))
+            .unwrap();
+        let update = self.claim().await;
         assert_ne!(update.lease.op_id, revive.lease.op_id);
-        assert!(update.lease.op_fence > revive.lease.op_fence);
-        let rotating = self.stored().await;
+        assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
+        assert_eq!(rotating.status, SandboxStatus::Rotating);
         assert_executing(&rotating, &update, MajorOpKind::UpdateSandboxImage);
+        let (persisted, target) = self
+            .store
+            .read_image_update_target(&update)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(persisted, rotating);
+        assert_eq!(persisted.pending_followup_update(), None);
+        assert_eq!(Some(&target.original), active.runtime.as_ref());
+        assert_eq!(target.target_image, pending_target);
         assert_eq!(self.admit(admission).await.unwrap(), rotating);
         assert_eq!(self.claim().await, update);
         (active, update)
@@ -348,6 +400,26 @@ impl CustomMongo {
         );
         assert!(worktrees.next.is_none());
     }
+}
+
+async fn watch_revive_publication(
+    db: &mongodb::Database,
+    name: &str,
+    id: &str,
+    status: &str,
+) -> ChangeStream<ChangeStreamEvent<Document>> {
+    db.run_command(doc! {
+        "collMod": name,
+        "changeStreamPreAndPostImages": { "enabled": true },
+    })
+    .await
+    .unwrap();
+    db.collection::<Document>(name)
+        .watch()
+        .pipeline([doc! { "$match": { "documentKey._id": id, "fullDocument.status": status } }])
+        .full_document(FullDocumentType::Required)
+        .await
+        .unwrap()
 }
 
 fn assert_executing(sandbox: &Sandbox, context: &OperationContext, kind: MajorOpKind) {
