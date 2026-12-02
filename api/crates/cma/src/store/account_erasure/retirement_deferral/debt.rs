@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::outbox_debts::{SealedCredentialAuthority, WriterError};
+use crate::store::outbox_debts::{OutboxDebtStore, SealedCredentialAuthority, WriterError};
 use layer2_core::{SandboxId, SubjectId};
 use std::collections::BTreeSet;
 
@@ -113,6 +113,7 @@ pub(super) async fn supplements_are_settled(
     let receipt = &seal.receipt;
     let fence = i64::try_from(receipt.op_fence).map_err(|_| invalid("retirement seal fence"))?;
     let debts = majority_collection::<Document>(db, OUTBOX_DEBTS);
+    let outbox = OutboxDebtStore::new(db);
     let mut rows = debts
         .find(doc! {
             "_id": {"$in": keys},
@@ -134,12 +135,13 @@ pub(super) async fn supplements_are_settled(
         else {
             return Ok(false);
         };
-        let valid_receipt = row.get_document("settlement").is_ok_and(|receipt| {
-            receipt
-                .get_str("evidence_id")
-                .is_ok_and(|evidence| !evidence.is_empty())
-                && receipt.get_i64("at_ms").is_ok_and(|at| at >= 0)
-        });
+        let valid_receipt = outbox
+            .reference_settled(session, &row, None)
+            .await
+            .map_err(|error| match error {
+                WriterError::Mongo(error) => ApplyError::Driver(error),
+                _ => invalid("supplemental retirement credential settlement"),
+            })?;
         if !valid_receipt || !outstanding.remove(key.as_str()) {
             return Ok(false);
         }

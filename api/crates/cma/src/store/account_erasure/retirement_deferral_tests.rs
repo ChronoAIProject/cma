@@ -5,10 +5,19 @@ use crate::{
         native_retire::{RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication},
         CredentialIssuance, CredentialMaterial,
     },
-    store::{account_erasure::sandbox_claims::erase_sandbox_page, MongoSandboxCredentialStore},
+    store::{
+        account_erasure::sandbox_claims::erase_sandbox_page,
+        outbox_debts::{
+            AttemptResult, ClaimOutcome, DebtPayload, OutboxDebtStore, WriteDisposition,
+        },
+        MongoSandboxCredentialStore,
+    },
 };
 use futures_util::TryStreamExt as _;
-use layer2_core::sandbox::{store::SandboxStore, SandboxCredentialAuthority};
+use layer2_core::{
+    sandbox::{store::SandboxStore, SandboxCredentialAuthority},
+    OutboxStatus,
+};
 use std::time::Duration;
 
 #[tokio::test]
@@ -315,13 +324,13 @@ async fn prove_deferral_then_removal(erasure: bool) {
         debts.find_one(late.clone()).await.unwrap(),
         Some(debt.clone())
     );
-    for original in originals {
+    for original in &originals {
         assert_eq!(
             debts
                 .find_one(doc! {"_id": &original["_id"]})
                 .await
                 .unwrap(),
-            Some(original)
+            Some(original.clone())
         );
     }
 
@@ -358,27 +367,77 @@ async fn prove_deferral_then_removal(erasure: bool) {
     }
     assert!(parents.find_one(id.clone()).await.unwrap().is_some());
     debts.insert_one(debt.clone()).await.unwrap();
-    // Model the settlement already committed by the independently owned
-    // Outbox consumer. Parent removal must now re-read the exact receipt.
-    debts
-        .update_one(
-            doc! {"_id": debt_key},
-            doc! {"$set": {
-                "status": "settled",
-                "settlement": {"at_ms": now_ms, "evidence_id": "fixture-original-late-key-revoked"},
-            }},
+    materials.insert_one(material).await.unwrap();
+    let outbox = OutboxDebtStore::new(&db);
+    let now = DateTime::now().timestamp_millis();
+    let due = outbox
+        .due_in(
+            &[layer2_core::sandbox_shard_id(original.id.as_str())],
+            now,
+            32,
         )
         .await
         .unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("only the supplemental obligation should be due");
+    };
+    assert_eq!(candidate.debt_key, debt_key);
+    assert_eq!(
+        candidate.payload,
+        DebtPayload::Credentials(vec![CredentialTarget::Key {
+            provider_identity: "c".repeat(64),
+            provider_key_id: key.into(),
+        }])
+    );
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(candidate, "fixture-revoker", now, now + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the supplemental obligation should be claimable");
+    };
+    let evidence_id = "fixture-original-late-key-revoked";
+    assert_eq!(
+        outbox
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: evidence_id.into(),
+                },
+                now,
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    assert!(materials
+        .find_one(doc! {"sandbox_id": original.id.as_str()})
+        .await
+        .unwrap()
+        .is_none());
     let qualified = debts
         .find_one(doc! {"_id": debt_key})
         .await
         .unwrap()
         .unwrap();
+    let settlement = qualified.get_document("settlement").unwrap();
+    assert_eq!(settlement.get_i64("at_ms").unwrap(), now);
+    assert_eq!(settlement.get_str("evidence_id").unwrap(), evidence_id);
+    let settled_parent = parents.find_one(id.clone()).await.unwrap().unwrap();
+    for field in [
+        "retirement_seal",
+        "retirement_expected_debt_groups",
+        SUPPLEMENT_KEYS,
+    ] {
+        assert_eq!(settled_parent.get(field), after.get(field));
+    }
     let invalid_settlement = [
         doc! {"$inc": {"op_fence": 1_i64}},
         doc! {"$unset": {"settlement.at_ms": ""}},
         doc! {"$set": {"credential_issuance_authority.targets.0.issuance.generation": 3_i64}},
+        doc! {"$set": {"settlement.reservation_finality": {"evidence_id": "fixture-wrong-family"}}},
+        doc! {"$set": {"settlement.home_group_finality": []}},
+        doc! {"$set": {"retirement_successor": {"key": "fixture-wrong-phase"}}},
     ];
     for damage in invalid_settlement {
         debts
@@ -392,7 +451,7 @@ async fn prove_deferral_then_removal(erasure: bool) {
             .unwrap();
         assert!(!matches!(remove().await, Ok(true)));
         let parent = parents.find_one(id.clone()).await.unwrap().unwrap();
-        assert_eq!(parent, after);
+        assert_eq!(parent, settled_parent);
         assert_eq!(
             debts.find_one(doc! {"_id": debt_key}).await.unwrap(),
             Some(damaged)
@@ -414,6 +473,19 @@ async fn prove_deferral_then_removal(erasure: bool) {
             PurgeOutcome::Purged,
         );
         assert!(replica.get_sandbox(&original.id).await.unwrap().is_none());
+    }
+    assert_eq!(
+        debts.find_one(doc! {"_id": debt_key}).await.unwrap(),
+        Some(qualified),
+    );
+    for original in originals {
+        assert_eq!(
+            debts
+                .find_one(doc! {"_id": &original["_id"]})
+                .await
+                .unwrap(),
+            Some(original),
+        );
     }
     db.drop().await.unwrap();
 }
