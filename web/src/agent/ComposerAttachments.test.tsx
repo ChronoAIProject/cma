@@ -1,6 +1,15 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
+import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { Composer } from './Composer';
 import { useAgentDraft } from './draft';
 import { agentClient } from '../test/agent';
@@ -11,23 +20,14 @@ import {
   type UploadedAttachment,
 } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
+import { receipt } from './composerAttachmentFixture';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-function receipt(file: File): UploadedAttachment {
-  return {
-    id: 'att_1',
-    agentId: 'agt_1',
-    name: file.name,
-    path: `/home/attachments/agt_1/att_1/${file.name}`,
-    size: file.size,
-    mediaType: file.type,
-    sha256: 'a'.repeat(64),
-  };
-}
+const attachments = () => within(screen.getByRole('list', { name: 'Attachments' }));
 
 function surface(upload: UploadAttachment, onSend = vi.fn(), allowed = true) {
   return (
@@ -63,7 +63,7 @@ it('pastes an image, blocks sending until persisted, and hands its preview to th
   const field = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.paste(field, { clipboardData: { files: [file] } });
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
-  expect(screen.getByText('Uploading…')).toBeInTheDocument();
+  expect(attachments().getByText('Uploading…')).toBeInTheDocument();
   fireEvent.change(field, { target: { value: 'Explain this image' } });
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(send).not.toHaveBeenCalled();
@@ -90,15 +90,64 @@ it('drops files, retains failed uploads and retries the identical file with the 
   const send = vi.fn();
   render(surface(upload, send));
   fireEvent.drop(screen.getByRole('textbox'), { dataTransfer: { files: [file] } });
-  expect(await screen.findByText('Connection lost. Retry this upload.')).toBeInTheDocument();
+  expect(await attachments().findByText('Connection lost. Retry this upload.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByText('Ready')).toBeInTheDocument();
+  expect(await attachments().findByText('Ready')).toBeInTheDocument();
   expect(upload.mock.calls[1]![0]).toBe(file);
   expect(upload.mock.calls[1]![1].idempotencyKey).toBe(upload.mock.calls[0]![1].idempotencyKey);
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
   expect(send.mock.calls[0]![0]).toContain('Please review the attached files.');
   expect(send.mock.calls[0]![0]).toContain(receipt(file).path);
+});
+
+it('releases interrupted upload slots on an authority refresh and retries with the original key', async () => {
+  const files = ['first', 'second', 'third'].map((name) => new File([name], name + '.txt'));
+  const lateReceipts: (() => void)[] = [];
+  const upload = vi.fn<UploadAttachment>();
+  const interrupted = (file: File) =>
+    new Promise<UploadedAttachment>((resolve) => {
+      lateReceipts.push(() => resolve(receipt(file)));
+    });
+  upload
+    .mockImplementationOnce(interrupted)
+    .mockImplementationOnce(interrupted)
+    .mockImplementation(async (file) => receipt(file));
+  const view = (epoch: number, ready = true) => (
+    <QueryAuthorityEpoch value={epoch}>
+      <QueryIdentityReady value={ready}>{surface(upload)}</QueryIdentityReady>
+    </QueryAuthorityEpoch>
+  );
+  const rendered = render(view(0));
+  fireEvent.drop(screen.getByRole('textbox'), { dataTransfer: { files } });
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+
+  rendered.rerender(view(1, false));
+  expect(await screen.findAllByRole('button', { name: 'Retry' })).toHaveLength(2);
+  expect(attachments().getByText('Queued')).toBeVisible();
+  expect(upload).toHaveBeenCalledTimes(2);
+  rendered.rerender(view(1));
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
+  expect(upload.mock.calls[0]![1].signal.aborted).toBe(true);
+  expect(upload.mock.calls[1]![1].signal.aborted).toBe(true);
+  expect(upload.mock.calls[2]![0]).toBe(files[2]);
+  expect(await screen.findAllByRole('button', { name: 'Retry' })).toHaveLength(2);
+  await act(async () => lateReceipts.forEach((resolve) => resolve()));
+  const retries = screen.getAllByRole('button', { name: 'Retry' });
+  expect(retries).toHaveLength(2);
+
+  fireEvent.click(retries[0]!);
+  fireEvent.click(retries[1]!);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+  expect(upload).toHaveBeenCalledTimes(5);
+  for (const [originalIndex, retryIndex] of [
+    [0, 3],
+    [1, 4],
+  ] as const) {
+    const [file, options] = upload.mock.calls[originalIndex]!;
+    expect(upload.mock.calls[retryIndex]![0]).toBe(file);
+    expect(upload.mock.calls[retryIndex]![1].idempotencyKey).toBe(options.idempotencyKey);
+  }
 });
 
 it('reads screenshot file items when the clipboard file list is empty', async () => {
@@ -118,7 +167,7 @@ it('reads screenshot file items when the clipboard file list is empty', async ()
   });
   expect(consumed).toBe(false);
   expect(screen.getByText('image.png')).toBeInTheDocument();
-  expect(await screen.findByText('Ready')).toBeInTheDocument();
+  expect(await attachments().findByText('Ready')).toBeInTheDocument();
   expect(upload).toHaveBeenCalledExactlyOnceWith(file, expect.any(Object));
   expect(create).toHaveBeenCalledWith(file);
 });
@@ -133,7 +182,7 @@ it('uploads each transferred file once when both files and items expose it', asy
       items: [{ kind: 'file', getAsFile: () => file }],
     },
   });
-  await screen.findByText('Ready');
+  await attachments().findByText('Ready');
   expect(upload).toHaveBeenCalledOnce();
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
@@ -214,14 +263,14 @@ it('dismisses a rejected oversized selection while preserving the draft and read
   const field = screen.getByRole('textbox');
   fireEvent.change(field, { target: { value: 'Keep my message' } });
   fireEvent.drop(field, { dataTransfer: { files: [file] } });
-  await screen.findByText('Ready');
+  await attachments().findByText('Ready');
   fireEvent.drop(field, { dataTransfer: { files: [huge] } });
   expect(screen.getByRole('alert')).toHaveTextContent('20 MiB');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss attachment notice' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(field).toHaveValue('Keep my message');
   expect(screen.getByText('notes.txt')).toBeInTheDocument();
-  expect(screen.getByText('Ready')).toBeInTheDocument();
+  expect(attachments().getByText('Ready')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   expect(upload).toHaveBeenCalledExactlyOnceWith(file, expect.any(Object));
   fireEvent.drop(field, { dataTransfer: { files: [huge] } });
@@ -257,7 +306,7 @@ it('keeps failed uploads and their retry actions after a selection notice expire
   render(surface(upload));
   const field = screen.getByRole('textbox');
   fireEvent.drop(field, { dataTransfer: { files: [file] } });
-  await screen.findByText('Upload failed. Try again.');
+  await attachments().findByText('Upload failed. Try again.');
   vi.useFakeTimers();
   fireEvent.drop(field, {
     dataTransfer: { files: Array.from({ length: 10 }, () => new File(['a'], 'extra.txt')) },
@@ -266,29 +315,10 @@ it('keeps failed uploads and their retry actions after a selection notice expire
   act(() => vi.advanceTimersByTime(5000));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByText('notes.txt')).toBeInTheDocument();
-  expect(screen.getByText('Upload failed. Try again.')).toBeInTheDocument();
+  expect(attachments().getByText('Upload failed. Try again.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(upload).toHaveBeenCalledOnce();
-});
-
-it('clears a selection notice on a valid add and cancels its dismissal timer on unmount', async () => {
-  vi.useFakeTimers();
-  const file = new File(['notes'], 'notes.txt');
-  const upload = vi.fn<UploadAttachment>().mockResolvedValue(receipt(file));
-  const { result, unmount } = renderHook(() => useComposerAttachments(undefined, upload, true));
-  const tooMany = Array.from({ length: 11 }, () => file);
-  act(() => result.current.add(tooMany));
-  expect(result.current.error).toContain('10 files');
-  expect(vi.getTimerCount()).toBe(1);
-  await act(async () => result.current.add([file]));
-  expect(result.current.error).toBeUndefined();
-  expect(vi.getTimerCount()).toBe(0);
-  expect(result.current.items[0]?.status).toBe('ready');
-  act(() => result.current.add(tooMany));
-  expect(vi.getTimerCount()).toBe(1);
-  unmount();
-  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('retains ready attachments and text across visits, aborts pending uploads, and isolates viewers', async () => {
@@ -322,7 +352,7 @@ it('retains ready attachments and text across visits, aborts pending uploads, an
   fireEvent.drop(screen.getByRole('textbox'), {
     dataTransfer: { files: [new File(['a'], 'ready.txt')] },
   });
-  await screen.findByText('Ready');
+  await attachments().findByText('Ready');
   fireEvent.drop(screen.getByRole('textbox'), {
     dataTransfer: { files: [new File(['b'], 'pending.txt')] },
   });
@@ -334,7 +364,9 @@ it('retains ready attachments and text across visits, aborts pending uploads, an
   view.rerender(<Visit id="agt_1" />);
   expect(screen.getByRole('textbox')).toHaveValue('Keep my draft');
   expect(screen.getByText('ready.txt')).toBeInTheDocument();
-  expect(await screen.findByText('Upload interrupted. Retry to continue.')).toBeInTheDocument();
+  expect(
+    await attachments().findByText('Upload interrupted. Retry to continue.'),
+  ).toBeInTheDocument();
   view.rerender(<Visit id="agt_1" viewer="other" />);
   expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
   expect(screen.getByRole('textbox')).toHaveValue('');
@@ -353,7 +385,7 @@ it('limits concurrent uploads to two and drains the queue after completion', asy
     dataTransfer: { files: [1, 2, 3].map((id) => new File(['a'], `${String(id)}.txt`)) },
   });
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-  expect(screen.getByText('Queued')).toBeInTheDocument();
+  expect(attachments().getByText('Queued')).toBeInTheDocument();
   await act(async () => finish[0]!());
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
 });
@@ -452,48 +484,4 @@ it('reuses only matching interrupted slots when a restored draft is at the attac
   expect(hook.result.current.items).toHaveLength(attachmentLimit);
   expect(hook.result.current.items.slice(2)).toEqual(ready);
   expect(upload.mock.calls.map(([, options]) => options.idempotencyKey)).toEqual(keys);
-});
-
-it('does not mark a completed upload interrupted while its ready update is waiting to render', async () => {
-  type Items = readonly import('./attachments').DraftAttachment[];
-  const file = new File(['abc'], 'notes.txt');
-  let items: Items = [{ key: 'delayed-file', status: 'queued', file }];
-  const updates: import('react').SetStateAction<Items>[] = [];
-  const setItems = (update: import('react').SetStateAction<Items>) => {
-    updates.push(update);
-  };
-  let finish!: (value: UploadedAttachment) => void;
-  const upload = vi.fn<UploadAttachment>(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const hook = renderHook(
-    ({ files }: { files: Items }) =>
-      useComposerAttachments(
-        {
-          content: '',
-          setContent: vi.fn(),
-          attachments: files,
-          setAttachments: setItems,
-        },
-        upload,
-        true,
-      ),
-    { initialProps: { files: items } },
-  );
-  await act(async () => {});
-  const apply = () => {
-    for (const update of updates.splice(0))
-      items = typeof update === 'function' ? update(items) : update;
-    hook.rerender({ files: items });
-  };
-  act(apply);
-  await act(async () => finish(receipt(file)));
-  // Another render can commit the uploading state before the completion update.
-  hook.rerender({ files: [...items] });
-  act(apply);
-  expect(hook.result.current.items[0]?.status).toBe('ready');
-  expect(upload).toHaveBeenCalledOnce();
 });
