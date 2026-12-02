@@ -1,5 +1,6 @@
+import { renderWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -14,6 +15,7 @@ function Form({ client, navigate }: { client: BotClient; navigate: () => void })
   const { intent, retain } = useCreationIntent('owner');
   return (
     <BotCreate
+      viewer="owner"
       client={client}
       profiles={creationClient()}
       intent={intent}
@@ -199,6 +201,7 @@ it.each([false, true])(
     const create = vi.fn().mockResolvedValue(bot);
     render(
       <BotCreate
+        viewer="owner"
         client={botClient({ create })}
         profiles={creationClient()}
         intent={intent}
