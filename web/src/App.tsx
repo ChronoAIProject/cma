@@ -7,6 +7,9 @@ import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
+import { lazyRoute } from './routing/lazyRoute';
+import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
+import { RouteNavigation } from './routing/RouteNavigation';
 import { parseRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
@@ -26,13 +29,13 @@ import { ReferenceProvider } from './profiles/ReferenceLink';
 import { retainFatherDraftForSignIn } from './bots/fatherDraft';
 import { forgetIntent, readIntent } from './public/intent';
 
-const UsageDialog = lazy(() =>
+const UsageDialog = lazyRoute(() =>
   import('./usage/UsageDialog').then((module) => ({ default: module.UsageDialog })),
 );
-const CreationFlow = lazy(() =>
+const CreationFlow = lazyRoute(() =>
   import('./create/CreationFlow').then((module) => ({ default: module.CreationFlow })),
 );
-const PublicJourney = lazy(() =>
+const PublicJourney = lazyRoute(() =>
   import('./public/PublicJourney').then((module) => ({ default: module.PublicJourney })),
 );
 
@@ -50,6 +53,7 @@ const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
 
 export function App() {
+  const browserRouter = useAppRouter();
   const { state: identity } = useAuth();
   const [queryClient] = useState(createQueryClient);
   const identityScope =
@@ -67,7 +71,12 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <QueryIdentityReady value={queryIdentityReady}>
-        <AppContent authEpoch={scope.epoch} />
+        <RouteNavigation
+          route={browserRouter.route}
+          backgroundRoute={browserRouter.backgroundRoute}
+        >
+          <AppContent browserRouter={browserRouter} authEpoch={scope.epoch} />
+        </RouteNavigation>
       </QueryIdentityReady>
       {QueryDevtools && (
         <Suspense fallback={null}>
@@ -78,8 +87,13 @@ export function App() {
   );
 }
 
-function AppContent({ authEpoch }: { readonly authEpoch: number }) {
-  const browserRouter = useAppRouter();
+function AppContent({
+  browserRouter,
+  authEpoch,
+}: {
+  readonly browserRouter: AppRouter;
+  readonly authEpoch: number;
+}) {
   const { state: identity, signOut } = useAuth();
   const usageOwner = useReportOwner(
     identity.status === 'authenticated' ? identity.user.id : undefined,
@@ -93,7 +107,7 @@ function AppContent({ authEpoch }: { readonly authEpoch: number }) {
   if (usageOpen && !visitedUsage) setVisitedUsage(true);
   const usageDialog =
     identity.status === 'authenticated' && (usageOpen || visitedUsage) ? (
-      <Suspense fallback={null}>
+      <RouteBoundary route={{ kind: 'usage' }} focus={false}>
         <UsageDialog
           key={identity.user.id}
           client={client.usageViews}
@@ -102,7 +116,7 @@ function AppContent({ authEpoch }: { readonly authEpoch: number }) {
           appearanceNotice={browserRouter.usageAppearanceNotice}
           onClose={() => browserRouter.closeUsage?.()}
         />
-      </Suspense>
+      </RouteBoundary>
     ) : null;
   const publicJourney =
     browserRouter.route.kind === 'public_trigger' || browserRouter.route.kind === 'launch';
@@ -247,12 +261,14 @@ function AppContent({ authEpoch }: { readonly authEpoch: number }) {
       ) : null}
       {deletionVisible ? (
         <ServiceBody>
-          <AccountDeletionPage
-            onBack={() => {
-              returnFocusToAgent.current = true;
-              navigateService(AUTHENTICATED_HOME_ROUTE);
-            }}
-          />
+          <RouteBoundary route={router.route}>
+            <AccountDeletionPage
+              onBack={() => {
+                returnFocusToAgent.current = true;
+                navigateService(AUTHENTICATED_HOME_ROUTE);
+              }}
+            />
+          </RouteBoundary>
         </ServiceBody>
       ) : null}
       {agentVisible || visitedAgent ? (
@@ -344,9 +360,9 @@ function AgentApp({
         key={state.status === 'authenticated' ? state.user.id : 'anonymous'}
         onNavigate={router.navigate}
       >
-        <Suspense fallback={<BrandLoading />}>
+        <RouteBoundary route={router.route} fallback={<BrandLoading />}>
           <PublicJourney client={publicClient} route={router.route} onNavigate={router.navigate} />
-        </Suspense>
+        </RouteBoundary>
       </ReferenceProvider>
     );
   }
@@ -418,7 +434,13 @@ function AgentApp({
         creation === undefined ||
         state.user.visitor ||
         !state.user.capabilities.includes('use_own_sandboxes') ? null : (
-          <Suspense fallback={null}>
+          <RouteBoundary
+            route={router.route}
+            focus={false}
+            managesTitle={false}
+            observeArrival={false}
+            fallback={<RouteLoading label="Loading creation form" />}
+          >
             <CreationFlow
               key={state.user.id}
               viewerId={state.user.id}
@@ -434,7 +456,7 @@ function AgentApp({
                 router.navigate(route);
               }}
             />
-          </Suspense>
+          </RouteBoundary>
         )}
       </Presence>
     </ReferenceProvider>
