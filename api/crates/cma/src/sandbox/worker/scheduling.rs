@@ -116,7 +116,8 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         else {
             return Ok(None);
         };
-        if incumbent.lease.op_kind == MajorOpKind::RetireSandbox
+        if incumbent.owner_epoch == 0
+            || incumbent.lease.op_kind == MajorOpKind::RetireSandbox
             || !self.effects.supports_operation(incumbent.lease.op_kind)
         {
             return Ok(None);
@@ -181,7 +182,6 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
             return Ok(placement_accepts(routing, candidate).then_some(claim));
         }
         if !placement_accepts(routing, candidate)
-            || claim.owner_epoch == 0
             || self.custody.confirm_epoch(scope, &claim).await? != Some(claim.owner_epoch)
             || !matches!(
                 phases.confirm_claim(&claim).await?,

@@ -58,6 +58,7 @@ async fn a_missing_bound_runtime_does_not_allocate_or_publish_failure() {
     assert!(sandbox.failure.is_none());
 }
 
+pub(super) mod cold_dispatch;
 pub(super) mod fenced_rollback;
 
 mod timeout_proof_tests {

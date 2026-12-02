@@ -179,7 +179,7 @@ async fn read_operation(store: &MongoSandboxStore, ctx: &OperationContext) -> Op
         .unwrap()
 }
 
-async fn reopen(fixture: &Fixture) -> Fixture {
+pub(super) async fn reopen(fixture: &Fixture) -> Fixture {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let namespace = fixture.rows.namespace();
@@ -196,7 +196,7 @@ async fn reopen(fixture: &Fixture) -> Fixture {
     }
 }
 
-fn routing(fixture: &Fixture, member: &str) -> (Arc<ShardRouter>, DispatchRouting) {
+pub(super) fn routing(fixture: &Fixture, member: &str) -> (Arc<ShardRouter>, DispatchRouting) {
     let (router, routing) = DispatchRouting::standalone(member.to_owned());
     let now = Instant::now();
     router

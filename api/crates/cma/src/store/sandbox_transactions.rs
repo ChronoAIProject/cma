@@ -77,6 +77,7 @@ impl MongoSandboxStore {
         }
     }
 
+    /// Qualify the exact cold operation for local dispatch without a receiver.
     pub(crate) async fn confirm_unbound_cold_create(
         &self,
         operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
@@ -93,7 +94,7 @@ impl MongoSandboxStore {
             return Ok(false);
         };
         if operation.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || operation.lease.phase != OpExecPhase::Executing
+            || operation.owner_epoch == 0
             || operation.lease.op_id.is_empty()
             || operation.lease.originating_fence() == 0
             || operation.lease.originating_fence() > operation.lease.op_fence
@@ -104,6 +105,9 @@ impl MongoSandboxStore {
                 )
         {
             return Ok(false);
+        }
+        if operation.lease.phase == OpExecPhase::FencingRollback {
+            return self.confirm_undispatched_create_rollback(operation).await;
         }
         let authority = crate::store::work_schema::sandbox_phase_filter(
             "provisioning",

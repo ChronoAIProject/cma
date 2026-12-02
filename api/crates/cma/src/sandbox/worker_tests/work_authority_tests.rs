@@ -7,6 +7,7 @@ mod workspace;
 mod b1_mongo_contracts {
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
+    use super::super::runtime_attachment_tests::cold_dispatch;
     use super::super::runtime_attachment_tests::fenced_rollback;
     use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
     use crate::sandbox::worker::fenced_timeout::{
@@ -1660,6 +1661,18 @@ mod b1_mongo_contracts {
             .await;
         super::super::lifecycle_failure_clock_tests::assert_live_revival_renews_during_the_effect()
             .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_cold_create_uses_exact_local_rollback_authority() {
+        cold_dispatch::assert_expired_cold_create_uses_exact_local_rollback_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn zero_epoch_predecessor_cannot_advance_sandbox_custody() {
+        cold_dispatch::assert_zero_epoch_predecessor_cannot_advance_sandbox_custody().await;
     }
 
     #[tokio::test]
