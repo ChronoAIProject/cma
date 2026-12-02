@@ -278,9 +278,9 @@ impl AgentWorker {
         failure: &super::support::WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        let delay = self.failure_retry_delay(&agent, failure);
-        self.retry_runtime_hold_at(agent, now, now + delay, failure.is_startup_hold())
-            .await
+        // A live skill holds an independent work claim. Runtime backpressure
+        // defers that claim without spending an upgrade preparation attempt.
+        self.schedule_skill_retry(agent, failure, now, false).await
     }
 
     async fn retry_skill(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
@@ -319,7 +319,19 @@ impl AgentWorker {
             "agent_skill_installation_unavailable",
             "live skill installation requires retry",
         );
-        let decision = self.retry_decision(&agent, &failure, self.config.retry_delay);
+        let count_preparation_retry = preparing.is_some();
+        self.schedule_skill_retry(agent, &failure, now, count_preparation_retry)
+            .await
+    }
+
+    async fn schedule_skill_retry(
+        &self,
+        agent: Agent,
+        failure: &super::support::WorkerFailure,
+        now: SystemTime,
+        count_preparation_retry: bool,
+    ) -> Result<(), SandboxStoreError> {
+        let decision = self.retry_decision(&agent, failure, self.config.retry_delay);
         let telemetry = self.config.work_retry_policy_enabled.then(|| {
             crate::sandbox::work_retry::RetryTelemetry::agent(
                 &agent,
@@ -329,7 +341,7 @@ impl AgentWorker {
             )
         });
         let mut next = agent.clone();
-        if preparing.is_some() {
+        if count_preparation_retry {
             next.work
                 .live_skills
                 .last_mut()

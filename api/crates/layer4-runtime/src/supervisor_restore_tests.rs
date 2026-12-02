@@ -44,6 +44,28 @@ impl Fixture {
             .unwrap()
     }
 
+    async fn try_restart(&self) -> crate::failure::Result<Arc<Supervisor>> {
+        use std::time::Duration;
+
+        // The previous SQLite worker releases writer custody asynchronously after drop.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match Supervisor::start(self.config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => return result,
+                }
+            }
+        })
+        .await
+        .expect("the previous runtime ledger writer released custody")
+    }
+
+    async fn restart(&self) -> Arc<Supervisor> {
+        self.try_restart().await.unwrap()
+    }
+
     pub(super) fn request<T>(
         &self,
         supervisor: &Supervisor,
@@ -229,7 +251,7 @@ async fn v4_bootstrap_replays_install_and_default_workspace_once() {
     drop(original);
 
     fixture.config.generation += 1;
-    let successor = fixture.start().await;
+    let successor = fixture.restart().await;
     assert_eq!(successor.phase().await, Phase::Installed);
     let original_identity = &request.provenance.as_ref().unwrap().runtime;
     assert_ne!(successor.boot_id(), original_identity.boot_id);
@@ -316,7 +338,7 @@ async fn retained_installation_refuses_incomplete_or_mismatched_historical_autho
             serde_json::to_vec(&binding).unwrap(),
         )
         .unwrap();
-        let result = Supervisor::start(fixture.config.clone(), SupervisorBoundary::default()).await;
+        let result = fixture.try_restart().await;
         assert_eq!(
             result
                 .err()
@@ -331,7 +353,7 @@ async fn retained_installation_refuses_incomplete_or_mismatched_historical_autho
         serde_json::to_vec(&binding).unwrap(),
     )
     .unwrap();
-    let supervisor = fixture.start().await;
+    let supervisor = fixture.restart().await;
     assert_eq!(supervisor.phase().await, Phase::Installed);
     let request = fixture.request(
         &supervisor,
