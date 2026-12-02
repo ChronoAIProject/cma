@@ -112,19 +112,21 @@ pub fn matching_custom_runtime_replay(
         if state.migration != *request {
             return Err(SandboxStoreError::Conflict);
         }
-        if restart_failed {
-            return Ok(false);
-        }
-        let accepted = std::iter::once(basis.as_ref())
-            .chain(basis.earlier_admissions.iter())
+        // The retained bases are ordered from the original request through
+        // each explicit restart. Only a recorded restart can replay as one.
+        let accepted = basis
+            .earlier_admissions
+            .iter()
+            .chain(std::iter::once(basis.as_ref()))
+            .skip(usize::from(restart_failed))
             .any(|basis| {
                 basis.authority_id == authority_id
                     && basis.identity.revision == expected_current_revision
             });
-        if !accepted {
+        if !accepted && !restart_failed {
             return Err(SandboxStoreError::Conflict);
         }
-        return Ok(true);
+        return Ok(accepted);
     }
     if basis.previous_request_keys.contains(&request.request_key) {
         return Err(SandboxStoreError::Conflict);
@@ -162,7 +164,7 @@ pub fn apply_custom_runtime_migration(
         return Err(SandboxStoreError::Conflict);
     }
     if matches!(basis.clearance, RuntimeMigrationClearance::Paused)
-        && (current.status != SandboxStatus::Paused || admission.restart_failed)
+        && current.status != SandboxStatus::Paused
     {
         return Err(invalid());
     }
