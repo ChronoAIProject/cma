@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useLayoutEffect, useRef } from 'react';
 import type { ConversationState } from './model';
 
@@ -49,14 +50,14 @@ export function useThinkingPlacement(conversation: ConversationState) {
     const changed = () => {
       if (preference.matches || document.hidden) animation.cancel();
     };
+    const unsubscribe = subscribeToPageFocus(changed);
     const release = () => {
       preference.removeEventListener('change', changed);
-      document.removeEventListener('visibilitychange', changed);
+      unsubscribe();
       animation.removeEventListener('finish', release);
       animation.removeEventListener('cancel', release);
     };
     preference.addEventListener('change', changed);
-    document.addEventListener('visibilitychange', changed);
     animation.addEventListener('finish', release);
     animation.addEventListener('cancel', release);
   }, [conversation]);
