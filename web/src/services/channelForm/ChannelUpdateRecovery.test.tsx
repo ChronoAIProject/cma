@@ -114,3 +114,16 @@ it.each(['confirmed', 'conflict', 'missing address'] as const)(
     }
   },
 );
+
+it('admits only one save when both submission surfaces are activated together', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('Response lost'));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChannelEditor channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
+  const channelForm = screen.getByRole('button', { name: 'Save channel' }).closest('form')!;
+  const routingForm = screen.getByRole('button', { name: 'Save routing' }).closest('form')!;
+  // Native submission can race a second form before the disabled UI renders.
+  fireEvent.submit(channelForm);
+  fireEvent.submit(routingForm);
+  await screen.findByRole('button', { name: 'Retry same request' });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

@@ -13,6 +13,7 @@ const auth = vi.hoisted(() => ({ viewer: 'owner', signal: new AbortController().
 vi.mock('../../auth/context', () => ({
   useAuthenticatedSubject: () => auth.viewer,
   useSessionReadSignal: () => auth.signal,
+  useIdentityUncertain: () => false,
 }));
 const choice = {
   id: 'agp_fixture',
