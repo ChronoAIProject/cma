@@ -93,6 +93,24 @@ impl HostedAdapter {
             .await
     }
 
+    pub(super) async fn park_retained_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> crate::Result<()> {
+        let previous = self.retained_request(request, request.generation)?;
+        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
+            AdapterError::Rejected("retained policy parking requires a home".into())
+        })?;
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+            .park_retained_policy_with_home(&request.handle, &previous, home, admission)
+            .await?;
+        self.states.lock().await.remove(&request.handle);
+        self.verify_spec_home(&request.spec).await
+    }
+
     pub(super) async fn provision_exact(
         &self,
         spec: &SandboxSpec,

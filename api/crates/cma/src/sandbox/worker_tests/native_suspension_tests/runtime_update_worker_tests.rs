@@ -247,11 +247,45 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             events
         );
     } else {
+        let receiver_dispatch = store
+            .read_image_update_receiver_dispatch(&retry)
+            .await
+            .unwrap()
+            .expect("the admitted target boot and launch permit survived the lost batch reply");
+        assert_eq!(receiver_dispatch.receiver.generation, target.generation);
+        assert_eq!(
+            receiver_dispatch.receiver.home_identity,
+            home_topology.home_identity
+        );
+        assert_eq!(receiver_dispatch.runtime_id, target.original.runtime_id);
+        assert_ne!(
+            Some(&receiver_dispatch.receiver.boot_id),
+            target.original.boot_id.as_ref()
+        );
+        let mut old_attempt = retry.clone();
+        old_attempt.attempt -= 1;
+        assert!(store
+            .read_image_update_receiver_dispatch(&old_attempt)
+            .await
+            .unwrap()
+            .is_none());
         let successor = store
             .reassign_image_update_fixture(&retry, &retry.lease.owner_member, retry.owner_epoch)
             .await;
         assert_eq!(successor.keys(), first.keys());
         assert_eq!(successor.attempt, retry.attempt);
+        assert!(store
+            .read_image_update_receiver_dispatch(&retry)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            store
+                .read_image_update_receiver_dispatch(&successor)
+                .await
+                .unwrap(),
+            Some(receiver_dispatch)
+        );
         assert_eq!(
             worker
                 .execute_admitted(&store, &retry, &effects)
