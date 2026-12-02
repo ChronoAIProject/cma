@@ -53,6 +53,7 @@ async fn verify_materialization(phase: OpExecPhase) {
         let replay = || store.begin_workspace_removal(&workspace.id, &workspace.owner, at.clone());
         let removing = replay().await.unwrap();
         assert_eq!(removing.status, WorkspaceStatus::Removing);
+        let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         let (effect, original, foreign) = {
             let mut state = store.lock();
             let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
