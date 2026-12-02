@@ -61,7 +61,13 @@ operationsAccessibilityTest(
       if (input === 'pointer') await more.click();
       else await more.press('Enter');
       try {
-        await expect(dialog.getByRole('status')).toHaveText('Loading your Agents…');
+        await expect(dialog.getByText('Loading your Agents…', { exact: true })).toBeVisible();
+        await expect(
+          page
+            .locator('[data-live-announcer] [aria-live="polite"]')
+            .getByText('Loading your Agents…', { exact: true })
+            .last(),
+        ).toBeAttached();
         await expect(more).toBeFocused();
         await expect(more).toBeDisabled();
         await expect.poll(() => continuations).toBe(index + 1);
