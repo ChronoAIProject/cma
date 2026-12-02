@@ -561,7 +561,6 @@ fn validate_work_delta(
             }
             expected.settle(mutation.appended_at.clone());
         }
-        PublicationKind::Ready => return Err(SandboxStoreError::Conflict),
     }
     if next.work == expected {
         Ok(())

@@ -1,4 +1,4 @@
-use super::super::{workspace_proof, NativePreparedWorkspaceProof};
+use super::super::{model, workspace_proof, NativePreparedWorkspaceProof};
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -16,9 +16,12 @@ fn proof(record: &Record) -> NativePreparedWorkspaceProof {
     let (prepare, setup) = workspace_proof::requests(&record.payload).unwrap();
     let mut partial = record.payload.clone();
     partial.workspaces[0].setup_ready = false;
-    let proof = NativePreparedWorkspaceProof::prepared(
-        &partial,
-        layer3_adapter::WorkspaceReceipt {
+    let mut envelope = serde_json::json!({
+        "contract_version": 1,
+        "plan_sha256": model::digest(&record.payload.plan).unwrap(),
+        "runtime": record.payload.runtime.as_ref().unwrap(),
+        "home": record.payload.home.as_ref().unwrap(),
+        "prepare": layer3_adapter::WorkspaceReceipt {
             operation_id: prepare.operation_id,
             request_sha256: prepare.request_sha256,
             workspace_id: prepare.workspace_id,
@@ -27,19 +30,20 @@ fn proof(record: &Record) -> NativePreparedWorkspaceProof {
             resolved_commit: partial.workspaces[0].resolved_commit.clone().unwrap(),
             source_commit: None,
         },
-    )
+        "setup": null,
+    });
+    let prepared: NativePreparedWorkspaceProof = serde_json::from_value(envelope.clone()).unwrap();
+    prepared.validate(&partial).unwrap();
+    envelope["setup"] = serde_json::to_value(layer3_adapter::SetupReceipt {
+        operation_id: setup.operation_id,
+        request_sha256: setup.request_sha256,
+        workspace_id: setup.workspace_id,
+        commands: vec![],
+    })
     .unwrap();
-    proof
-        .completed(
-            &record.payload,
-            layer3_adapter::SetupReceipt {
-                operation_id: setup.operation_id,
-                request_sha256: setup.request_sha256,
-                workspace_id: setup.workspace_id,
-                commands: vec![],
-            },
-        )
-        .unwrap()
+    let completed: NativePreparedWorkspaceProof = serde_json::from_value(envelope).unwrap();
+    completed.validate(&record.payload).unwrap();
+    completed
 }
 
 #[test]
