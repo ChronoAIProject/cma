@@ -54,6 +54,19 @@ impl LiveAgentRegistry {
         attachment: &LiveAgentAttachment,
     ) -> Result<(), LiveAgentRegistryError> {
         let mut state = self.lock();
+        validate_authority(
+            &state,
+            &attachment.agent_id,
+            attachment.runtime_generation,
+            attachment.authority_fence,
+        )?;
+        Self::publish_locked(&mut state, attachment)
+    }
+
+    pub(super) fn publish_locked(
+        state: &mut RegistryState,
+        attachment: &LiveAgentAttachment,
+    ) -> Result<(), LiveAgentRegistryError> {
         if let Some(entry) = exact_entry(&state.entries, attachment) {
             return entry
                 .input
