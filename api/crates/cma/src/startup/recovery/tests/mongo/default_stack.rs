@@ -72,7 +72,15 @@ async fn exercise_composed_http() {
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
-    super::until_ready(&super::http(), &origin, "/readyz", &mut child, started).await;
+    super::until_ready_with_budget(
+        &super::http(),
+        &origin,
+        "/readyz",
+        &mut child,
+        started,
+        Duration::from_secs(20),
+    )
+    .await;
 
     let http = reqwest::Client::builder()
         .no_proxy()

@@ -612,7 +612,18 @@ pub(super) mod mongo {
         child: &mut tokio::process::Child,
         started: Instant,
     ) -> Duration {
-        timeout_at(Clock::from_std(started) + Duration::from_secs(2), async {
+        until_ready_with_budget(http, origin, path, child, started, Duration::from_secs(2)).await
+    }
+
+    pub(super) async fn until_ready_with_budget(
+        http: &reqwest::Client,
+        origin: &str,
+        path: &str,
+        child: &mut tokio::process::Child,
+        started: Instant,
+        budget: Duration,
+    ) -> Duration {
+        timeout_at(Clock::from_std(started) + budget, async {
             use tokio::io::AsyncReadExt as _;
 
             loop {
@@ -640,7 +651,9 @@ pub(super) mod mongo {
             }
         })
         .await
-        .expect("fresh execution process must publish readiness within two seconds")
+        .unwrap_or_else(|_| {
+            panic!("fresh execution process must publish readiness within {budget:?}")
+        })
     }
 
     pub(in crate::startup::recovery) fn http() -> reqwest::Client {
