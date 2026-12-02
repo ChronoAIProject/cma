@@ -55,7 +55,11 @@ fn runner(
     )
 }
 
-async fn record_hold(h: &Harness, worker: &AgentWorker, due_at: Instant) -> Sandbox {
+async fn record_hold<S: FixtureStore>(
+    h: &Harness<S>,
+    worker: &AgentWorker,
+    due_at: Instant,
+) -> Sandbox {
     let sandbox = h
         .store
         .get_sandbox(&h.workspace.sandbox_id)
@@ -261,45 +265,76 @@ async fn startup_sibling_hold_suppresses_every_closed_attempt_and_wakes_one_due_
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disabled_path() {
-    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = h.admit("held-control", vec![]).await;
-    let store = fixture::Store::new(h.store.clone());
-    let disabled = runner(&h, store.clone(), None, false);
-    let started = Instant::now();
-    let _ = record_hold(&h, &disabled, started + ADAPTER_INTERVAL).await;
-    assert!(disabled.next_startup_probe().is_none());
-    assert_eq!(
-        disabled.due_work(h.now, 1).await.unwrap().as_slice(),
-        std::slice::from_ref(&agent.id)
-    );
+    use super::super::sdk_conformance_tests::ScopedBootstrap;
 
-    let enabled = runner(&h, store.clone(), None, true);
-    let _ = record_hold(&h, &enabled, started + ADAPTER_INTERVAL).await;
-    assert!(enabled.due_work(h.now, 1).await.unwrap().is_empty());
-    h.store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&agent),
-            reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(h.now),
-        })
-        .await
-        .unwrap();
-    let control = h.stored(&agent.id).await;
-    let stop = control.operation_lease().expect("owner Stop is admitted");
-    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
-    assert_eq!(
-        enabled.due_work(h.now, 1).await.unwrap().as_slice(),
-        std::slice::from_ref(&agent.id)
-    );
-    assert!(enabled.run_one(&agent.id, h.now).await.unwrap());
-    let current = h.stored(&agent.id).await;
-    assert_ne!(current.operation_lease(), Some(stop));
-    assert_eq!(
-        store.calls.lock().unwrap().get("claim_agent_work"),
-        Some(&1)
-    );
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    for enabled in [false, true] {
+        let fixture = ScopedBootstrap::with_startup_hold(client.clone(), enabled).await;
+        let (h, admitted) = fixture.admit_startup_with_ready_parent().await;
+        let buckets = [layer2_core::sandbox_shard_id(admitted.sandbox_id.as_str())];
+        let now = SystemTime::now();
+        assert_eq!(
+            due_startup(&h.worker, &fixture.coordinator, &buckets, now, 1).await,
+            [admitted.id.clone()]
+        );
+        let probe_at = Instant::now() + ADAPTER_INTERVAL;
+        record_hold(h, &h.worker, probe_at).await;
+        if !enabled {
+            assert!(h.worker.next_startup_probe().is_none());
+            assert_eq!(
+                due_startup(&h.worker, &fixture.coordinator, &buckets, now, 1).await,
+                [admitted.id.clone()]
+            );
+            fixture.database.drop().await.unwrap();
+            continue;
+        }
+        assert_eq!(h.worker.next_startup_probe(), Some(probe_at));
+        assert!(
+            due_startup(&h.worker, &fixture.coordinator, &buckets, now, 1)
+                .await
+                .is_empty()
+        );
+        let before = h.stored(&admitted.id).await;
+        let requests = h.backend.requests().await.len();
+        let stop_at = SystemTime::now();
+        h.store
+            .schedule_agent_stop(AgentStopRequest {
+                target: AgentControlTarget::from(&before),
+                reason: AgentStopReason::Owner,
+                requested_at: rfc3339_at(stop_at),
+            })
+            .await
+            .unwrap();
+        let control = h.stored(&admitted.id).await;
+        let stop = control.operation_lease().expect("owner Stop is admitted");
+        assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+        assert!(stop.op_fence > before.operation_fence());
+        assert_eq!(
+            due_startup(&h.worker, &fixture.coordinator, &buckets, stop_at, 1).await,
+            [admitted.id.clone()]
+        );
+
+        h.worker.run_one(&admitted.id, stop_at).await.unwrap();
+        let stopped = h.stored(&admitted.id).await;
+        assert_eq!(stopped.status, AgentStatus::Stopped);
+        assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+        assert!(stopped.operation_lease().is_none());
+        assert_eq!(stopped.operation_fence(), stop.op_fence);
+        let history = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| matches!(entry.kind, AgentLogKind::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(h.backend.requests().await.len(), requests);
+        fixture.database.drop().await.unwrap();
+    }
 }
 
 #[tokio::test(start_paused = true)]
