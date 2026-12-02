@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Modal } from '../ui/Modal';
+import { useRovingCollection } from '../ui/collection/useRovingCollection';
 import { IconSearchOutline16 } from '../ui/icons';
 import './CommandMenu.css';
 
@@ -80,8 +81,14 @@ function CommandList({
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const results = useMemo(() => filterCommands(commands, query), [commands, query]);
+  const results = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const command of commands) counts.set(command.id, (counts.get(command.id) ?? 0) + 1);
+    return filterCommands(
+      commands.filter(({ id }) => counts.get(id) === 1),
+      query,
+    );
+  }, [commands, query]);
   const groups = useMemo(() => {
     const ordered: { readonly name: string; readonly items: Command[] }[] = [];
     for (const command of results) {
@@ -91,46 +98,25 @@ function CommandList({
     }
     return ordered;
   }, [results]);
-  // Grouping reorders results, so the active index follows the drawn order.
-  const drawn = groups.flatMap(({ items }) => items);
-  const activeIndex = Math.min(active, Math.max(0, drawn.length - 1));
-  const activeCommand = drawn[activeIndex];
-
-  useEffect(() => {
-    document
-      .getElementById(`${id}-option-${String(activeIndex)}`)
-      ?.scrollIntoView?.({ block: 'nearest' });
-  }, [id, activeIndex]);
-
-  const choose = (command: Command | undefined) => {
-    if (command === undefined) return;
-    onClose();
-    command.run();
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    // An IME uses these keys to compose; they are not ours until it finishes.
-    if (event.nativeEvent.isComposing) return;
-    if (
-      (event.key === 'Home' || event.key === 'End') &&
-      (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
-    ) {
-      return;
-    }
-    const move = (to: number) => {
-      event.preventDefault();
-      if (drawn.length === 0) return;
-      setActive((to + drawn.length) % drawn.length);
-    };
-    if (event.key === 'ArrowDown') move(activeIndex + 1);
-    else if (event.key === 'ArrowUp') move(activeIndex - 1);
-    else if (event.key === 'Home') move(0);
-    else if (event.key === 'End') move(drawn.length - 1);
-    else if (event.key === 'Enter') {
-      event.preventDefault();
-      choose(activeCommand);
-    }
-  };
+  const drawn = useMemo(() => groups.flatMap(({ items }) => items), [groups]);
+  const items = useMemo(() => drawn.map(({ id }) => ({ key: id })), [drawn]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const collection = useRovingCollection({
+    id: `${id}-list`,
+    rootRef,
+    inputRef,
+    items,
+    focusMode: 'activedescendant',
+    role: 'listbox',
+    queryKey: query,
+    onActivate: (key) => {
+      const command = drawn.find(({ id }) => id === key);
+      if (!command) return;
+      onClose();
+      command.run();
+    },
+  });
 
   return (
     <div className="command-menu__body">
@@ -138,27 +124,23 @@ function CommandList({
         <IconSearchOutline16 />
         <input
           className="command-menu__input"
-          role="combobox"
+          {...collection.inputProps}
+          ref={inputRef}
           aria-label="Search commands"
-          aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-autocomplete="list"
-          aria-activedescendant={
-            activeCommand === undefined ? undefined : `${id}-option-${String(activeIndex)}`
-          }
           placeholder="Search agents, sandboxes, workspaces…"
           autoComplete="off"
           spellCheck={false}
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
+          onChange={(event) => setQuery(event.target.value)}
         />
         <kbd className="command-menu__esc">Esc</kbd>
       </div>
-      <div className="command-menu__list" id={`${id}-list`} role="listbox" aria-label="Results">
+      <div
+        {...collection.rootProps}
+        ref={rootRef}
+        className="command-menu__list"
+        aria-label="Results"
+      >
         {drawn.length === 0 ? (
           <p className="command-menu__empty" role="status">
             No results.
@@ -179,37 +161,28 @@ function CommandList({
               >
                 {group.name}
               </div>
-              {group.items.map((command) => {
-                const at = drawn.indexOf(command);
-                return (
-                  <div
-                    key={command.id}
-                    id={`${id}-option-${String(at)}`}
-                    className="command-menu__option"
-                    role="option"
-                    aria-selected={at === activeIndex}
-                    onPointerMove={() => {
-                      if (at !== activeIndex) setActive(at);
-                    }}
-                    onClick={() => choose(command)}
-                  >
-                    {command.icon === undefined ? null : (
-                      <span className="command-menu__icon" aria-hidden="true">
-                        {command.icon}
-                      </span>
-                    )}
-                    <span className="command-menu__text">
-                      <span className="command-menu__label">{command.label}</span>
-                      {command.meta === undefined ? null : (
-                        <span className="command-menu__meta">{command.meta}</span>
-                      )}
+              {group.items.map((command) => (
+                <div
+                  key={command.id}
+                  {...collection.itemProps(command.id)}
+                  className="command-menu__option"
+                >
+                  {command.icon === undefined ? null : (
+                    <span className="command-menu__icon" aria-hidden="true">
+                      {command.icon}
                     </span>
-                    {command.hint === undefined ? null : (
-                      <span className="command-menu__hint">{command.hint}</span>
+                  )}
+                  <span className="command-menu__text">
+                    <span className="command-menu__label">{command.label}</span>
+                    {command.meta === undefined ? null : (
+                      <span className="command-menu__meta">{command.meta}</span>
                     )}
-                  </div>
-                );
-              })}
+                  </span>
+                  {command.hint === undefined ? null : (
+                    <span className="command-menu__hint">{command.hint}</span>
+                  )}
+                </div>
+              ))}
             </div>
           ))
         )}

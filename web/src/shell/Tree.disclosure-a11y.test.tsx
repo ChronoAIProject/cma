@@ -219,7 +219,7 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
       }),
     ).toBeVisible();
     await user.keyboard('{Escape}');
-    expect(secondOptions).toHaveFocus();
+    expect(secondOptions.closest('[role="treeitem"]')).toHaveFocus();
   });
 
   it('disambiguates repeated failed Workspace links under different Sandboxes', () => {
