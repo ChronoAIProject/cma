@@ -97,6 +97,14 @@ mod tests {
                 },
             },
         );
+        backend.corrupt_next_install_receipt();
+        assert_eq!(
+            adapter.bootstrap_prepared_runtime(&handle, &request).await,
+            Err(AdapterError::Rejected(
+                "runtime returned mismatched prepared installation evidence".into(),
+            )),
+        );
+
         let original = adapter
             .bootstrap_prepared_runtime(&handle, &request)
             .await

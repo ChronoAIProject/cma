@@ -84,16 +84,19 @@ impl InMemoryHostedBackend {
                 .bootstrap_runtime(handle, request)
                 .await
                 .map(HostedMutationReceipt::Bootstrap),
-            HostedMutation::BootstrapPrepared(request) => self
-                .mutate(
-                    handle,
-                    super::MutationScope::Runtime,
-                    "bootstrap_prepared_runtime",
-                    request,
-                    super::prepared_bootstrap::bootstrap_prepared,
-                )
-                .await
-                .map(HostedMutationReceipt::BootstrapPrepared),
+            HostedMutation::BootstrapPrepared(request) => {
+                let mut response = self
+                    .mutate(
+                        handle,
+                        super::MutationScope::Runtime,
+                        "bootstrap_prepared_runtime",
+                        request,
+                        super::prepared_bootstrap::bootstrap_prepared,
+                    )
+                    .await?;
+                self.maybe_corrupt_install_receipt(&mut response.receipt.install_commands);
+                Ok(HostedMutationReceipt::BootstrapPrepared(response))
+            }
             HostedMutation::InitializeWorkspace(request) => self
                 .initialize_workspace(handle, request)
                 .await
