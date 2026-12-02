@@ -69,6 +69,7 @@ pub(super) async fn second_recovery(
     let claim = store
         .claim_in(&scope, &candidate, std::time::SystemTime::now(), None)
         .await
+        .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
     assert_eq!(claim.agent.id, agent.id);
