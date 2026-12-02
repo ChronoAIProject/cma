@@ -25,18 +25,19 @@ use mongodb::bson::{self, doc, Document};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
-struct Fixture {
-    mongo: MongoFixture,
-    store: Arc<MongoSandboxStore>,
-    service: Arc<WorkspaceService>,
+pub(super) struct Fixture {
+    pub(super) mongo: MongoFixture,
+    pub(super) store: Arc<MongoSandboxStore>,
+    pub(super) service: Arc<WorkspaceService>,
+    pub(super) backend: InMemoryHostedBackend,
     adapter: Arc<dyn SandboxAdapter>,
     parent_id: SandboxId,
-    owner: Caller,
+    pub(super) owner: Caller,
     removals: Arc<Mutex<Vec<RemoveWorkspaceRequest>>>,
 }
 
 impl Fixture {
-    async fn new(with_runtime: bool) -> Self {
+    pub(super) async fn new(with_runtime: bool) -> Self {
         let mongo = MongoFixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
         let store = Arc::new(mongo.store.clone());
         store.install_sandbox_admission_routing_fixture().unwrap();
@@ -109,6 +110,7 @@ impl Fixture {
             mongo,
             store,
             service,
+            backend: harness.backend,
             adapter,
             parent_id: parent.id,
             owner,
@@ -116,7 +118,7 @@ impl Fixture {
         }
     }
 
-    fn worker(&self, holder: &str) -> Arc<WorkspaceWorker> {
+    pub(super) fn worker(&self, holder: &str) -> Arc<WorkspaceWorker> {
         let mut config = WorkspaceWorkerConfig::new(holder, "test")
             .with_execution(ProvisioningExecution::default())
             .with_replicas(true)
@@ -132,7 +134,7 @@ impl Fixture {
         )
     }
 
-    async fn create(&self, name: &str) -> Result<Workspace, WorkspaceServiceError> {
+    pub(super) async fn create(&self, name: &str) -> Result<Workspace, WorkspaceServiceError> {
         self.service
             .create_inline(
                 &self.owner,
@@ -173,7 +175,7 @@ impl Fixture {
         workspace
     }
 
-    async fn parent(&self) -> Sandbox {
+    pub(super) async fn parent(&self) -> Sandbox {
         self.store
             .get_sandbox(&self.parent_id)
             .await
@@ -230,7 +232,9 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     let f = Fixture::new(true).await;
     let alpha = f.create_ready("alpha").await;
     let sibling = f.create_ready("sibling").await;
-    let mut historical = f.create("historical-removal").await.unwrap();
+    let historical = f.create_ready("historical-removal").await;
+    let mut historical = f.remove(&historical.id).await.unwrap();
+    assert_removal_pending(&historical);
     let removing = f.remove(&alpha.id).await.unwrap();
     assert_removal_pending(&removing);
     let original = f.removal_lease(&alpha.id).await;
@@ -279,6 +283,18 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
         })
         .await
         .unwrap();
+    let retired_claim = f
+        .mongo
+        .client
+        .database(&f.mongo.rows.namespace().db)
+        .collection::<Document>("workspaces")
+        .update_one(
+            doc! {"_id": historical.id.as_str()},
+            doc! {"$unset": {"op_lease": "", "workspace_removal_victims": ""}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(retired_claim.modified_count, 1);
     let failed = f.stored_workspace(&historical.id).await;
     assert_eq!(failed.status, WorkspaceStatus::Failed);
     assert!(failed.work_is_settled());
@@ -364,6 +380,20 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
         Err(WorkspaceServiceError::NameConflict)
     );
     assert_eq!(f.remove(&alpha.id).await, Ok(pending));
+    assert_eq!(
+        f.create(&historical.name).await,
+        Err(WorkspaceServiceError::NameConflict)
+    );
+    let readmitted = f.remove(&historical.id).await.unwrap();
+    assert_eq!(readmitted.id, historical.id);
+    assert_eq!(readmitted.revision, historical.revision + 1);
+    assert_removal_pending(&readmitted);
+    assert_eq!(f.remove(&historical.id).await, Ok(readmitted));
+    let historical_lease = f.removal_lease(&historical.id).await;
+    assert!(worker
+        .run_one(&historical.id, SystemTime::now())
+        .await
+        .unwrap());
     let expiry = SystemTime::UNIX_EPOCH
         + Duration::from_millis(u64::try_from(fence.lease_until_ms).unwrap());
     let eligible_at = expiry.max(run_at + RETRY_DELAY);
@@ -373,32 +403,38 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     }
     assert!(worker.run_one(&alpha.id, SystemTime::now()).await.unwrap());
 
-    let removed = f.stored_workspace(&alpha.id).await;
-    assert_eq!(removed.status, WorkspaceStatus::Removed);
-    assert!(removed.work_is_settled());
-    assert!(removed.removed_at.is_some());
-    assert!(removed.failed.is_none());
-    assert_eq!(f.stored_workspace(&sibling.id).await, sibling);
-    assert_eq!(f.remove(&alpha.id).await, Ok(removed));
-    assert_eq!(f.events().await.iter().filter(|event| matches!(
-        &event.kind, SandboxEventKind::WorkspaceRemoved { workspace_id } if workspace_id == &alpha.id
-    )).count(), 1);
-    {
-        let removals = f.removals.lock().unwrap();
-        let [request] = removals.as_slice() else {
-            panic!("expected one physical removal");
-        };
-        assert_eq!(request.request.workspace_id, alpha.id.as_str());
-        assert_eq!(request.request.name, alpha.name);
-        assert_eq!(
-            request.provenance.as_ref().unwrap().originating_fence,
-            original.originating_fence()
-        );
+    let events = f.events().await;
+    for (workspace, lease) in [(&alpha, &original), (&historical, &historical_lease)] {
+        let removed = f.stored_workspace(&workspace.id).await;
+        assert_eq!(removed.status, WorkspaceStatus::Removed);
+        assert!(removed.work_is_settled());
+        assert!(removed.removed_at.is_some());
+        assert!(removed.failed.is_none());
+        assert_eq!(f.remove(&workspace.id).await, Ok(removed));
+        assert_eq!(events.iter().filter(|event| matches!(
+            &event.kind, SandboxEventKind::WorkspaceRemoved { workspace_id } if workspace_id == &workspace.id
+        )).count(), 1);
+        {
+            let removals = f.removals.lock().unwrap();
+            let requests = removals
+                .iter()
+                .filter(|request| request.request.workspace_id == workspace.id.as_str())
+                .collect::<Vec<_>>();
+            let [request] = requests.as_slice() else {
+                panic!("expected one physical removal for {}", workspace.id);
+            };
+            assert_eq!(request.request.name, workspace.name);
+            assert_eq!(
+                request.provenance.as_ref().unwrap().originating_fence,
+                lease.originating_fence()
+            );
+        }
+        let recreated = f.create(&workspace.name).await.unwrap();
+        assert_eq!(recreated.name, workspace.name);
+        assert_ne!(recreated.id, workspace.id);
     }
-
-    let recreated = f.create("alpha").await.unwrap();
-    assert_eq!(recreated.name, "alpha");
-    assert_ne!(recreated.id, alpha.id);
+    assert_eq!(f.removals.lock().unwrap().len(), 2);
+    assert_eq!(f.stored_workspace(&sibling.id).await, sibling);
     f.mongo.drop_database().await;
 }
 
