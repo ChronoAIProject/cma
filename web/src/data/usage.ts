@@ -1,5 +1,5 @@
-import { useContext, useEffect, useState } from 'react';
-import type { Cma, UsageReceiptView } from '@cma/client';
+import { useContext, useEffect, useId, useState } from 'react';
+import type { Cma, UsageReceipt } from '@cma/client';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
 import type { Metric, MetricsClient } from '../usage/metrics/model';
@@ -36,23 +36,28 @@ export function usageSettingsChanged(): void {
 const unavailableMeasurement: ReadMeasuredUsage = async () => false;
 
 export function useMeasuredUsage(read: ReadMeasuredUsage | undefined, active = true) {
-  const [settingsRevision, setSettingsRevision] = useState(0);
+  const observer = useId();
   const visible = useReadVisible(active);
+  const [observation, setObservation] = useState({ visible, revision: 0 });
+  // A reopened view needs a new confirmation. Polling within this observation can retain it.
+  if (observation.visible !== visible)
+    setObservation({ visible, revision: observation.revision + 1 });
   const source = read ?? unavailableMeasurement;
   const query = useDomainQuery(
     'usage',
     source,
-    ['measured-enabled', settingsRevision],
+    ['measured-enabled', observer, observation.revision],
     (signal) => source({ signal }),
     { enabled: visible && read !== undefined, retry: false, gcTime: 0, refetchInterval: 60_000 },
   );
   useEffect(() => {
     if (!active || !read) return;
-    const changed = () => setSettingsRevision((revision) => revision + 1);
+    const changed = () =>
+      setObservation((current) => ({ ...current, revision: current.revision + 1 }));
     window.addEventListener('cma:usage-settings', changed);
     return () => window.removeEventListener('cma:usage-settings', changed);
   }, [active, read]);
-  return visible && query.isSuccess && !query.isFetching && query.data === true;
+  return visible && query.isSuccess && query.data === true;
 }
 
 export function useOwnerAllocations(
@@ -131,15 +136,29 @@ export function useOwnerAllocations(
 }
 
 export function useReceiptDownload(
-  key: readonly unknown[],
-  read: (signal: AbortSignal) => Promise<UsageReceiptView | undefined> | undefined,
+  api: Pick<MetricsClient, 'receipt'>,
+  sandbox: string,
+  receipt: UsageReceipt,
 ) {
   const authority = useContext(QueryIdentity);
   const query = useDomainQuery(
     'usage',
-    read,
-    ['receipt-download', ...key],
-    async (signal) => (await read(signal)) ?? null,
+    api,
+    [
+      'receipt-download',
+      sandbox,
+      receipt.from_ms,
+      receipt.revision,
+      receipt.evidence_id,
+      receipt.evidence_sha256,
+    ],
+    async (signal) =>
+      (await api.receipt?.(sandbox, {
+        atMs: receipt.from_ms,
+        revision: receipt.revision,
+        expectedEvidence: receipt,
+        signal,
+      })) ?? null,
     { enabled: false, retry: false, gcTime: 0 },
   );
   return {

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
-import { AuthContextProvider, useAuth } from './auth/context';
+import { AuthContextProvider } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { metricsClient, reportFixture, metricRow } from './usage/metrics/testFixtures';
@@ -12,10 +12,6 @@ import './test/connectedAccounts';
 vi.mock('./usage/metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
 
-function RecheckIdentity() {
-  const { retry } = useAuth();
-  return <button onClick={retry}>Recheck test identity</button>;
-}
 const alice = (): AuthState => ({
   status: 'authenticated',
   user: { id: 'realm:alice', handle: 'Alice', capabilities: ['use_own_sandboxes'], visitor: false },
@@ -54,7 +50,6 @@ it.each(['account', 'sign-in epoch', 'capability', 'outage'])(
     render(
       <AuthContextProvider provider={provider}>
         <CmaClientProvider client={client}>
-          <RecheckIdentity />
           <App />
         </CmaClientProvider>
       </AuthContextProvider>,
@@ -86,12 +81,12 @@ it.each(['account', 'sign-in epoch', 'capability', 'outage'])(
     metrics.create.mockRejectedValue(
       new ApiError(transition === 'capability' ? 403 : 503, 'Refused'),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
+    fireEvent.focus(window);
     await waitFor(() => expect(staleSignal.aborted).toBe(true));
     expect(screen.queryByRole('button', { name: 'Private Alice Sandbox' })).not.toBeInTheDocument();
     if (transition === 'sign-in epoch') {
       identity = alice();
-      fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
+      fireEvent.focus(window);
       await screen.findByRole('dialog', { name: 'Your usage' });
     }
     await act(async () =>
@@ -104,7 +99,7 @@ it.each(['account', 'sign-in epoch', 'capability', 'outage'])(
       ).not.toBeInTheDocument();
       expect(metrics.sandboxes).toHaveBeenCalledTimes(1);
       identity = alice();
-      fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
+      fireEvent.focus(window);
       await screen.findByRole('button', { name: 'Private Alice Sandbox' });
       return;
     }
