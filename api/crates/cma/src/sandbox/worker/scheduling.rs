@@ -15,6 +15,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 mod credential_receiver;
 pub(super) mod receiver_authority;
+mod retired_purge;
 pub(super) use credential_receiver::RegisteredCredentialReceiver;
 use receiver_authority::SandboxDispatchAuthority;
 
@@ -29,6 +30,7 @@ pub(super) struct ScopedSandboxClaim {
 pub(super) struct SealedRetirements {
     store: Arc<MongoSandboxStore>,
     cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
+    purge_cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
 }
 
 #[async_trait::async_trait]
@@ -199,6 +201,7 @@ impl SandboxWorker {
             .set(SealedRetirements {
                 store,
                 cursor: AsyncMutex::default(),
+                purge_cursor: AsyncMutex::default(),
             })
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction(
@@ -269,6 +272,12 @@ impl SandboxWorker {
                 Ok(completed) => (completed, None),
                 Err(error) => (0, Some(error)),
             };
+        match self.run_retired_purges(routing, &scope, now).await {
+            Ok(purged) => completed += purged,
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
         if let Some(receiver) = self.credential_receiver.get() {
             match receiver
                 .run_credential_deliveries(self, routing, &scope)
