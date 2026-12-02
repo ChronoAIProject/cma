@@ -228,7 +228,7 @@ for (const flow of ['operations', 'usage']) {
     await surface.getByRole('button', { name: 'Research Sandbox', exact: true }).waitFor();
     observed.mark('content');
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menu').waitFor();
+    await page.getByRole('listbox', { name: 'Usage time range' }).waitFor();
     observed.mark('interactive');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(500);
