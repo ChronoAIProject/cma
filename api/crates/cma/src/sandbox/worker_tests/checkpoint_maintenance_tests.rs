@@ -134,6 +134,7 @@ async fn offline_export_leaves_homeless_records_and_their_runtime_untouched() {
 
 pub(super) async fn active_export_source(harness: &Harness) -> (Sandbox, SystemTime) {
     let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    active.id = SandboxId::generate();
     active.lifecycle.home = None;
     let now = start_time(&active);
     let runtime = harness

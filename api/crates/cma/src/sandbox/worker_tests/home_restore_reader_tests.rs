@@ -7,8 +7,11 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::sandbox::SandboxCredentialCustody;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::{SandboxHomeRestore, SandboxHomeRestoreReceipt};
+use layer2_core::sandbox::{
+    SandboxCredentialSource, SandboxHomeRecovery, SandboxHomeRestore, SandboxHomeRestoreReceipt,
+};
 use mongodb::bson::{self, doc, Document};
 use mongodb::Collection;
 
@@ -99,16 +102,43 @@ impl ReviveFixture {
         let custody = Arc::new(
             MongoSandboxStore::retained_revive_fixture_custody(client, database.name()).await,
         );
-        let paused = store
-            .seed_retained_paused_sandbox("sbx_home_restore_reader")
-            .await;
+        let mut paused = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let runtime = paused.runtime.take().unwrap();
+        let attachment = paused
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        paused.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: attachment.identity().unwrap(),
+            source_generation: runtime.provision_generation.unwrap(),
+            resume_pause: None,
+        }));
+        paused.lifecycle.suspended_runtime = Some(Box::new(runtime));
+        paused.status = SandboxStatus::Paused;
+
+        let key =
+            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+        let key_sha256 = key.sha256();
+        paused.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key_sha256.clone(),
+        };
+        let authority = paused.credential.current.as_mut().unwrap();
+        authority.provider_key_id = format!("provided-{key_sha256}");
+        authority.provider_state_version = 1;
+        authority.expires_at.clear();
+        let authority = authority.clone();
+        paused.validate().unwrap();
+        store.create_sandbox(paused.clone()).await.unwrap();
         custody
             .insert(CredentialMaterial {
                 sandbox_id: paused.id.clone(),
                 owner: paused.owner.clone(),
                 source: paused.credential.source.clone(),
-                authority: paused.credential.current.clone().unwrap(),
-                value: SecretValue::new("fixture-retained-material".into()),
+                authority,
+                value: SecretValue::new(key.expose().into()),
                 github_route: None,
             })
             .await
