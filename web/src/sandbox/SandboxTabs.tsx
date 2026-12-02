@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import type { SandboxTab } from './sandboxTabRoute';
 import './SandboxTabs.css';
@@ -7,7 +7,7 @@ export interface SandboxTabPanel {
   readonly id: SandboxTab;
   readonly label: string;
   readonly content: ReactNode;
-  readonly buttonRef?: RefObject<HTMLButtonElement | null>;
+  readonly buttonRef?: Ref<HTMLButtonElement>;
   /**
    * Render only after the tab is first selected.
    *
