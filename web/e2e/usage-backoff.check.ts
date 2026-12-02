@@ -53,8 +53,9 @@ for (const admin of [false, true]) {
     expect(new URL(page.url()).searchParams.get('range')).toBe('7d');
     if (admin) {
       await page.getByRole('button', { name: 'Owner: Everyone' }).click();
+      await expect(page.getByRole('menu', { name: 'Owner choices' })).toBeVisible();
       await expect(
-        page.getByRole('menu', { name: 'Owner choices' }).getByText('Loading owner choices…'),
+        page.getByRole('status').filter({ hasText: /^Loading owner choices…$/ }),
       ).toBeVisible();
       await page.keyboard.press('Escape');
     } else {
@@ -67,6 +68,8 @@ for (const admin of [false, true]) {
     expect(attempts).toBe(2);
     failure = 0;
     await page.clock.fastForward(4000);
+    // The member query schedules its observer update after the report arrives.
+    await page.clock.resume();
     await expect(page.locator('.usage-metrics')).toHaveAttribute('data-usage-state', 'committed');
     await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
     expect(attempts).toBe(3);
