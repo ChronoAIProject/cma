@@ -3,27 +3,27 @@ use crate::sandbox::binding_lifecycle_test_support::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
 use crate::sandbox::native_prepared::prepared_worktree_branch;
-use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::sandbox::{ManagedSandboxCredentials, SandboxCredentialCustody};
+use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::DeterministicKeyTree;
+use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceReceipt,
     InitializeWorkspaceRequest, InitializeWorkspaceResponse, MutationProvenance,
     PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
-    PublishedWorkspace, PurgeAgentSlotReceipt, PurgeAgentSlotResponse, RemoveWorkspaceReceipt,
-    RemoveWorkspaceRequest, RemoveWorkspaceResponse, RuntimeIdentity, WorkspacePlan,
+    PublishedWorkspace, PurgeAgentSlotReceipt, PurgeAgentSlotResponse, RuntimeIdentity,
+    WorkspacePlan,
 };
-use layer3_adapter::{
-    AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
-    ConversationUpdate, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection,
-    RuntimeLifecycle, RuntimeObservation, RuntimeStatus, SandboxAdapter, SandboxSpec,
-};
+use layer3_adapter::AgentSlot;
 use mongodb::bson::{serialize_to_document, DateTime};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
+
+mod receiver;
+use receiver::RemovalReceiver;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -37,22 +37,24 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         .unwrap();
     let record = publish_ready(&store).await;
     let initialized = seed_warm_initialization(&store, &record).await;
-    let workspace_id = &record.payload.workspaces[0].id;
+    let token = store
+        .native_prepared
+        .update_one(
+            doc! { "_id": record.payload.id.as_str(), "state": "ready" },
+            doc! { "$set": {"lease_token": {
+                "holder": "prepared-fixture",
+                "operation_id": format!("native-preparation:{}", record.payload.id),
+                "originating_fence": 1_i64, "fence": 9_i64,
+            }}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(token.matched_count, 1);
 
     let request = admission(&store, &plan, "owner", "adopted-removal").await;
-    let key = ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
-    let material = ManagedSandboxCredentials::provided_material(
-        &record.payload.id,
-        &request.sandbox.owner,
-        &request.sandbox.credential.effective_reaches(),
-        &key,
-    )
-    .unwrap();
-    let credential = material.authority.clone();
-    let custody = store.create_credential_custody_fixture().await;
-    custody.insert(material.clone()).await.unwrap();
     let mut sandbox = request.sandbox;
-    sandbox.credential.source = material.source;
+    let (custody, credential) =
+        install_fixture_credential(&store, &record.payload.id, &mut sandbox).await;
     let request =
         SandboxAdmission::new(sandbox, request.name, request.live_limit, request.event_at).unwrap();
     let SandboxAdmissionResult::Created(admitted) = admit_at(&store, request, NOW).await.unwrap()
@@ -60,23 +62,127 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         panic!("expected a fresh prepared adoption");
     };
     assert_eq!(admitted.id, record.payload.id);
-    let ctx = store
-        .read_admitted_sandbox_operation(
-            &admitted.id,
-            layer2_core::sandbox_shard_id(admitted.id.as_str()),
+    let ctx = admitted_operation(&store, &admitted.id).await;
+    assert_eq!(Some(&ctx.lease), admitted.operation_lease());
+    publish_and_remove(store, &custody, credential, ctx, initialized).await;
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn first_removal_of_historically_claimed_workspace_exceeds_warm_initialization_fence() {
+    let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
+    let mut sandbox = store
+        .claimed_prepared_create_fixture(
+            crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+                "sbx_prepared",
+                "historical",
+            ),
         )
+        .await;
+    let claim_id = doc! {"_id": sandbox.id.as_str(), "state": "claimed"};
+    let claimed = store
+        .native_prepared
+        .find_one(claim_id)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(Some(&ctx.lease), admitted.operation_lease());
+    assert!(!claimed.contains_key("lease_token"));
+    let record = read(&claimed).unwrap();
+    let initialized = seed_warm_initialization(&store, &record).await;
+    let (custody, credential) =
+        install_fixture_credential(&store, &record.payload.id, &mut sandbox).await;
+    let initial = store
+        .stage_prepared_create_fixture(&sandbox, &layer2_core::now_rfc3339(), true)
+        .await;
+    assert_eq!(initial.lease.op_fence, 1);
+
+    let workspace = &record.payload.workspaces[0];
+    let agent = &workspace.agents[0];
+    for (rows, id) in [
+        (&store.workspaces, workspace.id.as_str()),
+        (&store.worktrees, agent.worktree_id.as_str()),
+    ] {
+        let child = rows.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+        let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+            child.get_document("op_lease").unwrap().clone(),
+        )
+        .unwrap();
+        assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+        assert_eq!(lease.op_fence, 1);
+    }
+
+    // Model a previously admitted parent whose takeover eventually reached the warm slot fence.
+    let replaced = store.sandboxes.update_one(
+        doc! {"_id": sandbox.id.as_str(), "op_lease": serialize_to_document(&initial.lease).unwrap()},
+        doc! {"$set": {"op_lease.op_fence": 8_i64, "op_lease.admitted_fence": 1_i64}},
+    ).await.unwrap();
+    assert_eq!(replaced.matched_count, 1);
+    let ctx = admitted_operation(&store, &sandbox.id).await;
+    assert_eq!(ctx.lease.op_fence, 8);
+    assert_eq!(ctx.lease.originating_fence(), 1);
+    assert_eq!(
+        ctx.keys()
+            .supervisor_operation_key("prepare_agent_resources"),
+        initial
+            .keys()
+            .supervisor_operation_key("prepare_agent_resources")
+    );
+    publish_and_remove(store, &custody, credential, ctx, initialized).await;
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn install_fixture_credential(
+    store: &MongoSandboxStore,
+    target: &layer2_core::SandboxId,
+    sandbox: &mut Sandbox,
+) -> (MongoSandboxCredentialStore, SandboxCredentialAuthority) {
+    let key = ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+    let material = ManagedSandboxCredentials::provided_material(
+        target,
+        &sandbox.owner,
+        &sandbox.credential.effective_reaches(),
+        &key,
+    )
+    .unwrap();
+    sandbox.credential.source = material.source.clone();
+    let credential = material.authority.clone();
+    let custody = store.create_credential_custody_fixture().await;
+    custody.insert(material).await.unwrap();
+    (custody, credential)
+}
+
+async fn admitted_operation(
+    store: &MongoSandboxStore,
+    sandbox: &layer2_core::SandboxId,
+) -> OperationContext {
+    let ctx = store
+        .read_admitted_sandbox_operation(sandbox, layer2_core::sandbox_shard_id(sandbox.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(ctx.lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+    ctx
+}
+
+async fn publish_and_remove(
+    store: MongoSandboxStore,
+    custody: &MongoSandboxCredentialStore,
+    credential: SandboxCredentialAuthority,
+    ctx: OperationContext,
+    initialized: InitializeWorkspaceResponse,
+) {
+    let workspace_id = WorkspaceId(initialized.receipt.workspace.workspace_id.clone());
     let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let lineage = store
         .read_owned_prepared_create(&parent)
         .await
         .unwrap()
         .unwrap();
-    let member = &lineage.reserved.workspaces[0].agents[0];
+    let reserved_workspace = &lineage.reserved.workspaces[0];
+    assert_eq!(reserved_workspace.id, workspace_id);
+    let member = &reserved_workspace.agents[0];
     let agent_id = member.id.clone();
     let worktree_id = member.worktree_id.clone();
     let resources = PrepareAgentResourcesResponse::new(
@@ -104,7 +210,7 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         store
             .commit_prepared_create(
                 &ctx,
-                &custody,
+                custody,
                 PreparedCreateReceipt {
                     parent,
                     lineage,
@@ -117,9 +223,9 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
             .unwrap(),
         Confirmed::Applied(())
     ));
-    let parent = store.get_sandbox(&admitted.id).await.unwrap().unwrap();
+    let parent = store.get_sandbox(&ctx.sandbox_id).await.unwrap().unwrap();
     assert_eq!(parent.status, SandboxStatus::Active);
-    let ready = store.get_workspace(workspace_id).await.unwrap().unwrap();
+    let ready = store.get_workspace(&workspace_id).await.unwrap().unwrap();
     assert_eq!(ready.status, WorkspaceStatus::Ready);
     assert_eq!(
         ready.id.as_str(),
@@ -128,15 +234,11 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
     seed_settled_child_delete(&store, &agent_id, &worktree_id, &at).await;
 
     let removing = store
-        .begin_workspace_removal(workspace_id, &ready.owner, at)
+        .begin_workspace_removal(&workspace_id, &ready.owner, at)
         .await
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    let receiver = Arc::new(RemovalReceiver {
-        parent,
-        initialized,
-        requests: Mutex::new(Vec::new()),
-    });
+    let receiver = Arc::new(RemovalReceiver::new(parent, initialized));
     let store = Arc::new(store);
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
@@ -145,37 +247,18 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         },
         WorkspaceWorkerConfig::new("adopted-removal", "prepared-fixture"),
     );
-    let result = worker.run_one(workspace_id, SystemTime::now()).await;
-    {
-        let requests = receiver.requests.lock().unwrap();
-        let [remove] = requests.as_slice() else {
-            panic!(
-                "expected one RemoveWorkspace request, got {} ({result:?})",
-                requests.len()
-            );
-        };
-        assert!(
-            remove.authority_fence > receiver.initialized.authority_fence,
-            "first RemoveWorkspace fence {} did not exceed warm InitializeWorkspace fence {}",
-            remove.authority_fence,
-            receiver.initialized.authority_fence,
-        );
-        assert_eq!(
-            remove.request.workspace_id,
-            receiver.initialized.receipt.workspace.workspace_id
-        );
-    }
+    let result = worker.run_one(&workspace_id, SystemTime::now()).await;
+    receiver.assert_first_removal(&result);
     assert!(result.unwrap());
     assert_eq!(
         store
-            .get_workspace(workspace_id)
+            .get_workspace(&workspace_id)
             .await
             .unwrap()
             .unwrap()
             .status,
         WorkspaceStatus::Removed,
     );
-    client.database(&name).drop().await.unwrap();
 }
 
 async fn seed_warm_initialization(
@@ -245,14 +328,8 @@ async fn seed_warm_initialization(
     let seeded = store
         .native_prepared
         .update_one(
-            doc! { "_id": warm.id.as_str(), "state": "ready" },
-            doc! { "$set": {
-                (workspace_proof::FIELD): serialize_to_document(&proof).unwrap(),
-                "lease_token": {
-                    "holder": "prepared-fixture", "operation_id": operation,
-                    "originating_fence": 1_i64, "fence": 9_i64,
-                },
-            }},
+            doc! {"_id": warm.id.as_str()},
+            doc! {"$set": {(workspace_proof::FIELD): serialize_to_document(&proof).unwrap()}},
         )
         .await
         .unwrap();
@@ -323,110 +400,4 @@ async fn seed_settled_child_delete(
     tree.status = WorktreeStatus::Removed;
     tree.revision += 1;
     store.save_worktree(previous, tree).await.unwrap();
-}
-
-struct RemovalReceiver {
-    parent: Sandbox,
-    initialized: InitializeWorkspaceResponse,
-    requests: Mutex<Vec<RemoveWorkspaceRequest>>,
-}
-
-#[async_trait::async_trait]
-impl SandboxAdapter for RemovalReceiver {
-    fn capabilities(&self) -> AdapterCapabilities {
-        AdapterCapabilities::default()
-    }
-
-    async fn inspect_runtime(
-        &self,
-        request: &RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
-        let parent = &self.parent;
-        let runtime = parent.runtime.as_ref().unwrap();
-        assert_eq!(request.handle.as_str(), runtime.runtime_id);
-        Ok(Some(RuntimeInspection {
-            observation: RuntimeObservation {
-                sandbox_id: parent.id.to_string(),
-                generation: request.generation,
-                handle: request.handle.clone(),
-                image_sha256: String::new(),
-                spec_fingerprint: String::new(),
-                runtime_contract: "4".into(),
-                lifecycle: RuntimeLifecycle {
-                    state: "running".into(),
-                    reason: None,
-                },
-            },
-            status: Some(RuntimeStatus {
-                sandbox_id: parent.id.to_string(),
-                generation: runtime.provision_generation.unwrap(),
-                home_identity: parent
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .unwrap()
-                    .attachment()
-                    .unwrap()
-                    .identity()
-                    .unwrap(),
-                boot_id: runtime.boot_id.clone().unwrap(),
-                installation_ready: true,
-                credential_ready: true,
-                agent_browser: false,
-                agent_filesystem: false,
-                agent_attachment_upload: false,
-                agent_skill_install: false,
-                agent_skill_upgrade: false,
-                agent_model_catalog: false,
-                exact_github_credential_route: false,
-                github_repository_scope: false,
-                restore_pending: false,
-                agent_processes: 0,
-            }),
-        }))
-    }
-
-    async fn remove_workspace(
-        &self,
-        _: &RuntimeHandle,
-        request: &RemoveWorkspaceRequest,
-    ) -> layer3_adapter::Result<RemoveWorkspaceResponse> {
-        self.requests.lock().unwrap().push(request.clone());
-        let warm_fence = self.initialized.authority_fence;
-        if request.authority_fence < warm_fence {
-            return Err(AdapterError::StaleFence {
-                current_fence: warm_fence,
-            });
-        }
-        Ok(RemoveWorkspaceResponse::new(
-            request.authority_fence,
-            RemoveWorkspaceReceipt {
-                rt_op_id: request.request.rt_op_id.clone(),
-                workspace_id: request.request.workspace_id.clone(),
-            },
-        ))
-    }
-
-    async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
-        panic!("retained Workspace removal does not provision a runtime")
-    }
-
-    async fn reconnect_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentOpenRequest,
-        _: &str,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        panic!("the adopted Agent is already deleted")
-    }
-
-    async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
-        panic!("retained Workspace removal does not sample capacity")
-    }
-
-    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        panic!("Workspace removal retains the Sandbox runtime")
-    }
 }
