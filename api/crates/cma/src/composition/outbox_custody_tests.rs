@@ -8,6 +8,8 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::outbox_debts::AttemptError;
 use mongodb::bson::Bson;
 
+const LATE_KEY: &str = "fixture-late-key";
+
 impl Sealed {
     async fn parent(&self) -> Document {
         self.database
@@ -69,7 +71,7 @@ impl Sealed {
             provider_identity: issuer,
             provider_key_id: key_id.into(),
         };
-        let target = mongodb::bson::serialize_to_bson(&target).unwrap();
+        let target = mongodb::bson::serialize_to_document(&target).unwrap();
         doc! {
             "_id": &key, "debt_key": &key,
             "kind": CompensationDebtKind::CredentialRevoke.as_str(),
@@ -193,7 +195,7 @@ async fn ambiguous_custody_keeps_the_debt_owed_until_exact_custody_settles_with_
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key() {
     let f = sealed("sbx_se7_supplement_link").await;
-    let row = f.supplemental("fixture-late-key");
+    let row = f.supplemental(LATE_KEY);
     let key = row.get_str("_id").unwrap().to_owned();
     f.rows().insert_one(&row).await.unwrap();
     // Without the parent's membership no provider request may be made.
@@ -210,16 +212,87 @@ async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key()
         )
         .await
         .unwrap();
-    let DebtPayload::Credentials(targets) = f.due(&key).await.payload else {
+    let candidate = f.due(&key).await;
+    let DebtPayload::Credentials(targets) = &candidate.payload else {
         panic!("the sealed supplemental key is payable");
     };
     assert_eq!(
-        targets,
-        vec![CredentialTarget::Key {
+        targets.as_slice(),
+        &[CredentialTarget::Key {
             provider_identity: f.issuer.provider_identity(),
-            provider_key_id: "fixture-late-key".into(),
+            provider_key_id: LATE_KEY.into(),
         }]
     );
+    let parent = f
+        .store
+        .get_sandbox(&f.receipt.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut late_material = material(&parent, 2);
+    late_material.authority.provider_key_id = LATE_KEY.into();
+    custody(&f.database)
+        .await
+        .seed_managed_material_fixture(&late_material)
+        .await;
+    assert_eq!(f.custody_rows().await, 2);
+    let local = f.database.collection::<Document>("sandbox_credentials");
+    let original_record = local
+        .find_one(doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": ISSUED})
+        .await
+        .unwrap()
+        .unwrap();
+    let late_record = local
+        .find_one(doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": LATE_KEY})
+        .await
+        .unwrap()
+        .unwrap();
+    let keys = {
+        let mut keys = f.ledger.keys.lock().unwrap();
+        assert!(keys
+            .insert(LATE_KEY.into(), "late fixture key".into())
+            .is_none());
+        keys.clone()
+    };
+    let original_debt = f.debt().await;
+
+    assert!(f
+        .dependencies()
+        .attempt_discovered(&candidate)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        *f.ledger.deletes.lock().unwrap(),
+        vec![(LATE_KEY.to_owned(), 204_u16)]
+    );
+    assert_eq!(f.ledger.requests.load(Ordering::SeqCst), 2);
+    let mut expected_keys = keys;
+    expected_keys.remove(LATE_KEY).unwrap();
+    assert_eq!(*f.ledger.keys.lock().unwrap(), expected_keys);
+    assert_eq!(f.debt().await, original_debt);
+    assert_eq!(f.custody_rows().await, 1);
+    assert_eq!(
+        local
+            .find_one(doc! {"_id": &original_record["_id"]})
+            .await
+            .unwrap(),
+        Some(original_record),
+    );
+    assert!(local
+        .find_one(doc! {"_id": &late_record["_id"]})
+        .await
+        .unwrap()
+        .is_none());
+    let row = f
+        .rows()
+        .find_one(doc! {"_id": &key})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").unwrap(), "settled");
+    assert!(row.get("claim").is_none());
+    assert!(row.get_document("settlement").is_ok());
     f.server.abort();
     f.database.drop().await.unwrap();
 }
@@ -228,7 +301,7 @@ async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key()
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn supplemental_debt_unlinked_after_discovery_is_refused_before_any_provider_call() {
     let f = sealed("sbx_se7_supplement_claim_race").await;
-    let row = f.supplemental("fixture-late-key");
+    let row = f.supplemental(LATE_KEY);
     let key = row.get_str("_id").unwrap().to_owned();
     f.rows().insert_one(&row).await.unwrap();
     let parents = f.database.collection::<Document>("sandboxes");

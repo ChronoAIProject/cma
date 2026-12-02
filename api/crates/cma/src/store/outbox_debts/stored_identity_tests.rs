@@ -29,7 +29,7 @@ fn supplemental(key_id: &str) -> Document {
         provider_identity: issuer,
         provider_key_id: key_id.into(),
     };
-    let target = mongodb::bson::serialize_to_bson(&target).unwrap();
+    let target = mongodb::bson::serialize_to_document(&target).unwrap();
     doc! {
         "_id": &key, "debt_key": &key, "kind": CompensationDebtKind::CredentialRevoke.as_str(),
         "resource_kind": "sandbox", "resource_id": SANDBOX,
