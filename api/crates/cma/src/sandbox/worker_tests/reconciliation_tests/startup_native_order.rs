@@ -83,7 +83,6 @@ impl Control {
             .calls
             .iter()
             .any(|(kind, _)| kind == "HOME_PHASE"));
-        fixture.drop_database().await;
     }
     fn assert_siblings_settled(&self) {
         let settled = self.other_settled.load(Ordering::SeqCst);
