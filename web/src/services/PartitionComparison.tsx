@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState } from 'react';
 import { ApiError } from '../api-client/errors';
 import type { PartitionInspection } from '../api-client/cmaeg/types';
@@ -33,11 +34,11 @@ function observations(value: PartitionInspection, key: string) {
     value.assigned_profile_digest === actual.assigned_profile_digest;
   return (
     <div>
-      <p role="status">
+      <AsyncStatus as="p" live="polite">
         Partition <strong>{key}</strong> · {mapping.state} · Agent{' '}
         {mapping.agent_status ?? 'status not observed'}.
         {' Independent observation. Channel version and observation time were not reported.'}
-      </p>
+      </AsyncStatus>
       {!consistentAssignment ? (
         <p role="alert">
           The comparison could not be matched to the current configuration. Check the partition
@@ -212,14 +213,15 @@ export function PartitionComparison({
           Check partition
         </Button>
       </form>
-      {checking ? <p role="status">Checking partition…</p> : null}
+      {checking ? <AsyncStatus kind="loading" message="Checking partition…" /> : null}
       {partition.enabled && check.kind === 'observed' && check.authority === partition.authority ? (
         check.version === version && check.inspection.consumer_id === consumer ? (
           observations(check.inspection, check.key)
         ) : (
-          <p role="status">
-            The channel version changed. Check the partition again for a fresh comparison.
-          </p>
+          <AsyncStatus
+            kind="refresh"
+            message="The channel version changed. Check the partition again for a fresh comparison."
+          />
         )
       ) : null}
       {check.kind === 'unavailable' ? (

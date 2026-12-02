@@ -82,6 +82,7 @@ it('opens the editor only after a supported response and checks again when reope
   expect(prompt()).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(prompt());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await waitFor(() => expect(readAgentPreferences).toHaveBeenCalledOnce());
   await act(async () => finish(preferences));
   expect(prompt()).toHaveAttribute('aria-disabled', 'false');
   fireEvent.click(prompt());
@@ -111,6 +112,7 @@ it.each(['owner', 'agent', 'client', 'access'] as const)(
     const client = agentClient({ readAgentPreferences, updateAgentPreferences: vi.fn() });
     const view = render(header(client));
     open();
+    await waitFor(() => expect(readAgentPreferences).toHaveBeenCalledOnce());
     const oldSignal = signal;
     const oldFinish = finish;
     view.rerender(
