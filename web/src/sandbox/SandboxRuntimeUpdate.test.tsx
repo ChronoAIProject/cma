@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '@cma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SandboxRuntimeUpdate as Update } from '../api/types';
@@ -144,7 +144,7 @@ describe('owner runtime update control', () => {
     expect(dialog).toHaveTextContent(available.latestVersion);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(retry).toHaveFocus();
+    await waitFor(() => expect(retry).toHaveFocus());
     fireEvent.click(retry);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
     expect(updateSandboxRuntime).toHaveBeenCalledWith(

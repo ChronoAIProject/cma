@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AccessibleAgent } from '@cma/client';
 import { agent as parseAgent } from './api-client/agents/types';
@@ -85,7 +85,9 @@ it('opens and reloads a retired URL using only authorized retained history and e
       expect.objectContaining({ cache: 'no-store' }),
     ),
   );
-  expect(screen.getByRole('group', { name: 'Retired' })).toBeVisible();
+  const deletion = await screen.findByRole('dialog', { name: 'Deleting Sandbox' });
+  fireEvent.click(within(deletion).getByText('Close', { selector: '.modal__footer button' }));
+  expect(await screen.findByRole('group', { name: 'Retired' })).toBeVisible();
   expect(restoreDeletions('alice')).toEqual([unknown]);
   h.assertNoRuntime();
   view.unmount();

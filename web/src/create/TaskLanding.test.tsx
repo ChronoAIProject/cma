@@ -46,7 +46,7 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.click(trigger);
   const dialog = screen.getByRole('dialog', { name: 'Add git repo' });
   const repo = within(dialog).getByLabelText('GitHub repository');
-  expect(dialog).toHaveAttribute('aria-modal', 'true');
+  expect(screen.queryByRole('textbox', { name: 'Your task' })).not.toBeInTheDocument();
   expect(repo).toHaveFocus();
   const add = within(dialog).getByRole('button', { name: 'Add repo' });
   expect(add).toBeDisabled();
@@ -185,7 +185,7 @@ it('uses the shared keyboard menu, exposes the sole radio, and returns focus on 
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await actor.click(trigger);
-  fireEvent.pointerDown(document.body);
+  await actor.click(document.body);
   await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
 });
 
