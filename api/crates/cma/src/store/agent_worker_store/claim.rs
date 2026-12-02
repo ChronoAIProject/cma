@@ -181,22 +181,16 @@ impl MongoSandboxStore {
         {
             return Ok(None);
         }
-        // Pin the exact scoped observation before the lifecycle primitive.
-        // This write also rechecks expiry against the store clock at dispatch.
-        let pinned = transition_with_fence_where(
-            &self.agents,
-            session,
-            agent.id.as_str(),
-            original.op_fence,
-            "starting",
-            doc! {"$and": [
+        // Recheck the exact scoped observation and expiry before assigning custody.
+        let pinned = self
+            .pin_startup_claim(
+                &agent,
+                original.op_fence,
+                row.get_document("op_lease").map_err(invalid)?,
                 predicate,
-                doc! {"revision": i64::try_from(agent.revision).map_err(invalid)?,
-                    "op_lease": row.get_document("op_lease").map_err(invalid)?},
-            ]},
-            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
-        )
-        .await?;
+                session,
+            )
+            .await?;
         if pinned != TransitionOutcome::Applied {
             return Ok(None);
         }
@@ -286,6 +280,30 @@ impl MongoSandboxStore {
             first_command: first.receipt,
             first_command_hold: first.hold,
         }))
+    }
+
+    pub(in crate::store) async fn pin_startup_claim(
+        &self,
+        agent: &Agent,
+        fence: u64,
+        lease: &Document,
+        predicate: Document,
+        session: &mut ClientSession,
+    ) -> Result<TransitionOutcome, GuardedWriteError> {
+        transition_with_fence_where(
+            &self.agents,
+            session,
+            agent.id.as_str(),
+            fence,
+            "starting",
+            doc! {"$and": [
+                predicate,
+                doc! {"revision": i64::try_from(agent.revision).map_err(invalid)?,
+                    "op_lease": lease},
+            ]},
+            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
+        )
+        .await
     }
 }
 
