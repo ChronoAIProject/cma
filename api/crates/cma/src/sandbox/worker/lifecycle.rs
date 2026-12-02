@@ -6,8 +6,6 @@ mod home_recovery;
 pub(in crate::sandbox) mod native_pause_revive;
 mod pause;
 mod publish_active;
-#[cfg(test)]
-mod queue;
 pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
 mod reopen_refusal;
