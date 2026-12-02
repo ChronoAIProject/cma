@@ -9,7 +9,7 @@ use crate::store::{
     },
     MongoSandboxCredentialStore,
 };
-use layer2_core::sandbox::store::SandboxStore as _;
+use layer2_core::sandbox::store::{SandboxEventStore as _, SandboxStore as _};
 use layer2_core::sandbox::SandboxCredentialAuthority;
 use mongodb::Database;
 
