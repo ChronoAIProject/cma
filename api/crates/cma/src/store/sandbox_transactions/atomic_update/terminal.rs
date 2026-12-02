@@ -7,7 +7,7 @@ use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus};
-use mongodb::bson::{self, doc, Document};
+use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
@@ -260,13 +260,19 @@ pub(super) fn image_update_replay(
     let signed = |value, field| super::signed(value, field).map_err(SandboxStoreError::Corrupt);
     let fence = signed(ctx.lease.op_fence, "image update terminal fence")?;
     let generation = signed(generation, "image update generation")?;
+    let phase = if rollback {
+        "fencing_rollback"
+    } else {
+        "executing"
+    };
     let mut replay = doc! {
         "_id": ctx.resource_id(),
         "op_lease.op_kind": "update_sandbox_image",
         "op_lease.op_id": &ctx.lease.op_id,
         "op_lease.op_fence": fence,
+        "op_lease.phase": phase,
         "op_terminal_result.op_fence": fence,
-        "op_committed_phase": if rollback { "fencing_rollback" } else { "executing" },
+        "op_committed_phase": phase,
         "owner_epoch": signed(ctx.owner_epoch, "image update owner epoch")?,
         "status": status.name(),
         "runtime_generation": generation,
@@ -277,12 +283,16 @@ pub(super) fn image_update_replay(
         "op_image_update_result.receipt_sha256": receipt,
         "op_image_update_result.rollback": rollback,
     };
-    // Field matches locate the row. Whole-field comparisons reject an array
-    // containing one of the requested receipt values.
-    let exact = replay
-        .iter()
-        .map(|(field, value)| doc! { "$eq": [format!("${field}"), {"$literal": value.clone()}] })
-        .collect::<Vec<_>>();
+    // Indexed equality locates the row. Expression equality checks each
+    // whole field. The numeric type guards also require BSON integers.
+    let mut exact = Vec::new();
+    for (field, value) in &replay {
+        let path = format!("${field}");
+        if matches!(value, Bson::Int64(_)) {
+            exact.push(doc! { "$in": [{ "$type": &path }, ["int", "long"]] });
+        }
+        exact.push(doc! { "$eq": [path, {"$literal": value.clone()}] });
+    }
     replay.insert("$expr", doc! { "$and": exact });
     Ok(replay)
 }

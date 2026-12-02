@@ -8,7 +8,7 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxStatus;
 use layer3_adapter::wire::v4::RuntimeIdentity;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -259,6 +259,63 @@ impl MongoSandboxStore {
                 store.sandbox_events(&sandbox.id, 0, 200).await.unwrap(),
                 events,
             );
+        }
+        let receipt = before.get_document("op_image_update_result").unwrap();
+        for (field, value) in [
+            (
+                "op_image_update_result.receipt_sha256",
+                Bson::Array(vec![receipt["receipt_sha256"].clone()]),
+            ),
+            (
+                "op_image_update_result.operation_id",
+                Bson::Array(vec![receipt["operation_id"].clone()]),
+            ),
+            (
+                "op_image_update_result.rollback",
+                Bson::Array(vec![receipt["rollback"].clone()]),
+            ),
+            (
+                "op_image_update_result.generation",
+                Bson::Double(f64::from(i32::try_from(leg.generation).unwrap())),
+            ),
+            (
+                "owner_epoch",
+                Bson::Array(vec![before["owner_epoch"].clone()]),
+            ),
+            ("op_committed_phase", Bson::String("executing".into())),
+        ] {
+            let id = doc! { "_id": sandbox.id.as_str() };
+            let malformed = store
+                .sandboxes
+                .find_one_and_update(id.clone(), doc! { "$set": { field: value } })
+                .return_document(mongodb::options::ReturnDocument::After)
+                .await
+                .unwrap()
+                .unwrap();
+            let proof = allocation_finality(&rollback, 0).unwrap();
+            assert_eq!(
+                store
+                    .publish_image_update_paused(&rollback, original.clone(), proof, cause)
+                    .await
+                    .unwrap(),
+                Confirmed::Superseded,
+                "{field}",
+            );
+            assert_eq!(
+                store.sandboxes.find_one(id.clone()).await.unwrap(),
+                Some(malformed),
+                "{field}",
+            );
+            assert_eq!(
+                store.sandbox_events(&sandbox.id, 0, 200).await.unwrap(),
+                events,
+                "{field}",
+            );
+            store
+                .sandboxes
+                .replace_one(id, before.clone())
+                .await
+                .unwrap();
         }
         let mut late_target = rollback.clone();
         late_target.lease.phase = OpExecPhase::Executing;
