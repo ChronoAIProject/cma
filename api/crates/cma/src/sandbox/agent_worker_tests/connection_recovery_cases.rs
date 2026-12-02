@@ -274,10 +274,6 @@ async fn restart_reconciles_ready_working_and_waiting_approval_agents() {
     }
 }
 
-pub(super) async fn c3e_recovery_reuses_admitted_key_after_lost_commit() {
-    super::first_message_publication_tests::ready_commit_reply_loss(true).await;
-}
-
 pub(super) async fn c3e_parked_observation_cannot_publish_over_successor() {
     use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use layer2_core::agent_ownership::AgentPlacementTarget;
