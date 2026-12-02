@@ -222,16 +222,19 @@ async fn exercise(occupancy: Occupancy) {
             .unwrap(),
         cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
     );
+    let mut spec = CodexSandboxSpec::default();
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    spec.deployment.image.uri.clone_from(&image);
     let adapter = Arc::new(
-        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+        CodexAdapter::with_backend(harness.backend.clone(), spec)
             .with_home_volumes(Arc::new(InstallationHome(attachment))),
     );
-    let worker = harness.worker_with_adapter(&ctx.lease.owner_member, adapter);
+    let worker = harness.worker_with_runtime_image(&ctx.lease.owner_member, adapter, &image);
     harness.backend.record_credential_requests();
-    let receipt = worker
-        .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
-        .await
-        .expect("owner-qualified Bootstrap must finish before testing Phase C");
+    let receipt =
+        Box::pin(worker.execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx))
+            .await
+            .expect("owner-qualified Bootstrap must finish before testing Phase C");
     let requests = harness.backend.bootstrap_requests();
     let [(runtime, request)] = requests.as_slice() else {
         panic!("expected exactly one Bootstrap at Phase C");
