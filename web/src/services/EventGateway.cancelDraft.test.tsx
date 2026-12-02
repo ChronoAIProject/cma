@@ -230,7 +230,7 @@ it('preserves a reload-recovered submitted record when Cancel is clicked', async
   expect(screen.queryByRole('button', { name: 'Create channel' })).not.toBeInTheDocument();
 });
 
-it('gates beforeunload on NodeInspector open and EventGateway active for existing channel edits', async () => {
+it('protects an existing channel edit while the inspector or portal is hidden', async () => {
   const alpha = channel('Alpha', 7);
   const updated = {
     ...alpha,
@@ -273,13 +273,13 @@ it('gates beforeunload on NodeInspector open and EventGateway active for existin
   expect(unload()).toBe(true);
 
   fireEvent.click(settings.getByRole('button', { name: 'Close' }));
-  expect(unload()).toBe(false);
+  expect(unload()).toBe(true);
 
   fireEvent.click(await map.findByRole('button', { name: /^Channel: Alpha/ }));
   expect(unload()).toBe(true);
 
   rendered.rerender(view(false));
-  expect(unload()).toBe(false);
+  expect(unload()).toBe(true);
 
   rendered.rerender(view(true));
   expect(unload()).toBe(true);

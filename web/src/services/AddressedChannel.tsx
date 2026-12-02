@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useDeleteChannel } from '../data/services/channels/delete';
 import { can, type Denied, type ServiceSession } from './client';
 import { ChannelEditor, DeleteChannel, type Channel } from './ChannelEditor';
@@ -83,6 +83,87 @@ export function AddressedChannel({
   };
   const recoveryFor = (consumer: string) =>
     consumers.some((item) => item.id === consumer) ? () => inspectPartition(consumer) : undefined;
+  const renderInspector = (fields: ReactNode) => (
+    <NodeInspector
+      channel={current}
+      selection={selected}
+      id={inspectorId}
+      open={active && inspecting}
+      initialSection={inspectorSection}
+      sendAvailable={sendAvailable}
+      testsAvailable={!newProducer}
+      onClose={() => {
+        setRecovery(undefined);
+        setInspecting(false);
+      }}
+      send={
+        editable ? (
+          <ChannelOutboundMessage
+            writable={writable}
+            owner={session.subject}
+            onAvailability={setSendAvailable}
+            channel={current}
+            selection={selected}
+            denied={denied}
+          />
+        ) : undefined
+      }
+      tests={
+        can(session, 'channels:test') ? (
+          <div hidden={newProducer}>
+            <ChannelNodeTests
+              writable={writable}
+              channelId={current.channel_id}
+              channelVersion={current.version}
+              selection={selected}
+              denied={denied}
+            />
+          </div>
+        ) : undefined
+      }
+      activity={
+        selected.kind === 'channel' ? (
+          <ChannelActivityView
+            feed={activity}
+            inspectPartition={recoveryFor}
+            recovery={
+              consumers.length ? (
+                <ChannelPartitionRecovery
+                  key={JSON.stringify([
+                    session.subject,
+                    current.record_id,
+                    current.channel_id,
+                    current.version,
+                    recovery?.request,
+                  ])}
+                  channel={current}
+                  session={session}
+                  active={active && inspecting}
+                  writable={writable}
+                  consumers={consumers}
+                  requested={recovery}
+                  denied={denied}
+                />
+              ) : undefined
+            }
+          />
+        ) : undefined
+      }
+      danger={
+        selected.kind === 'channel' && can(session, 'channels:delete') ? (
+          <DeleteChannel
+            allowed={deletable}
+            channel={current}
+            deletion={deletion}
+            denied={denied}
+            onDone={onDeleted}
+          />
+        ) : undefined
+      }
+    >
+      {fields}
+    </NodeInspector>
+  );
   return (
     <div className="channel-workspace">
       <ChannelMap
@@ -100,99 +181,22 @@ export function AddressedChannel({
         inspectorId={inspectorId}
         canAddProducer={editable && writable}
       />
-      <NodeInspector
-        channel={current}
-        selection={selected}
-        id={inspectorId}
-        open={active && inspecting}
-        initialSection={inspectorSection}
-        sendAvailable={sendAvailable}
-        testsAvailable={!newProducer}
-        onClose={() => {
-          setRecovery(undefined);
-          setInspecting(false);
-        }}
-        send={
-          editable ? (
-            <ChannelOutboundMessage
-              writable={writable}
-              owner={session.subject}
-              onAvailability={setSendAvailable}
-              channel={current}
-              selection={selected}
-              denied={denied}
-            />
-          ) : undefined
-        }
-        tests={
-          can(session, 'channels:test') ? (
-            <div hidden={newProducer}>
-              <ChannelNodeTests
-                writable={writable}
-                channelId={current.channel_id}
-                channelVersion={current.version}
-                selection={selected}
-                denied={denied}
-              />
-            </div>
-          ) : undefined
-        }
-        activity={
-          selected.kind === 'channel' ? (
-            <ChannelActivityView
-              feed={activity}
-              inspectPartition={recoveryFor}
-              recovery={
-                consumers.length ? (
-                  <ChannelPartitionRecovery
-                    key={JSON.stringify([
-                      session.subject,
-                      current.record_id,
-                      current.channel_id,
-                      current.version,
-                      recovery?.request,
-                    ])}
-                    channel={current}
-                    session={session}
-                    active={active && inspecting}
-                    writable={writable}
-                    consumers={consumers}
-                    requested={recovery}
-                    denied={denied}
-                  />
-                ) : undefined
-              }
-            />
-          ) : undefined
-        }
-        danger={
-          selected.kind === 'channel' && can(session, 'channels:delete') ? (
-            <DeleteChannel
-              allowed={deletable}
-              channel={current}
-              deletion={deletion}
-              denied={denied}
-              onDone={onDeleted}
-            />
-          ) : undefined
-        }
-      >
-        {editable ? (
-          <ChannelEditor
-            key={editorLayout.generation}
-            active={active && inspecting}
-            writable={writable}
-            channel={current}
-            section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}
-            denied={denied}
-            onDone={(updated) => {
-              onChanged(updated);
-            }}
-          />
-        ) : (
-          <p className="channel-field-hint">You have read-only access to this configuration.</p>
-        )}
-      </NodeInspector>
+      {editable ? (
+        <ChannelEditor
+          key={editorLayout.generation}
+          active={active && inspecting}
+          writable={writable}
+          channel={current}
+          section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}
+          denied={denied}
+          onDone={onChanged}
+          renderEditor={renderInspector}
+        />
+      ) : (
+        renderInspector(
+          <p className="channel-field-hint">You have read-only access to this configuration.</p>,
+        )
+      )}
       {active ? (
         <ProfileRevisionPanel
           channel={current}
