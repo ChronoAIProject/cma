@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Console } from '../Console';
@@ -74,6 +74,7 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
       </CmaClientProvider>
     </AuthContextProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   fireEvent.click(
     await within(await screen.findByRole('region', { name: 'Channel workspace' })).findByRole(
       'button',
