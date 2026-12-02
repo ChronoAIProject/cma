@@ -243,8 +243,9 @@ impl MongoSandboxStore {
         now: std::time::SystemTime,
     ) -> Result<Option<StagedAgentControl>, SandboxStoreError> {
         use super::agent_control_lineage::{
-            fence_control_lineage, load_control_snapshot, workspace_permits_stop, LineageError,
+            fence_control_claim_lineage, load_control_snapshot, LineageError,
         };
+        use super::agent_control_transaction::undispatched::workspace_permits_stop;
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
         use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
         use futures_util::TryStreamExt as _;
@@ -319,7 +320,7 @@ impl MongoSandboxStore {
                 LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
             })?;
         if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-            && !workspace_permits_stop(&snapshot)
+            && !workspace_permits_stop(&snapshot, true)
         {
             return Ok(None);
         }
@@ -360,7 +361,7 @@ impl MongoSandboxStore {
                 super::agent_ownership::FenceError::Driver(error) => scoped_unavailable(error),
                 super::agent_ownership::FenceError::Domain(error) => error,
             })?;
-        fence_control_lineage(self, &snapshot, &lease.op_id, tx)
+        fence_control_claim_lineage(self, &snapshot, &lease.op_id, tx)
             .await
             .map_err(|error| match error {
                 LineageError::Driver(error) => scoped_unavailable(error),
@@ -394,6 +395,27 @@ impl MongoSandboxStore {
             lease,
             status,
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn claim_before_local_settlement_for_test(
+        &self,
+        candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
+        member: &str,
+    ) -> ActiveOpLease {
+        use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        let mut tx = self.client.start_session().await.unwrap();
+        start_transaction(&mut tx).await.unwrap();
+        let claim = self
+            .stage_scoped_agent_control(&mut tx, candidate, member, std::time::SystemTime::now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            commit_transaction(&mut tx).await,
+            CommitOutcome::Committed
+        ));
+        claim.lease
     }
 
     pub(crate) async fn scoped_agent_control_custody(

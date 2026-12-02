@@ -122,7 +122,15 @@ impl AgentWorker {
         {
             return Ok(Outcome::Superseded);
         }
-        use layer2_core::sandbox::SandboxStatus;
+        use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+        if lease.op_kind == MajorOpKind::StopAgent
+            && !matches!(
+                context.workspace.status,
+                WorkspaceStatus::Ready | WorkspaceStatus::Removing
+            )
+        {
+            return Ok(Outcome::Superseded);
+        }
         if !matches!(
             (lease.op_kind, context.sandbox.status),
             (

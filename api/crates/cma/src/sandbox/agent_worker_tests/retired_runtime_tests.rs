@@ -15,6 +15,66 @@ mod paused_stop;
 mod public_api;
 mod stopped_worktree;
 
+async fn assert_preparing_physical_stop_refused(
+    fixture: &ScopedDeleteFixture,
+    source: &Harness,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
+) {
+    use layer2_core::sandbox::store::{
+        AgentWorkPublicationLineage, AgentWorkPublicationParents, SandboxStoreError,
+    };
+    use mongodb::bson::{doc, Document};
+    let store = &fixture.harness.store;
+    let agent = fixture.harness.stored(&candidate.id).await;
+    let workspaces = fixture.database.collection::<Document>("workspaces");
+    assert_eq!(workspaces.update_one(doc! {"_id": agent.workspace_id.as_str()}, doc! {"$set": {"status": "preparing", "record.status": "preparing", "work_pending": true}}).await.unwrap().matched_count, 1);
+    let lease = store
+        .claim_before_local_settlement_for_test(candidate, scope.member_instance_id)
+        .await;
+    let claimed = fixture.harness.stored(&candidate.id).await;
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    let parent = store
+        .get_sandbox(&claimed.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = store
+        .get_workspace(&claimed.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let tree = store
+        .get_worktree(&claimed.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
+    let before = fixture.row(&claimed.id).await;
+    let history = store.agent_log(&claimed.id, 0, 32).await.unwrap();
+    let (_, ack) = public_api::bootstrap_stop_ack(source, &claimed.id, &workspace.id, &lease).await;
+    assert_eq!(
+        store
+            .settle_scoped_owner_stop(
+                &claimed,
+                &lease,
+                &ack,
+                &AgentWorkPublicationParents {
+                    sandbox_revision: parent.revision,
+                    workspace_revision: workspace.revision,
+                    worktree_revision: tree.revision,
+                    lineage: AgentWorkPublicationLineage::Authorized,
+                },
+                layer2_core::now_rfc3339()
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(fixture.row(&claimed.id).await, before);
+    assert_eq!(store.agent_log(&claimed.id, 0, 32).await.unwrap(), history);
+    assert_eq!(fixture.harness.stored(&claimed.id).await, claimed);
+}
+
 use paused_stop::{
     park_parent, publish_retirement, release_original_home, seal_retirement, stop_lease,
     stop_request,

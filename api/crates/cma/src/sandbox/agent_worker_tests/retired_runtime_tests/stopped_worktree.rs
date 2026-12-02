@@ -231,11 +231,12 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
     };
     use mongodb::bson::doc;
 
-    for (ready, reason, pinned) in [
-        (false, AgentStopReason::Owner, false),
-        (true, AgentStopReason::Owner, false),
-        (true, AgentStopReason::SandboxRetired, false),
-        (true, AgentStopReason::Owner, true),
+    for (ready, reason, pinned, physical_refusal) in [
+        (false, AgentStopReason::Owner, false, false),
+        (true, AgentStopReason::Owner, false, false),
+        (true, AgentStopReason::SandboxRetired, false, false),
+        (true, AgentStopReason::Owner, true, false),
+        (true, AgentStopReason::Owner, false, true),
     ] {
         let fixture = ScopedDeleteFixture::new().await;
         let h = &fixture.harness;
@@ -421,6 +422,14 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
                 .unwrap();
             fixture.database.drop().await.unwrap();
             continue;
+        }
+        if physical_refusal {
+            authority
+                .run(super::assert_preparing_physical_stop_refused(
+                    &fixture, &source, &scope, &candidate,
+                ))
+                .await
+                .unwrap();
         }
         let candidate = fixture.candidate(&agent.id).await;
         fixture.run(&candidate).await;

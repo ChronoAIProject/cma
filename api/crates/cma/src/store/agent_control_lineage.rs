@@ -8,6 +8,7 @@ use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
 use super::agent_control_receipt::{read_control_receipts, StoredControlReceipts};
+use super::agent_control_transaction::undispatched::workspace_permits_stop;
 use super::agents::read_agent;
 use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
@@ -349,16 +350,16 @@ pub(super) async fn fence_control_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, false).await
+    fence_lineage(store, snapshot, operation_id, session, false, false).await
 }
 
-pub(super) fn workspace_permits_stop(snapshot: &ControlSnapshot) -> bool {
-    use layer2_core::sandbox::WorkspaceStatus;
-    matches!(
-        snapshot.workspace.status,
-        WorkspaceStatus::Ready | WorkspaceStatus::Removing
-    ) || (snapshot.workspace.status == WorkspaceStatus::Preparing
-        && super::agent_control_transaction::undispatched::qualifies(snapshot))
+pub(super) async fn fence_control_claim_lineage(
+    store: &MongoSandboxStore,
+    snapshot: &ControlSnapshot,
+    operation_id: &str,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), LineageError> {
+    fence_lineage(store, snapshot, operation_id, session, false, true).await
 }
 
 pub(super) async fn fence_restart_lineage(
@@ -367,7 +368,7 @@ pub(super) async fn fence_restart_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, true).await
+    fence_lineage(store, snapshot, operation_id, session, true, false).await
 }
 
 async fn fence_lineage(
@@ -376,12 +377,13 @@ async fn fence_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
     requires_active_parent: bool,
+    local_claim: bool,
 ) -> Result<(), LineageError> {
     let stopping = snapshot.agent.operation_lease().is_some_and(|lease| {
         lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
             && lease.op_id == operation_id
     });
-    if stopping && !workspace_permits_stop(snapshot) {
+    if stopping && !workspace_permits_stop(snapshot, local_claim) {
         return Err(LineageError::Domain(AgentControlStoreError::Conflict));
     }
     let mutation = lineage_write(operation_id);

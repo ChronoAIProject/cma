@@ -61,7 +61,7 @@ pub(in crate::store) fn no_open_record(row: &Document, agent: &Agent) -> bool {
             })
 }
 
-pub(in crate::store) fn qualifies(snapshot: &ControlSnapshot) -> bool {
+pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
     matches!((&snapshot.agent.origin, &snapshot.sandbox.origin),
         (AgentOrigin::Lifecycle { operation_id: agent }, SandboxOrigin::Lifecycle { operation_id: parent }) if agent == parent)
         && matches!(
@@ -80,6 +80,19 @@ pub(in crate::store) fn qualifies(snapshot: &ControlSnapshot) -> bool {
             WorktreeStatus::Creating | WorktreeStatus::Failed
         )
         && no_open_record(&snapshot.row, &snapshot.agent)
+}
+
+pub(in crate::store) fn workspace_permits_stop(
+    snapshot: &ControlSnapshot,
+    local_claim: bool,
+) -> bool {
+    use layer2_core::sandbox::WorkspaceStatus;
+    matches!(
+        snapshot.workspace.status,
+        WorkspaceStatus::Ready | WorkspaceStatus::Removing
+    ) || (local_claim
+        && snapshot.workspace.status == WorkspaceStatus::Preparing
+        && qualifies(snapshot))
 }
 
 pub(in crate::store) type ClaimedControl = (

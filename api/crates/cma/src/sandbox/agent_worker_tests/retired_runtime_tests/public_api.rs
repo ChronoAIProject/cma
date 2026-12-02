@@ -266,15 +266,11 @@ pub(super) async fn finish_pinned_bootstrap_controls(
     scope: &layer2_core::agent_ownership::WorkScope<'_>,
     candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
 ) {
-    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
     use layer3_adapter::wire::{
-        v4::{
-            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
-            WorktreeTarget,
-        },
+        v4::{MutationProvenance, PurgeAgentSlotPayload, WorktreeTarget},
         FencedRequest,
     };
     use mongodb::bson::doc;
@@ -302,39 +298,12 @@ pub(super) async fn finish_pinned_bootstrap_controls(
             pinned.get_document(field).unwrap()
         );
     }
-    let state = source
-        .adapter
-        .runtime_status(&source.runtime)
-        .await
-        .unwrap();
-    let runtime = RuntimeIdentity {
-        sandbox_id: state.sandbox_id,
-        generation: state.generation,
-        home_identity: state.home_identity,
-        boot_id: state.boot_id,
-    };
+    let (runtime, ack) = bootstrap_stop_ack(source, id, &workspace.id, &stop).await;
     let provenance = |lease: &ActiveOpLease| MutationProvenance {
         originating_fence: lease.originating_fence(),
         runtime: runtime.clone(),
         workspace_id: Some(workspace.id.to_string()),
     };
-    let request = FencedRequest::new_v4(
-        stop.op_fence,
-        StopAgentPayload {
-            rt_op_id: stop
-                .effect_keys(id.as_str())
-                .supervisor_operation_key("stop_agent")
-                .to_string(),
-            slot: AgentSlot::new(id.as_str()),
-        },
-        provenance(&stop),
-    );
-    let reply = source
-        .adapter
-        .stop_agent(&source.runtime, &request)
-        .await
-        .unwrap();
-    let ack = DurableAgentControlReceipt::stop(&request, reply).unwrap();
     assert_eq!(
         store
             .settle_scoped_owner_stop(
@@ -445,4 +414,51 @@ pub(super) async fn finish_pinned_bootstrap_controls(
     fixture
         .assert_deleted_replay_and_history(request, &stopped, &deleted)
         .await;
+}
+
+pub(super) async fn bootstrap_stop_ack(
+    source: &Harness,
+    id: &AgentId,
+    workspace: &layer2_core::WorkspaceId,
+    stop: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> (
+    RuntimeIdentity,
+    crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
+) {
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use layer3_adapter::wire::{v4::StopAgentPayload, FencedRequest};
+    let state = source
+        .adapter
+        .runtime_status(&source.runtime)
+        .await
+        .unwrap();
+    let runtime = RuntimeIdentity {
+        sandbox_id: state.sandbox_id,
+        generation: state.generation,
+        home_identity: state.home_identity,
+        boot_id: state.boot_id,
+    };
+    let provenance = MutationProvenance {
+        originating_fence: stop.originating_fence(),
+        runtime: runtime.clone(),
+        workspace_id: Some(workspace.to_string()),
+    };
+    let request = FencedRequest::new_v4(
+        stop.op_fence,
+        StopAgentPayload {
+            rt_op_id: stop
+                .effect_keys(id.as_str())
+                .supervisor_operation_key("stop_agent")
+                .to_string(),
+            slot: AgentSlot::new(id.as_str()),
+        },
+        provenance,
+    );
+    let reply = source
+        .adapter
+        .stop_agent(&source.runtime, &request)
+        .await
+        .unwrap();
+    let ack = DurableAgentControlReceipt::stop(&request, reply).unwrap();
+    (runtime, ack)
 }
