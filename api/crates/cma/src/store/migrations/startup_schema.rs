@@ -364,20 +364,19 @@ async fn apply_plan(
             )
             .await;
     }
+    let inspect = || async {
+        Ok(schema_prepared(db, plan, preparation).await? && preparation.inspect(db, extra).await?)
+    };
+    let apply = || async {
+        plan.apply(db, preparation).await?;
+        preparation.apply(db, extra).await
+    };
+    // Fixture setup uses the test harness stack. Keep the sizeable migration
+    // futures out of the test instantiation of Runner's generic state.
+    #[cfg(test)]
+    let (inspect, apply) = (|| Box::pin(inspect()), || Box::pin(apply()));
     runner
-        .apply(
-            manifest,
-            checksum,
-            release,
-            || async {
-                Ok(schema_prepared(db, plan, preparation).await?
-                    && preparation.inspect(db, extra).await?)
-            },
-            || async {
-                plan.apply(db, preparation).await?;
-                preparation.apply(db, extra).await
-            },
-        )
+        .apply(manifest, checksum, release, inspect, apply)
         .await
 }
 
