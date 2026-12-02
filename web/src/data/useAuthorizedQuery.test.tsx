@@ -198,3 +198,50 @@ it.each(['hung refresh', 'transient refusal', 'permanent refusal'] as const)(
     expect(hook.result.current.state.status).not.toBe('ready');
   },
 );
+
+it('withdraws stale rows on permanent refusal and restores them only after a successful retry', async () => {
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<{ value: string[] }>>()
+    .mockResolvedValueOnce({ value: ['authorized'] })
+    .mockRejectedValueOnce(new ApiError(503, 'Temporarily unavailable'))
+    .mockRejectedValueOnce(new ApiError(403, 'Access denied'))
+    .mockResolvedValueOnce({ value: [] });
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: ['authorized'] });
+  await act(async () => hook.result.current.reload());
+  expect(hook.result.current.state).toMatchObject({ status: 'ready', value: ['authorized'] });
+  await act(async () => hook.result.current.reload());
+  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+  expect(hook.result.current.state).not.toHaveProperty('value');
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => hook.result.current.reload());
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: [] });
+});
+
+it('aborts the only active request on unmount and never restores its late reply', async () => {
+  const client = new QueryClient();
+  let resolve!: (value: { value: string }) => void;
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<{ value: string }>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((finish) => {
+          resolve = finish;
+        }),
+    )
+    .mockResolvedValueOnce({ value: 'fresh' });
+  const wrapper = provider(client);
+  const mount = () => renderHook(() => useAuthorizedQuery({ identity, key, read }), { wrapper });
+  const first = mount();
+  first.unmount();
+  expect(read.mock.calls[0]?.[0].aborted).toBe(true);
+  await act(async () => resolve({ value: 'late' }));
+  const second = mount();
+  expect(second.result.current.state).toEqual({ status: 'loading' });
+  await act(async () => {});
+  expect(second.result.current.state).toEqual({ status: 'ready', value: 'fresh' });
+  expect(read).toHaveBeenCalledTimes(2);
+});

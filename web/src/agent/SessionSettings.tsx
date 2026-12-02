@@ -1,11 +1,12 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
 import { usageDescription } from './usageDescription';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentSettingsView } from '../api/client';
 import { useAgentModels } from '../data/agentDetails/models';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useQuerySession } from '../data/queryIdentity';
 import { Button } from '../ui/Button';
 import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEditor';
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
@@ -65,6 +66,15 @@ function SessionSettingsForm({
   const busy = applyBlockedBy !== undefined;
   const client = useCmaClient();
   const readDetail = useAgentDetailRequest(agentId, viewerId);
+  const { ready, subject } = useQuerySession();
+  const canRead = ready && (!subject || !viewerId || subject === viewerId);
+  const readSettings = useCallback(
+    (signal: AbortSignal) =>
+      readDetail('settings', signal, (active) =>
+        client.readAgentSettings!(agentId, { signal: active }),
+      ),
+    [agentId, client, readDetail],
+  );
   const [expanded, setExpanded] = useState(false);
   const settingsId = useId();
   const usageId = useId();
@@ -77,10 +87,6 @@ function SessionSettingsForm({
     SettingsEditorAdapter<AgentSettingsView, AgentSettingsView, AgentSettingsView>
   >(
     () => ({
-      read: (signal) =>
-        readDetail('settings', signal, (active) =>
-          client.readAgentSettings!(agentId, { signal: active }),
-        ),
       update: async (body, options) => {
         await authorize.current?.(options.signal);
         options.signal.throwIfAborted();
@@ -102,9 +108,14 @@ function SessionSettingsForm({
           }
         : undefined,
     }),
-    [client, agentId, viewerId, readDetail],
+    [client, agentId, viewerId],
   );
-  const editor = useSettingsEditor(adapter, active && !!client.readAgentSettings);
+  const editor = useSettingsEditor(
+    adapter,
+    canRead ? readSettings : undefined,
+    active && !!client.readAgentSettings,
+    { finishAdmittedOnReadRefresh: true },
+  );
   const { proposal: value, snapshot: saved, intent } = editor;
   const error = editor.failure?.message;
   const pending = editor.saving;

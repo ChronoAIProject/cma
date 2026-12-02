@@ -5,7 +5,7 @@ import type { MetricsFailure } from '../usage/metrics/failure';
 import type { UsageRetryState } from './retry';
 import { clearDisabledViews } from '../usage/metrics/viewCapability';
 
-export type CommittedUsageReport = UsageMetricReport & {
+type CommittedUsageReport = UsageMetricReport & {
   /** Optional fields supplied by the cached-report API when available. */
   readonly generated_at?: number | string;
   readonly stale?: boolean;

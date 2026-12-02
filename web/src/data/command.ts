@@ -101,13 +101,24 @@ export function useCommand<Input, Output>({
 }
 
 /** Independent commands, such as uploads and votes, each retain their own cancellation. */
-export function useConcurrentCommands(queryClient?: QueryClient) {
+export function useConcurrentCommands(
+  queryClient?: QueryClient,
+  { finishAdmittedOnReadRefresh = false }: { finishAdmittedOnReadRefresh?: boolean } = {},
+) {
   const fallback = useResourceQueryClient();
   const client = queryClient ?? fallback;
   const { subject, epoch, session, enabled } = useResourceAuthority();
+  const admission = useRef({ session, enabled });
+  useLayoutEffect(() => {
+    admission.current = { session, enabled };
+  }, [session, enabled]);
+  // An admitted write can settle during a read recheck, but owner and epoch
+  // changes still cancel its lifetime.
+  const cancellationSession = finishAdmittedOnReadRefresh ? undefined : session;
+  const cancellationEnabled = finishAdmittedOnReadRefresh || enabled;
   const authority = useMemo(
-    () => ({ subject, epoch, session, enabled }),
-    [subject, epoch, session, enabled],
+    () => ({ subject, epoch, cancellationSession, cancellationEnabled }),
+    [subject, epoch, cancellationSession, cancellationEnabled],
   );
   const current = useRef<typeof authority | undefined>(undefined);
   const active = useRef(new Set<AbortController>());
@@ -126,9 +137,16 @@ export function useConcurrentCommands(queryClient?: QueryClient) {
       send: (signal: AbortSignal) => Promise<Value>,
       mutationKey?: MutationKey,
     ) {
-      const { controller, signal } = commandRequest(authority.session);
+      const { controller, signal } = commandRequest(authority.cancellationSession);
       const cancel = () => controller.abort();
-      if (!client || !authority.enabled || current.current !== authority || signal.aborted) {
+      const access = admission.current;
+      if (
+        !client ||
+        !access.enabled ||
+        access.session?.aborted ||
+        current.current !== authority ||
+        signal.aborted
+      ) {
         cancel();
         return { signal, cancel, result: Promise.reject(signal.reason) as Promise<Value> };
       }
