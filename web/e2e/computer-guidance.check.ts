@@ -2,6 +2,39 @@ import { expect, test } from '@playwright/test';
 import { LocalAgentV2, cursor } from './agent-v2.fixture';
 import { appearance, liveHead } from './redesign-agent.fixture';
 
+test('LOCAL the mobile Agent computer opens only when requested', async ({ page, baseURL }) => {
+  const fixture = new LocalAgentV2();
+  try {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await fixture.route(page, baseURL!);
+    await page.goto('/agents/agt_contract');
+
+    const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(computer).toBeHidden();
+
+    await opener.press('Enter');
+    await expect(computer).toBeVisible();
+    const files = computer.getByRole('tab', { name: 'Files', exact: true });
+    const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
+    await expect(screen).toHaveAttribute('aria-selected', 'true');
+    await files.click();
+    await expect(files).toHaveAttribute('aria-selected', 'true');
+    await screen.click();
+    await expect(screen).toHaveAttribute('aria-selected', 'true');
+
+    await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
+    await expect(computer).toBeHidden();
+    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await page.getByRole('button', { name: 'Show navigation' }).press('Enter');
+    await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
+    expect(fixture.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
 for (const width of [390, 1600]) {
   test(`LOCAL unavailable Computer explains policy and returns to the retained draft at ${width}px`, async ({
     page,
