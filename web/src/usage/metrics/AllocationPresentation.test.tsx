@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { type UsageMetricPage, type UsageMetricQuantity } from '@cma/client';

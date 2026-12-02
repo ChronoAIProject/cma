@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AnswerDeliverable, DeliverableResource, TaskAcceptance } from '@cma/client';
 import { ApiError, DeliverableUnavailable } from '@cma/client';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
 import { Button } from '../ui/Button';
 import { IconDownloadOutline16 } from '../ui/icons';
@@ -75,6 +76,7 @@ function DeliveryRow({
   readonly onTaskDeliveryConfirmed?: () => void;
 }) {
   const preview = useContext(DeliverablePreviewContext);
+  const readDetail = useAgentDetailRequest(access.agentId);
   const [item, setItem] = useState(initial);
   const [busy, setBusy] = useState<'download' | 'retry' | 'confirm'>();
   const [error, setError] = useState<string>();
@@ -87,9 +89,9 @@ function DeliveryRow({
     setBusy('download');
     setError(undefined);
     try {
-      const bytes = await access.client.downloadAnswerDeliverable(access.agentId, answerId, item, {
-        signal: abort.signal,
-      });
+      const bytes = await readDetail('deliverable-download', abort.signal, (signal) =>
+        access.client.downloadAnswerDeliverable(access.agentId, answerId, item, { signal }),
+      );
       if (abort.signal.aborted) return;
       saveDelivery(bytes, item.reference.name);
     } catch (error) {
@@ -119,10 +121,12 @@ function DeliveryRow({
         if (!abort.signal.aborted) onTaskDeliveryConfirmed?.();
         return;
       }
-      const result = await access.client.readAnswerDeliverable(access.agentId, answerId, item.id, {
-        signal: abort.signal,
-        verify: true,
-      });
+      const result = await readDetail('deliverable-verification', abort.signal, (signal) =>
+        access.client.readAnswerDeliverable(access.agentId, answerId, item.id, {
+          signal,
+          verify: true,
+        }),
+      );
       if (!abort.signal.aborted) setItem(result.item);
     } catch {
       if (!abort.signal.aborted) setError('Verification failed; retry');

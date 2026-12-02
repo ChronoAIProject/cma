@@ -174,6 +174,7 @@ export function usePlateFocus(
 /** Keep the app's explicit focus targets and inline Escape priority inside React Aria. */
 export function useModalFocus(
   panelRef: RefObject<HTMLElement | null>,
+  openerRef: RefObject<Element | null>,
   active: boolean,
   restoreOnClose: boolean,
   getReturnFocus: (() => HTMLElement | null) | undefined,
@@ -187,7 +188,7 @@ export function useModalFocus(
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!active || !panel) return;
-    const opener = document.activeElement;
+    const opener = openerRef.current;
     const plate = { panel, layer: 'modal' as const };
     activePlates.push(plate);
     // Child layout effects may run before the overlay ref is refreshed on reopen.
@@ -233,17 +234,19 @@ export function useModalFocus(
         const target = explicit?.() ?? (opener instanceof HTMLElement ? opener : null);
         const remaining = topPlate();
         if (remaining?.layer === 'modal') return;
-        if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
-        else if (target) {
-          if (isFocusAvailable(target)) target.focus();
-          if (retry && document.activeElement !== target) {
+        if (target?.isConnected && (!remaining || remaining.panel.contains(target))) {
+          if (isFocusAvailable(target)) target.focus({ preventScroll: true });
+          if (document.activeElement === target) return;
+          if (retry) {
             requestAnimationFrame(() => restore(false));
+            return;
           }
         }
+        if (remaining) focusInitial(remaining.panel);
       };
       queueMicrotask(() => restore(true));
     };
-  }, [panelRef, active, restoreOnClose, recoverOnChange]);
+  }, [panelRef, openerRef, active, restoreOnClose, recoverOnChange]);
 }
 
 /**

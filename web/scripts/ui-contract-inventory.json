@@ -156,14 +156,6 @@
     "status": "migrated"
   },
   {
-    "issue": 5363,
-    "source": "src/resources/AgentInventory.tsx",
-    "primitive": "useAuthorizedQuery",
-    "browserSpec": "agents-inventory-accessibility.check.ts",
-    "scenario": "LOCAL Agents announces filter results",
-    "status": "migrated"
-  },
-  {
     "issue": 5367,
     "source": "src/bots/BotsList.tsx",
     "primitive": "data",
@@ -183,6 +175,22 @@
     "primitive": "form",
     "scenario": "Consumer creation focuses the first invalid field",
     "status": "planned"
+  },
+  {
+    "issue": 5364,
+    "source": "src/operator/ActivityRecords.tsx",
+    "primitive": "useOperatorRecords",
+    "browserSpec": "operations-activity-refresh.check.ts",
+    "scenario": "Operations Activity keeps keyboard focus through a failed refresh and retry",
+    "status": "migrated"
+  },
+  {
+    "issue": 5364,
+    "source": "src/usage/metrics/MetricTable.tsx",
+    "primitive": "useUsageSandboxPage",
+    "browserSpec": "operations-usage.check.ts",
+    "scenario": "LOCAL Operations dashboard in light",
+    "status": "migrated"
   },
   {
     "issue": 5363,

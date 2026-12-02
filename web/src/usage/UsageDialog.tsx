@@ -1,8 +1,8 @@
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
-import { useMeasuredUsage } from './metrics/useMeasuredUsage';
-import { useUsageSelection } from './metrics/selection';
+import { useMeasuredUsage } from '../data/usage';
+import { useUsageSelection } from '../state/usageSelection';
 import { UsageAgentPicker } from './UsageAgentPicker';
 import { AccountLimits } from './AccountLimits';
 import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';

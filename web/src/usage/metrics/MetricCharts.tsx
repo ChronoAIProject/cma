@@ -1,8 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
 import { MetricChart } from './MetricChart';
 import { MetricsNotice } from './MetricsNotice';
-import { useUsageRead } from './useReport';
+import { useUsageCharts } from '../../data/usageMembers';
 import type { Group, Metric, MetricsClient } from './model';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
 
@@ -23,15 +23,6 @@ export function MetricCharts({
   readonly initialCharts?: readonly UsageMetricSeries[];
   readonly onFailure: (failure: MetricsFailure) => void;
 }) {
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      Promise.all(
-        (metric ? [metric] : (['cpu', 'memory', 'disk'] as const)).map((value) =>
-          api.series(report.report_id, { signal, metric: value, group_by: group, top: 10 }),
-        ),
-      ),
-    [api, report.report_id, group, metric],
-  );
   const requestedMetrics: readonly Metric[] = metric ? [metric] : ['cpu', 'memory', 'disk'];
   const initial =
     group === 'total' &&
@@ -41,7 +32,13 @@ export function MetricCharts({
     )
       ? initialCharts.filter((series) => requestedMetrics.includes(series.metric))
       : undefined;
-  const charts = useUsageRead(load, active && initial === undefined, api);
+  const charts = useUsageCharts(
+    api,
+    report.report_id,
+    group,
+    metric,
+    active && initial === undefined,
+  );
   useEffect(() => {
     if (charts.error && invalidatesUsageReport(charts.error)) onFailure(charts.error);
   }, [charts.error, onFailure]);

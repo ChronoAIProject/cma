@@ -41,8 +41,16 @@ it('uses the actual session inventory, filters descriptions and retains focus on
   expect(field).toHaveAttribute('aria-controls', suggestions.id);
   expect(field).not.toHaveAttribute('aria-expanded');
   expect(screen.getAllByRole('option')).toHaveLength(3);
+  const first = screen.getByRole('option', { name: /persistent goal/ });
+  expect(field).toHaveAttribute('aria-activedescendant', first.id);
+  expect(first).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('option', { name: /compact/ })).toBeNull();
-  await user.keyboard('{ArrowDown}{Enter}');
+  await user.keyboard('{ArrowDown}');
+  const next = screen.getByRole('option', { name: /Inspect this session/ });
+  expect(field).toHaveAttribute('aria-activedescendant', next.id);
+  expect(next).toHaveAttribute('aria-selected', 'true');
+  expect(field).toHaveFocus();
+  await user.keyboard('{Enter}');
   expect(field).toHaveValue('/status ');
   expect(field).toHaveFocus();
   expect(onSend).not.toHaveBeenCalled();

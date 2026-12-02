@@ -1,8 +1,14 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { clearAuthorizedRetries } from './authorizedRetry';
 import { createQueryClient } from './queryClient';
-import { QueryAuthorityEpoch, QueryIdentityReady, useQuerySession } from './queryIdentity';
+import {
+  QueryAuthorityEpoch,
+  QueryIdentity,
+  QueryIdentityReady,
+  useQueryIdentity,
+  useQuerySession,
+} from './queryIdentity';
 
 export function QueryIdentityProvider({
   epoch,
@@ -12,27 +18,21 @@ export function QueryIdentityProvider({
   readonly children: ReactNode;
 }) {
   const [client] = useState(createQueryClient);
-  const [clearedEpoch, setClearedEpoch] = useState(epoch);
   const session = useQuerySession();
-  useEffect(() => {
-    if (clearedEpoch === epoch) return;
-    let current = true;
-    // A superseded cleanup must never clear the active generation's cache.
-    void client.cancelQueries().then(() => {
-      if (!current) return;
-      client.clear();
-      clearAuthorizedRetries(client);
-      setClearedEpoch(epoch);
-    });
-    return () => {
-      current = false;
-    };
-  }, [client, clearedEpoch, epoch]);
+  const authority = useQueryIdentity(
+    client,
+    epoch,
+    session.signal,
+    session.ready,
+    clearAuthorizedRetries,
+  );
 
   return (
     <QueryClientProvider client={client}>
-      <QueryIdentityReady value={session.ready && clearedEpoch === epoch}>
-        <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
+      <QueryIdentityReady value={authority.ready}>
+        <QueryAuthorityEpoch value={epoch}>
+          <QueryIdentity value={authority}>{children}</QueryIdentity>
+        </QueryAuthorityEpoch>
       </QueryIdentityReady>
     </QueryClientProvider>
   );

@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection, type Selection } from './model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
-import { useWarmUsageRanges } from './warmRanges';
+import { useUsageReport } from '../../data/usageReport';
+import { useWarmUsageRanges } from '../../data/warmUsageRanges';
 import { reportRequest } from './reportRequests';
 import type { LatestUsageMetricView } from './latest';
 

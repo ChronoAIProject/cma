@@ -72,9 +72,7 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
     const search = activity.getByRole('searchbox', { name: 'Find actor by name or ID' });
     await search.fill('__qa_no_actor_20261130__');
     await activity.getByRole('button', { name: 'Activity actor' }).click();
-    await page
-      .getByRole('menuitemradio', { name: 'Use exact actor ID __qa_no_actor_20261130__' })
-      .click();
+    await page.getByRole('option', { name: 'Use exact actor ID __qa_no_actor_20261130__' }).click();
 
     let release!: () => void;
     gate = {
@@ -125,8 +123,13 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await runUnmatchedExactActor();
 
   // Recover via All actors and verify stale zero-match copy clears before announcing restored records.
-  await activity.getByRole('button', { name: 'Activity actor' }).click();
-  await page.getByRole('menuitemradio', { name: 'All actors', exact: true }).click();
+  const actorPicker = activity.getByRole('button', { name: 'Activity actor' });
+  // Settle the scroll from the pagination assertions before opening the popup.
+  await actorPicker.evaluate((button) =>
+    button.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  );
+  await actorPicker.click();
+  await page.getByRole('option', { name: 'All actors', exact: true }).click();
   let releaseRecovery!: () => void;
   gate = {
     actor: '',

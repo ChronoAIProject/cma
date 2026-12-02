@@ -1,11 +1,11 @@
 import { Picker } from '../ui/Picker';
-import { useEffect, useId, useState } from 'react';
-import type { MarketplaceSummary, ProfileKind, ProfileReference } from '@cma/client';
+import { useId, useState } from 'react';
+import type { ProfileKind, ProfileReference } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { IconRefreshOutline16, IconSearchOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import { useDefaultProfiles } from '../data/operator';
 import { FailureNotice } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
 
@@ -27,56 +27,7 @@ export function DefaultProfilePicker({
   const errorId = useId();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState<string>();
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<{
-    items: readonly MarketplaceSummary[];
-    next?: string;
-    loading: boolean;
-    error?: OperatorFailure;
-  }>({ items: [], loading: true });
-  useEffect(() => {
-    const controller = new AbortController();
-    client
-      .listPublicProfiles(kind, {
-        q: query || undefined,
-        cursor,
-        limit: 50,
-        signal: controller.signal,
-      })
-      .then(
-        (page) => {
-          if (!controller.signal.aborted)
-            setState((previous) => ({
-              items:
-                cursor === undefined
-                  ? page.items
-                  : [
-                      ...previous.items,
-                      ...page.items.filter(
-                        (item) =>
-                          !previous.items.some(
-                            (prior) =>
-                              prior.id === item.id &&
-                              prior.latest_revision === item.latest_revision,
-                          ),
-                      ),
-                    ],
-              next: page.next,
-              loading: false,
-            }));
-        },
-        (error: unknown) => {
-          if (!controller.signal.aborted)
-            setState((previous) => ({
-              ...previous,
-              error: operatorFailure(error),
-              loading: false,
-            }));
-        },
-      );
-    return () => controller.abort();
-  }, [client, kind, query, cursor, reload]);
+  const state = useDefaultProfiles(client, kind, query);
   const selected = `${value.id}:${value.revision}`;
   const containsSelected = state.items.some(
     (item) => `${item.id}:${item.latest_revision}` === selected,
@@ -144,10 +95,8 @@ export function DefaultProfilePicker({
           title={`Search ${kind} profiles`}
           icon={<IconSearchOutline16 />}
           onClick={() => {
-            setState({ items: [], loading: true });
-            setCursor(undefined);
-            setQuery(search);
-            setReload((value) => value + 1);
+            if (search === query) state.refresh();
+            else setQuery(search);
           }}
         />
         <Button
@@ -156,21 +105,10 @@ export function DefaultProfilePicker({
           aria-label={`Refresh ${kind} profiles`}
           title={`Refresh ${kind} profiles`}
           icon={<IconRefreshOutline16 />}
-          onClick={() => {
-            setState((value) => ({ ...value, loading: true, error: undefined }));
-            setCursor(undefined);
-            setReload((value) => value + 1);
-          }}
+          onClick={state.refresh}
         />
-        {state.next === undefined ? null : (
-          <Button
-            size="sm"
-            disabled={disabled || state.loading || cursor === state.next}
-            onClick={() => {
-              setState((value) => ({ ...value, loading: true }));
-              setCursor(state.next);
-            }}
-          >
+        {!state.next ? null : (
+          <Button size="sm" disabled={disabled || state.loading} onClick={state.more}>
             More profiles
           </Button>
         )}

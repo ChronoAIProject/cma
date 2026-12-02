@@ -1,18 +1,36 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { Header, MenuItem, MenuSection, Separator, Text } from 'react-aria-components';
 import { IconCheckOutline16 } from './icons';
 import type { MenuEntry, MenuItem as MenuItemProps } from './Menu';
 
-export const MenuEntriesContext = createContext<readonly MenuEntry[]>([]);
+export const MenuEntriesContext = createContext<{
+  readonly items: readonly MenuEntry[];
+  readonly updateLabelText: (id: string, text: string) => void;
+} | null>(null);
 
 function LiveMenuLabel({ id, label }: { readonly id: string; readonly label: ReactNode }) {
-  const entry = useContext(MenuEntriesContext).find((item) => item.id === id);
+  const menu = useContext(MenuEntriesContext);
+  const element = useRef<HTMLSpanElement>(null);
+  const updateLabelText = menu?.updateLabelText;
+  useEffect(() => {
+    const node = element.current;
+    if (!node || !updateLabelText) return;
+    // Collection typeahead requires text even when the label contains a component.
+    const update = () => updateLabelText(id, node.textContent?.trim() ?? '');
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(node, { characterData: true, childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [id, updateLabelText]);
+
+  const entry = menu?.items.find((item) => item.id === id);
   // Labels can contain refs that the caller reads in a layout or passive effect.
-  return entry && !('type' in entry) ? entry.label : label;
+  return <span ref={element}>{entry && !('type' in entry) ? entry.label : label}</span>;
 }
 
 export function menuCollection(
   entries: readonly MenuEntry[],
+  labelText: ReadonlyMap<string, string>,
   selected: readonly string[],
   choosing: boolean,
   onSelect: (key: string) => void,
@@ -32,7 +50,13 @@ export function menuCollection(
 
   for (const entry of entries) {
     if (!('type' in entry)) {
-      const row = renderItem(entry, selected.includes(entry.id), choosing, onSelect);
+      const row = renderItem(
+        entry,
+        selected.includes(entry.id),
+        choosing,
+        onSelect,
+        labelText.get(entry.id),
+      );
       if (group) group.rows.push(row);
       else collection.push(row);
     } else if (entry.type === 'label') {
@@ -56,6 +80,7 @@ export function menuCollection(
               choice.id === entry.selectedId,
               false,
               onSelect,
+              undefined,
               true,
             ),
           )}
@@ -73,6 +98,7 @@ function renderItem(
   selected: boolean,
   choosing: boolean,
   onSelect: (key: string) => void,
+  richLabelText?: string,
   compact = false,
 ) {
   const unavailable = entry.disabled === true;
@@ -92,7 +118,7 @@ function renderItem(
       key={entry.id}
       id={entry.id}
       href={href}
-      textValue={label}
+      textValue={label ?? richLabelText}
       className={className}
       data-id={entry.id}
       data-has-reason={entry.reason === undefined ? undefined : ''}
