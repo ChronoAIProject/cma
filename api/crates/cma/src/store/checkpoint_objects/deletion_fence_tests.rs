@@ -42,9 +42,7 @@ async fn confirmed_fence_ends_legacy_tombstone_retries_after_restart() {
     let (reference, digest) = sealed(archive);
     let identity = ArchiveIdentity::from_input(reference, digest, archive.len() as u64).unwrap();
     let stage = ManifestDoc::new("sbx_fence_settlement", &identity, DateTime::now());
-    super::super::publication::admit(&base, &stage)
-        .await
-        .unwrap();
+    seed_manifest(&base, &stage).await;
     base.objects
         .upload(&stage.object_key, upload(archive.to_vec()))
         .await
@@ -105,9 +103,7 @@ async fn confirmed_fence_cleans_uncertain_stage_without_creating_a_tombstone() {
     let (reference, digest) = sealed(archive);
     let identity = ArchiveIdentity::from_input(reference, digest, archive.len() as u64).unwrap();
     let stage = ManifestDoc::new("sbx_fenced_stage", &identity, DateTime::now());
-    super::super::publication::admit(&store, &stage)
-        .await
-        .unwrap();
+    seed_manifest(&store, &stage).await;
     store
         .objects
         .upload(&stage.object_key, upload(archive.to_vec()))
@@ -123,5 +119,86 @@ async fn confirmed_fence_cleans_uncertain_stage_without_creating_a_tombstone() {
     assert_eq!(store.manifests.count_documents(doc! {}).await.unwrap(), 0);
     assert_eq!(store.tombstones.count_documents(doc! {}).await.unwrap(), 0);
     assert_eq!(storage.calls.load(Ordering::SeqCst), 1);
+    client.database(&database).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
+    use super::super::model::SnapshotExportOrigin;
+
+    let (client, store, database) = test_store("historical_snapshot_fence").await;
+    let archive = b"same archived bytes across claims";
+    let (reference, digest) = sealed(archive);
+    let identity =
+        ArchiveIdentity::from_input(reference.clone(), digest, archive.len() as u64).unwrap();
+    let now = DateTime::now();
+    let sandbox = "sbx_historical_snapshots";
+    let stage = |claim_fence| {
+        ManifestDoc::historical_snapshot_fixture(
+            sandbox,
+            &identity,
+            SnapshotExportOrigin {
+                capture_epoch: 7,
+                claim_fence,
+            },
+            now,
+        )
+        .unwrap()
+    };
+    let mut abandoned = stage(4);
+    abandoned.cleanup_after = now;
+    let mut published = stage(5);
+    published.state = ArchiveState::Published;
+    published.upload_confirmed = true;
+    assert_ne!(abandoned.object_key, published.object_key);
+    for manifest in [&abandoned, &published] {
+        store
+            .objects
+            .upload(&manifest.object_key, upload(archive.to_vec()))
+            .await
+            .unwrap();
+        seed_manifest(&store, manifest).await;
+    }
+
+    assert_eq!(store.cleanup_due(now.to_system_time()).await.unwrap(), 1);
+    assert!(store
+        .manifests
+        .find_one(doc! {"_id": &abandoned.id})
+        .await
+        .unwrap()
+        .is_none());
+    let fence = store
+        .tombstones
+        .find_one(doc! {"_id": &abandoned.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fence.get_str("object_key").unwrap(), abandoned.object_key);
+    assert!(store
+        .objects
+        .download(
+            &abandoned.object_key,
+            &reference,
+            &identity.sha256,
+            identity.size_bytes
+        )
+        .await
+        .is_err());
+
+    let reader = store.for_sandbox(sandbox).unwrap();
+    assert_eq!(
+        bytes(reader.download(&reference).await.unwrap())
+            .await
+            .unwrap(),
+        archive
+    );
+    let row = store
+        .manifests
+        .find_one(doc! {"_id": &published.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(super::super::model::read_manifest(row).unwrap(), published);
     client.database(&database).drop().await.unwrap();
 }
