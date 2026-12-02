@@ -1672,6 +1672,12 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn successor_reconciles_cold_allocation_on_either_side_of_provider_application() {
+        cold_dispatch::assert_cold_allocation_reconciled().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn zero_epoch_predecessor_cannot_advance_sandbox_custody() {
         cold_dispatch::assert_zero_epoch_predecessor_cannot_advance_sandbox_custody().await;
     }

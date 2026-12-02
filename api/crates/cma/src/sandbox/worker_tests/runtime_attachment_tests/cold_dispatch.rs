@@ -23,13 +23,21 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
 use crate::sandbox::worker::{SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig};
+use crate::sandbox::worker_tests::base_creation::{
+    ColdAllocationFault, ColdAllocationInterruption,
+};
 use crate::sandbox::worker_tests::harness::{
     fenced_mongo::{Fixture, LeaseTiming},
     Harness,
 };
 use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
 
+#[path = "cold_replay_tests.rs"]
+mod cold_replay_tests;
+pub(in crate::sandbox::worker_tests) use cold_replay_tests::assert_cold_allocation_reconciled;
+
 struct AllocationCounter {
+    fault: Option<Arc<ColdAllocationFault>>,
     adapter: Arc<dyn SandboxAdapter>,
     calls: AtomicUsize,
 }
@@ -49,7 +57,14 @@ impl SandboxAdapter for AllocationCounter {
         runtime: &RuntimeProvisionRequest,
         home: &HomeVolumeRequest,
     ) -> layer3_adapter::Result<HomeVolumeRequest> {
-        self.adapter.reserve_home_request(runtime, home).await
+        let mut request = self.adapter.reserve_home_request(runtime, home).await?;
+        if self.fault.is_some() && request.scope.is_none() {
+            request.scope = self
+                .adapter
+                .home_volumes()
+                .and_then(|store| store.allocation_scope());
+        }
+        Ok(request)
     }
 
     async fn provision(&self, spec: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
@@ -62,7 +77,34 @@ impl SandboxAdapter for AllocationCounter {
         request: &RuntimeProvisionRequest,
     ) -> layer3_adapter::Result<RuntimeHandle> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.adapter.provision_runtime(request).await
+        let effect = self.adapter.provision_runtime(request);
+        match &self.fault {
+            Some(fault) => fault.provision(request, effect).await,
+            None => effect.await,
+        }
+    }
+
+    async fn runtime_status(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+        self.adapter.runtime_status(handle).await
+    }
+
+    async fn inspect_runtime_after(
+        &self,
+        request: &layer3_adapter::RuntimeAdoptionRequest,
+        admission: &layer3_adapter::InspectionAdmission,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.adapter.inspect_runtime_after(request, admission).await
+    }
+
+    async fn bootstrap_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &layer3_adapter::wire::v4::BootstrapRuntimeRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::wire::v4::BootstrapRuntimeResponse> {
+        self.adapter.bootstrap_runtime(handle, request).await
     }
 
     async fn reconnect_agent(
@@ -132,6 +174,59 @@ async fn sandbox_row(fixture: &Fixture) -> Document {
         .unwrap()
 }
 
+async fn admit_cold_fixture(sandbox: layer2_core::sandbox::Sandbox) -> Fixture {
+    let mut fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+    fixture
+        .rows
+        .delete_one(doc! { "_id": fixture.ctx.resource_id() })
+        .await
+        .unwrap();
+    let name = sandbox.name.clone();
+    let id = sandbox.id.clone();
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    let store = Arc::new(fixture.store.clone());
+    let profiles = MongoProfileStore::open(&fixture.client, &fixture.rows.namespace().db)
+        .await
+        .unwrap();
+    profiles
+        .seed_default_profiles(
+            &DefaultProfileSpec {
+                cpu_millis: 1_000,
+                memory_mib: 1_024,
+                agent_model: "fixture-model".into(),
+                agent_effort: ThinkingEffort::High,
+            },
+            ProfileCapacityBounds {
+                min_cpu_millis: 100,
+                max_cpu_millis: 8_000,
+                min_memory_mib: 128,
+                max_memory_mib: 16_384,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    store
+        .admit_sandbox(
+            SandboxAdmission::new(
+                sandbox,
+                SandboxAdmissionName::Allocate(name),
+                1,
+                layer2_core::now_rfc3339(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    fixture.ctx = store
+        .read_admitted_sandbox_operation(&id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    fixture
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FirstSweep {
     AfterDeadline,
@@ -146,57 +241,13 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         FirstSweep::RestartFromRollback,
         FirstSweep::RecordedDispatch,
     ] {
-        let mut fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
-        fixture
-            .rows
-            .delete_one(doc! { "_id": fixture.ctx.resource_id() })
-            .await
-            .unwrap();
         let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
         let mut sandbox = harness.create().await;
         sandbox.name = "cold-rollback".into();
-        let id = sandbox.id.clone();
-        let shard = layer2_core::sandbox_shard_id(id.as_str());
-        let store = Arc::new(fixture.store.clone());
-        let profiles = MongoProfileStore::open(&fixture.client, &fixture.rows.namespace().db)
-            .await
-            .unwrap();
-        profiles
-            .seed_default_profiles(
-                &DefaultProfileSpec {
-                    cpu_millis: 1_000,
-                    memory_mib: 1_024,
-                    agent_model: "fixture-model".into(),
-                    agent_effort: ThinkingEffort::High,
-                },
-                ProfileCapacityBounds {
-                    min_cpu_millis: 100,
-                    max_cpu_millis: 8_000,
-                    min_memory_mib: 128,
-                    max_memory_mib: 16_384,
-                },
-                &[],
-            )
-            .await
-            .unwrap();
-        store.install_sandbox_admission_routing_fixture().unwrap();
-        store
-            .admit_sandbox(
-                SandboxAdmission::new(
-                    sandbox,
-                    SandboxAdmissionName::Allocate("cold-rollback".into()),
-                    1,
-                    layer2_core::now_rfc3339(),
-                )
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut claim = store
-            .read_admitted_sandbox_operation(&id, shard)
-            .await
-            .unwrap()
-            .unwrap();
+        let mut fixture = admit_cold_fixture(sandbox).await;
+        let id = fixture.ctx.sandbox_id.clone();
+        let store = fixture.store.clone();
+        let mut claim = fixture.ctx.clone();
         assert!(claim.owner_epoch > 0);
         if scenario == FirstSweep::RecordedDispatch {
             assert_eq!(
@@ -238,6 +289,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         let (_, dispatch) = routing(&fixture, member);
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let adapter = Arc::new(AllocationCounter {
+            fault: None,
             adapter: harness.adapter.clone(),
             calls: AtomicUsize::new(0),
         });
