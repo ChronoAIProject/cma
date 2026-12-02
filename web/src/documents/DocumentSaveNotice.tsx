@@ -4,16 +4,19 @@ import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '.
 import './DocumentSaveNotice.css';
 
 export function DocumentSaveButton({
+  ref,
   unavailable,
   pending,
   onSave,
 }: {
+  readonly ref: Ref<HTMLButtonElement>;
   readonly unavailable: boolean;
   readonly pending: boolean;
   readonly onSave: () => Promise<void>;
 }) {
   return (
     <Button
+      ref={ref}
       size="sm"
       variant="primary"
       disabled={unavailable && !pending}

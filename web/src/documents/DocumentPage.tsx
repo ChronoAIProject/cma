@@ -105,7 +105,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   });
   const saveFocus = useFocusRecovery({
     rootRef: pageRoot,
-    keys: ['save'],
+    keys: ['save', 'retry-save'],
     fallbackRef: owner && !preview && !conflict ? titleInput : error ? reloadButton : backButton,
   });
   useEffect(() => {
@@ -261,7 +261,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <DocumentTitle
               ref={titleInput}
               title={title}
-              owner={owner}
+              reading={!owner || preview}
               editable={owner && !preview && !conflict}
               saving={busy}
               onChange={setTitle}
@@ -351,7 +351,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                 />
               ) : null}
               {owner ? (
-                <DocumentSaveButton unavailable={!canSave} pending={!!intent} onSave={save} />
+                <DocumentSaveButton
+                  ref={saveFocus.itemRef('save')}
+                  unavailable={!canSave}
+                  pending={!!intent}
+                  onSave={save}
+                />
               ) : null}
             </div>
           </div>
@@ -416,7 +421,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && intent ? (
         <DocumentSaveNotice
           text={markdown}
-          ref={saveFocus.itemRef('save')}
+          ref={saveFocus.itemRef('retry-save')}
           busy={busy}
           canRetry={canSave}
           error={error}

@@ -88,10 +88,15 @@ it.each(['title', 'body', 'both'])(
     back();
     fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
     expect(screen.getByLabelText('Document content')).toBe(body);
-    expect(title).toHaveValue(kind === 'body' ? 'Saved title' : 'Changed title');
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: kind === 'body' ? 'Saved title' : 'Changed title',
+      }),
+    ).toBeVisible();
     expect(body).toHaveValue(kind === 'title' ? '# Saved body' : '# Changed body');
     expect(api.update).not.toHaveBeenCalled();
-    expect(title).toBeDisabled();
+    expect(title).not.toBeInTheDocument();
   },
 );
 
@@ -221,7 +226,7 @@ it('replaces the viewer scope immediately and leaves a read-only viewer unguarde
   expect(screen.queryByDisplayValue('Private draft')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Stay' })).not.toBeInTheDocument();
   expect(unloadBlocked()).toBe(false);
-  expect(await screen.findByLabelText('Document title')).toHaveValue(view.title);
+  expect(await screen.findByRole('heading', { level: 1, name: view.title })).toBeVisible();
   back();
   expect(screen.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
 });
