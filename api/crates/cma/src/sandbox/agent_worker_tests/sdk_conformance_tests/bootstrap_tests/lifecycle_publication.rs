@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoProfileStore, MongoSandboxStore};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentWorkClaimError, SandboxStoreError};
@@ -126,7 +126,10 @@ impl Fixture {
                 .unwrap()
                 .with_workspace_authority_retry(enabled),
         );
-        let bootstrap = BootstrapHarness::with_store(store, None).await;
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let profiles = MongoProfileStore::open(&client, &database).await.unwrap();
+        let bootstrap =
+            BootstrapHarness::with_worker_config(store, &profiles, |config| config).await;
         Self {
             admin,
             app,

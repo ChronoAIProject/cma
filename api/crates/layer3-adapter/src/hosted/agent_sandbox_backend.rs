@@ -49,22 +49,6 @@ super::adapter::native_hosted_backend! {
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         Some(binding::MAX_ASSIGNMENTS.saturating_sub(self.assignments.lock().unwrap().len()))
     }
-    async fn challenge_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &crate::owner_protocol::SandboxTransportOwner,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.transport.challenge_sandbox_owner(handle, owner).await
-    }
-
-    async fn confirm_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
-        self.transport.confirm_sandbox_owner(handle, confirmation).await
-    }
-
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -294,6 +278,14 @@ super::adapter::native_hosted_backend! {
         handle: &RuntimeHandle,
     ) -> Result<Option<crate::RuntimeTermination>> {
         self.client.runtime_termination(handle).await
+    }
+
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
     }
 
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {

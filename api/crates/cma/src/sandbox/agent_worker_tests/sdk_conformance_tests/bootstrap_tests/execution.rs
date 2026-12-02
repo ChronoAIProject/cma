@@ -12,9 +12,15 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
     h.backend.record_receiver_observations();
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
+    let original_lease = h
+        .store
+        .startup_lease_for_test(&agent.id)
+        .expect("the admitted startup lease");
+    let mut expected = agent.clone();
+    expected.hydrate_operation_lease(Some(original_lease));
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     let waiting = h.stored(&agent.id).await;
-    assert_eq!(waiting, agent);
+    assert_eq!(waiting, expected);
     assert!(waiting.has_no_runtime_effects());
     fixture.ready().await;
     let claim = try_claim_memory_startup(h, &agent).await.unwrap();
@@ -61,53 +67,95 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
             )));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effects() {
-    let fixture = BootstrapHarness::new().await;
-    let h = &fixture.harness;
-    let agent = fixture.admit(None).await;
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+    use std::sync::atomic::AtomicBool;
+    use tokio::sync::Notify;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let waiting = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    options.command_event_handler = Some(EventHandler::callback({
+        let (armed, waiting, release) = (armed.clone(), waiting.clone(), release.clone());
+        move |event| {
+            if matches!(event, CommandEvent::Started(ref event) if event.command_name == "abortTransaction")
+                && armed.swap(false, Ordering::SeqCst)
+            {
+                // Keep the failed production startup observation in flight until Stop is durable.
+                waiting.notify_one();
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(async {
+                        tokio::time::timeout(Duration::from_secs(10), release.notified())
+                            .await
+                            .expect("publish Stop before returning the missed startup claim");
+                    });
+                });
+            }
+        }
+    }));
+    let fixture = super::claims::ScopedBootstrap::with_client(
+        mongodb::Client::with_options(options).unwrap(),
+    )
+    .await;
+    let h = &fixture.bootstrap.harness;
+    let agent = fixture.bootstrap.admit(None).await;
+    let _owner = fixture.authority(&agent).await;
+    let pending = h.stored(&agent.id).await;
     let before = h.backend.requests().await.len();
-    tokio::join!(h.run(&agent.id, h.now), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let current = h.stored(&agent.id).await;
-        h.store
-            .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&current),
-                reason: AgentStopReason::Owner,
-                requested_at: rfc3339_at(h.now),
-            })
+    armed.store(true, Ordering::SeqCst);
+    let attempt = tokio::spawn({
+        let worker = h.worker.clone();
+        let id = agent.id.clone();
+        async move { worker.run_one(&id, SystemTime::now()).await.unwrap() }
+    });
+    tokio::time::timeout(Duration::from_secs(10), waiting.notified())
+        .await
+        .expect("observe the unready parent in the routed startup attempt");
+    assert_eq!(h.stored(&agent.id).await, pending);
+    assert_eq!(h.backend.requests().await.len(), before);
+    let stop_at = rfc3339_at(SystemTime::now());
+    h.store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&pending),
+            reason: AgentStopReason::Owner,
+            requested_at: stop_at,
+        })
+        .await
+        .unwrap();
+    let closing = h.stored(&agent.id).await;
+    assert_eq!(closing.status, AgentStatus::Stopping);
+    assert!(closing.operation_fence() > pending.operation_fence());
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), attempt)
+        .await
+        .expect("finish the preempted startup attempt")
+        .unwrap();
+    if h.stored(&agent.id).await.status == AgentStatus::Stopping {
+        h.worker
+            .run_one(&agent.id, SystemTime::now())
             .await
             .unwrap();
-    });
-    assert!(h
-        .worker
-        .run_one(&agent.id, h.now + Duration::from_secs(1))
-        .await
-        .unwrap());
-    for _ in 0..2 {
-        assert!(h
-            .worker
-            .run_one(&agent.id, h.now + Duration::from_secs(1))
-            .await
-            .unwrap());
     }
     let stopped = h.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
     assert!(stopped.has_no_runtime_effects());
     h.store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(h.now + Duration::from_secs(5)),
+            requested_at: rfc3339_at(SystemTime::now()),
         })
         .await
         .unwrap();
-    for _ in 0..4 {
-        assert!(h
-            .worker
-            .run_one(&agent.id, h.now + Duration::from_secs(5))
-            .await
-            .unwrap());
-    }
+    h.worker
+        .run_one(&agent.id, SystemTime::now())
+        .await
+        .unwrap();
     let deleted = h.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
     assert!(deleted.has_no_runtime_effects());
@@ -121,6 +169,7 @@ async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effe
         WorktreeStatus::Removed
     );
     assert_eq!(h.backend.requests().await.len(), before);
+    fixture.database.drop().await.unwrap();
 }
 
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture as StartupFixture;

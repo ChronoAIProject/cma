@@ -8,6 +8,18 @@ use std::{
 pub(super) static FAULTS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
+pub(super) fn point(config: &RuntimeConfig, name: &str) -> Result<()> {
+    let mut points = FAULTS.lock().unwrap();
+    if points
+        .get(&config.state_root)
+        .is_some_and(|point| *point == name)
+    {
+        points.remove(&config.state_root);
+        return Err(RuntimeError::unavailable("injected_crash", name));
+    }
+    Ok(())
+}
+
 fn skill(config: &RuntimeConfig, version: &str) -> layer3_adapter::AgentSkill {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(&mut bytes);
