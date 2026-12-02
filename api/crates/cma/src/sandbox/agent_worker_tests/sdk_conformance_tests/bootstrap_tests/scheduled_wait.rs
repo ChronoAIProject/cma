@@ -134,7 +134,12 @@ async fn claim_as(
     h.store
         .claim_in(&scope, &candidate, now, None)
         .await
-        .unwrap()
+        .unwrap_or_else(|error| {
+            panic!(
+                "startup claim failed: {} ({:?})",
+                error.store_error, error.detail
+            )
+        })
 }
 
 pub(super) async fn exercise_readiness_preserves_startup_custody() {
