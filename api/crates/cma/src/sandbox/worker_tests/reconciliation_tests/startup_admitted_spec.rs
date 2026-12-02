@@ -1,62 +1,70 @@
 use super::*;
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_keeps_the_admitted_image_when_the_runtime_default_changes() {
-    let new_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let fixture = FencedNativeStartup::open(false, false, Some(new_default.clone())).await;
-    let binding = fixture.original.runtime.as_ref().unwrap();
-    assert_ne!(binding.runtime_version, new_default);
-    fixture.control.other_gate.add_permits(64);
-    fixture.control.status_gate.add_permits(16);
+fn startup_keeps_the_admitted_image_when_the_runtime_default_changes() {
+    run_native_startup_test(|| async {
+        let new_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let fixture = FencedNativeStartup::open(false, false, Some(new_default.clone())).await;
+        let binding = fixture.original.runtime.as_ref().unwrap();
+        assert_ne!(binding.runtime_version, new_default);
+        fixture.control.other_gate.add_permits(64);
+        fixture.control.status_gate.add_permits(16);
 
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        fixture.reconciler.initialize_before_workers(fixture.now),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-
-    assert!(!fixture.reconciler.binding_is_held(&fixture.original.id));
-    fixture.control.assert_siblings_settled();
-    let retained = fixture
-        .store
-        .inner
-        .get_sandbox(&fixture.original.id)
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            fixture.reconciler.initialize_before_workers(fixture.now),
+        )
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(retained, fixture.original);
-    let updates =
-        layer2_core::sandbox::SandboxRuntimeUpdateService::new(fixture.store.clone(), new_default);
-    assert!(updates.can_update(&retained));
-    assert!(retained.runtime_update_request().is_none());
-    {
-        let state = fixture.native.api.state.lock().unwrap();
-        assert_eq!(state.assignments.len(), 1);
-        assert_eq!(
-            state.rows[api::MEMBER]["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
-            binding.runtime_version
+
+        assert!(!fixture.reconciler.binding_is_held(&fixture.original.id));
+        fixture.control.assert_siblings_settled();
+        let retained = fixture
+            .store
+            .inner
+            .get_sandbox(&fixture.original.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retained, fixture.original);
+        let updates = layer2_core::sandbox::SandboxRuntimeUpdateService::new(
+            fixture.store.clone(),
+            new_default,
         );
-    }
-    fixture.drop_database().await;
+        assert!(updates.can_update(&retained));
+        assert!(retained.runtime_update_request().is_none());
+        {
+            let state = fixture.native.api.state.lock().unwrap();
+            assert_eq!(state.assignments.len(), 1);
+            assert_eq!(
+                state.rows[api::MEMBER]["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
+                binding.runtime_version
+            );
+        }
+        fixture.drop_database().await;
+    });
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_holds_admitted_spec_drift_without_adopting_or_reclaiming_the_runtime() {
-    check_startup_spec_drift("/spec/operatingMode", None).await;
+fn startup_holds_admitted_spec_drift_without_adopting_or_reclaiming_the_runtime() {
+    run_native_startup_test(|| async {
+        check_startup_spec_drift("/spec/operatingMode", None).await;
+    });
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_holds_admitted_native_vct_memory_request_drift() {
-    check_startup_spec_drift(
-        "/spec/podTemplate/spec/containers/0/resources/requests/memory",
-        Some(json!("4095Mi")),
-    )
-    .await;
+fn startup_holds_admitted_native_vct_memory_request_drift() {
+    run_native_startup_test(|| async {
+        check_startup_spec_drift(
+            "/spec/podTemplate/spec/containers/0/resources/requests/memory",
+            Some(json!("4095Mi")),
+        )
+        .await;
+    });
 }
 
 async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Value>) {
