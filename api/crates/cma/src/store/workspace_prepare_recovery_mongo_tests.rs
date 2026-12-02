@@ -408,12 +408,13 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
     proposed.work.reset_schedule(NOW.into());
     proposed.ready_at = None;
     proposed.resolved_commit = None;
+    let admitted_at = layer2_core::rfc3339_at(SystemTime::now());
     store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
             workspace: proposed.clone(),
             kind: WorkspaceAdmissionKind::Manual,
-            event_at: NOW.into(),
+            event_at: admitted_at.clone(),
         })
         .await
         .unwrap();
@@ -428,7 +429,7 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
         mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone()).unwrap()
     };
     let original = read_lease().await;
-    let now = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+    let now = mongodb::bson::DateTime::parse_rfc3339_str(&admitted_at)
         .unwrap()
         .timestamp_millis();
     assert_eq!(original.op_kind, MajorOpKind::CreateWorkspace);
@@ -450,7 +451,13 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
     };
     let creating = claim().await;
     let (create_lease, _) = store.workspace_operation(&creating).await.unwrap();
-    let remove = || store.begin_workspace_removal(&proposed.id, &proposed.owner, NOW.into());
+    let remove = || {
+        store.begin_workspace_removal(
+            &proposed.id,
+            &proposed.owner,
+            layer2_core::rfc3339_at(SystemTime::now()),
+        )
+    };
     let first = remove().await.unwrap();
     let successor = read_lease().await;
     assert_eq!(first.status, WorkspaceStatus::Removing);
@@ -1092,8 +1099,17 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
             .unwrap();
         store.create_worktree(admitted_worktree).await.unwrap();
 
+        // Inject row drift beneath the public creation port, which correctly
+        // refuses registration on Paused and Retired parents.
+        let admitted_row = store
+            .agents
+            .find_one(doc! {"_id": admitted_agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
         let other_agent = agent(&parent, "agt_substitute", AgentStatus::Deleted);
-        store.create_agent(other_agent.clone()).await.unwrap();
+        let other_row = crate::store::agents::agent_document(&other_agent).unwrap();
+        store.agents.insert_one(other_row).await.unwrap();
         assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
         store
             .agents
@@ -1131,7 +1147,7 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
             .get("pending_dir_tombstones")
             .is_none());
 
-        store.create_agent(admitted_agent).await.unwrap();
+        store.agents.insert_one(admitted_row).await.unwrap();
         let receipt = remove().await.unwrap();
         assert_eq!(receipt.status, WorkspaceStatus::Removed);
         store.create_workspace(successor.clone()).await.unwrap();

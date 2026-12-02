@@ -363,11 +363,71 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         )
         .await
         .unwrap();
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let at = rfc3339_at(SystemTime::now());
+    let parent_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let agent_before = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let history_before = store.agent_log(&agent.id, 0, 10).await.unwrap();
+    let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    let filter = doc! {"_id": agent.id.as_str()};
+    for workspace_name in [None, Some("wrong-workspace")] {
+        if let Some(workspace_name) = workspace_name {
+            store
+                .agents
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {"startup_open_payload": {
+                        "rt_op_id": "c".repeat(64),
+                        "resources": {"agent_id": agent.id.as_str(), "worktree": {
+                            "workspace": workspace_name, "name": &worktree.name,
+                        }},
+                    }}},
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            store
+                .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            store.get_workspace(&removed.id).await.unwrap().as_ref(),
+            Some(&removed)
+        );
+        assert_eq!(
+            store.get_workspace(&sibling.id).await.unwrap().as_ref(),
+            Some(&sibling)
+        );
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(&agent_before)
+        );
+        assert_eq!(
+            store.get_worktree(&worktree.id).await.unwrap().as_ref(),
+            Some(&worktree)
+        );
+        assert_eq!(
+            store.get_sandbox(&parent.id).await.unwrap().as_ref(),
+            Some(&parent_before)
+        );
+        assert_eq!(
+            store.agent_log(&agent.id, 0, 10).await.unwrap(),
+            history_before
+        );
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+            events_before
+        );
+        assert!(backend.requests().await.is_empty());
+    }
+
     // A materialized Worktree needs its original Open identity for offline purge.
     store
         .agents
         .update_one(
-            doc! {"_id": agent.id.as_str()},
+            filter,
             doc! {"$set": {"startup_open_payload": {
                 "rt_op_id": "c".repeat(64),
                 "resources": {"agent_id": agent.id.as_str(), "worktree": {
@@ -378,8 +438,6 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .await
         .unwrap();
 
-    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let at = rfc3339_at(SystemTime::now());
     let receipt = store
         .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
         .await

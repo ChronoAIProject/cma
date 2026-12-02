@@ -546,6 +546,7 @@ async fn refuse_unqualified_child_delete(
     let database = &fixture.scoped.database;
     let agents = database.collection::<Document>("agents");
     let sandboxes = database.collection::<Document>("sandboxes");
+    let worktrees = database.collection::<Document>("worktrees");
     let filter = doc! {"_id": fixture.agent.id.as_str()};
     let parent = doc! {"_id": fixture.agent.sandbox_id.as_str()};
     let tombstones = |row: Document| row.get("pending_dir_tombstones").cloned();
@@ -563,6 +564,8 @@ async fn refuse_unqualified_child_delete(
         },
         doc! {"$set": {"agent_settled_operation.operation_id": "wrong-operation"}},
         doc! {"$set": {"agent_settled_operation.op_fence": 0_i64}},
+        doc! {"$set": {"agent_settled_operation.observation_generation": 0_i64}},
+        doc! {"$set": {"agent_delete_finality.receipt.rt_op_id": "wrong-purge-key"}},
         doc! {"$set": {"agent_delete_finality.receipt.slot": "agt_other_incarnation"}},
     ] {
         let corrupted = agents.update_one(filter.clone(), mutation).await.unwrap();
@@ -596,5 +599,49 @@ async fn refuse_unqualified_child_delete(
             .await
             .unwrap();
         assert_eq!(restored.matched_count, 1);
+    }
+
+    let tree_filter = doc! {"_id": fixture.agent.worktree_id.as_str()};
+    let tree = worktrees
+        .find_one(tree_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut substitute = tree.clone();
+    substitute.insert("_id", "wkt_same_path_substitute");
+    for replacement in [None, Some(&substitute)] {
+        worktrees.delete_one(tree_filter.clone()).await.unwrap();
+        if let Some(row) = replacement {
+            worktrees.insert_one(row).await.unwrap();
+        }
+        assert_eq!(
+            super::settlement_fixture::run_next_removal_pass(worker, &harness.workspace.id).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(fixture.scoped.row(&fixture.agent.id).await, original);
+        assert_eq!(
+            harness
+                .store
+                .get_workspace(&harness.workspace.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorkspaceStatus::Removing
+        );
+        assert_eq!(
+            tombstones(sandboxes.find_one(parent.clone()).await.unwrap().unwrap()),
+            tombstones_before
+        );
+        assert!(removals.lock().unwrap().is_empty());
+        if let Some(row) = replacement {
+            let filter = doc! {"_id": &row["_id"]};
+            assert_eq!(
+                worktrees.find_one(filter.clone()).await.unwrap().as_ref(),
+                Some(row)
+            );
+            assert_eq!(worktrees.delete_one(filter).await.unwrap().deleted_count, 1);
+        }
+        worktrees.insert_one(&tree).await.unwrap();
     }
 }

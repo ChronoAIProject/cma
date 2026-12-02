@@ -139,6 +139,16 @@ pub(in crate::store) fn parse_removal_children(
         }
         children.agents.push(child);
     }
+    if children.worktrees.values().any(|tree| {
+        tree.agent_id.as_ref().is_some_and(|id| {
+            !children
+                .agents
+                .iter()
+                .any(|agent| &agent.id == id && agent.worktree_id == tree.id)
+        })
+    }) {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     Ok(children)
 }
 

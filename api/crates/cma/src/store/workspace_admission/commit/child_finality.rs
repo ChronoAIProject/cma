@@ -1,6 +1,6 @@
 //! Qualify historical and numbered Workspace removal victims.
 
-use layer2_core::sandbox::{Agent, Worktree, WorktreeStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 
 pub(super) fn qualified_child_delete(
     row: &mongodb::bson::Document,
@@ -8,6 +8,15 @@ pub(super) fn qualified_child_delete(
     worktree: Option<&Worktree>,
 ) -> bool {
     use mongodb::bson::Bson;
+
+    if child.status != AgentStatus::Deleted
+        || child.operation_lease().is_some()
+        || child.requested_stop_reason.is_some()
+        || child.conversation.active_turn.is_some()
+        || !child.work.is_settled()
+    {
+        return false;
+    }
 
     // An existing numbered settlement is valid only for the same Agent and
     // Worktree incarnation. The control provider verifies the persisted
@@ -33,10 +42,6 @@ pub(super) fn qualified_child_delete(
             .as_deref()
             .and_then(layer2_core::seconds_from_rfc3339)
             .is_some()
-        && child.operation_lease().is_none()
-        && child.requested_stop_reason.is_none()
-        && child.conversation.active_turn.is_none()
-        && child.work.is_settled()
         && row
             .get("work_pending")
             .is_none_or(|pending| pending == &Bson::Boolean(false))
