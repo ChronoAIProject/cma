@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 const key = 'cma:usage-sign-in-selection';
 const lifetime = 10 * 60 * 1000;
 
@@ -8,7 +9,7 @@ export function saveUsageReturn(principal: string, search: string): void {
     return;
   }
   try {
-    sessionStorage.setItem(
+    tabStorage().setItem(
       key,
       JSON.stringify({
         principal,
@@ -23,7 +24,7 @@ export function saveUsageReturn(principal: string, search: string): void {
 
 export function readUsageReturn(principal: string): string {
   try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    const saved: unknown = JSON.parse(tabStorage().getItem(key) ?? 'null');
     if (
       saved &&
       typeof saved === 'object' &&
@@ -45,7 +46,7 @@ export function readUsageReturn(principal: string): string {
 
 export function clearUsageReturn(): void {
   try {
-    sessionStorage.removeItem(key);
+    tabStorage().removeItem(key);
   } catch {
     console.warn('Could not clear the Usage sign-in selection.');
   }
