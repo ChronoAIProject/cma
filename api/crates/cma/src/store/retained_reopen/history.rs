@@ -1,7 +1,7 @@
 //! Repeat receipts share the lifecycle event's atomic commit and retention.
 use layer2_core::{
     sandbox::{
-        RetainedReopenHistory, RetainedReopenReceipt, RetainedReopenReplay,
+        lifecycle::MajorOpKind, RetainedReopenHistory, RetainedReopenReceipt, RetainedReopenReplay,
         RetainedSuspendedReopenReceipt, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
     },
     SandboxId,
@@ -14,10 +14,12 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use super::{suspended, transaction, ApplyError, MongoSandboxStore, SandboxStoreError};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
     sandbox_events::{event_id, read_event},
     sandbox_mongo::record_bson,
     sandboxes::read_sandbox,
+    work_schema::sandbox_phase_filter,
 };
 
 const RECEIPT: &str = "retained_reopen_receipt";
@@ -69,19 +71,22 @@ fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("repeat retained recovery receipt is invalid".into())
 }
 
+fn receipt_from_event(row: &Document, seq: u64) -> Result<Receipt, SandboxStoreError> {
+    let mut envelope = row.get_document(RECEIPT).map_err(|_| corrupt())?.clone();
+    let seq = i64::try_from(seq).map_err(|_| corrupt())?;
+    if envelope.remove(EVENT_SEQ) != Some(mongodb::bson::Bson::Int64(seq)) {
+        return Err(corrupt());
+    }
+    mongodb::bson::deserialize_from_document(envelope).map_err(|_| corrupt())
+}
+
 fn event_receipt(
     row: &Document,
     parent: &Sandbox,
     last_seq: u64,
 ) -> Result<(RetainedReopenReplay, bool), SandboxStoreError> {
     let event = read_event(row)?;
-    let mut envelope = row.get_document(RECEIPT).map_err(|_| corrupt())?.clone();
-    let seq = i64::try_from(event.seq).map_err(|_| corrupt())?;
-    if envelope.remove(EVENT_SEQ) != Some(mongodb::bson::Bson::Int64(seq)) {
-        return Err(corrupt());
-    }
-    let receipt: Receipt =
-        mongodb::bson::deserialize_from_document(envelope).map_err(|_| corrupt())?;
+    let receipt = receipt_from_event(row, event.seq)?;
     let (replay, personal): (RetainedReopenReplay, bool) = match receipt {
         Receipt::Idle(receipt) => {
             transaction::validate_receipt(&receipt, parent)?;
@@ -110,6 +115,103 @@ fn event_receipt(
         return Err(corrupt());
     }
     Ok((replay, personal))
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn read_admitted_idle_reopen(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(Sandbox, RetainedReopenReceipt)>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox {
+            return Ok(None);
+        }
+        let filter = sandbox_phase_filter("reviving", ctx, ctx.lease.phase, true)?;
+        let mut session = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .await
+            .map_err(super::unavailable)?
+        else {
+            return Ok(None);
+        };
+        let parent = read_sandbox(&row)?;
+        if parent.in_flight_operation() != Some(&ctx.lease) {
+            return Ok(None);
+        }
+        let Some(seq) = row
+            .get_i64(transaction::EVENT_SEQ_FIELD)
+            .ok()
+            .filter(|seq| *seq > 0 && row.get_i64("last_seq").is_ok_and(|last| *seq <= last))
+            .map(|seq| seq as u64)
+        else {
+            return Ok(None);
+        };
+        let Some(event_row) = self
+            .sandbox_events
+            .find_one(doc! { "_id": event_id(&parent.id, seq) })
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .await
+            .map_err(super::unavailable)?
+        else {
+            return Ok(None);
+        };
+        let event = read_event(&event_row)?;
+        if event.sandbox_id != parent.id
+            || event.seq != seq
+            || !matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Failed,
+                    to: SandboxStatus::Reviving
+                }
+            )
+        {
+            return Ok(None);
+        }
+        // First admission stores its receipt on the parent. Repeats carry the
+        // full receipt on the event identified by the current parent's pin.
+        let receipt = if event_row.contains_key(RECEIPT) {
+            match receipt_from_event(&event_row, seq)? {
+                Receipt::Idle(receipt) => receipt,
+                Receipt::Suspended(_) => return Ok(None),
+            }
+        } else {
+            let Some(receipt) = transaction::read_receipt(&row)? else {
+                return Ok(None);
+            };
+            receipt
+        };
+        if !transaction::receipt_matches_admission(&receipt, &parent, &ctx.lease)
+            || event.appended_at != receipt.accepted.accepted_at
+        {
+            return Ok(None);
+        }
+        transaction::validate_receipt(&receipt, &parent)?;
+        let mut runtime = receipt.proof.expected_runtime.clone();
+        runtime.boot_id = Some(receipt.proof.observed_boot.clone());
+        let home_matches = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .is_some_and(|home| {
+                home.identity()
+                    .is_ok_and(|identity| identity == receipt.proof.home_identity)
+            });
+        Ok((home_matches
+            && runtime.provision_generation == Some(ctx.runtime_generation)
+            && parent.runtime.as_ref() == Some(&runtime))
+        .then_some((parent, receipt)))
+    }
 }
 
 pub(in crate::store) async fn read_for_service(

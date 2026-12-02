@@ -143,3 +143,90 @@ async fn idle_reopen_samples_server_time_in_the_admission_session_only() {
     assert!(!replay.iter().any(|(name, cmd)| name == "commitTransaction"
         || (name == "aggregate" && cmd.to_string().contains("now_ms"))));
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn idle_reopen_receiver_reads_the_current_first_or_repeat_admission() {
+    use crate::store::retained_reopen::mongo_fixtures::{
+        legacy_request, reopen_fixture, save_failed_revival,
+    };
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+    use layer2_core::sandbox::store::SandboxStore;
+
+    let (client, name, store) = database().await;
+    let mut request = reopen_fixture(&store, "sbx_s1_receiver_reopen").await;
+    request.proof.observed_boot = "d".repeat(32);
+    let id = request.snapshot.retained.sandbox.id.clone();
+    let shard = sandbox_shard_id(id.as_str());
+    let first = store.admit_retained_reopen(request).await.unwrap();
+    let first_claim = store
+        .read_admitted_sandbox_operation(&id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let (parent, first_receipt) = store
+        .read_admitted_idle_reopen(&first_claim)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_receipt.accepted, first);
+    assert_eq!(parent.in_flight_operation(), Some(&first_claim.lease));
+
+    save_failed_revival(&store, &id).await;
+    let later = store.retained_reopen_snapshot(&id).await.unwrap();
+    let mut request = legacy_request(later, "f".repeat(64));
+    request.proof.observed_boot = "e".repeat(32);
+    request.repeat_authorized = true;
+    let second = store.admit_retained_reopen(request).await.unwrap();
+    assert_ne!(second.operation_id, first.operation_id);
+    let second_claim = store
+        .read_admitted_sandbox_operation(&id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let (parent, second_receipt) = store
+        .read_admitted_idle_reopen(&second_claim)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_receipt.accepted, second);
+    assert_eq!(parent.in_flight_operation(), Some(&second_claim.lease));
+    assert_eq!(
+        store.retained_reopen_receipt(&id).await.unwrap(),
+        Some(first_receipt)
+    );
+    assert!(store
+        .read_admitted_idle_reopen(&first_claim)
+        .await
+        .unwrap()
+        .is_none());
+    let mut stale_attempt = second_claim.clone();
+    stale_attempt.attempt += 1;
+    assert!(store
+        .read_admitted_idle_reopen(&stale_attempt)
+        .await
+        .unwrap()
+        .is_none());
+    let pinned = store
+        .sandboxes
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap()
+        .get_i64(EVENT_SEQ_FIELD)
+        .unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": id.as_str()},
+            doc! {"$set": {EVENT_SEQ_FIELD: pinned - 1}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .read_admitted_idle_reopen(&second_claim)
+        .await
+        .unwrap()
+        .is_none());
+    client.database(&name).drop().await.unwrap();
+}

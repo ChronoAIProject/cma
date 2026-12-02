@@ -23,7 +23,7 @@ use crate::store::{
 };
 
 const OPERATION_PREFIX: &str = "retained-reopen:";
-const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
+pub(super) const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
 
 pub(super) enum Applied {
     Replay(RetainedReopenAccepted),
@@ -76,6 +76,21 @@ pub(super) fn validate_receipt(
         ));
     }
     Ok(())
+}
+
+pub(super) fn receipt_matches_admission(
+    receipt: &RetainedReopenReceipt,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+) -> bool {
+    receipt.accepted.operation_id == lease.op_id
+        && lease.op_id
+            == operation_id(
+                parent,
+                receipt.expected_revision,
+                &receipt.key_sha256,
+                lease.originating_fence(),
+            )
 }
 
 fn receipt_has_operation_authority(receipt: &RetainedReopenReceipt, parent: &Sandbox) -> bool {
