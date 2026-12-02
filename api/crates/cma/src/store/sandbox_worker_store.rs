@@ -1,6 +1,5 @@
 //! Mongo work discovery, lease claims, and terminal sandbox purge.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::store::{
     SandboxStore, SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE,
@@ -9,11 +8,10 @@ use layer2_core::sandbox::SandboxStatus;
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson};
 
-use super::account_erasure::retirement_deferral::{self, purge_due, PurgeError, Removal};
+use super::account_erasure::retirement_deferral::{self, grace, purge_due, PurgeError, Removal};
 use super::account_erasure::PurgeOutcome;
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, signed, start_transaction, CommitOutcome, MongoSandboxStore,
-    DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
 use super::work_claim_authority::without_ledger_maintenance;
@@ -131,17 +129,28 @@ impl SandboxWorkerStore for MongoSandboxStore {
             let Some(mut sandbox) = self.ordinary_work_sandbox(id).await? else {
                 return Ok(None);
             };
-            if !sandbox.work.is_due(&now)
+            let retired = sandbox.status == SandboxStatus::Retired;
+            if (retired && !purge_due(&sandbox, &now))
+                || !sandbox.work.is_due(&now)
                 || sandbox.lifecycle.checkpoint_capture.is_some()
                 || sandbox.retirement_archive_pending()
             {
                 return Ok(None);
             }
-            let expires_at =
-                sandbox
-                    .work
-                    .claim_expiry(self.renewable_work, &now, lease_expires_at.clone())?;
+            let expires_at = sandbox.work.claim_expiry(
+                self.renewable_work || retired,
+                &now,
+                lease_expires_at.clone(),
+            )?;
             let acquisition = super::work_claim_authority::eligible(&expires_at)?;
+            let acquisition = if retired {
+                let Some(fence) = grace::retired_purge_claim(&sandbox, acquisition)? else {
+                    return Ok(None);
+                };
+                fence
+            } else {
+                acquisition
+            };
             let expected = sandbox.revision;
             sandbox
                 .work
@@ -229,82 +238,6 @@ impl SandboxWorkerStore for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
-    pub(crate) async fn purge_sandbox_with_outcome(
-        &self,
-        id: &SandboxId,
-        expected_revision: u64,
-        now: &str,
-    ) -> Result<PurgeOutcome, SandboxStoreError> {
-        let sandbox = self
-            .get_sandbox(id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.revision != expected_revision
-            || sandbox.status != SandboxStatus::Retired
-            || !sandbox.credential.revoke_debt.is_empty()
-            || !purge_due(&sandbox, now)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            if attempt > 0 {
-                tokio::task::yield_now().await;
-            }
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let outcome =
-                match purge_in_transaction(self, id, expected_revision, now, &mut session).await {
-                    Ok(outcome) => outcome,
-                    Err(PurgeError::Conflict) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    Err(PurgeError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(PurgeError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(SandboxStoreError::Unavailable(error.to_string()));
-                    }
-                };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(outcome),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    return if outcome == PurgeOutcome::Purged
-                        && self.get_sandbox(id).await?.is_none()
-                    {
-                        Ok(PurgeOutcome::Purged)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "sandbox purge commit remained unknown: {error}"
-                        )))
-                    };
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(SandboxStoreError::Unavailable(format!(
-            "sandbox purge exhausted its retry budget: {}",
-            last_transient.unwrap_or_else(|| "no driver result".into())
-        )))
-    }
-
     async fn ordinary_work_sandbox(
         &self,
         id: &SandboxId,
@@ -321,7 +254,7 @@ impl MongoSandboxStore {
     }
 }
 
-async fn purge_in_transaction(
+pub(super) async fn purge_in_transaction(
     store: &MongoSandboxStore,
     id: &SandboxId,
     expected_revision: u64,
@@ -482,8 +415,12 @@ async fn purge_in_transaction(
             super::work_publication::sandbox(
                 super::account_erasure::sandbox_claims::without_claim(doc! {
                     "_id": id.as_str(),
+                    "owner": sandbox.owner.as_str(),
                     "revision": signed(expected_revision, "sandbox purge revision")
                         .map_err(|_| PurgeError::Conflict)?,
+                    "status": SandboxStatus::Retired.as_str(),
+                    "op_lease": aggregate.get("op_lease").cloned().unwrap_or(Bson::Null),
+                    "purge_after": sandbox.purge_after.as_deref(),
                 }),
                 id.as_str(),
             )
