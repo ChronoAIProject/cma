@@ -1,12 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ConnectionWizard } from './ConnectionWizard';
-import {
-  connectionClient,
-  isConnectionReport,
-  type ConnectionReport,
-  type ConnectionTarget,
-} from './client';
-import { readWithConnectionCooldown } from './readCooldown';
+import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
+import { readConnectionReadiness } from '../data/connections/readiness';
+import { readWithConnectionCooldown } from '../data/connections/readCooldown';
 
 const ACTION_CHECK_TIMEOUT_MS = 15_000;
 
@@ -96,7 +92,7 @@ export function useConnectionGate(
         readContext === undefined
           ? value.request!.signal
           : AbortSignal.any([value.request!.signal, AbortSignal.timeout(ACTION_CHECK_TIMEOUT_MS)]);
-      const read = () => connectionClient.check(target, undefined, signal);
+      const read = () => readConnectionReadiness(target, signal);
       const report =
         prepared?.() ??
         (await (readContext === undefined

@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bot, botClient } from '../bots/fixtures.test-support';
+import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { GatewayConsumers } from './GatewayConsumers';
 
@@ -36,6 +37,23 @@ it('leaves the consumer list idle without polling', async () => {
   expect(screen.getByRole('tree', { name: 'Consumers' })).toBeVisible();
   expect(client.bots.list).toHaveBeenCalledOnce();
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.bots.list).toHaveBeenCalledOnce();
+});
+
+it('withdraws consumer rows and prevents refresh while session authority is paused', async () => {
+  const client = botClient();
+  const authority = { epoch: 1, ready: true, canRead: () => true };
+  const view = (value: QueryAuthority) => (
+    <QueryIdentity.Provider value={value}>
+      <GatewayConsumers viewer="owner" client={client} onNavigate={vi.fn()} />
+    </QueryIdentity.Provider>
+  );
+  const { rerender } = render(view(authority));
+  await screen.findByRole('button', { name: /Research assistant/ });
+
+  rerender(view({ ...authority, ready: false, canRead: () => false }));
+  expect(screen.queryByRole('button', { name: /Research assistant/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh consumers' })).toBeDisabled();
   expect(client.bots.list).toHaveBeenCalledOnce();
 });
 

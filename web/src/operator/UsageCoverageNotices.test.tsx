@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { describe, expect, it, vi } from 'vitest';
 import { reportFixture } from '../usage/metrics/fixtures.test-support';
 import { Sandboxes } from './Sandboxes';

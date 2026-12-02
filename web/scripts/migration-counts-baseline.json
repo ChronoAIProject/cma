@@ -1,7 +1,7 @@
 {
   ".": {
     "focus": 2,
-    "statusRole": 7,
+    "statusRole": 6,
     "busyState": 1,
     "abortController": 5,
     "visibilityListener": 3,
@@ -15,7 +15,7 @@
     "abortController": 54,
     "visibilityListener": 20,
     "storage": 27,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "api": {
     "focus": 0,
@@ -57,8 +57,8 @@
     "focus": 1,
     "statusRole": 6,
     "busyState": 3,
-    "abortController": 5,
-    "visibilityListener": 1,
+    "abortController": 4,
+    "visibilityListener": 0,
     "storage": 9,
     "widgetRole": 0
   },
@@ -102,9 +102,9 @@
     "focus": 11,
     "statusRole": 8,
     "busyState": 5,
-    "abortController": 13,
+    "abortController": 0,
     "visibilityListener": 0,
-    "storage": 5,
+    "storage": 0,
     "widgetRole": 0
   },
   "landing": {
@@ -118,7 +118,7 @@
   },
   "operator": {
     "focus": 13,
-    "statusRole": 20,
+    "statusRole": 19,
     "busyState": 10,
     "abortController": 8,
     "visibilityListener": 0,
@@ -164,7 +164,7 @@
   "resources": {
     "focus": 3,
     "statusRole": 26,
-    "busyState": 4,
+    "busyState": 3,
     "abortController": 17,
     "visibilityListener": 2,
     "storage": 15,
@@ -190,11 +190,11 @@
   },
   "services": {
     "focus": 21,
-    "statusRole": 38,
-    "busyState": 12,
-    "abortController": 11,
+    "statusRole": 37,
+    "busyState": 13,
+    "abortController": 6,
     "visibilityListener": 0,
-    "storage": 12,
+    "storage": 1,
     "widgetRole": 1
   },
   "shell": {
@@ -203,7 +203,7 @@
     "busyState": 0,
     "abortController": 3,
     "visibilityListener": 4,
-    "storage": 5,
+    "storage": 0,
     "widgetRole": 3
   },
   "theme": {
@@ -212,7 +212,7 @@
     "busyState": 0,
     "abortController": 0,
     "visibilityListener": 0,
-    "storage": 4,
+    "storage": 0,
     "widgetRole": 0
   },
   "trigger-publisher": {
@@ -239,7 +239,7 @@
     "busyState": 1,
     "abortController": 9,
     "visibilityListener": 2,
-    "storage": 4,
+    "storage": 0,
     "widgetRole": 0
   },
   "vocabulary": {

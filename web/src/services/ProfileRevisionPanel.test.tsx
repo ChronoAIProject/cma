@@ -44,12 +44,7 @@ function setup({
   const panel = (channel: Channel = revisionChannel, subject = 'local-owner', writable = true) => (
     <RelayCapabilitiesProvider
       key={subject}
-      session={{
-        authenticated: true,
-        subject: subject,
-        permissions: [],
-        expires_at: 9_999_999_999,
-      }}
+      session={{ authenticated: true, subject, permissions: [], expires_at: 9_999_999_999 }}
       denied={denied}
     >
       <ProfileRevisionPanel

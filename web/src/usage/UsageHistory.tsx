@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Cma, SandboxUsageEvents } from '@cma/client';
+import { useRef, useState } from 'react';
+import type { Cma } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Table, TableCell } from '../ui/Table';
 import { stateWord } from '../operator/records';
+import { useUsageHistory } from '../data/usage';
 import { uptime, usageTime } from './format';
 
 export function UsageHistory({
@@ -17,35 +18,17 @@ export function UsageHistory({
 }) {
   const [request, setRequest] = useState<{ cursor?: string }>({});
   const { cursor } = request;
-  const load = useCallback(
-    (signal: AbortSignal) => client.events(id, { ...request, limit: 50, signal }),
-    [client, id, request],
-  );
-  const [stored, setStored] = useState<
-    { load: typeof load } & ({ kind: 'success'; page: SandboxUsageEvents } | { kind: 'error' })
-  >();
+  const query = useUsageHistory(client, id, cursor);
   const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal).then(
-      (page) => {
-        if (!controller.signal.aborted) setStored({ load, kind: 'success', page });
-      },
-      () => {
-        if (!controller.signal.aborted) setStored({ load, kind: 'error' });
-      },
-    );
-    return () => controller.abort();
-  }, [load]);
-  const result = stored?.load === load ? stored : undefined;
-  const page = result?.kind === 'success' ? result.page : undefined;
+  const failed = query.isError && !query.isFetching;
+  const page = !failed && !query.isFetching ? query.data : undefined;
   // The ledger identifies a transaction by Sandbox and revision. Distinct
   // checkpoints can have identical times and resource quantities.
   const transactions = new Map(page?.items.map((event) => [event.transaction_id, event]));
   const next = page?.next;
   function retry() {
     close.current?.focus();
-    setRequest({ cursor });
+    void query.refetch();
   }
   return (
     <section aria-label="Sandbox usage history">
@@ -54,7 +37,7 @@ export function UsageHistory({
       <Button ref={close} onClick={onClose}>
         Close history
       </Button>
-      {result?.kind === 'error' ? (
+      {failed ? (
         <Alert
           tone="error"
           title="History unavailable"
@@ -65,7 +48,7 @@ export function UsageHistory({
       ) : (
         <Table
           label="Usage intervals"
-          loading={!result}
+          loading={!page}
           columns={[
             { header: 'Event' },
             { header: 'Revision' },

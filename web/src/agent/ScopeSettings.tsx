@@ -2,6 +2,7 @@ import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentDetail } from '../api/types';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { Button } from '../ui/Button';
@@ -26,6 +27,7 @@ export function ScopeSettings({
   readonly active?: boolean;
 }) {
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(detail.id, owner);
   const [saved, setSaved] = useState(() => loadScopeUpdate(owner, detail.id));
   const intent = saved.intent;
   const [granted, setGranted] = useState(() => scopes(detail.reach));
@@ -63,7 +65,9 @@ export function ScopeSettings({
     let failures = 0;
     const observer = observeRead(async (signal) => {
       try {
-        const requests = await accessRequests.list(detail.id, signal);
+        const requests = await readDetail('scope-updates', signal, (active) =>
+          accessRequests.list(detail.id, active),
+        );
         if (signal.aborted) return;
         const request = requests.find(({ id }) => id === intent.requestId);
         if (request) {
@@ -81,7 +85,7 @@ export function ScopeSettings({
       return { next, cooldown: next };
     });
     return () => observer.dispose();
-  }, [active, detail.id, intent?.requestId, result?.status]);
+  }, [active, detail.id, intent?.requestId, result?.status, readDetail]);
 
   const save = async () => {
     if (inFlight.current || !owner || saved.error || (!intent && !connections.ready)) return;
@@ -134,7 +138,9 @@ export function ScopeSettings({
     inFlight.current = controller;
     setPending(true);
     try {
-      const current = await client.readAgent(detail.id, { signal: controller.signal });
+      const current = await readDetail('scope', controller.signal, (active) =>
+        client.readAgent(detail.id, { signal: active }),
+      );
       if (controller.signal.aborted) return;
       remember();
       setGranted(scopes(current.reach));

@@ -7,6 +7,7 @@ import {
   type BrowserObservation,
 } from '@cma/client';
 import { Button } from '../../ui/Button';
+import { useAgentDetailRequest } from '../../data/agentDetails/request';
 import { BrowserControl } from './BrowserControl';
 
 type BrowserStatus = BrowserObservation['state'] | 'forbidden' | 'background_paused';
@@ -35,6 +36,7 @@ export function BrowserPanel({
   readonly onReload: () => void;
 }) {
   const scope = useMemo(() => ({ client, agentId, incarnation }), [client, agentId, incarnation]);
+  const readDetail = useAgentDetailRequest(agentId, controlAccountId);
   const [stored, setStored] = useState<{
     scope: typeof scope;
     state: BrowserStatus;
@@ -93,10 +95,12 @@ export function BrowserPanel({
       const request = new AbortController();
       const deadline = setTimeout(() => request.abort(), 4000);
       try {
-        const value = await client.read(
-          agentId,
-          { runtime_incarnation: incarnation, observer, context_id: contextId },
-          { signal: request.signal },
+        const value = await readDetail('browser-observation', request.signal, (signal) =>
+          client.read(
+            agentId,
+            { runtime_incarnation: incarnation, observer, context_id: contextId },
+            { signal },
+          ),
         );
         if (!alive || version !== generation || request.signal.aborted) return;
         if (
@@ -177,7 +181,7 @@ export function BrowserPanel({
       clearInterval(freshness);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [scope, client, agentId, incarnation, active]);
+  }, [scope, client, agentId, incarnation, active, readDetail]);
   const frame = current?.frame;
   const fresh =
     frame &&
