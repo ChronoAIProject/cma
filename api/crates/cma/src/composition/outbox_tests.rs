@@ -338,6 +338,7 @@ async fn retiring_parent(db: &Database, origin: &Origin) {
     db.collection::<Document>("sandboxes")
         .insert_one(doc! {
             "_id": origin.sandbox_id.as_str(), "status": "retiring", "owner": OWNER,
+            "name": origin.sandbox_id.as_str(),
             "op_lease": {
                 "op_id": &origin.op_id, "op_fence": origin.write_fence as i64,
                 "op_kind": "retire_sandbox", "phase": "executing",
