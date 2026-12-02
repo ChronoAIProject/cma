@@ -210,6 +210,10 @@ if (!enabled) {
       expect(downloads).toEqual([]);
       expect(fixture.writes).toEqual([]);
       if (cause === 'access loss') {
+        await page.keyboard.press('Shift+Tab');
+        await expect(page.getByRole('button', { name: 'Back to artifacts' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(page.getByRole('button', { name: 'Reload latest' })).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue(
           'Product brief',

@@ -95,6 +95,7 @@ pub(crate) struct FeatureFlags {
     pub agent_file_preview_peer_identity: bool,
     pub bounded_response_reads: bool,
     pub active_log_proofs: bool,
+    pub legacy_answer_proofs: bool,
     pub bounded_transcript_reads: bool,
     pub privacy_export_enabled: bool,
     pub bounded_usage_reads: bool,

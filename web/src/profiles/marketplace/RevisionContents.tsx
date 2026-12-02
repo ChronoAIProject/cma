@@ -3,6 +3,7 @@ import type { ProfileReference } from '../../api/types';
 import type { ProfileKind } from '../../routing/routes';
 import type { ResolvedProfileName, ResolvedProfileRevision } from './client';
 import { ReferenceLink } from '../ReferenceLink';
+import { effort, permission } from '../../vocabulary/agentSettings';
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
@@ -61,14 +62,6 @@ function References({
   );
 }
 
-const EFFORT = {
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  x_high: 'Very high',
-};
-
 export function RevisionContents({
   value,
   names,
@@ -83,10 +76,8 @@ export function RevisionContents({
     return (
       <dl className="marketplace-facts" data-compact={compact || undefined}>
         <Fact label="Model">{content.model ?? 'Deployment default'}</Fact>
-        <Fact label="Thinking effort">{EFFORT[content.thinkingEffort]}</Fact>
-        <Fact label="How freely it acts">
-          {content.permissionLevel === 'guarded' ? 'Guarded' : 'Autonomous'}
-        </Fact>
+        <Fact label="Thinking effort">{effort.label(content.thinkingEffort)}</Fact>
+        <Fact label="How freely it acts">{permission.label(content.permissionLevel)}</Fact>
         <Fact label="Skills">
           {content.skills.length === 0 ? (
             'None'
