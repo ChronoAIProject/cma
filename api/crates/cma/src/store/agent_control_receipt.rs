@@ -1,8 +1,6 @@
 //! Durable identity for one Mongo agent-control invocation.
 
 use layer2_core::operation_keys::DeterministicKeyTree;
-#[cfg(test)]
-use layer2_core::sandbox::store::AgentControlResult;
 use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
 };
@@ -14,8 +12,6 @@ use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 use super::agent_control_lineage::ControlSnapshot;
-#[cfg(test)]
-use super::agent_control_store::{plan_delete, plan_stop};
 use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
@@ -50,17 +46,6 @@ impl ControlRequest {
         match self {
             Self::Stop(request) => &request.target,
             Self::Delete(request) => &request.target,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn plan(
-        &self,
-        current: Agent,
-    ) -> Result<AgentControlResult, AgentControlStoreError> {
-        match self {
-            Self::Stop(request) => plan_stop(current, request),
-            Self::Delete(request) => plan_delete(current, request),
         }
     }
 
@@ -124,26 +109,6 @@ impl ControlOperation {
             request,
             operation_id,
         })
-    }
-
-    #[cfg(test)]
-    pub(super) fn new(request: ControlRequest) -> Self {
-        let target = request.target();
-        let route = match &request {
-            ControlRequest::Stop(request) => format!("agent-stop-{}", request.reason.as_str()),
-            ControlRequest::Delete(_) => "agent-delete".to_owned(),
-        };
-        // The exact target revision is the admission identity for these
-        // controls. Retrying it keeps the command and receipt identity stable.
-        let key = DeterministicKeyTree::ingress_scope_key(
-            target.owner.as_str(),
-            &route,
-            &format!("{}:{}", target.agent_id, target.expected_revision),
-        );
-        Self {
-            request,
-            operation_id: format!("{CONTROL_OPERATION_PREFIX}{key}"),
-        }
     }
 
     pub(super) fn id(&self) -> &str {
@@ -381,7 +346,6 @@ mod tests {
         };
         let first =
             ControlOperation::for_owner_request(ControlRequest::Delete(delete.clone())).unwrap();
-        let historical = ControlOperation::new(ControlRequest::Delete(delete.clone()));
         delete.requested_at = "2026-01-01T00:00:01Z".into();
         let retried =
             ControlOperation::for_owner_request(ControlRequest::Delete(delete.clone())).unwrap();
@@ -392,7 +356,13 @@ mod tests {
         assert_ne!(first.id(), successor.id());
         let request = ControlRequest::Delete(delete);
         assert!(ControlOperation::restore(request.clone(), first.id().into()).is_ok());
-        assert!(ControlOperation::restore(request.clone(), historical.id().into()).is_ok());
+        let historical_id = format!("ctl_{}", "b".repeat(64));
+        assert_eq!(
+            ControlOperation::restore(request.clone(), historical_id.clone())
+                .unwrap()
+                .id(),
+            historical_id
+        );
         assert!(
             ControlOperation::restore(request.clone(), format!("ctl_{}", "a".repeat(32))).is_ok()
         );

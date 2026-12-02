@@ -17,6 +17,8 @@ use layer2_core::sandbox::{
 use layer2_core::SandboxId;
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 
+use crate::agent_manager::takeover::SandboxOperationAuthority;
+
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
 use super::live_agents::LiveAgentRegistry;
@@ -44,7 +46,13 @@ pub(crate) mod retirement;
 mod retry;
 mod scheduling;
 #[cfg(test)]
-pub(in crate::sandbox) use scheduling::ScopedSandboxOperations;
+pub(in crate::sandbox) use scheduling::receiver_authority::with_fixture_receiver_scope;
+pub(in crate::sandbox) use scheduling::receiver_authority::{
+    image_update_replay_permit, pause_suspend_replay_permit, require_sandbox_provider_placement,
+    revive_resume_replay_permit, stopped_sandbox_provider, with_confirmed_sandbox_receiver,
+};
+#[cfg(test)]
+pub(in crate::sandbox) use scheduling::{ScopedSandboxClaim, ScopedSandboxOperations};
 mod startup_hold;
 mod support;
 
@@ -99,13 +107,17 @@ pub(crate) trait LiveAgentStopper: Send + Sync {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxReceiverCustody: Send + Sync {
-    /// Confirm the current member at the recorded receiver. Transfer can
-    /// return a successor epoch only after durable confirmation.
-    async fn confirm_epoch(
+    /// Return the exact receiver or prove that a cold Create has no dispatch
+    /// under the already committed claim.
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
-        incumbent: &fenced_timeout::OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError>;
+        claim: &fenced_timeout::OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError>;
+
+    fn dispatch_confirmed(&self, claim: &fenced_timeout::OperationContext) {
+        crate::sandbox::scoped_sandbox_effects::trace_dispatch(claim, "custody_confirmed");
+    }
 
     /// An absent historical epoch is passed as zero. The implementation must
     /// durably establish a positive epoch before returning receiver custody.
@@ -302,8 +314,6 @@ pub(crate) struct SandboxWorker {
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
-    reopen_relay: std::sync::OnceLock<std::sync::Weak<crate::agent_manager::relay::Relay>>,
-    reopen_agents: std::sync::OnceLock<Arc<dyn layer2_core::sandbox::store::AgentStore>>,
 }
 
 impl SandboxWorker {
@@ -331,18 +341,7 @@ impl SandboxWorker {
             dependencies,
             config,
             funding,
-            reopen_relay: std::sync::OnceLock::new(),
-            reopen_agents: std::sync::OnceLock::new(),
         })
-    }
-
-    pub(crate) fn install_reopen_relay(
-        &self,
-        relay: &Arc<crate::agent_manager::relay::Relay>,
-        agents: Arc<dyn layer2_core::sandbox::store::AgentStore>,
-    ) {
-        assert!(self.reopen_agents.set(agents).is_ok());
-        assert!(self.reopen_relay.set(Arc::downgrade(relay)).is_ok());
     }
 }
 

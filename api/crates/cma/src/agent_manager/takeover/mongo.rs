@@ -38,6 +38,15 @@ impl MongoOperationGrant {
                 ReceiverTarget::retained_operation(ctx)
             }
             (
+                QuiescenceTarget::Allocation {
+                    claim: None,
+                    controller: None,
+                    ..
+                },
+                MajorOpKind::ProvisionSandbox,
+                OpExecPhase::Executing,
+            ) => self.observe_cold_create(ctx).await?,
+            (
                 QuiescenceTarget::Allocation { .. },
                 MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
                 OpExecPhase::Executing,
@@ -69,6 +78,20 @@ impl MongoOperationGrant {
                 until,
             })
         }))
+    }
+
+    async fn observe_cold_create(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
+        if let Some(parent) = self.store.read_executing_cold_create_receiver(ctx).await? {
+            return Ok(ReceiverTarget::cold_native_create(ctx, &parent));
+        }
+        Ok(self
+            .store
+            .read_executing_create(ctx)
+            .await?
+            .and_then(|parent| ReceiverTarget::allocated_operation(ctx, &parent)))
     }
 
     async fn observe_revive(

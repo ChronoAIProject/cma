@@ -21,6 +21,24 @@ use crate::store::MongoSandboxStore;
 
 #[async_trait::async_trait]
 pub(super) trait RetainedTransitionPermitStore: Sync {
+    fn require_placement(&self, ctx: &OperationContext) -> Result<(), RetainedEffectError>;
+    async fn dispatched_boot(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(String, String)>, SandboxStoreError>;
+    async fn scoped_replay(
+        &self,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        action: layer3_adapter::RuntimeTransitionAction,
+    ) -> Result<Option<RuntimeTransitionPermit>, RetainedEffectError>;
+    async fn stopped_source(
+        &self,
+        ctx: &OperationContext,
+        adapter: &dyn layer3_adapter::SandboxAdapter,
+        adoption: &RuntimeAdoptionRequest,
+    ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, RetainedEffectError>;
+
     async fn read_or_reserve(
         &self,
         ctx: &OperationContext,
@@ -31,6 +49,41 @@ pub(super) trait RetainedTransitionPermitStore: Sync {
 
 #[async_trait::async_trait]
 impl RetainedTransitionPermitStore for MongoSandboxStore {
+    fn require_placement(&self, ctx: &OperationContext) -> Result<(), RetainedEffectError> {
+        require_provider_placement(ctx)
+    }
+    async fn dispatched_boot(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(String, String)>, SandboxStoreError> {
+        Ok(self
+            .read_revive_receiver_dispatch(ctx)
+            .await?
+            .map(|dispatch| (dispatch.runtime_id, dispatch.boot_id)))
+    }
+    async fn scoped_replay(
+        &self,
+        ctx: &OperationContext,
+        _: &Sandbox,
+        action: layer3_adapter::RuntimeTransitionAction,
+    ) -> Result<Option<RuntimeTransitionPermit>, RetainedEffectError> {
+        use crate::sandbox::worker::{pause_suspend_replay_permit, revive_resume_replay_permit};
+        match action {
+            layer3_adapter::RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
+            layer3_adapter::RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
+        }
+        .map_err(super::support::retained_scope_error)
+    }
+    async fn stopped_source(
+        &self,
+        ctx: &OperationContext,
+        _: &dyn layer3_adapter::SandboxAdapter,
+        _: &RuntimeAdoptionRequest,
+    ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, RetainedEffectError> {
+        crate::sandbox::worker::stopped_sandbox_provider(ctx)
+            .map_err(super::support::retained_scope_error)
+    }
+
     async fn read_or_reserve(
         &self,
         ctx: &OperationContext,
@@ -42,7 +95,123 @@ impl RetainedTransitionPermitStore for MongoSandboxStore {
     }
 }
 
+/// The durable dispatch and the outbound payload must name the same receiver.
+pub(super) fn revive_receiver_identity(
+    batch: &super::reopen_owned::RetainedReopenBatch,
+    observed: &RuntimeStatus,
+) -> Result<layer3_adapter::wire::v4::RuntimeIdentity, RetainedEffectError> {
+    let identity = layer3_adapter::wire::v4::RuntimeIdentity {
+        sandbox_id: observed.sandbox_id.clone(),
+        generation: observed.generation,
+        home_identity: observed.home_identity.clone(),
+        boot_id: observed.boot_id.clone(),
+    };
+    if batch
+        .request()
+        .provenance
+        .as_ref()
+        .is_none_or(|provenance| provenance.runtime != identity)
+    {
+        return Err(AdapterError::Rejected(
+            "Revive payload receiver differs from verified boot".into(),
+        )
+        .into());
+    }
+    Ok(identity)
+}
+
 impl SandboxWorker {
+    /// Reconfirm the exact replacement boot immediately before sending the
+    /// already durably admitted batch.
+    pub(super) async fn send_confirmed_revive_batch(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        runtime: &RuntimeHandle,
+        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
+        batch: super::reopen_owned::RetainedReopenBatch,
+        dispatch: &super::conversations::RetainedReopenDispatch,
+    ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        crate::sandbox::worker::with_confirmed_sandbox_receiver(
+            ctx,
+            runtime,
+            receiver,
+            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
+        )
+        .await
+        .map_err(|error| match error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
+                RetainedEffectError::CustodyLost
+            }
+            SandboxStoreError::Unavailable(message) => AdapterError::Unavailable(message).into(),
+            other => AdapterError::Rejected(other.to_string()).into(),
+        })?
+        .ok_or(RetainedEffectError::CustodyLost)?
+        .map_err(RetainedEffectError::from)
+    }
+
+    /// Qualify the stopped native predecessor before any Op 7 launch exists.
+    /// Receiver-bound effects require their own fresh boot authority.
+    pub(in crate::sandbox) async fn prove_stopped_without_revive_launch(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<
+        Option<layer3_adapter::RetainedStartupPolicyPredecessor>,
+        crate::sandbox::worker::fenced_timeout::PhaseBError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::PhaseBError;
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        let store_error = |error| match error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
+            SandboxStoreError::Unavailable(_) => {
+                PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
+            }
+            _ => PhaseBError::Fatal,
+        };
+        let Some(admission) = store
+            .read_revive_unlaunched_source(ctx)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(None);
+        };
+        let binding = admission
+            .retained_runtime_binding()
+            .ok_or(PhaseBError::CustodyLost)?;
+        let source = retained_runtime_request(&admission, binding, &self.config.deployment_id)
+            .map_err(super::support::retained_phase_b_error)?;
+        let Some(policy) = self.dependencies.adapter.retained_startup_policy() else {
+            return Ok(None);
+        };
+        let Some(home) = source.spec.home_volume.as_ref() else {
+            return Ok(None);
+        };
+        let Some(native) = home.receipt.native_authority.as_ref() else {
+            return Ok(None);
+        };
+        let Ok(observed) = policy.inspect_retained_startup_policy(&source).await else {
+            return Ok(None);
+        };
+        if observed.uid != native.sandbox_uid
+            || home.identity().ok().as_ref() != Some(&observed.home_identity)
+            || observed.generation != source.generation
+            || source.expected_image.as_ref() != Some(&observed.image)
+            || observed.resource_version.is_empty()
+            || store
+                .read_revive_unlaunched_source(ctx)
+                .await
+                .map_err(store_error)?
+                .as_ref()
+                != Some(&admission)
+        {
+            return Ok(None);
+        }
+        Ok(Some(observed))
+    }
+
     /// The dispatcher supplies the image and generation from the fenced
     /// admission document. Return the observed boot for the reopen batch.
     #[allow(dead_code, reason = "B1 wires the scoped Op 7 effects at cutover")]
@@ -114,19 +283,30 @@ impl SandboxWorker {
         );
         successor.funded_until = funded_until;
         let adapter = &self.dependencies.adapter;
-        let permit = self
-            .retained_transition_permit(
-                store,
-                ctx,
-                sandbox,
-                &previous,
-                layer3_adapter::RuntimeTransitionAction::Resume,
-                "revive.resume",
-            )
-            .await?;
-        let handle = adapter
-            .resume_runtime_with_permit(&previous, &successor, &permit)
-            .await?;
+        let dispatched = store
+            .dispatched_boot(ctx)
+            .await
+            .map_err(super::support::retained_store_error)?;
+        let handle = if let Some(dispatch) = &dispatched {
+            // The replacement boot already exists. Reconfirm it below
+            // without issuing a second provider mutation.
+            RuntimeHandle(dispatch.0.clone())
+        } else {
+            let permit = self
+                .retained_transition_permit(
+                    store,
+                    ctx,
+                    sandbox,
+                    &previous,
+                    layer3_adapter::RuntimeTransitionAction::Resume,
+                    "revive.resume",
+                )
+                .await?;
+            store.require_placement(ctx)?;
+            adapter
+                .resume_runtime_with_permit(&previous, &successor, &permit)
+                .await?
+        };
         if handle != previous.handle {
             return Err(
                 AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
@@ -141,6 +321,9 @@ impl SandboxWorker {
         if !status.installation_ready
             || status.restore_pending
             || binding.boot_id.as_ref() == Some(&status.boot_id)
+            || dispatched
+                .as_ref()
+                .is_some_and(|dispatch| dispatch.1 != status.boot_id)
         {
             return Err(AdapterError::Rejected(
                 "Op 7 successor boot did not confirm the retained home".into(),
@@ -170,21 +353,34 @@ impl SandboxWorker {
         action: layer3_adapter::RuntimeTransitionAction,
         effect: &str,
     ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
-        let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
-            AdapterError::Unavailable(error.to_string())
+        use layer3_adapter::RuntimeTransitionAction;
+
+        store.require_placement(ctx)?;
+        let scoped_replay = store.scoped_replay(ctx, sandbox, action).await?;
+        let stopped = if action == RuntimeTransitionAction::Resume && scoped_replay.is_none() {
+            Some(
+                store
+                    .stopped_source(ctx, self.dependencies.adapter.as_ref(), adoption)
+                    .await?
+                    .ok_or(RetainedEffectError::CustodyLost)?,
+            )
+        } else {
+            None
         };
+
         match store
             .read_or_reserve(ctx, sandbox, None)
             .await
-            .map_err(unavailable)?
+            .map_err(super::support::retained_store_error)?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                if scoped_replay.as_ref() != Some(&permit) {
+                    return Err(RetainedEffectError::CustodyLost);
+                }
                 return Ok(permit);
             }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
-            Confirmed::StaleFence | Confirmed::Superseded => {
-                return Err(RetainedEffectError::CustodyLost);
-            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) if scoped_replay.is_none() => {}
+            _ => return Err(RetainedEffectError::CustodyLost),
         }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self
@@ -192,18 +388,83 @@ impl SandboxWorker {
             .adapter
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
+        if let Some(stopped) = &stopped {
+            if proposed.controller_uid != stopped.uid
+                || proposed.resource_version != stopped.resource_version
+            {
+                return Err(AdapterError::Rejected(
+                    "Op 7 retained provider revision changed before Resume admission".into(),
+                )
+                .into());
+            }
+        }
+        store.require_placement(ctx)?;
         match store
             .read_or_reserve(ctx, sandbox, Some(&proposed))
             .await
-            .map_err(unavailable)?
+            .map_err(super::support::retained_store_error)?
         {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => Ok(permit),
-            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
+                if permit == proposed =>
+            {
+                Ok(permit)
+            }
+            Confirmed::StaleFence
+            | Confirmed::Superseded
+            | Confirmed::Applied(Some(_))
+            | Confirmed::Replayed(Some(_)) => Err(RetainedEffectError::CustodyLost),
             Confirmed::Applied(None) | Confirmed::Replayed(None) => Err(AdapterError::Rejected(
                 "retained transition permit is absent after reservation".into(),
             )
             .into()),
         }
+    }
+}
+
+pub(super) fn require_provider_placement(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+) -> Result<(), RetainedEffectError> {
+    crate::sandbox::worker::require_sandbox_provider_placement(ctx)
+        .map_err(super::support::retained_scope_error)
+}
+
+/// Rollback confirmation reports a withdrawn claim as an absent proof.
+pub(super) fn rollback_provider_placement(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+) -> layer3_adapter::Result<bool> {
+    rollback_scope_result(
+        crate::sandbox::worker::require_sandbox_provider_placement(ctx).map(|()| true),
+    )
+}
+
+pub(super) fn provider_replay_authorized(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    permit: &layer3_adapter::RuntimeTransitionPermit,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::{pause_suspend_replay_permit, revive_resume_replay_permit};
+    let scoped = match permit.action {
+        layer3_adapter::RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
+        layer3_adapter::RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
+    };
+    if !rollback_scope_result(scoped.map(|scoped| scoped.as_ref() == Some(permit)))? {
+        return Ok(false);
+    }
+    rollback_provider_placement(ctx)
+}
+
+fn rollback_scope_result(
+    result: Result<bool, crate::sandbox::worker::fenced_timeout::PhaseBError>,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    match result {
+        Ok(valid) => Ok(valid),
+        Err(PhaseBError::CustodyLost) => Ok(false),
+        Err(PhaseBError::RetryAfter(_)) => Err(AdapterError::Unavailable(
+            "retained provider scope temporarily unavailable".into(),
+        )),
+        Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
+            "retained provider scope refused".into(),
+        )),
     }
 }
 
@@ -261,124 +522,4 @@ pub(super) fn retained_revive_batch(
 }
 
 #[cfg(test)]
-pub(super) mod fixture {
-    use super::*;
-    use crate::sandbox::worker::fenced_timeout::{Outcome, PhaseBError};
-    use layer2_core::sandbox::store::InMemorySandboxStore;
-    use std::time::SystemTime;
-
-    pub(in crate::sandbox::worker::lifecycle) struct FixturePermitStore<'a> {
-        pub store: &'a InMemorySandboxStore,
-        pub clock: &'a FixtureClock,
-    }
-
-    #[async_trait::async_trait]
-    impl RetainedTransitionPermitStore for FixturePermitStore<'_> {
-        async fn read_or_reserve(
-            &self,
-            ctx: &OperationContext,
-            expected: &Sandbox,
-            proposed: Option<&RuntimeTransitionPermit>,
-        ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-            match self.store.numbered_retained_transition_permit(
-                expected,
-                &ctx.lease,
-                self.clock.now_ms(),
-                proposed,
-            ) {
-                Ok(permit) => Ok(Confirmed::Replayed(permit)),
-                Err(SandboxStoreError::Conflict | SandboxStoreError::NotFound) => {
-                    Ok(Confirmed::Superseded)
-                }
-                Err(error) => Err(error),
-            }
-        }
-    }
-
-    pub(in crate::sandbox::worker::lifecycle) struct FixtureClock {
-        admitted_at: SystemTime,
-        admitted_ms: i64,
-        started: tokio::time::Instant,
-    }
-
-    impl FixtureClock {
-        pub fn new(admitted_at: SystemTime) -> Result<Self, SandboxStoreError> {
-            let admitted_ms = admitted_at
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                .ok_or(SandboxStoreError::InvalidTransaction(
-                    "invalid fixture clock",
-                ))?;
-            Ok(Self {
-                admitted_at,
-                admitted_ms,
-                started: tokio::time::Instant::now(),
-            })
-        }
-
-        pub fn now(&self) -> SystemTime {
-            self.admitted_at + self.started.elapsed()
-        }
-
-        pub fn now_ms(&self) -> i64 {
-            self.admitted_ms.saturating_add(
-                i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
-            )
-        }
-    }
-
-    pub(in crate::sandbox::worker::lifecycle) fn defer(
-        store: &InMemorySandboxStore,
-        claim: &OperationContext,
-        now_ms: i64,
-        error: PhaseBError,
-    ) -> Result<Outcome, SandboxStoreError> {
-        let marked = match error {
-            PhaseBError::CustodyLost => return Ok(Outcome::StaleFence),
-            PhaseBError::RetryAfter(delay) => {
-                let ready_at_ms = now_ms
-                    .checked_add(i64::try_from(delay.as_millis()).map_err(|_| {
-                        SandboxStoreError::InvalidTransaction("invalid fixture retry delay")
-                    })?)
-                    .ok_or(SandboxStoreError::InvalidTransaction(
-                        "invalid fixture retry time",
-                    ))?;
-                if ready_at_ms < claim.lease.deadline_at_ms {
-                    return store
-                        .schedule_numbered_sandbox_retry(
-                            &claim.sandbox_id,
-                            &claim.lease,
-                            claim.attempt,
-                            now_ms,
-                            ready_at_ms,
-                        )
-                        .map(|applied| {
-                            if applied {
-                                Outcome::RetryScheduled
-                            } else {
-                                Outcome::StaleFence
-                            }
-                        });
-                }
-                store.mark_numbered_sandbox_rollback(
-                    &claim.sandbox_id,
-                    &claim.lease,
-                    claim.attempt,
-                    now_ms,
-                )?
-            }
-            PhaseBError::Fatal => store.mark_numbered_sandbox_rollback(
-                &claim.sandbox_id,
-                &claim.lease,
-                claim.attempt,
-                now_ms,
-            )?,
-        };
-        Ok(if marked {
-            Outcome::AwaitingQuiescence
-        } else {
-            Outcome::StaleFence
-        })
-    }
-}
+pub(super) mod fixture;

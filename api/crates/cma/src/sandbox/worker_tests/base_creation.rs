@@ -4,6 +4,79 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::WorkspaceStore as _;
 use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceStatus};
 use layer3_adapter::hosted::HostedMutation;
+use layer3_adapter::RuntimeProvisionRequest;
+use std::future::Future;
+use std::sync::Mutex;
+
+pub(super) enum ColdAllocationInterruption {
+    BeforeProviderCall,
+    AfterProviderApply,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ColdAllocationAttempt {
+    pub(super) sandbox_id: String,
+    pub(super) allocation_key: String,
+    pub(super) generation: u64,
+    pub(super) applied: Option<RuntimeHandle>,
+}
+
+pub(super) struct ColdAllocationFault {
+    next: Mutex<Option<ColdAllocationInterruption>>,
+    attempts: Mutex<Vec<ColdAllocationAttempt>>,
+}
+
+impl ColdAllocationFault {
+    pub(super) fn new(interruption: ColdAllocationInterruption) -> Self {
+        Self {
+            next: Mutex::new(Some(interruption)),
+            attempts: Mutex::new(Vec::new()),
+        }
+    }
+
+    // The registered worker commits the allocation marker before calling the adapter.
+    pub(super) async fn provision(
+        &self,
+        request: &RuntimeProvisionRequest,
+        effect: impl Future<Output = layer3_adapter::Result<RuntimeHandle>>,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        let mut attempt = ColdAllocationAttempt {
+            sandbox_id: request.spec.sandbox_id.clone(),
+            allocation_key: request
+                .native_allocation_key
+                .clone()
+                .expect("numbered Create must name its provider allocation"),
+            generation: request.generation,
+            applied: None,
+        };
+        let interruption = self.next.lock().unwrap().take();
+        if matches!(
+            interruption,
+            Some(ColdAllocationInterruption::BeforeProviderCall)
+        ) {
+            self.attempts.lock().unwrap().push(attempt);
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture stopped before provider dispatch".into(),
+            ));
+        }
+        let handle = effect.await?;
+        attempt.applied = Some(handle.clone());
+        self.attempts.lock().unwrap().push(attempt);
+        if matches!(
+            interruption,
+            Some(ColdAllocationInterruption::AfterProviderApply)
+        ) {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture dropped the applied provider reply".into(),
+            ));
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn attempts(&self) -> Vec<ColdAllocationAttempt> {
+        self.attempts.lock().unwrap().clone()
+    }
+}
 
 #[tokio::test]
 async fn create_installs_before_credential_then_builds_workspaces_in_order() {

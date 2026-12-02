@@ -162,6 +162,26 @@ impl RetainedEffectError {
     }
 }
 
+pub(super) fn retained_store_error(error: SandboxStoreError) -> RetainedEffectError {
+    match error {
+        SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
+            RetainedEffectError::CustodyLost
+        }
+        SandboxStoreError::Unavailable(message) => AdapterError::Unavailable(message).into(),
+        other => AdapterError::Rejected(other.to_string()).into(),
+    }
+}
+
+pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
+    match error {
+        PhaseBError::CustodyLost => RetainedEffectError::CustodyLost,
+        PhaseBError::RetryAfter(_) => {
+            AdapterError::Unavailable("provider scope temporarily unavailable".into()).into()
+        }
+        PhaseBError::Fatal => AdapterError::Rejected("provider scope refused".into()).into(),
+    }
+}
+
 pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
     match error {
         AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,

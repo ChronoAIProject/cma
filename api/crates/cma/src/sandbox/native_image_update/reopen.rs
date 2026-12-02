@@ -8,6 +8,7 @@ use crate::sandbox::worker::lifecycle::reopen_owned::{
     ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
 };
 use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
+use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -261,10 +262,16 @@ impl NativeImageUpdate {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
             Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
         }
-        let batch = batch
-            .send(self.adapter.as_ref(), &boot.runtime, &batch_identity)
-            .await
-            .map_err(adapter_error)?;
+        let batch = with_confirmed_sandbox_receiver(
+            ctx,
+            &boot.runtime,
+            &dispatch.receiver,
+            batch.send(self.adapter.as_ref(), &boot.runtime, &batch_identity),
+        )
+        .await
+        .map_err(store_error)?
+        .ok_or(PhaseBError::CustodyLost)?
+        .map_err(adapter_error)?;
         Ok(ImageUpdateReceipt {
             dispatch,
             batch,

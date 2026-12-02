@@ -41,13 +41,6 @@ impl MemoryCredentials {
         })
     }
 
-    pub(super) fn fail_issue(&self, failure: CredentialError) {
-        self.issue_failures
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_back(failure);
-    }
-
     pub(super) fn fail_revokes(&self, count: usize) {
         self.revoke_failures.store(count, Ordering::SeqCst);
     }

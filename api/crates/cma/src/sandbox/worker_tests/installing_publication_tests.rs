@@ -194,7 +194,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             };
             let initial = worker("initial");
             let receipt = initial
-                .execute_cold_create(&store, None, &custody, &ctx)
+                .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                 .await
                 .unwrap();
             let inventory = adapter.runtime_inventory().await.unwrap();
@@ -318,14 +318,14 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 }
                 let replacement = worker("replacement");
                 let replay = replacement
-                    .execute_cold_create(&store, None, &custody, &ctx)
+                    .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                     .await
                     .unwrap();
                 assert_eq!(replay.bootstrap.receipt.rt_op_id, original_key);
                 let later_receipt = if case == "death" {
                     Some(
                         replacement
-                            .execute_cold_create(&store, None, &custody, &ctx)
+                            .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                             .await
                             .unwrap(),
                     )

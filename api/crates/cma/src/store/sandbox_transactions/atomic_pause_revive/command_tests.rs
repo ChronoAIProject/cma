@@ -12,6 +12,129 @@ use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn stopped_revive_source_requires_current_unlaunched_admission() {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use mongodb::bson::{doc, Bson};
+
+    let (client, name, store) = database().await;
+    let at = layer2_core::now_rfc3339();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (sandbox, _) = store.admit_retained_reopen_slots(&at, &target, None).await;
+    let mut ctx = store
+        .read_admitted_sandbox_operation(
+            &sandbox.id,
+            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let observed = store
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observed.retained_runtime_binding(),
+        sandbox.retained_runtime_binding()
+    );
+    assert_eq!(
+        observed.retained_home_recovery(),
+        sandbox.retained_home_recovery()
+    );
+    for stale in [
+        {
+            let mut stale = ctx.clone();
+            stale.attempt += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.owner_epoch += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.op_fence += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.phase = OpExecPhase::FencingRollback;
+            stale
+        },
+    ] {
+        assert_eq!(
+            store.read_revive_unlaunched_source(&stale).await.unwrap(),
+            None
+        );
+    }
+    let filter = doc! {"_id": sandbox.id.as_str()};
+    for field in [
+        "op_runtime_transition_permit",
+        "op_revive_dispatch",
+        "op_revive_rollback_suspend_permit",
+    ] {
+        store
+            .sandboxes
+            .update_one(filter.clone(), doc! {"$set": {field: Bson::Null}})
+            .await
+            .unwrap();
+        assert_eq!(
+            store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+            None
+        );
+        store
+            .sandboxes
+            .update_one(filter.clone(), doc! {"$unset": {field: ""}})
+            .await
+            .unwrap();
+        assert!(store
+            .read_revive_unlaunched_source(&ctx)
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert_eq!(
+        store
+            .sandbox_phases("reviving")
+            .mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused)
+    );
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(store
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .unwrap()
+        .is_some());
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_runtime_transition_permit": Bson::Null}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    store.sandboxes.update_one(filter, doc! {"$unset": {"op_runtime_transition_permit": ""}, "$set": {"op_lease.lease_until_ms": 0_i64}}).await.unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_runtime_transition_stages_only_in_the_scope_that_owns_the_session() {
     use layer2_core::sandbox::RetainedRuntimeTransitionRequest;
     use layer3_adapter::RetainedStartupPolicyPredecessor;
@@ -322,4 +445,198 @@ async fn retained_pause_command_parks_settled_ready_agents_in_both_log_formats()
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_receiver_readback_requires_current_attempt_and_resume_permit() {
     super::super::dispatch::verify_revive_receiver_readback().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_resume_replay_qualifies_the_persisted_permit() {
+    let (client, name, store) = database().await;
+    let at = layer2_core::now_rfc3339();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (sandbox, _) = store.admit_retained_reopen_slots(&at, &target, None).await;
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &sandbox.id,
+            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    verify_provider_permit_readback(
+        &store,
+        &sandbox,
+        &ctx,
+        layer3_adapter::RuntimeTransitionAction::Resume,
+    )
+    .await;
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn pause_suspend_replay_qualifies_the_persisted_permit() {
+    let (client, name, store) = database().await;
+    let (active, ctx, _, _) = store.admit_retained_pause_fixture().await;
+    let pausing = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    verify_provider_permit_readback(
+        &store,
+        &pausing,
+        &ctx,
+        layer3_adapter::RuntimeTransitionAction::Suspend,
+    )
+    .await;
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn verify_provider_permit_readback(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    action: layer3_adapter::RuntimeTransitionAction,
+) {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use mongodb::bson::{self, doc, Bson};
+
+    async fn read(
+        store: &MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        action: RuntimeTransitionAction,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        match action {
+            RuntimeTransitionAction::Resume => store.read_revive_resume_replay(ctx).await,
+            RuntimeTransitionAction::Suspend => store.read_pause_suspend_replay(ctx).await,
+        }
+    }
+
+    let source = sandbox.retained_runtime_binding().unwrap();
+    let native = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap();
+    let effect = match action {
+        RuntimeTransitionAction::Resume => "revive.resume",
+        RuntimeTransitionAction::Suspend => "pause.suspend",
+    };
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(source.runtime_id.clone()),
+        generation: source.provision_generation.unwrap(),
+        controller_uid: native.sandbox_uid.clone(),
+        resource_version: "original-version".into(),
+        operation_id: ctx.keys().supervisor_operation_key(effect).to_string(),
+        action,
+    };
+    assert_eq!(read(store, ctx, action).await.unwrap(), None);
+    assert_eq!(
+        store
+            .retained_transition_permit(ctx, sandbox, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(permit.clone()))
+    );
+    assert_eq!(
+        read(store, ctx, action).await.unwrap(),
+        Some(permit.clone())
+    );
+    for stale in [
+        {
+            let mut stale = ctx.clone();
+            stale.attempt += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.owner_epoch += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.op_fence += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.owner_member.push_str("-stale");
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.runtime_generation += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.phase = OpExecPhase::FencingRollback;
+            stale
+        },
+    ] {
+        assert_eq!(read(store, &stale, action).await.unwrap(), None);
+    }
+    let filter = doc! {"_id": sandbox.id.as_str()};
+    let original = bson::serialize_to_bson(&permit).unwrap();
+    let opposite = match action {
+        RuntimeTransitionAction::Resume => "suspend",
+        RuntimeTransitionAction::Suspend => "resume",
+    };
+    for (field, invalid) in [
+        ("action", Bson::from(opposite)),
+        ("operation_id", Bson::from("other-operation")),
+        ("controller_uid", Bson::from("other-controller")),
+        ("resource_version", Bson::from("")),
+        ("generation", Bson::Int64(0)),
+    ] {
+        let mut changed = original.as_document().unwrap().clone();
+        changed.insert(field, invalid);
+        store
+            .sandboxes
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {"op_runtime_transition_permit": changed}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            read(store, ctx, action).await,
+            Err(SandboxStoreError::Conflict),
+            "{field}"
+        );
+    }
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_runtime_transition_permit": &original}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(store, ctx, action).await.unwrap(),
+        Some(permit.clone())
+    );
+    assert_eq!(
+        store
+            .sandbox_phases(sandbox.status.as_str())
+            .mark_fencing_rollback(ctx, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused)
+    );
+    assert_eq!(read(store, ctx, action).await.unwrap(), None);
+    let mut rollback = ctx.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(read(store, &rollback, action).await.unwrap(), Some(permit));
+    store
+        .sandboxes
+        .update_one(filter, doc! {"$set": {"op_lease.lease_until_ms": 0_i64}})
+        .await
+        .unwrap();
+    assert_eq!(read(store, &rollback, action).await.unwrap(), None);
 }

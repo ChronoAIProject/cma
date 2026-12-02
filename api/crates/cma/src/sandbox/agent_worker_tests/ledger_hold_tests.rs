@@ -23,25 +23,6 @@ pub(super) fn due(agent: &Agent) -> SystemTime {
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&agent.work.ready_at).unwrap())
 }
 
-pub(super) fn worker<S: FixtureStore>(
-    h: &Harness<S>,
-    store: Arc<S>,
-    holder: &str,
-) -> Arc<AgentWorker> {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: h.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(store, registry),
-        },
-        AgentWorkerConfig::new(holder, DEPLOYMENT_ID),
-    )
-}
-
 pub(super) async fn prepare_control(
     fixture: &ScopedDeleteFixture,
     key: &str,
@@ -89,21 +70,6 @@ pub(super) async fn prepare_control(
     assert_eq!(lease.op_kind, operation);
     assert_eq!(lease.phase, OpExecPhase::Executing);
     (current, lease)
-}
-
-pub(super) fn preserved(before: &Agent, after: &Agent) {
-    assert_eq!(after.status, before.status);
-    assert_eq!(after.operation_fence(), before.operation_fence());
-    assert_eq!(after.work.receipts, before.work.receipts);
-    assert_eq!(after.work.cleanup_debt, before.work.cleanup_debt);
-    assert_eq!(after.work.resolved_skills, before.work.resolved_skills);
-    assert_eq!(after.requested_stop_reason, before.requested_stop_reason);
-    assert_eq!(after.failure, before.failure);
-    assert_eq!(after.stopped_at, before.stopped_at);
-    assert_eq!(after.deleted_at, before.deleted_at);
-    let mut expected = before.conversation.clone();
-    expected.last_seq = after.conversation.last_seq;
-    assert_eq!(after.conversation, expected);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,28 +401,6 @@ pub(super) async fn scoped_receiver() -> (ScopedDeleteFixture, Arc<ReceiverBacke
         fixture,
         captured.get().expect("scoped receiver installed").clone(),
     )
-}
-
-pub(super) async fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
-    let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
-    let adapter = receiver_adapter(h, receiver.clone()).await;
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    config.open_timeout = Duration::from_secs(2);
-    h.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: h.store.clone(),
-            adapter: adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: h.registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        config,
-    );
-    h.adapter = adapter;
-    receiver
 }
 
 pub(super) async fn expire_custody_for_takeover(

@@ -156,6 +156,26 @@ fn prepared() -> (OperationContext, Sandbox) {
     (ctx, parent)
 }
 
+#[test]
+fn cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation() {
+    let (_, mut parent) = prepared();
+    let mut ctx = operation(parent.id.clone(), MajorOpKind::ProvisionSandbox, None);
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    let target = ReceiverTarget::cold_native_create(&ctx, &parent).unwrap();
+    assert_eq!(target.handle.as_str(), "agent-sandbox:member:sandbox-uid");
+    assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(target.runtime.generation, ctx.runtime_generation);
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+
+    parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:another-uid".into();
+    assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
+    parent.runtime.as_mut().unwrap().runtime_id = target.handle.0;
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
+}
+
 async fn confirm(
     fixture: &Arc<Fixture>,
     ctx: &OperationContext,

@@ -12,7 +12,7 @@ use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest, Work
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{
     native_create::{provider_failure, retry},
-    SandboxWorker,
+    with_confirmed_sandbox_receiver, SandboxWorker,
 };
 use crate::sandbox::credential::CredentialMaterial;
 use crate::store::MongoSandboxStore;
@@ -224,8 +224,7 @@ impl SandboxWorker {
         let authority = material.authority.clone();
         let response = self
             .bootstrap_initial_runtime(&current, ctx, workspace, material)
-            .await
-            .map_err(|error| provider_failure(ctx, error))?;
+            .await?;
         Ok((current, authority, response))
     }
 
@@ -237,12 +236,40 @@ impl SandboxWorker {
         ctx: &OperationContext,
         workspace: WorkspacePlan,
         material: CredentialMaterial,
-    ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
-        let credential = bootstrap_credential(sandbox, material)?;
-        self.dispatch_cold_bootstrap(sandbox, ctx, workspace, credential)
-            .await
+    ) -> Result<BootstrapRuntimeResponse, PhaseBError> {
+        let credential = bootstrap_credential(sandbox, material)
+            .map_err(|error| provider_failure(ctx, error))?;
+        let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
+            .map_err(|error| provider_failure(ctx, error))?;
+        let adapter = self.dependencies.adapter.as_ref();
+        let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            adapter,
+            sandbox,
+            &self.config.deployment_id,
+        )
+        .await
+        .map_err(|error| provider_failure(ctx, error))?;
+        let identity = &request
+            .provenance
+            .as_ref()
+            .ok_or(PhaseBError::Fatal)?
+            .runtime;
+        let response = with_confirmed_sandbox_receiver(
+            ctx,
+            &handle,
+            identity,
+            adapter.bootstrap_runtime(&handle, &request),
+        )
+        .await
+        .map_err(|_| retry(ctx))?
+        .ok_or(PhaseBError::CustodyLost)?
+        .map_err(|error| provider_failure(ctx, error))?;
+        require_cold_bootstrap_receipt(&request, &response)
+            .map_err(|error| provider_failure(ctx, error))?;
+        Ok(response)
     }
 
+    #[cfg(test)]
     pub(super) async fn dispatch_cold_bootstrap(
         &self,
         sandbox: &Sandbox,

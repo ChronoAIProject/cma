@@ -177,14 +177,25 @@ pub(super) fn startup_pipeline(
     limit: u16,
     filter: AgentWorkDiscovery<'_>,
 ) -> Vec<Document> {
+    // Keep the coarse string bound for the index and compare parsed dates before paging.
+    let retry_ready_at = doc! {"$dateFromString": {
+        "dateString": "$work_ready_at", "onError": null, "onNull": null,
+    }};
     let mut first = doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
         "status": "starting",
         "op_lease.op_kind": "start_agent",
         "_id": {"$type": "string"},
-        "work_ready_at": {"$type": "string", "$lte": layer2_core::rfc3339_at(now)},
+        "work_ready_at": {
+            "$type": "string", "$lte": layer2_core::rfc3339_at(now),
+            "$regex": r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$",
+        },
         "$expr": {"$and": [
             {"$eq": [{"$type": "$work_ready_at"}, "string"]},
+            {"$gte": [retry_ready_at.clone(), mongodb::bson::DateTime::from_millis(0)]},
+            {"$lte": [retry_ready_at, {"$min": [
+                mongodb::bson::DateTime::from_system_time(now), "$$NOW",
+            ]}]},
             {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
         ]},
     };

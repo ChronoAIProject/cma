@@ -1,6 +1,9 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
+    retained_dispatch_fixture_scope, retained_fixture_scope,
+};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer3_adapter::wire::v4::{
@@ -36,17 +39,21 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
     let runtime = Arc::new(runtime);
     let worker = retained_worker(store.clone(), runtime.clone()).await;
 
-    let (handle, observed) = worker
-        .resume_retained_sandbox(
+    let (handle, observed) = retained_fixture_scope(
+        &store,
+        &ctx,
+        "1",
+        worker.resume_retained_sandbox(
             &store,
             &ctx,
             &admitted,
             &source.runtime_version,
             ctx.runtime_generation,
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
     assert_eq!(observed, runtime.status);
     assert_ne!(source.boot_id.as_deref(), Some(observed.boot_id.as_str()));
@@ -77,10 +84,13 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
         tombstones,
         now,
     );
-    let receipt = worker
-        .dispatch_retained_reopen(&store, &ctx, &admitted, &handle, &observed, batch)
-        .await
-        .unwrap();
+    let receipt = retained_dispatch_fixture_scope(
+        &store,
+        &ctx,
+        worker.dispatch_retained_reopen(&store, &ctx, &admitted, &handle, &observed, batch),
+    )
+    .await
+    .unwrap();
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
     assert_eq!(

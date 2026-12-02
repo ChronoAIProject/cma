@@ -12,6 +12,9 @@ use layer2_core::sandbox::{
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::{bson::doc, ClientSession};
 
+#[path = "admission_startup_seal.rs"]
+mod startup_seal;
+
 impl MongoSandboxStore {
     /// Transfer the original prepared IDs in the parent admission transaction.
     /// Neither child becomes runnable before the numbered create publishes Ready.
@@ -126,8 +129,6 @@ impl MongoSandboxStore {
         let mut ready_view = workspace.clone();
         ready_view.status = WorkspaceStatus::Ready;
         let mut creation = admission.materialize(&ready_view).map_err(domain)?;
-        creation.agent.work.resolved_skills = original_agent.skills.clone();
-        creation.agent.work.warm_conversation_id = original_agent.conversation_id.clone();
         creation.agent.work.settle(at.into());
         workspace.next_worktree_number = 2;
         let mut workspace_row =
@@ -202,6 +203,15 @@ impl MongoSandboxStore {
         if startup_command.is_none() && admission.first_message.is_some() {
             return Err(conflict());
         }
+        // The held first command is admitted before the prepared effects become
+        // part of the owned Agent. The same transaction seals both together.
+        creation.agent.work.resolved_skills = original_agent.skills.clone();
+        creation.agent.work.warm_conversation_id = original_agent.conversation_id.clone();
+        creation
+            .agent
+            .work
+            .validate_resolved_skills(&creation.agent.profile.content.skills)
+            .map_err(corrupt)?;
         self.seal_create_startup(&admission, &creation.agent, startup_command, session)
             .await?;
         owned.agent = Some(admission.profile);
@@ -214,67 +224,6 @@ impl MongoSandboxStore {
         ).session(session).await.map_err(AdmissionError::Driver)?;
         if update.matched_count != 1 {
             return Err(conflict());
-        }
-        Ok(())
-    }
-
-    async fn seal_create_startup(
-        &self,
-        admission: &AgentAdmission,
-        agent: &layer2_core::sandbox::Agent,
-        command: Option<&layer2_core::sandbox::agent_io::AdmissionReceipt>,
-        session: &mut ClientSession,
-    ) -> Result<(), AdmissionError> {
-        use crate::store::agent_admission::input_evidence;
-        use crate::store::sandbox_mongo::record_bson;
-        use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-        let op_id = crate::store::agents::startup_operation_id(
-            &admission.origin,
-            &admission.owner,
-            &admission.creation_key,
-        );
-        let mut hold = None;
-        if let Some(command) = command {
-            let key = format!("command:{}", command.envelope.command_id);
-            let row = self
-                .model_budget
-                .find_one(doc! {"_id": &key})
-                .session(&mut *session)
-                .await
-                .map_err(AdmissionError::Driver)?;
-            if let Some(row) = row {
-                let reservation = row.get_document("record").map_err(corrupt)?;
-                if reservation.get_str("agent_id").ok() != Some(agent.id.as_str())
-                    || reservation.get_str("owner").ok() != Some(agent.owner.as_str())
-                    || reservation.get_document("reservation").is_err()
-                {
-                    return Err(domain(SandboxStoreError::Conflict));
-                }
-                hold = Some(key);
-            }
-        }
-        let fields = doc! {
-            "startup_command": record_bson(&command).map_err(corrupt)?,
-            "startup_command_hold": record_bson(&hold).map_err(corrupt)?,
-            "startup_first_input": input_evidence(admission).map_err(domain)?,
-            "startup_command_origin": {"op_id": &op_id, "originating_fence": 1_i64},
-        };
-        let update = cma_am_mongo_primitives::guarded::transition_with_fence_where(
-            &self.agents,
-            session,
-            agent.id.as_str(),
-            1,
-            "starting",
-            doc! {"op_lease.op_id": &op_id, "startup_command": {"$exists": false}},
-            doc! {"$set": fields},
-        )
-        .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => AdmissionError::Driver(error),
-            GuardedWriteError::Invalid(message) => corrupt(message),
-        })?;
-        if update != TransitionOutcome::Applied {
-            return Err(domain(SandboxStoreError::Conflict));
         }
         Ok(())
     }

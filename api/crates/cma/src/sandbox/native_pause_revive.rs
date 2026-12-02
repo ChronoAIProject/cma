@@ -358,6 +358,7 @@ impl SandboxWorker {
         observed: &RuntimeStatus,
         batch: RetainedReopenBatch,
     ) -> Result<RetainedReviveBatch, RetainedEffectError> {
+        let receiver = super::home_recovery::revive_receiver_identity(&batch, observed)?;
         let dispatch = batch.dispatch_identity(runtime)?;
         match store
             .confirm_revive_batch_dispatch(
@@ -372,8 +373,8 @@ impl SandboxWorker {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
         {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => {
-                let dispatched = batch
-                    .send(self.dependencies.adapter.as_ref(), runtime, &dispatch)
+                let dispatched = self
+                    .send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
                     .await?;
                 Ok(RetainedReviveBatch {
                     payload_sha256: dispatch.payload_sha256,

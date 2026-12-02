@@ -71,9 +71,15 @@ impl From<AdapterError> for AgentOpenError {
         match error {
             AdapterError::StaleFence { .. } => Self::StaleFence,
             AdapterError::AccessRevoked => Self::Superseded,
-            AdapterError::RuntimeStartupHold(_) => Self::StartupHold,
+            error @ AdapterError::RuntimeStartupHold(_) => {
+                super::super::ledger_telemetry::observe(&super::adapter_failure(error));
+                Self::StartupHold
+            }
+            error @ AdapterError::RuntimeLedgerHold(_) => {
+                super::super::ledger_telemetry::observe(&super::adapter_failure(error));
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
             AdapterError::Unavailable(_)
-            | AdapterError::RuntimeLedgerHold(_)
             | AdapterError::RuntimeCapacity(_)
             | AdapterError::AtCapacity(_) => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()

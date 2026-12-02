@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceTarget,
     RollbackCause, TimeoutPersistence,
 };
-use crate::sandbox::worker::{SandboxWorker, ScopedSandboxOperations};
+use crate::sandbox::worker::{SandboxWorker, ScopedSandboxClaim, ScopedSandboxOperations};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -200,7 +200,7 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         now: SystemTime,
-    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
             return Ok(None);
         }
@@ -231,7 +231,7 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
                     },
                 )
             };
-        Ok(Some(OperationContext {
+        Ok(Some(ScopedSandboxClaim::fixture(OperationContext {
             sandbox_id: parent.id.clone(),
             resource: OperationResource::Sandbox,
             owner_epoch: lease.op_fence,
@@ -239,15 +239,16 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
             runtime_generation,
             quiescence_target,
             lease,
-        }))
+        })))
     }
 
     async fn execute_claimed(
         &self,
         worker: &SandboxWorker,
-        claim: &OperationContext,
+        claim: &ScopedSandboxClaim,
         now: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
+        let claim = &claim.context;
         if claim.lease.op_kind != MajorOpKind::ProvisionSandbox {
             let effect = self
                 .effect(claim.lease.op_kind)

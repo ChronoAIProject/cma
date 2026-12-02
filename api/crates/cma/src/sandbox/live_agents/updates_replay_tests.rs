@@ -1,0 +1,136 @@
+use super::*;
+use layer2_core::sandbox::AgentUpdateOutcome;
+use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
+use std::sync::Mutex;
+use tokio::sync::Notify;
+
+const AGENT: &str = "agt_retained_replay";
+const CONVERSATION: &str = "retained-replay";
+const GENERATION: u64 = 7;
+
+#[derive(Default)]
+struct ReplayRecorder {
+    writer: Option<Arc<tokio::sync::Mutex<()>>>,
+    entered: Notify,
+    committed: Mutex<Vec<u64>>,
+}
+
+#[async_trait::async_trait]
+impl AgentUpdateRecorder for ReplayRecorder {
+    async fn record_update(
+        &self,
+        id: &AgentId,
+        generation: u64,
+        _assembly: &mut AgentMessageAssembly,
+        update: &ConversationUpdate,
+        _at: String,
+    ) -> Result<AgentUpdateOutcome, AgentConversationError> {
+        assert_eq!(id.as_str(), AGENT);
+        assert_eq!(generation, GENERATION);
+        let receipt = update.delivery_receipt().expect("reliable retained output");
+        assert_eq!(receipt.source.native_conversation_id, CONVERSATION);
+        self.entered.notify_one();
+        let _writer = match &self.writer {
+            Some(writer) => Some(writer.lock().await),
+            None => None,
+        };
+        self.committed.lock().unwrap().push(receipt.source.cursor);
+        Ok(AgentUpdateOutcome {
+            appended: Vec::new(),
+            turn_closed: false,
+        })
+    }
+}
+
+fn start_recording(
+    recorder: Arc<ReplayRecorder>,
+    capacity: usize,
+) -> (mpsc::Sender<ConversationUpdate>, oneshot::Receiver<()>) {
+    let (send, receive) = mpsc::channel(capacity);
+    let (activate, activated) = oneshot::channel();
+    let (_, stopped) = spawn_observed(Weak::new(), activated, receive, recorder);
+    assert!(activate
+        .send(LiveAgentAttachmentIdentity {
+            agent_id: AgentId(AGENT.into()),
+            conversation_id: CONVERSATION.into(),
+            runtime_generation: GENERATION,
+            authority_fence: 2,
+            nonce: 1,
+        })
+        .is_ok());
+    (send, stopped)
+}
+
+fn output(cursor: u64, ack: mpsc::Sender<RuntimeOutputSource>) -> ConversationUpdate {
+    ConversationUpdate::RuntimeOutput {
+        receipt: RuntimeOutputReceipt::new(
+            RuntimeOutputSource {
+                stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+                cursor,
+                native_conversation_id: CONVERSATION.into(),
+                payload_sha256: format!("{cursor:064x}"),
+            },
+            ack,
+        ),
+        update: None,
+    }
+}
+
+#[tokio::test]
+async fn retained_replay_acknowledges_every_committed_cursor_beyond_buffer_capacity() {
+    let recorder = Arc::new(ReplayRecorder::default());
+    let (send, stopped) = start_recording(recorder.clone(), 256);
+    let (ack, mut acknowledged) = mpsc::channel(1);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let producer = async {
+            for cursor in 1..=1024 {
+                send.send(output(cursor, ack.clone())).await.unwrap();
+            }
+            drop(send);
+        };
+        let consumer = async {
+            for cursor in 1..=1024 {
+                let receipt = acknowledged.recv().await.unwrap();
+                assert_eq!(receipt.cursor, cursor);
+                assert_eq!(
+                    recorder.committed.lock().unwrap()[cursor as usize - 1],
+                    cursor
+                );
+            }
+        };
+        tokio::join!(producer, consumer);
+        stopped.await.unwrap();
+    })
+    .await
+    .expect("retained output and acknowledgements must make progress");
+    assert_eq!(
+        *recorder.committed.lock().unwrap(),
+        (1..=1024).collect::<Vec<_>>()
+    );
+    assert!(acknowledged.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn retained_replay_leaves_the_writer_available_to_confirmation() {
+    let writer = Arc::new(tokio::sync::Mutex::new(()));
+    let recorder = Arc::new(ReplayRecorder {
+        writer: Some(writer.clone()),
+        ..ReplayRecorder::default()
+    });
+    let (send, stopped) = start_recording(recorder.clone(), 1);
+    let (ack, mut acknowledged) = mpsc::channel(1);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let confirmation = writer.lock().await;
+        send.send(output(1, ack)).await.unwrap();
+        recorder.entered.notified().await;
+        assert!(acknowledged.try_recv().is_err());
+        assert!(recorder.committed.lock().unwrap().is_empty());
+        drop(confirmation);
+        assert_eq!(acknowledged.recv().await.unwrap().cursor, 1);
+        drop(send);
+        stopped.await.unwrap();
+    })
+    .await
+    .expect("native confirmation and the durable recorder must both make progress");
+    assert_eq!(*recorder.committed.lock().unwrap(), [1]);
+}

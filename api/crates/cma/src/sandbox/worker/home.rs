@@ -1,3 +1,5 @@
+//! Run cold Create allocation and Home progress under the admitted operation fence.
+
 use std::time::SystemTime;
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
@@ -16,6 +18,7 @@ use super::SandboxWorker;
 #[async_trait::async_trait]
 pub(super) trait ColdCreateProgress: Sync {
     fn now(&self) -> SystemTime;
+    fn require_placement(&self, ctx: &OperationContext) -> Result<(), PhaseBError>;
     async fn record_dispatch(
         &self,
         ctx: &OperationContext,
@@ -33,6 +36,10 @@ pub(super) trait ColdCreateProgress: Sync {
 impl ColdCreateProgress for MongoSandboxStore {
     fn now(&self) -> SystemTime {
         SystemTime::now()
+    }
+
+    fn require_placement(&self, ctx: &OperationContext) -> Result<(), PhaseBError> {
+        super::require_sandbox_provider_placement(ctx)
     }
 
     async fn record_dispatch(
@@ -94,6 +101,7 @@ impl SandboxWorker {
                 .canary_runtime_image(&parent)
                 .await
                 .map_err(|_| retry(ctx))?;
+            store.require_placement(ctx)?;
             let home = crate::sandbox::home_native::reserve(adapter, &request, home)
                 .await
                 .map_err(|error| provider_failure(ctx, error))?;
@@ -115,6 +123,7 @@ impl SandboxWorker {
                 }
                 confirmed_dispatch(ctx, store.record_dispatch(ctx, Some(&home.request)).await)?;
             }
+            store.require_placement(ctx)?;
             let Some(next) = crate::sandbox::home::next_home(
                 adapter,
                 &parent.id,
@@ -147,6 +156,7 @@ impl SandboxWorker {
                 }
             })?;
         confirmed_dispatch(ctx, store.record_dispatch(ctx, None).await)?;
+        store.require_placement(ctx)?;
         let handle = adapter
             .provision_runtime(&request)
             .await
