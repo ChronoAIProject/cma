@@ -34,7 +34,11 @@ export function RouteNavigation({
       path,
       returnPath,
       sequence: arrival.sequence + 1,
-      restoreFocus: path === arrival.returnPath || path === focusDestination,
+      restoreFocus:
+        path === arrival.returnPath ||
+        path === focusDestination ||
+        // Authenticated home canonicalization should leave the skip link first in the tab order.
+        (arrival.path === routePath({ kind: 'home' }) && route.kind === 'agent_manager'),
     });
   }
   const [announcement, setAnnouncement] = useState<{ sequence: number; title: string }>();
