@@ -434,6 +434,21 @@ pub(super) async fn exercise_failed_startup(
                     "{ambiguous:?}"
                 );
                 assert_eq!(transactions.load(Ordering::Relaxed) - before, 2);
+                // With the acknowledgement withheld, the independent reader
+                // may still be behind the transaction's committed snapshot.
+                let reader = MongoSandboxStore::audit_handles(&client, database);
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let visible = reader.get_agent(&agent.id).await.unwrap().unwrap();
+                        if visible.status == AgentStatus::Failed {
+                            break;
+                        }
+                        assert_eq!(visible.status, AgentStatus::Starting);
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .expect("the original Failed publication must become visible");
                 assert_publication(&client, database, &claim, true).await;
             } else {
                 let id = doc! {"_id": agent.id.as_str()};
