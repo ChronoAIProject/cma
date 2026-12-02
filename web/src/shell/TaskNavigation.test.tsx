@@ -131,7 +131,8 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
       navigation={{ status: 'ready', items, refresh: vi.fn() }}
     />,
   );
-  expect(screen.queryByText(/matching agents?\.$/)).not.toBeInTheDocument();
+  const announcement = screen.getByRole('status');
+  expect(announcement).toBeEmptyDOMElement();
   await expandNavigationFilters(user);
   const picker = screen.getByRole('button', { name: 'Agent status filter' });
   for (const [option, message] of [
@@ -141,14 +142,13 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
     ['Status unavailable', 'Status unavailable: 0 matching agents.'],
   ]) {
     await chooseOption(user, 'Agent status filter', option!);
-    expect(screen.getByText(message!)).toBeInTheDocument();
-    expect(await screen.findByRole('img', { name: message! })).toBeInTheDocument();
+    expect(announcement).toHaveTextContent(message!);
     await waitFor(() => expect(picker).toHaveFocus());
   }
   expect(screen.getByText('No agents match these filters.')).toBeVisible();
   screen.getByRole('button', { name: 'Show all' }).focus();
   await user.keyboard('{Enter}');
-  expect(screen.queryByText(/matching agents?\.$/)).not.toBeInTheDocument();
+  expect(announcement).toBeEmptyDOMElement();
 });
 
 it('uses human task titles and keeps an owner title ahead of runtime and configured titles', () => {

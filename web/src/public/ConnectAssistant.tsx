@@ -254,7 +254,9 @@ export function ConnectAssistant({
         <>
           <Presence>
             {state === undefined ? null : (
-              <AsyncStatus kind="complete" message={connectionStates[state]} />
+              <AsyncStatus as="p" live="polite">
+                {connectionStates[state]}
+              </AsyncStatus>
             )}
           </Presence>
           {pending ? (
@@ -275,7 +277,9 @@ export function ConnectAssistant({
           ) : null}
           <Presence>
             {notConnected ? (
-              <AsyncStatus kind="complete" message={connectionCopy.notConnected} />
+              <AsyncStatus as="p" live="polite">
+                {connectionCopy.notConnected}
+              </AsyncStatus>
             ) : null}
           </Presence>
           {state === 'satisfied' ? null : (

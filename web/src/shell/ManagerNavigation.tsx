@@ -424,11 +424,9 @@ function ViewerNavigation({
         }}
       />
       {filters.unavailable ? (
-        <AsyncStatus
-          className="resource-tree__notice"
-          kind="complete"
-          message="Filters apply now but cannot be remembered after refresh."
-        />
+        <AsyncStatus as="p" live="polite" className="resource-tree__notice">
+          Filters apply now but cannot be remembered after refresh.
+        </AsyncStatus>
       ) : null}
       {view === 'sandbox' && !sidebar?.collapsed ? deletionNotice : null}
       <div

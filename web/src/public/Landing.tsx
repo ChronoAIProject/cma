@@ -78,7 +78,9 @@ export function Landing({
         <p>{preview.description}</p>
       </header>
       {preview.availability !== 'published' ? (
-        <AsyncStatus kind="empty" message={publicCopy.unavailable} />
+        <AsyncStatus as="p" live="polite">
+          {publicCopy.unavailable}
+        </AsyncStatus>
       ) : (
         <>
           <WhatHappensNext sentences={preview.what_happens} />
@@ -107,9 +109,9 @@ export function Landing({
                   >
                     Check account options
                   </Button>
-                  {checking ? (
-                    <AsyncStatus kind="loading" message="Checking account options…" />
-                  ) : null}
+                  <AsyncStatus as="p" live="polite">
+                    {checking ? 'Checking account options…' : null}
+                  </AsyncStatus>
                 </>
               ) : (
                 <p ref={signupMessage} tabIndex={-1}>

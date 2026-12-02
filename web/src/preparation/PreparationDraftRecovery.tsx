@@ -112,10 +112,9 @@ export function PreparationDraftRecovery({
         </>
       ) : null}
       {state.records.some((record) => !matchesLineage(record, detail)) ? (
-        <AsyncStatus
-          kind="complete"
-          message="A saved draft belongs to a different environment. It is kept unchanged."
-        />
+        <AsyncStatus as="p" live="polite">
+          A saved draft belongs to a different environment. It is kept unchanged.
+        </AsyncStatus>
       ) : null}
       {state.records
         .filter((record) => matchesLineage(record, detail))

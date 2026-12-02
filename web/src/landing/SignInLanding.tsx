@@ -101,13 +101,9 @@ export function SignInLanding({
                 See how it works
               </a>
             </div>
-            <AsyncStatus
-              className="sign-in-landing__note"
-              kind={busy ? 'loading' : 'complete'}
-              message={
-                busy ? 'Opening NyxID sign-in…' : 'Sign in with NyxID. You’ll come straight back.'
-              }
-            />
+            <AsyncStatus as="p" live="polite" className="sign-in-landing__note">
+              {busy ? 'Opening NyxID sign-in…' : 'Sign in with NyxID. You’ll come straight back.'}
+            </AsyncStatus>
             {legalTerms === undefined ? null : (
               <LegalNotice terms={legalTerms} className="sign-in-landing__note" />
             )}

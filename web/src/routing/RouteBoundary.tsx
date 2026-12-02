@@ -24,9 +24,9 @@ const headingSelector = 'h1, [role="heading"][aria-level="1"]';
 
 export function RouteLoading({ label }: { readonly label: string }) {
   return (
-    <section className="console__empty">
-      <AsyncStatus as="span" kind="loading" message={label} />
-    </section>
+    <AsyncStatus as="section" live="polite" className="console__empty">
+      {label}
+    </AsyncStatus>
   );
 }
 

@@ -162,7 +162,9 @@ export function Progress({
             </Alert>
             <Presence>
               {copyStatus === undefined ? null : (
-                <AsyncStatus kind="complete" message={copyStatus} />
+                <AsyncStatus as="p" live="polite">
+                  {copyStatus}
+                </AsyncStatus>
               )}
             </Presence>
           </div>

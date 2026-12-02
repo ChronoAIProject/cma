@@ -254,7 +254,9 @@ for (const layout of limitFocusLayouts) {
     try {
       await expect(recheck).toBeFocused();
       await expect(recheck).toHaveAttribute('aria-disabled', 'true');
-      await expect(page.getByText('Checking account options…', { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('status').filter({ hasText: 'Checking account options' }),
+      ).toBeVisible();
       await page.keyboard.press('Enter');
       await expect.poll(() => reads).toBe(2);
     } finally {

@@ -246,9 +246,9 @@ export function PersonalAgentTree({
   };
   return (
     <>
-      {filterStatus ? (
-        <AsyncStatus className="sr-only" kind="complete" message={filterStatus} />
-      ) : null}
+      <AsyncStatus as="p" live="polite" className="sr-only" aria-atomic="true">
+        {filterStatus}
+      </AsyncStatus>
       <div className="agent-navigation">
         <RuntimeAttentionDisclosure
           attention={observedAttention}

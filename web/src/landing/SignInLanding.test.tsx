@@ -141,9 +141,8 @@ describe('the signed-out landing', () => {
     const start = screen.getByRole('button', { name: 'Get Started' });
     fireEvent.click(start);
     fireEvent.click(start);
-    expect(screen.getByText('Opening NyxID sign-in…')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Opening NyxID sign-in…');
     await act(() => vi.advanceTimersByTimeAsync(200));
-    expect(screen.getByRole('img', { name: 'Opening NyxID sign-in…' })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(signIn).toHaveBeenCalledWith(undefined);
   });
@@ -154,7 +153,6 @@ describe('the signed-out landing', () => {
     render(<SignInLanding onSignIn={signIn} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open Event Gateway' }));
     await act(() => vi.advanceTimersByTimeAsync(200));
-    expect(screen.getByRole('img', { name: 'Opening NyxID sign-in…' })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledWith('/event-gateway');
   });
 
@@ -171,7 +169,6 @@ describe('the signed-out landing', () => {
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await act(() => vi.advanceTimersByTimeAsync(200));
-    expect(screen.getByRole('img', { name: 'Opening NyxID sign-in…' })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledTimes(2);
   });
 });

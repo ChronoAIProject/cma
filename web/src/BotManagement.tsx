@@ -49,9 +49,9 @@ export function BotManagement({
       />
     );
   const loading = (
-    <section className="console__empty">
-      <AsyncStatus as="span" kind="loading" message="Loading Bots" />
-    </section>
+    <AsyncStatus as="section" live="polite" className="console__empty">
+      Loading Bots
+    </AsyncStatus>
   );
   return (
     <Suspense fallback={loading}>

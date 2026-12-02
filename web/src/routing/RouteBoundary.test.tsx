@@ -44,8 +44,7 @@ it('waits for the lazy destination and focuses and announces its heading once', 
   const announcement = container.querySelector('[data-route-announcement]');
   expect(announcement).toBeEmptyDOMElement();
   await user.click(screen.getByRole('button', { name: 'Open documentation' }));
-  expect(screen.getByText('Loading documentation')).toBeVisible();
-  expect(await screen.findByRole('img', { name: 'Loading documentation' })).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Loading documentation');
   expect(announcement).toBeEmptyDOMElement();
 
   await act(async () => show());

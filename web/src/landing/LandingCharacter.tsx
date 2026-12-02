@@ -8,10 +8,10 @@ export type CharacterState = 'brand' | 'running' | 'completed' | 'pending' | 'fa
 
 export function BrandLoading({ label = 'Loading' }: { readonly label?: string }) {
   return (
-    <div className="brand-loading">
+    <AsyncStatus as="div" live="polite" className="brand-loading">
       <LandingCharacter compact state="running" />
-      <AsyncStatus as="span" kind="loading" message={label} />
-    </div>
+      <span>{label}</span>
+    </AsyncStatus>
   );
 }
 
