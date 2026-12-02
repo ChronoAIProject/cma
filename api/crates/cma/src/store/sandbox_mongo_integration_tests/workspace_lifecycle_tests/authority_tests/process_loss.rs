@@ -107,7 +107,7 @@ async fn process_loss(kind: Kind, resume: bool) {
                 assert!(current > expiry);
                 expiry = current;
                 renewals += 1;
-                if SystemTime::now() > original_expiry && renewals >= 5 {
+                if current - ActiveOpLease::LEASE_DURATION > original_expiry && renewals >= 5 {
                     break;
                 }
             }
@@ -133,12 +133,19 @@ async fn process_loss(kind: Kind, resume: bool) {
     let expires_at = lease_expiry(&stopped);
     assert_eq!(lease_holder(kind, &stopped), "process-owner");
     assert_eq!(lease_fence(kind, &stopped), kind.first_fence());
-    let deadline = expires_at + SLACK;
-    let remaining = deadline
-        .duration_since(SystemTime::now())
+    let observed_at = Instant::now();
+    let server_now = survivor
+        .sandbox_phases("provisioning")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let server_now = mongodb::bson::DateTime::from_millis(server_now).to_system_time();
+    let remaining = (expires_at + SLACK)
+        .duration_since(server_now)
         .unwrap_or_default();
+    let deadline = observed_at + remaining;
     let mut claim_latencies = Vec::new();
-    let (winner, fence, claim_latency) = timeout(remaining, async {
+    let (winner, fence, claim_latency) = tokio::time::timeout_at(deadline, async {
         loop {
             let (left, right) = tokio::join!(
                 measured_claim(kind, &survivor, "survivor-a"),
@@ -164,26 +171,15 @@ async fn process_loss(kind: Kind, resume: bool) {
     })
     .await
     .expect("real-time takeover must complete within SLACK after persisted lease expiry");
-    let acquired_at = SystemTime::now();
     let takeover = fault.elapsed();
     assert!(
-        acquired_at <= deadline,
+        Instant::now() <= deadline,
         "takeover exceeded expiry + {SLACK:?}"
     );
     claim_latencies.sort_unstable();
     let median = (claim_latencies[(claim_latencies.len() - 1) / 2]
         + claim_latencies[claim_latencies.len() / 2])
         / 2;
-    eprintln!(
-        "takeover-timing kind={} mode={} after_expiry_ms={:.3} winner_claim_ms={:.3} claim_min_ms={:.3} claim_median_ms={:.3} claim_max_ms={:.3} claims={}",
-        kind.id(), if resume { "pause-resume" } else { "sigkill" },
-        acquired_at.duration_since(expires_at).unwrap().as_secs_f64() * 1000.0,
-        claim_latency.as_secs_f64() * 1000.0,
-        claim_latencies[0].as_secs_f64() * 1000.0,
-        median.as_secs_f64() * 1000.0,
-        claim_latencies.last().unwrap().as_secs_f64() * 1000.0,
-        claim_latencies.len(),
-    );
     assert_eq!(fence, kind.first_fence() + 1);
     let successor = captured(winner, kind).await;
     let held = kind.row(winner).await;
@@ -191,6 +187,16 @@ async fn process_loss(kind: Kind, resume: bool) {
     assert!(
         granted_at >= expires_at,
         "successor claimed before persisted expiry"
+    );
+    eprintln!(
+        "takeover-timing kind={} mode={} after_expiry_ms={:.3} winner_claim_ms={:.3} claim_min_ms={:.3} claim_median_ms={:.3} claim_max_ms={:.3} claims={}",
+        kind.id(), if resume { "pause-resume" } else { "sigkill" },
+        granted_at.duration_since(expires_at).unwrap().as_secs_f64() * 1000.0,
+        claim_latency.as_secs_f64() * 1000.0,
+        claim_latencies[0].as_secs_f64() * 1000.0,
+        median.as_secs_f64() * 1000.0,
+        claim_latencies.last().unwrap().as_secs_f64() * 1000.0,
+        claim_latencies.len(),
     );
     assert_eq!(lease_fence(kind, &held), fence);
     assert_eq!(
@@ -212,6 +218,8 @@ async fn process_loss(kind: Kind, resume: bool) {
             original.get_i64("owner_epoch").unwrap() + 1
         );
     }
+    let parent_id = SandboxId(Kind::Sandbox.id().into());
+    let prior_events = winner.sandbox_events(&parent_id, 0, 100).await.unwrap();
     assert!(renew(winner, &stale).await.unwrap().is_none());
     let attempted = std::sync::atomic::AtomicBool::new(false);
     let rejected = WorkAuthority::new(stale.work.clone(), Instant::now())
@@ -233,6 +241,11 @@ async fn process_loss(kind: Kind, resume: bool) {
         kind.row(winner).await,
         held,
         "predecessor must not mutate work"
+    );
+
+    assert_eq!(
+        winner.sandbox_events(&parent_id, 0, 100).await.unwrap(),
+        prior_events
     );
 
     if resume {
@@ -260,12 +273,12 @@ async fn process_loss(kind: Kind, resume: bool) {
         assert_eq!(result.get_str("outcome").unwrap(), "conflict");
         assert!(!result.contains_key("publication_attempted"));
         assert_eq!(kind.row(winner).await, held);
+        assert_eq!(
+            winner.sandbox_events(&parent_id, 0, 100).await.unwrap(),
+            prior_events
+        );
     }
 
-    let prior_events = winner
-        .sandbox_events(&SandboxId(Kind::Sandbox.id().into()), 0, 100)
-        .await
-        .unwrap();
     WorkAuthority::new(successor.work.clone(), Instant::now())
         .run(complete(winner, &successor), || renew(winner, &successor))
         .await
