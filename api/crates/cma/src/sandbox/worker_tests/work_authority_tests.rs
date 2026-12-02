@@ -232,6 +232,7 @@ mod b1_mongo_contracts {
                 bound_at: at.clone(),
             });
             sandbox.lifecycle.runtime_generation_high_water = 3;
+            super::super::provided_credential_tests::bind_credential_fixture_home(&mut sandbox);
             if !managed {
                 sandbox.credential.source = SandboxCredentialSource::Binding {
                     binding_id: "credential-test-binding".into(),
@@ -670,6 +671,7 @@ mod b1_mongo_contracts {
                 bound_at: at.clone(),
             });
             sandbox.lifecycle.runtime_generation_high_water = 3;
+            super::super::provided_credential_tests::bind_credential_fixture_home(&mut sandbox);
             let previous = SandboxCredentialAuthority {
                 generation: 1,
                 provider_key_id: "fixture-previous-key".into(),
@@ -1391,12 +1393,18 @@ mod b1_mongo_contracts {
         let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         let parent = harness.create().await;
         fixture.store.create_sandbox(parent.clone()).await.unwrap();
+        let now_ms = fixture
+            .store
+            .sandbox_phases("retiring")
+            .server_time_ms()
+            .await
+            .unwrap();
         let request = RetireRequest {
             sandbox_id: &parent.id,
             owner: &parent.owner,
             op_id: "routed-retirement-fixture",
             member: "original-retire-member",
-            now_ms: fixture.now_ms - 60_000,
+            now_ms,
         };
         let outcome = fixture.store.seal_retirement(&request).await.unwrap();
         assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
