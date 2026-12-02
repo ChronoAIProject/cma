@@ -139,7 +139,7 @@ async fn verify_materialization(phase: OpExecPhase) {
             store
                 .agents
                 .update_one(
-                    target_filter,
+                    target_filter.clone(),
                     doc! {"$set": {"startup_open_provenance": original_provenance}},
                 )
                 .await
@@ -148,7 +148,7 @@ async fn verify_materialization(phase: OpExecPhase) {
             1
         );
 
-        for branch in ["cma/unrelated-checkout", removed_tree.branch.as_str()] {
+        let set_branch = async |branch: &str| {
             assert_eq!(
                 store
                     .worktrees
@@ -161,10 +161,28 @@ async fn verify_materialization(phase: OpExecPhase) {
                     .matched_count,
                 1
             );
-            if branch != removed_tree.branch {
-                assert_refusal().await;
-            }
-        }
+        };
+        set_branch("cma/unrelated-checkout").await;
+        assert_refusal().await;
+        let mut forged_pin = original_pin.clone();
+        forged_pin.rt_op_id = "f".repeat(64);
+        assert_ne!(forged_pin.rt_op_id, original_pin.rt_op_id);
+        let set_pin = async |pin: &OpenAgentCompletePayload| {
+            assert_eq!(
+                store.agents.update_one(
+                    target_filter.clone(),
+                    doc! {"$set": {
+                        "startup_open_payload": mongodb::bson::serialize_to_document(pin).unwrap(),
+                    }},
+                ).await.unwrap().matched_count,
+                1
+            );
+        };
+        set_branch(&format!("cma/{}", removed_tree.name)).await;
+        set_pin(&forged_pin).await;
+        assert_refusal().await;
+        set_pin(&original_pin).await;
+        set_branch(&removed_tree.branch).await;
         let before = read_snapshot().await;
         assert!(!before.parent.contains_key("pending_dir_tombstones"));
         if phase == OpExecPhase::FencingRollback {
