@@ -127,6 +127,7 @@ impl SandboxWorker {
                 agent.work.next_fence,
             );
         }
+        super::home_recovery::require_provider_placement(ctx)?;
         self.dependencies
             .adapter
             .suspend_runtime_with_permit(&adoption, &permit)
