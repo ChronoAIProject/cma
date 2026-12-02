@@ -71,15 +71,21 @@ impl MemberWrite {
     }
 
     pub(super) async fn observe(
-        mut self,
+        self,
         write: impl IntoFuture<Output = mongodb::error::Result<UpdateResult>>,
     ) -> mongodb::error::Result<UpdateResult> {
+        self.observe_match(write, |result| result.matched_count)
+            .await
+    }
+
+    pub(super) async fn observe_match<T>(
+        mut self,
+        write: impl IntoFuture<Output = mongodb::error::Result<T>>,
+        matched: impl FnOnce(&T) -> u64,
+    ) -> mongodb::error::Result<T> {
         let result = write.await;
         if let Some(timer) = &mut self.0 {
-            timer.finish(
-                &result,
-                result.as_ref().ok().map(|result| result.matched_count),
-            );
+            timer.finish(&result, result.as_ref().ok().map(matched));
         }
         result
     }

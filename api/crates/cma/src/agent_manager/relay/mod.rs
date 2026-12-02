@@ -54,7 +54,7 @@ pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,
     observation: std::sync::OnceLock<observation::Observation>,
-    observation_open_trace: std::sync::OnceLock<()>,
+    observation_open_trace: std::sync::OnceLock<Option<Arc<cma_runtime_policy::SnapshotCell>>>,
     maintenance: std::sync::OnceLock<maintenance::Maintenance>,
     reopen: std::sync::OnceLock<Arc<crate::sandbox::worker::SandboxWorker>>,
     updates: Weak<DurableAgentUpdateRecorder>,
@@ -154,6 +154,14 @@ impl Relay {
     }
 
     async fn destination(&self, id: &AgentId) -> Result<Destination, Refusal> {
+        self.destination_for_request(id, None).await
+    }
+
+    async fn destination_for_request(
+        &self,
+        id: &AgentId,
+        peer_live_id: Option<uuid::Uuid>,
+    ) -> Result<Destination, Refusal> {
         if !self.coordinator.is_ready() {
             return Err(Refusal::CoordinatorNotReady);
         }
@@ -182,9 +190,16 @@ impl Relay {
             return Err(Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline));
         }
         let authority = if member.instance_id == self.coordinator.instance_id {
-            self.coordinator
-                .acquire(id)
-                .await
+            let result = match peer_live_id {
+                Some(request_id) if self.coordinator.store.receiver_diagnostics_enabled() => {
+                    let request_sha256 = relay_diagnostics::peer_live_request_hash(request_id);
+                    self.coordinator
+                        .acquire_observed_owner(id, &owner.token, &request_sha256)
+                        .await
+                }
+                _ => self.coordinator.acquire(id).await,
+            };
+            result
                 .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError))?
                 .ok_or(Refusal::AuthorityChanged(
                     AuthorityCheck::LocalAuthorityUnavailable,

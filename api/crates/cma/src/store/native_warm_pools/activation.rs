@@ -224,8 +224,27 @@ impl MongoNativeWarmPools {
             .await
             .map_err(|_| WarmPoolError::Unavailable)?
             .and_then(|row| row.agent_plan_activated_at);
-        if row.activated_at.is_some() && previously_selected.is_some() {
-            return Ok(());
+        if let Some(at) = row.activated_at {
+            if previously_selected.is_some() {
+                return Ok(());
+            }
+            // Never stamp a fresh plan generation onto an already-activated
+            // target whose image is superseded or tied by another image.
+            let mut superseded = retirement::release_scope(self, false);
+            superseded.extend(doc! {
+                "activated_at": {"$gte": at},
+                "plan.spec.image.uri": {"$ne": image},
+            });
+            if self
+                .targets
+                .find_one(superseded)
+                .session(&mut *session)
+                .await
+                .map_err(|_| WarmPoolError::Unavailable)?
+                .is_some()
+            {
+                return Err(WarmPoolError::Conflict);
+            }
         }
         let previous = self
             .targets

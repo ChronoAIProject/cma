@@ -6,6 +6,10 @@ use std::{cell::Cell, future::Future};
 
 pub const TARGET: &str = "cma_agent_event_read";
 
+pub fn enabled() -> bool {
+    tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
+}
+
 #[derive(Clone, Copy)]
 pub struct ReadFailure {
     pub phase: &'static str,
@@ -26,7 +30,7 @@ pub async fn observe<T, E>(
     phase: &'static str,
     read: impl Future<Output = Result<T, E>>,
 ) -> (Result<T, E>, Option<ReadFailure>) {
-    if !tracing::enabled!(target: TARGET, tracing::Level::DEBUG) {
+    if !enabled() {
         return (read.await, None);
     }
     TRACE

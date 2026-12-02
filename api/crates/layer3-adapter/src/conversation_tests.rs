@@ -51,3 +51,73 @@ async fn writer_failure_is_ambiguous_and_retires_that_generation() {
         Err(AdapterError::Unavailable(_))
     ));
 }
+
+#[test]
+fn delivery_receipt_unwraps_plain_and_retained_runtime_output_only() {
+    use crate::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+    use crate::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+
+    let (ack, _rx) = tokio::sync::mpsc::channel(1);
+    let source = RuntimeOutputSource {
+        stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+        cursor: 7,
+        native_conversation_id: "conversation-1".into(),
+        payload_sha256: "a".repeat(64),
+    };
+    let plain = ConversationUpdate::RuntimeOutput {
+        receipt: RuntimeOutputReceipt::new(source.clone(), ack.clone()),
+        update: None,
+    };
+    assert_eq!(plain.delivery_receipt().unwrap().source, source);
+
+    let root = IngressBudget::new(64 * 1024);
+    let plan = |n| AllocationPlan::new("receipt unwrap fixture", &[n]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root.clone(),
+        ClassBounds::new(64 * 1024, plan(8192), plan(8192)).unwrap(),
+    )
+    .unwrap();
+    let admitted = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+        policy
+            .reserve(IngressClass::Data, plan(4096))
+            .unwrap()
+            .initialize(|| ConversationUpdate::RuntimeOutput {
+                receipt: RuntimeOutputReceipt::new(source.clone(), ack),
+                update: Some(RuntimeOutputUpdate::new(
+                    ConversationUpdate::SignInRequired {
+                        url: "https://example.invalid/auth".into(),
+                        code: None,
+                        message: None,
+                    },
+                    true,
+                )),
+            }),
+    ));
+    let receipt = admitted
+        .delivery_receipt()
+        .expect("admitted retained runtime output keeps its receipt");
+    assert_eq!(receipt.source, source);
+    assert!(std::ptr::eq(receipt, admitted.delivery().receipt.unwrap()));
+
+    let retained_sign_in = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::new(
+        ConversationUpdate::SignInRequired {
+            url: "https://example.invalid/auth".into(),
+            code: Some("CODE".into()),
+            message: None,
+        },
+        true,
+    ));
+    assert!(retained_sign_in.delivery_receipt().is_none());
+    assert!(ConversationUpdate::Lost { frames: 1 }
+        .delivery_receipt()
+        .is_none());
+    assert!(ConversationUpdate::SignInRequired {
+        url: "https://example.invalid/auth".into(),
+        code: None,
+        message: None,
+    }
+    .delivery_receipt()
+    .is_none());
+}

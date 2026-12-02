@@ -185,6 +185,13 @@ pub struct ProviderRegistry {
     entries: BTreeMap<ProviderSlug, ProviderEntry>,
 }
 
+pub(crate) fn valid_provider_slug(slug: &str) -> bool {
+    (1..=32).contains(&slug.len())
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
 impl ProviderRegistry {
     /// Parse and validate the JSON operator allowlist.
     pub fn parse(json: &str) -> Result<Self, ConfigError> {
@@ -195,12 +202,7 @@ impl ProviderRegistry {
         for candidate in raw {
             let slug = ProviderSlug::new(candidate.slug.clone())
                 .map_err(|error| invalid(format!("slug: {error}")))?;
-            if !slug
-                .as_str()
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-                || !(1..=32).contains(&slug.as_str().len())
-            {
+            if !valid_provider_slug(slug.as_str()) {
                 return Err(invalid(format!(
                     "slug {:?} must match [a-z0-9_]{{1,32}}",
                     slug

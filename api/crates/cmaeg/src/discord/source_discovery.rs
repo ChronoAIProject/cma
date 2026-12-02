@@ -102,6 +102,7 @@ pub(super) async fn run<P: DiscoveryPort + 'static>(
     pinned: BTreeSet<String>,
     mut stop: watch::Receiver<bool>,
     statuses: super::status::StatusRegistry,
+    timing: source_worker::Timing,
 ) {
     if *stop.borrow() {
         return;
@@ -141,7 +142,6 @@ pub(super) async fn run<P: DiscoveryPort + 'static>(
                     let port = port.clone();
                     let statuses = statuses.clone();
                     tasks.spawn(async move {
-                        let timing = super::lifecycle::timing(port.replica_mode());
                         source_worker::run(
                             port,
                             record.clone(),

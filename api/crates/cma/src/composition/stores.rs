@@ -75,6 +75,8 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         crate::agent_lifecycle::guidance::prepared_admission_instructions(&config.features);
     let sandbox_model = sandbox_model
         .configure_active_log_proofs(config.features.active_log_proofs)
+        .await?
+        .configure_legacy_answer_proofs(config.features.legacy_answer_proofs)
         .await?;
     stores.sandbox_model = Arc::new(
         sandbox_model
@@ -103,7 +105,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)
-            .with_sandbox_agent_projection(config.features.sandbox_agent_projection)
+            .with_runtime_policy(config.runtime_policy())
             .with_sandbox_snapshot_reads(config.features.sandbox_snapshot_reads)
             .with_sandbox_batched_reads(config.features.sandbox_batched_reads)
             .with_bounded_response_reads(config.features.bounded_response_reads)

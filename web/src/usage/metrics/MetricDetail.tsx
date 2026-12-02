@@ -3,23 +3,28 @@ import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
-import { StatusBadge } from '../../ui/Badge';
+import { Badge } from '../../ui/Badge';
 import { UsageHistory } from '../UsageHistory';
+import { UsageReceiptPanel } from './UsageReceiptPanel';
 import { MetricChart } from './MetricChart';
 import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSummary';
 import { MetricsNotice } from './MetricsNotice';
+import { usageRowStatusPresentation } from './lifecyclePresentation';
 import { useUsageRead } from './useReport';
 import { metricLabels, type MetricsClient } from './model';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function MetricDetail({
   api,
   history,
   reportId,
   sandboxId,
+  receiptAtMs,
   active,
   admin,
   measured,
+  reportStale = false,
   onClose,
   onOwner,
   onFailure,
@@ -29,13 +34,15 @@ export function MetricDetail({
   readonly history: Pick<Cma['usage'], 'events'>;
   readonly reportId: string;
   readonly sandboxId: string;
+  readonly receiptAtMs?: number;
   readonly active: boolean;
   readonly admin: boolean;
   readonly measured: boolean;
+  readonly reportStale?: boolean;
   readonly onClose: () => void;
   readonly onOwner?: (owner: string) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
-  readonly actions?: (row: UsageMetricRow) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, identity?: string, revalidating?: boolean) => ReactNode;
 }) {
   const [showHistory, setShowHistory] = useState(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
@@ -66,10 +73,16 @@ export function MetricDetail({
     },
     [api, reportId, sandboxId, measured],
   );
-  const detail = useUsageRead(load, active, api);
+  // Keep the mounted detail interactive while the same selection is revalidated.
+  const detail = useUsageRead(load, active, api, measured ? 'measured' : 'allocated');
   useEffect(() => {
     if (detail.error && invalidatesUsageReport(detail.error)) onFailure(detail.error);
   }, [detail.error, onFailure]);
+  const statusPresentation = detail.data
+    ? usageRowStatusPresentation(detail.data.row, {
+        reportStale: reportStale || detail.revalidating,
+      })
+    : undefined;
   return (
     <section ref={sectionRef} className="usage-metric-detail" aria-label="Sandbox usage details">
       <h2>{detail.data?.row.name ?? sandboxId}</h2>
@@ -78,15 +91,22 @@ export function MetricDetail({
       </Button>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />
       {detail.loading && <p role="status">Loading Sandbox usage details…</p>}
-      {detail.data && (
+      {detail.data && statusPresentation && (
         <>
           <div className="usage-detail-identity">
-            <StatusBadge status={detail.data.row.status} />
+            <Badge tone={statusPresentation.tone} wrap>
+              {statusPresentation.label}
+            </Badge>
             <UsageIdentity value={detail.data.row.sandbox_id} label="Sandbox ID" />
             {detail.data.row.runtime_version && (
               <UsageIdentity value={detail.data.row.runtime_version} label="runtime image" />
             )}
           </div>
+          {statusPresentation.detailNotice && (
+            <p className="usage-metric-coverage" data-usage-status-notice="true">
+              {statusPresentation.detailNotice}
+            </p>
+          )}
           {detail.data.row.shared_sandbox_usage && (
             <p>Shared Sandbox usage: multiple Agents share these CPU, memory and disk resources.</p>
           )}
@@ -95,7 +115,7 @@ export function MetricDetail({
               View this owner's usage
             </Button>
           )}
-          {actions?.(detail.data.row)}
+          {actions?.(detail.data.row, sandboxRowIdentity(detail.data.row), detail.revalidating)}
           {measured ? (
             <div className="usage-metric-cards">
               {(['cpu', 'memory', 'disk'] as const).map((metric) => (
@@ -121,6 +141,9 @@ export function MetricDetail({
             <AllocatedCapacity value={detail.data.row.allocation} />
           )}
           <AllocatedPeriod value={detail.data.row.allocated_period} />
+          {api.receipt && receiptAtMs !== undefined && (
+            <UsageReceiptPanel api={api} sandbox={sandboxId} atMs={receiptAtMs} active={active} />
+          )}
           {detail.data.series.map((series) => (
             <MetricChart
               key={series.metric}

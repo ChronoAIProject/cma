@@ -11,6 +11,8 @@ mod effects;
 mod failure;
 #[path = "mongo_heartbeat_tests.rs"]
 mod heartbeat;
+#[path = "membership_heartbeat_tests.rs"]
+mod heartbeat_deadline;
 #[path = "mongo_renewal_tests.rs"]
 mod renewal;
 #[path = "mongo_two_manager_tests.rs"]

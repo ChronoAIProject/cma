@@ -7,6 +7,12 @@ import { useQueuedInputs } from './queuedInputsStatus';
 import { useControlStatus } from './controlStatus';
 import { commandStatus } from './controls.fixture';
 
+// Keep polling's identity checks independent of the command-review observer.
+vi.mock(import('./commandReviews'), () => {
+  const reviews = { current: undefined, setRevision: vi.fn() };
+  return { useCommandReviews: () => reviews };
+});
+
 beforeEach(() => {
   sessionStorage.clear();
   vi.useFakeTimers();

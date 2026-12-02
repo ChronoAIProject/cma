@@ -1,4 +1,4 @@
-"""Check first-attempt asset availability at the edge during Web prepare."""
+"""Check first-attempt Web asset availability at the edge."""
 
 import argparse
 from collections import Counter
@@ -142,6 +142,41 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
                       for phase, tally in counts.items()}
             record({"type": "result", "passed": passed, "phases": phases, "submit_ns": submit_ns,
                     "settle_ns": settle_ns, "in_window_starts": in_window_starts})
+
+
+def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=read):
+    """Prove the complete union on an already-serving prepare image.
+
+    The caller owns the deployment, cohort and admission fences. This sweep
+    records only current availability and makes no claim about past overlap.
+    """
+    require(math.isfinite(deadline), "Web prepare availability needs a finite deadline")
+    started_at = time.monotonic()
+    validate_catalog(catalog, catalog_sha256)
+    counts = Counter()
+    passed = False
+    try:
+        remaining(deadline)
+        attempt = partial(probe, origin, deadline=deadline, fetch=fetch, started=Event())
+        with ThreadPoolExecutor(max_workers=8) as requests:
+            futures = [requests.submit(attempt, entry) for entry in catalog.items()]
+            for future in as_completed(futures):
+                row = future.result()
+                if row is None:
+                    continue
+                counts["attempts"] += 1
+                counts["failures"] += row["result"] != "ok"
+                counts["http_404"] += row.get("status") == 404
+                counts["http_503"] += row.get("status") == 503
+                record(row | {"type": "asset", "phase": "prepared"})
+        remaining(deadline)
+        require(counts["attempts"] == len(catalog) and not counts["failures"],
+                "Web prepared asset availability failed")
+        passed = True
+    finally:
+        record({"type": "result", "phase": "prepared", "passed": passed,
+                "expected": len(catalog), "elapsed_ms": round((time.monotonic() - started_at) * 1000),
+                **{key: counts[key] for key in ("attempts", "failures", "http_404", "http_503")}})
 
 
 def read_catalog(path):

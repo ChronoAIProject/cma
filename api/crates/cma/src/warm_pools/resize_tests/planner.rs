@@ -127,6 +127,7 @@ impl NativePoolControl for Planner {
                 NativePoolDrain {
                     homes: drain.homes.clone(),
                     claims: drain.claims.clone(),
+                    terminal_claim_uids: drain.terminal_claim_uids.clone(),
                 },
             ));
         Ok(if self.drain_pending.load(Ordering::SeqCst) {

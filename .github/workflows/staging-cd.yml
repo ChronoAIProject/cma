@@ -251,7 +251,6 @@ jobs:
     with:
       tasks: ${{ fromJSON(needs.allocate.outputs.publications)['web'] }}
       publication_matrix: ${{ toJSON(fromJSON(needs.allocate.outputs.batches)['web']) }}
-      infra_ref: ${{ needs.infrastructure.outputs.revision }}
       file_limit: ${{ fromJSON(vars.CMA_STAGING_WEB_CONTINUITY_FILE_LIMIT || '0') }}
       byte_limit: ${{ fromJSON(vars.CMA_STAGING_WEB_CONTINUITY_BYTE_LIMIT || '0') }}
   release_am:

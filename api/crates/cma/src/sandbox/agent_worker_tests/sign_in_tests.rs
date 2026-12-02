@@ -212,3 +212,78 @@ async fn startup_timeout(retained: bool) {
     );
     assert!(stored.conversation.conversation_id.is_none());
 }
+
+#[tokio::test]
+async fn startup_open_forwards_over_buffer_limit_admitted_retained_runtime_output() {
+    use layer3_adapter::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+    use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut agent = opening_agent(&harness, "admitted-replay").await;
+    let parent = harness
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let root = IngressBudget::new(2 * 1024 * 1024);
+    let plan = |n| AllocationPlan::new("startup replay", &[n]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root,
+        ClassBounds::new(2 * 1024 * 1024, plan(16 * 1024), plan(16 * 1024)).unwrap(),
+    )
+    .unwrap();
+    let (sender, receiver) = mpsc::channel(32);
+    let (ack, _acked) = mpsc::channel(1);
+    let count = 260_u64;
+    let opening = async move {
+        for cursor in 1..=count {
+            let admitted = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+                policy
+                    .reserve(IngressClass::Data, plan(1024))
+                    .unwrap()
+                    .initialize(|| ConversationUpdate::RuntimeOutput {
+                        receipt: RuntimeOutputReceipt::new(
+                            RuntimeOutputSource {
+                                stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+                                cursor,
+                                native_conversation_id: "conversation-1".into(),
+                                payload_sha256: format!("{cursor:064x}"),
+                            },
+                            ack.clone(),
+                        ),
+                        update: None,
+                    }),
+            ));
+            sender.send(admitted).await.unwrap();
+        }
+        Ok(ConversationChannel {
+            input: ConversationInputSender::spawn(4, |_| async { Ok(()) }),
+            conversation_id: Some("conversation-1".into()),
+        })
+    };
+    let (_channel, mut remaining) = harness
+        .worker
+        .await_startup_open(
+            &mut agent,
+            &parent,
+            receiver,
+            opening,
+            Duration::from_secs(2),
+            harness.now,
+        )
+        .await
+        .unwrap();
+    for expected in 1..=count {
+        let forwarded = tokio::time::timeout(Duration::from_secs(1), remaining.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            forwarded.delivery_receipt().unwrap().source.cursor,
+            expected
+        );
+    }
+}

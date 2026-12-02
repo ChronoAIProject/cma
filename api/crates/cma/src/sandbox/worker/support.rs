@@ -9,12 +9,14 @@ use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep, TypedFailure,
 };
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
-use layer3_adapter::{AdapterError, RuntimeHandle};
+use layer3_adapter::RuntimeHandle;
 
 use super::{retirement_credentials::OwnerReauthorization, SandboxDependencyError, SandboxWorker};
 use crate::sandbox::funding::FundingError;
+mod adapter_failure;
 mod credential_failure;
 mod credential_policy;
+pub(super) use adapter_failure::adapter_failure;
 pub(super) use credential_failure::credential_failure;
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
@@ -377,61 +379,6 @@ impl WorkerFailure {
         TypedFailure {
             class: self.class.into(),
             detail: self.detail.clone(),
-        }
-    }
-}
-
-pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
-    tracing::warn!(error = %error, "agent-sandbox runtime operation failed");
-    let external = matches!(&error, AdapterError::Unavailable(detail)
-        if crate::sandbox::work_retry::replaced_runtime(detail));
-    match error {
-        AdapterError::AccessRevoked => {
-            WorkerFailure::terminal_security("current runtime authority was revoked")
-        }
-        AdapterError::InputAuthorityUnavailable(_)
-        | AdapterError::PromptNotWritten(_)
-        | AdapterError::NativePoolDefinitionAbsent { .. }
-        | AdapterError::Unavailable(_) => WorkerFailure::retryable(
-            "runtime dependency unavailable",
-        )
-        .with_retry_kind(if external {
-            WorkRetryFailure::ExternalAction
-        } else {
-            WorkRetryFailure::Transient
-        }),
-        AdapterError::NativeClaimNotReady(reason) => {
-            use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
-            let detail = if reason == NativeClaimGuardReason::Unschedulable {
-                "runtime pod could not be scheduled; original identity retained"
-            } else {
-                "native claim is not ready; original identity retained"
-            };
-            let mut failure = WorkerFailure::retryable(detail);
-            failure.native_claim_pending = reason == NativeClaimGuardReason::Pending;
-            failure
-        }
-        AdapterError::RuntimeStartupHold(failure) => WorkerFailure::startup_hold(failure.class),
-        AdapterError::RuntimeLedgerHold(_) => {
-            WorkerFailure::retryable("runtime mutation ledger capacity requires recovery")
-        }
-        AdapterError::RuntimeCapacity(_) => WorkerFailure::retryable(
-            "runtime_request_capacity_exhausted; admitted operation retained",
-        ),
-        AdapterError::AtCapacity(_) => {
-            WorkerFailure::resource_quota("requested sandbox capacity is unavailable")
-        }
-        AdapterError::Rejected(_)
-        | AdapterError::AdmittedSandboxSpecDrift
-        | AdapterError::NativePoolConfigurationDrift
-        | AdapterError::DesktopFailed
-        | AdapterError::SkillUpgradeRefused(_)
-        | AdapterError::OperationIdentityConflict(_)
-        | AdapterError::Unsupported(_) => {
-            WorkerFailure::terminal_validation("runtime rejected the lifecycle operation")
-        }
-        AdapterError::RuntimeContractMismatch(_) => {
-            WorkerFailure::terminal_security("runtime image contract was not admitted")
         }
     }
 }

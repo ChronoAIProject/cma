@@ -372,9 +372,7 @@ impl AgentSandboxPools {
         }
         let patch = json!({"metadata":{"uid":actual.uid(),"resourceVersion":actual.resource_version()},
             "spec":{"replicas":desired.data["spec"]["replicas"]}});
-        let response = outcome
-            .patch(&self.pools, &actual.name_any(), patch)
-            .await?;
+        let response = outcome.patch(&self.pools, desired, patch).await?;
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {

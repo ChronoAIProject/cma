@@ -2,12 +2,14 @@
 name = "cma-am-auth"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]
 test-support = ["tokio/test-util", "tracing-subscriber/json"]
 
 [dependencies]
+cma-runtime-policy = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
 base64 = { workspace = true }
 bson = "3"

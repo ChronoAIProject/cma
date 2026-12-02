@@ -197,11 +197,15 @@ pub(super) fn lifecycle_config(
             .features
             .native_home_readiness_recheck_enabled,
         native_install_fallback_enabled: config.features.native_install_fallback_enabled,
+        native_publisher_reopen_fallback_enabled: config
+            .features
+            .native_publisher_reopen_fallback_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
         log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
+        confirmed_open_close_enabled: config.features.confirmed_open_close_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,
@@ -223,7 +227,7 @@ pub(super) fn lifecycle_config(
             .as_ref()
             .is_some_and(|replicas| replicas.defer_foreign_reconciliation),
         sandbox_reconciliation_reserved_lane: config.features.sandbox_reconciliation_reserved_lane,
-        sandbox_binding_hold_metrics: config.features.sandbox_binding_hold_metrics,
+        runtime_policy: config.runtime_policy(),
         startup_native_home_hold_enabled: config.features.startup_native_home_hold_enabled,
         home_policy: config
             .runtime

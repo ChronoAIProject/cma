@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use tests::{agent, document, saved};
 
 #[path = "mongo_fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 use fixture::Fixture;
 
 #[path = "mongo_admission.rs"]

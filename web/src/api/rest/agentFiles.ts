@@ -172,6 +172,17 @@ export function agentFilesClient(): AgentFilesClient {
         throw new ProtocolError('Agent Manager did not confirm this file save.');
       return value;
     },
+    async rename(agent, input, options) {
+      const response = await request(route(agent, '/rename'), {
+        method: 'POST',
+        signal: options?.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const value = (await response.json()) as { path?: unknown; new_path?: unknown };
+      if (!value || value.path !== input.path || value.new_path !== input.new_path)
+        throw new ProtocolError('Agent Manager did not confirm this file rename.');
+    },
     async remove(agent, path, recursive, options) {
       const response = await request(`${route(agent, '', path)}&recursive=${String(recursive)}`, {
         method: 'DELETE',

@@ -40,6 +40,7 @@ impl InboxDispatcher {
                 discovery_enabled: false,
                 rich_content_enabled: false,
                 forwards_enabled: false,
+                authority_refused_backoff_enabled: false,
                 records: selected,
             }),
         )

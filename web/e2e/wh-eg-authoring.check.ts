@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+      .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
       .click();
     const navigation = page.getByRole('navigation', { name: 'Configuration sections' });
     await expect(navigation).toBeVisible();
@@ -227,6 +227,23 @@ test('LOCAL browser refresh restores the owner’s New channel draft without ret
   } finally {
     await otherTab.close();
   }
+
+  await name.fill('Edited after restoration');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(name).toHaveValue('');
+  await expect(routeId).toHaveValue('');
+  expect(dialogs).toEqual([]);
+  expect(writes).toEqual([]);
 });
 
 test('LOCAL canceling New channel removes the beforeunload guard and discards the draft (#4783)', async ({

@@ -13,7 +13,7 @@ from staging_cd_common import Refusal
 from staging_cd_receipts import sha256
 from staging_cd_web_continuity import REPOSITORY
 from staging_cd_web_overlay import catalog_bytes
-from staging_cd_web_prepare_availability import watch_prepare
+from staging_cd_web_prepare_availability import verify_prepared, watch_prepare
 from staging_cd_web_rollout_preflight import read
 
 
@@ -70,6 +70,43 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             incumbent_image=STOCK_IMAGE, prepare_image=PREPARE_IMAGE,
             deadline=time.monotonic() + 30, rollout=rollout, record=record or self.rows.append, fetch=fetch,
         )
+
+    def verify_current(self, *, deadline=None, digest=None):
+        verify_prepared(self.origin, self.prepare, catalog_sha256=digest or sha256(self.prepare),
+                        deadline=time.monotonic() + 30 if deadline is None else deadline,
+                        record=self.rows.append)
+
+    def test_prepared_cohort_checks_every_asset_once(self):
+        self.serve = self.serve_prepare
+        self.verify_current()
+        self.assertEqual({path for path, _, _ in self.requests}, {"/assets/" + name for name in PREPARE})
+        self.assertEqual(len(self.requests), len(PREPARE))
+        self.assertTrue(all(query.get("cma_web_preflight") for _, query, _ in self.requests))
+        self.assertTrue(self.rows[-1]["passed"])
+        self.assertEqual(self.rows[-1]["attempts"], len(PREPARE))
+
+    def test_prepared_cohort_rejects_first_attempt_errors(self):
+        for status, body in ((404, b"missing"), (503, b"unavailable"), (200, b"x" * len(STOCK["chunk-old.js"]))):
+            with self.subTest(status=status):
+                self.requests.clear()
+                self.serve = lambda name: (status, body) if name == "chunk-old.js" else self.serve_prepare(name)
+                with self.assertRaisesRegex(Refusal, "prepared asset availability failed"):
+                    self.verify_current()
+                self.assertEqual(len(self.requests), len(PREPARE))
+                self.assertFalse(self.rows[-1]["passed"])
+                self.assertEqual(self.rows[-1]["failures"], 1)
+                self.assertEqual(self.rows[-1]["http_404"], int(status == 404))
+                self.assertEqual(self.rows[-1]["http_503"], int(status == 503))
+
+    def test_prepared_cohort_rejects_wrong_catalog_and_expired_deadline(self):
+        self.serve = self.serve_prepare
+        with self.assertRaisesRegex(Refusal, "does not match its release digest"):
+            self.verify_current(digest="0" * 64)
+        with self.assertRaisesRegex(Refusal, "deadline expired"):
+            self.verify_current(deadline=time.monotonic() - 1)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.rows[-1]["attempts"], 0)
+        self.assertFalse(self.rows[-1]["passed"])
 
     def test_full_catalog_uses_same_edge_and_defers_candidate_only_paths_until_settled(self):
         stock = {f"incumbent-{index}.js": f"export default {index};".encode() for index in range(136)}

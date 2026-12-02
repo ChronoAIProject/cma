@@ -942,7 +942,7 @@ async fn retired_runtime_generation_rejects_delayed_stream_updates_before_reopen
             &live.id,
             4,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "late output",
                 )),

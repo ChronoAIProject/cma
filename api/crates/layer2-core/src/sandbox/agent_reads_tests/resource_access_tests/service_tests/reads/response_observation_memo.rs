@@ -157,12 +157,12 @@ async fn output_generation_snapshot_only_serves_readers_waiting_before_it_starts
     .await;
 
     let active = observer
-        .output_flight(&f.agent, Some(3))
+        .output_flight(&f.agent, Some(3), false)
         .await
         .unwrap()
         .unwrap();
-    let mut first = Box::pin(observer.output_flight(&f.agent, Some(3)));
-    let mut waiting = Box::pin(observer.output_flight(&f.agent, Some(3)));
+    let mut first = Box::pin(observer.output_flight(&f.agent, Some(3), false));
+    let mut waiting = Box::pin(observer.output_flight(&f.agent, Some(3), false));
     assert!(futures_util::poll!(&mut first).is_pending());
     assert!(futures_util::poll!(&mut waiting).is_pending());
     drop(active);
@@ -171,7 +171,7 @@ async fn output_generation_snapshot_only_serves_readers_waiting_before_it_starts
 
     // Advance the source's published evidence without changing the Agent.
     generation.value.store(1, Ordering::SeqCst);
-    let mut late = Box::pin(observer.output_flight(&f.agent, Some(3)));
+    let mut late = Box::pin(observer.output_flight(&f.agent, Some(3), false));
     assert!(futures_util::poll!(&mut late).is_pending());
     generation.release.notify_one();
     let first_identity = first.await.unwrap().unwrap().identity();

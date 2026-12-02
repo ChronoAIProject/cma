@@ -1,11 +1,12 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate as RuntimeUpdate } from '../api/types';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
 import { Presence } from '../ui/Presence';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
-import { useRuntimeUpdate } from './useRuntimeUpdate';
+import { useRuntimeUpdate, type RuntimeUpdateObservation } from './useRuntimeUpdate';
 import { SandboxRuntimeFacts, runtimeLifecycleNotice } from './SandboxRuntimeFacts';
 import './SandboxRecoveryNotice.css';
 
@@ -48,7 +49,7 @@ export function SandboxRuntimeUpdate({
   client,
   sandboxId,
   ownerId,
-  revision,
+  observation,
   update,
   stale,
   busy,
@@ -63,7 +64,7 @@ export function SandboxRuntimeUpdate({
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly ownerId: string;
-  readonly revision: number;
+  readonly observation: RuntimeUpdateObservation;
   readonly update: RuntimeUpdate;
   readonly stale: boolean;
   readonly busy: boolean;
@@ -73,11 +74,24 @@ export function SandboxRuntimeUpdate({
   }) => void;
 }) {
   const reasonId = useId();
+  const [confirmation, setConfirmation] = useState<{
+    client: CmaWebClient;
+    sandboxId: string;
+    ownerId: string;
+    target: string;
+  }>();
+  if (
+    confirmation &&
+    (confirmation.client !== client ||
+      confirmation.sandboxId !== sandboxId ||
+      confirmation.ownerId !== ownerId)
+  )
+    setConfirmation(undefined);
   const command = useRuntimeUpdate(
     client,
     sandboxId,
     ownerId,
-    revision,
+    observation,
     !stale && !busy,
     onAccepted,
   );
@@ -132,10 +146,27 @@ export function SandboxRuntimeUpdate({
       : undefined;
   const target = unresolved ? command.intent?.target : current.targetVersion;
   const unavailable = client.updateSandboxRuntime === undefined || stale || busy || submitting;
+  const retryTarget = current.retryTargetVersion;
+  const retrying = state === 'failed' || retryTarget !== undefined;
+  const canRetry =
+    current.canUpdate &&
+    !!retryTarget &&
+    !unavailable &&
+    !(command.intent?.targetChangedAt !== undefined && command.intent.target === retryTarget);
   const failure =
     state === 'failed' && !parked && !unresolved && !submitting && !stale && !busy
-      ? failedUpdateMessage(current, current.canUpdate && !unavailable)
+      ? failedUpdateMessage(current, current.canUpdate && !!retryTarget && !unavailable)
       : undefined;
+  const stageDetail =
+    lifecycle?.detail ??
+    (failure
+      ? undefined
+      : requesting
+        ? 'Saving your update request.'
+        : unconfirmed
+          ? 'The result of your update request has not been confirmed.'
+          : copy.detail);
+  const reasonInStage = blockedReason !== undefined && blockedReason === stageDetail;
 
   return (
     <section className="sandbox-page__band" aria-label="Runtime">
@@ -164,14 +195,13 @@ export function SandboxRuntimeUpdate({
           <p className="sandbox-recovery__title" role="status">
             {complete && !submitting && !lifecycle ? 'Runtime updated' : title}
           </p>
-          {lifecycle || !failure ? (
-            <p key={title} className="sandbox-recovery__stage">
-              {lifecycle?.detail ??
-                (requesting
-                  ? 'Saving your update request.'
-                  : unconfirmed
-                    ? 'The result of your update request has not been confirmed.'
-                    : copy.detail)}
+          {stageDetail !== undefined ? (
+            <p
+              key={title}
+              id={reasonInStage ? reasonId : undefined}
+              className="sandbox-recovery__stage"
+            >
+              {stageDetail}
             </p>
           ) : null}
           {!parked &&
@@ -193,7 +223,7 @@ export function SandboxRuntimeUpdate({
         </div>
       </div>
       <Presence>{message ? <p role="alert">{message}</p> : null}</Presence>
-      {blockedReason ? <p id={reasonId}>{blockedReason}</p> : null}
+      {blockedReason && !reasonInStage ? <p id={reasonId}>{blockedReason}</p> : null}
       {technicalDetails === 'disclosure' ? (
         <details className="sandbox-runtime-details">
           <summary>Technical details</summary>
@@ -218,28 +248,55 @@ export function SandboxRuntimeUpdate({
         <Button disabled={unavailable} onClick={command.retry}>
           {submitting ? 'Requesting update…' : 'Retry update request'}
         </Button>
+      ) : retrying ? (
+        <Button
+          disabled={!canRetry}
+          aria-describedby={blockedReason ? reasonId : undefined}
+          onClick={() => {
+            if (retryTarget) setConfirmation({ client, sandboxId, ownerId, target: retryTarget });
+          }}
+        >
+          Retry runtime update
+        </Button>
       ) : state !== 'up_to_date' ? (
         <Button
           disabled={unavailable || !current.canUpdate}
           aria-describedby={blockedReason ? reasonId : undefined}
-          onClick={() =>
-            command.start(
-              state === 'failed'
-                ? (current.targetVersion ?? current.latestVersion)
-                : current.latestVersion,
-              parked,
-            )
-          }
+          onClick={() => command.start(current.latestVersion, parked)}
         >
-          {state === 'failed'
-            ? 'Retry runtime update'
-            : state === 'queued'
-              ? 'Update queued'
-              : state === 'updating'
-                ? 'Updating runtime…'
-                : 'Update runtime'}
+          {state === 'queued'
+            ? 'Update queued'
+            : state === 'updating'
+              ? 'Updating runtime…'
+              : 'Update runtime'}
         </Button>
       ) : null}
+      <Modal
+        open={confirmation !== undefined}
+        onClose={() => setConfirmation(undefined)}
+        title="Confirm runtime retry"
+        description={confirmation ? `Runtime image: ${confirmation.target}` : undefined}
+        footer={
+          <>
+            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!canRetry || confirmation?.target !== retryTarget || unresolved}
+              onClick={() => {
+                if (!confirmation) return;
+                setConfirmation(undefined);
+                command.start(confirmation.target, parked);
+              }}
+            >
+              Confirm retry
+            </Button>
+          </>
+        }
+      >
+        {confirmation && confirmation.target !== retryTarget ? (
+          <p role="alert">The available Runtime image changed. Reopen Retry to review it.</p>
+        ) : undefined}
+      </Modal>
     </section>
   );
 }

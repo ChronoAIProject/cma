@@ -4,6 +4,7 @@ pub(crate) mod agent_output;
 pub(crate) mod browser;
 pub(crate) mod command_reconcile;
 pub(crate) mod http;
+mod process_memory;
 pub(crate) mod request;
 pub(crate) mod runtime;
 pub(crate) mod server;

@@ -57,6 +57,94 @@ export function validateSettingsNumericFields(
   return errors;
 }
 
+export const SETTING_FIELD_PATHS: Readonly<Record<string, string>> = {
+  auto_pause: 'inactivity.auto_pause_enabled',
+  idle_threshold: 'inactivity.pause_after_seconds',
+  measured_usage: 'usage_reporting.measured_visible',
+  agent_log_retention: 'retention.agent_log_days',
+  sandboxes_per_user: 'limits.max_sandboxes_per_user',
+  visitor_sandboxes: 'limits.visitor_max_sandboxes',
+  visitor_launches: 'limits.visitor_max_launches_per_day',
+  triggers_enabled: 'triggers.enabled',
+  trigger_orchestration: 'triggers.orchestration_paused',
+};
+
+export function revertSettingDraft(
+  base: PlatformSettings,
+  draft: PlatformSettings,
+  settingId: string,
+): PlatformSettings {
+  switch (settingId) {
+    case 'auto_pause': {
+      const inactivity = { ...draft.inactivity };
+      if (Object.hasOwn(base.inactivity, 'auto_pause_enabled')) {
+        inactivity.auto_pause_enabled = base.inactivity.auto_pause_enabled;
+      } else {
+        delete inactivity.auto_pause_enabled;
+      }
+      return { ...draft, inactivity };
+    }
+    case 'idle_threshold':
+      return {
+        ...draft,
+        inactivity: {
+          ...draft.inactivity,
+          pause_after_seconds: base.inactivity.pause_after_seconds,
+        },
+      };
+    case 'measured_usage': {
+      if (base.usage_reporting === undefined) {
+        const next = { ...draft };
+        delete next.usage_reporting;
+        return next;
+      }
+      return {
+        ...draft,
+        usage_reporting: {
+          ...base.usage_reporting,
+          ...draft.usage_reporting,
+          measured_visible: base.usage_reporting.measured_visible,
+        },
+      };
+    }
+    case 'agent_log_retention':
+      return {
+        ...draft,
+        retention: { ...draft.retention, agent_log_days: base.retention.agent_log_days },
+      };
+    case 'sandboxes_per_user':
+      return {
+        ...draft,
+        limits: { ...draft.limits, max_sandboxes_per_user: base.limits.max_sandboxes_per_user },
+      };
+    case 'visitor_sandboxes':
+      return {
+        ...draft,
+        limits: { ...draft.limits, visitor_max_sandboxes: base.limits.visitor_max_sandboxes },
+      };
+    case 'visitor_launches':
+      return {
+        ...draft,
+        limits: {
+          ...draft.limits,
+          visitor_max_launches_per_day: base.limits.visitor_max_launches_per_day,
+        },
+      };
+    case 'triggers_enabled':
+      return {
+        ...draft,
+        triggers: { ...draft.triggers, enabled: base.triggers.enabled },
+      };
+    case 'trigger_orchestration':
+      return {
+        ...draft,
+        triggers: { ...draft.triggers, orchestration_paused: base.triggers.orchestration_paused },
+      };
+    default:
+      return draft;
+  }
+}
+
 // Rebase only fields this editor changed; newer server fields and unedited values win.
 export function reviewSettingsDraft(
   base: PlatformSettings,

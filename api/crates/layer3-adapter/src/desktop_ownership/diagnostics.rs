@@ -42,7 +42,7 @@ struct ChallengePost {
 struct ChallengeResponse {
     received: Instant,
     status: u16,
-    desktop_failed: bool,
+    desktop_state: Option<&'static str>,
     retry_after_seconds: Option<u32>,
 }
 
@@ -70,8 +70,11 @@ pub(crate) fn challenge_post_response(status: http::StatusCode, headers: &Header
         post.response.set(Some(ChallengeResponse {
             received: Instant::now(),
             status: status.as_u16(),
-            desktop_failed: status == http::StatusCode::SERVICE_UNAVAILABLE
-                && super::wire::is_failed_desktop_header(headers),
+            desktop_state: if status == http::StatusCode::SERVICE_UNAVAILABLE {
+                super::wire::desktop_refusal_state(headers)
+            } else {
+                None
+            },
             retry_after_seconds: headers
                 .get(http::header::RETRY_AFTER)
                 .and_then(|value| value.to_str().ok()?.parse().ok()),
@@ -98,9 +101,7 @@ impl Drop for ChallengePost {
                 (end - start).as_secs_f64() * 1000.0
             }),
             runtime_http_status = response.map(|value| value.status),
-            desktop_state = response
-                .filter(|value| value.desktop_failed)
-                .map(|_| super::wire::DESKTOP_STATE_FAILED),
+            desktop_state = response.and_then(|value| value.desktop_state),
             retry_after_seconds = response.and_then(|value| value.retry_after_seconds),
             "desktop receiver challenge POST completed"
         );
@@ -119,6 +120,7 @@ pub fn from_headers(headers: &HeaderMap) -> Option<Uuid> {
 
 pub fn adapter_reason(error: &AdapterError) -> &'static str {
     match error {
+        AdapterError::DesktopStarting => "desktop_starting",
         AdapterError::DesktopFailed => "desktop_failed",
         AdapterError::Unavailable(_) => "adapter_unavailable",
         AdapterError::Rejected(_) => "adapter_rejected",

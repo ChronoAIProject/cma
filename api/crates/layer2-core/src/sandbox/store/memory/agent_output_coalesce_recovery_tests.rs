@@ -154,7 +154,7 @@ async fn recovered_anchor_cannot_be_deferred_and_legacy_requires_flushing() {
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("reply", " legacy"),
+                &message_chunk("reply", " legacy"),
                 NOW.into()
             )
             .await,
@@ -169,7 +169,7 @@ async fn recovered_anchor_cannot_be_deferred_and_legacy_requires_flushing() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", " legacy"),
+            &message_chunk("reply", " legacy"),
             NOW.into(),
         )
         .await
@@ -235,7 +235,13 @@ async fn immediate_recording_cannot_report_a_buffered_replay_as_durable() {
     record(enabled.as_ref(), &working.id, &mut assembly, 1, None).await;
     assert!(matches!(
         enabled
-            .record_update(&working.id, 1, &mut assembly, retained(1, None), NOW.into())
+            .record_update(
+                &working.id,
+                1,
+                &mut assembly,
+                &retained(1, None),
+                NOW.into()
+            )
             .await,
         Err(AgentConversationError::InvalidState(_))
     ));

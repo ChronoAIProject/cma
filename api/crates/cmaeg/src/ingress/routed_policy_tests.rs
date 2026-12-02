@@ -69,7 +69,8 @@ async fn custom_sync_admission_requires_the_explicit_shared_stream_composition()
     let mut setup = Setup::new(&request(), true).await;
     assert!(matches!(
         setup.launch(request(), b"custom-event", true).await,
-        LaunchOutcome::Refused(Problem { status: 422, .. })
+        LaunchOutcome::Refused(Problem { status: 503, detail: Some(detail), .. })
+            if detail == "routed_sync_delivery_unavailable"
     ));
     assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), 0);
     Arc::get_mut(setup.state.routed.as_mut().unwrap())

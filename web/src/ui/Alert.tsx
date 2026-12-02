@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from './icons';
 import './Alert.css';
 
@@ -17,20 +17,22 @@ export function Alert({
   title,
   children,
   actions,
+  live = true,
   ...rest
 }: {
   readonly tone: AlertTone;
   readonly title?: ReactNode;
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
-} & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'role' | 'className' | 'children'>) {
+  readonly live?: boolean;
+} & Omit<ComponentPropsWithRef<'div'>, 'title' | 'role' | 'className' | 'children'>) {
   // Rest carries an id and the attributes a parent such as Presence adds.
   return (
     <div
       {...rest}
       className="alert"
       data-tone={tone}
-      role={tone === 'warning' || tone === 'error' ? 'alert' : 'status'}
+      role={live ? (tone === 'warning' || tone === 'error' ? 'alert' : 'status') : undefined}
     >
       <span className="alert__icon" aria-hidden="true">
         {tone === 'success' ? (

@@ -258,18 +258,8 @@ impl RoutedIngress {
                     ));
                 }
                 custom::validate_media(request, &plan, &self.custom_media_providers)?;
-                validate_routed_delivery_with_sync(
-                    &request.channel,
-                    &plan,
-                    self.sync_delivery_enabled,
-                )
-                .map_err(|_| {
-                    Problem::new(
-                        ProblemCode::AdmissionRefused,
-                        422,
-                        "routed_delivery_unsupported",
-                    )
-                })?;
+                self.require_sync_delivery(request)?;
+                self.validate_delivery(request, &plan)?;
                 let (assigned, assignment) = if let Some(target) =
                     plan.targets.iter_mut().find(|target| {
                         target.consumer.is_default()

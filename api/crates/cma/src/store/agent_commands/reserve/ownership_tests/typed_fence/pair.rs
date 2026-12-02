@@ -109,6 +109,7 @@ pub(super) async fn prepare_pair(
                 turn_sequence: turn,
             },
             observed_agent_revision: current.revision,
+            allow_cancel_output_advance: false,
             agent_created_at: current.created_at,
             retry_deadline: None,
         },

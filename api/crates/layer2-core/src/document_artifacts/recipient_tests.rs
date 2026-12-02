@@ -187,7 +187,12 @@ async fn refused_recipients_leave_the_aggregate_and_inventory_unchanged() {
     let before = serde_json::to_value(rows.get(&document.id).await.unwrap()).unwrap();
     for (subject, expected) in [
         (" Recipient-A", DocumentError::InvalidShareRecipient),
+        ("受信人", DocumentError::InvalidShareRecipient),
         ("owner", DocumentError::InvalidShareRecipient),
+        (
+            "missing.recipient@example.test",
+            DocumentError::ShareRecipientUnavailable,
+        ),
         ("Unregistered", DocumentError::ShareRecipientUnavailable),
         ("recipient-a", DocumentError::ShareRecipientUnavailable),
         (

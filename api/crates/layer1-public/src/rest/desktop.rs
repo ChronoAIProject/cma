@@ -300,8 +300,10 @@ fn frame_bytes(frame: &DesktopFrame) -> usize {
 }
 
 fn websocket_problem(error: DesktopError, headers: &HeaderMap) -> Response {
-    if let (DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed, Some(request_id)) =
-        (&error, super::request_id_from_headers(headers))
+    if let (
+        DesktopError::Starting | DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed,
+        Some(request_id),
+    ) = (&error, super::request_id_from_headers(headers))
     {
         let context = layer2_core::diagnostic_context::DiagnosticContext::current();
         tracing::info!(
@@ -323,6 +325,7 @@ fn problem(error: DesktopError) -> Response {
         }
         DesktopError::Unavailable => (StatusCode::NOT_FOUND, "desktop_unavailable"),
         DesktopError::Busy => (StatusCode::CONFLICT, "desktop_busy"),
+        DesktopError::Starting => (StatusCode::SERVICE_UNAVAILABLE, "desktop_starting"),
         DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "desktop_runtime_unavailable",
@@ -339,7 +342,10 @@ fn problem(error: DesktopError) -> Response {
         .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
     if matches!(
         error,
-        DesktopError::Busy | DesktopError::RuntimeUnavailable | DesktopError::AuthorityUnavailable
+        DesktopError::Busy
+            | DesktopError::Starting
+            | DesktopError::RuntimeUnavailable
+            | DesktopError::AuthorityUnavailable
     ) {
         response
             .headers_mut()
@@ -375,6 +381,18 @@ mod tests {
             assert_eq!(body["code"], "desktop_runtime_unavailable");
             assert_eq!(body["detail"], detail);
         }
+    }
+
+    #[tokio::test]
+    async fn starting_display_has_a_typed_retryable_problem() {
+        let response = problem(DesktopError::Starting);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        let bytes = axum::body::to_bytes(response.into_body(), 2048)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "desktop_starting");
     }
 
     #[test]

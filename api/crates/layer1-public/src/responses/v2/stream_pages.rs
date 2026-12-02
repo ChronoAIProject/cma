@@ -1,9 +1,9 @@
-//! Response observation defers source work until after the HTTP headers.
+//! Paged Response observation and subscriber release checks.
 use super::{
     error, projection,
     read_cycle::{
-        acquire_durable_recovery, custody, indexed_read_key, read_category, read_cycle,
-        ObservationFailures, ReadFailure,
+        acquire_durable_recovery, custody, read_category, read_cycle, ObservationFailures,
+        ReadFailure,
     },
     review, stream, ResponsesV2State,
 };
@@ -12,21 +12,22 @@ use axum::response::{sse::Event, Response};
 use futures_util::stream::unfold;
 use layer2_core::sandbox::{
     agent_io::{
-        AgentResponseReading, CommandAdmissionError, CommandLedgerError, CommandReceiptView,
+        AgentResponseReading, CommandAdmissionError, CommandLedgerError, CommandOutputBinding,
+        CommandReceiptView,
     },
     agent_observation::{durable_read_scope, AgentObservationSubscription, OBSERVATION_INTERVAL},
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError,
-    AgentResponseObservation,
 };
 use serde_json::Value;
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 use tokio::sync::OwnedSemaphorePermit;
-use tracing::Instrument;
 
 #[path = "indexed_stream.rs"]
 pub(super) mod indexed;
 #[path = "stream_recovery.rs"]
 mod recovery;
+#[path = "stream_page_refresh.rs"]
+mod refresh;
 
 pub(super) async fn open(
     state: ResponsesV2State,
@@ -34,6 +35,7 @@ pub(super) async fn open(
     receipt: CommandReceiptView,
     after: Option<u64>,
     mut failures: ObservationFailures,
+    prepare_bound_page: bool,
 ) -> Response {
     let Some(response_id) = receipt.response_id.as_ref().map(ToString::to_string) else {
         return error::unavailable();
@@ -95,7 +97,7 @@ pub(super) async fn open(
     }
     let command_id = receipt.command_id.to_string();
     let evidence = Contract::new(ContractKind::ResponsesV2);
-    let open = Open {
+    let mut open = Open {
         evidence: evidence.clone(),
         failures,
         observation,
@@ -113,12 +115,41 @@ pub(super) async fn open(
         more: false,
         last: None,
         pagination_required: false,
+        prepare_bound_page,
+        buffered_binding: None,
     };
+    if prepare_bound_page {
+        if let Err(failure) = open.refresh().await {
+            return match failure {
+                // A source-only failure has passed the read's release fence.
+                ReadFailure::Source(AgentReadError::InvalidPage) if after.is_some() => {
+                    error::field(
+                        "starting_after",
+                        "invalid_replay_cursor",
+                        "The cursor is ahead of this response's durable events.",
+                    )
+                }
+                failure => stream::http_error(failure),
+            };
+        }
+        if let Err(failure) = open.release_frame().await {
+            return stream::http_error(failure);
+        }
+    }
     stream::response(
         unfold(open, |mut open| async move {
             loop {
                 if open.failed {
                     return None;
+                }
+                if open.prepare_bound_page && open.first {
+                    open.first = false;
+                    if open
+                        .after
+                        .is_some_and(|after| open.last.is_none_or(|last| after > last))
+                    {
+                        return open.fail("invalid_replay_cursor");
+                    }
                 }
                 if let Some(event) = open.pending.pop_front() {
                     let sequence = event["sequence_number"]
@@ -127,25 +158,21 @@ pub(super) async fn open(
                     if sequence < open.next {
                         continue;
                     }
-                    // Backpressure cannot extend or renew a captured grant.
                     let read_deadline = open.authorization.read_deadline();
-                    if let Err(error) = open
-                        .state
-                        .reads
-                        .validate_event_stream(&open.authorization)
-                        .await
-                    {
-                        if open.recover_after("frame_authorization", &error, read_deadline) {
-                            continue;
+                    match open.release_frame().await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(failure) => {
+                            if let ReadFailure::Release(error) | ReadFailure::Header(error) =
+                                &failure
+                            {
+                                if open.recover_after("frame_authorization", error, read_deadline) {
+                                    continue;
+                                }
+                            }
+                            open.evidence.record(failure.close_reason());
+                            return open.fail(failure.stream_code());
                         }
-                        open.evidence.record(CloseReason::read(&error));
-                        return open.fail("response_observation_unavailable");
-                    }
-                    if let Err(failure) =
-                        review::check(&open.state, &open.authorization, &open.receipt).await
-                    {
-                        open.evidence.record(failure.close_reason());
-                        return open.fail(failure.stream_code());
                     }
                     open.next = sequence + 1;
                     return Some((Ok(stream::sse(event)), open));
@@ -207,7 +234,19 @@ pub(super) async fn open(
                             );
                         }
                     }
-                    Err(code) => return open.fail(code),
+                    Err(failure) => {
+                        open.evidence.record(failure.close_reason());
+                        let code = if matches!(
+                            failure,
+                            ReadFailure::Header(AgentReadError::InvalidPage)
+                                | ReadFailure::Source(AgentReadError::InvalidPage)
+                        ) {
+                            "invalid_replay_cursor"
+                        } else {
+                            failure.stream_code()
+                        };
+                        return open.fail(code);
+                    }
                 }
             }
         }),
@@ -241,10 +280,12 @@ struct Open {
     more: bool,
     last: Option<u64>,
     pagination_required: bool,
+    prepare_bound_page: bool,
+    buffered_binding: Option<CommandOutputBinding>,
 }
 
 impl Open {
-    async fn refresh(&mut self) -> Result<bool, &'static str> {
+    async fn refresh(&mut self) -> Result<bool, ReadFailure> {
         let deadline = self.authorization.read_deadline();
         let grant_deadline = self.authorization.revalidation_deadline();
         let page = read_cycle(
@@ -301,21 +342,10 @@ impl Open {
                 retry
             },
         )
-        .await
-        .map_err(|failure| {
-            self.evidence.record(failure.close_reason());
-            if matches!(
-                failure,
-                ReadFailure::Header(AgentReadError::InvalidPage)
-                    | ReadFailure::Source(AgentReadError::InvalidPage)
-            ) {
-                "invalid_replay_cursor"
-            } else {
-                failure.stream_code()
-            }
-        })?;
+        .await?;
         let Some(page) = page else { return Ok(false) };
         self.pending = page.pending;
+        self.buffered_binding = page.binding;
         self.terminal = page.terminal;
         self.more = page.more;
         self.last = page.last;
@@ -324,135 +354,32 @@ impl Open {
         Ok(true)
     }
 
-    async fn refresh_once(&self) -> Result<Option<PreparedRefresh>, ReadFailure> {
-        review::check(&self.state, &self.authorization, &self.receipt).await?;
-        let id = self
-            .receipt
-            .response_id
-            .as_ref()
-            .ok_or(ReadFailure::Receipt)?;
-        // Always re-read current command state and authority, including on quiet
-        // heads: queued rejection and revocation need not append Agent events.
-        let (command, header) = if self.observation.is_some() {
-            self.state
-                .commands
-                .response_for_observed_stream(&self.state.reads, &self.authorization, id)
-                .await
-                .map_err(ReadFailure::from)?
-        } else {
-            let command = self
-                .state
-                .commands
-                .response_for_stream(&self.authorization, id)
-                .await
-                .map_err(ReadFailure::Command)?;
-            let header = self
-                .state
-                .reads
-                .event_stream_header(&self.authorization)
-                .await
-                .map_err(ReadFailure::Header)?;
-            (command, header)
-        };
-        if command.command.receipt != self.receipt {
-            return Err(ReadFailure::Receipt);
-        }
-        let current = Seen { command, header };
-        if self.seen.as_ref() == Some(&current) {
-            return Ok(None);
-        }
-        let history = if let Some(binding) = current.command.output_binding.as_ref() {
-            let turn = binding.turn_sequence;
-            let origin = self.state.agent_page_origin.clone();
-            let reading = current.command.clone();
-            let next = self.next;
-            let key =
-                indexed_read_key(&reading, Some(next), self.authorization.is_personal_owner())?;
-            let observation = self
-                .state
-                .reads
-                .read_response_stream_page(
-                    &self.authorization,
-                    turn,
-                    key,
-                    Some(binding),
-                    move |source| {
-                        Box::pin(async move { indexed::read(source, &origin, reading, next).await })
-                    },
-                )
-                .instrument(self.failures.capture_span(next))
-                .await
-                .map_err(ReadFailure::from)?;
-            match observation {
-                AgentResponseObservation::Indexed(page) => {
-                    return Ok(Some(PreparedRefresh {
-                        terminal: page.terminal,
-                        more: page.more,
-                        last: Some(page.last),
-                        pagination_required: page.pagination_required,
-                        pending: page.events.into(),
-                        seen: (!page.more && page.through == current.header.head)
-                            .then_some(current),
-                    }));
-                }
-                AgentResponseObservation::Legacy(history) => history,
+    async fn release_frame(&mut self) -> Result<bool, ReadFailure> {
+        if self.observation.is_some() {
+            let (reading, _) = self.observed_command().await?;
+            if reading.output_binding == self.buffered_binding {
+                return Ok(true);
             }
-        } else {
-            self.state
-                .reads
-                .read_unbound_response_snapshot(&self.authorization)
-                .await
-                .map_err(ReadFailure::from)?
-        };
-        let bound = current.command.command.turn_sequence.is_some();
-        let response =
-            super::shared_projection::project(&self.state, current.command.clone(), &history)
-                .ok_or(ReadFailure::Projection)?;
-        let events = projection::events(&response, bound);
-        let last = events.last().and_then(|v| v["sequence_number"].as_u64());
-        let mut prepared = PreparedRefresh {
-            pending: VecDeque::new(),
-            terminal: response.terminal(),
-            more: false,
-            last,
-            pagination_required: false,
-            seen: None,
-        };
-        if self.observation.is_some() || self.durable_recovery.is_some() {
-            let mut bytes = 0;
-            for event in events.into_iter().filter(|event| {
-                event["sequence_number"]
-                    .as_u64()
-                    .is_some_and(|seq| seq >= self.next)
-            }) {
-                let size = serde_json::to_vec(&event)
-                    .map_err(|_| ReadFailure::Projection)?
-                    .len();
-                if size > layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES {
-                    prepared.pagination_required = true;
-                    prepared.terminal = false;
-                    break;
-                }
-                if prepared.pending.len() == 200
-                    || bytes + size > layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES
-                {
-                    prepared.more = true;
-                    prepared.terminal = false;
-                    break;
-                }
-                bytes += size;
-                prepared.pending.push_back(event);
+            if self.buffered_binding.is_some() {
+                return Err(ReadFailure::ReviewRequired);
             }
-        } else {
-            prepared.pending = events.into();
+            // Dispatch can bind a queued response before its created frame is
+            // released. Prepare the bound page at the same undelivered cursor.
+            self.buffered_binding = reading.output_binding;
+            self.pending.clear();
+            self.seen = None;
+            self.terminal = false;
+            self.pagination_required = false;
+            self.more = true;
+            return Ok(false);
         }
         self.state
             .reads
             .validate_event_stream(&self.authorization)
             .await
             .map_err(ReadFailure::Release)?;
-        prepared.seen = (!prepared.more && history.head == current.header.head).then_some(current);
-        Ok(Some(prepared))
+        review::check(&self.state, &self.authorization, &self.receipt).await?;
+        Ok(true)
     }
 
     fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {
@@ -473,6 +400,7 @@ impl Open {
 }
 
 struct PreparedRefresh {
+    binding: Option<CommandOutputBinding>,
     pending: VecDeque<Value>,
     terminal: bool,
     more: bool,

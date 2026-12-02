@@ -68,7 +68,7 @@ async fn model_catalog_accepts_binding_and_provided_keys_without_local_expiry() 
 
         custody.corrupt.store(true, Ordering::SeqCst);
         let (result, failure) = capture(catalog.models(&sandbox)).await;
-        assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+        assert_eq!(result, Err(AgentModelCatalogError::AuthorityUnknown));
         assert_eq!(
             failure,
             Some(Failure::new(Dependency::Storage, Reason::Corrupt))
@@ -77,7 +77,7 @@ async fn model_catalog_accepts_binding_and_provided_keys_without_local_expiry() 
         custody.corrupt.store(false, Ordering::SeqCst);
         custody.delete(&sandbox.id, 1).await.unwrap();
         let (result, failure) = capture(catalog.models(&sandbox)).await;
-        assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+        assert_eq!(result, Err(AgentModelCatalogError::AuthorityDenied));
         assert_eq!(
             failure,
             Some(Failure::new(Dependency::Storage, Reason::CredentialMissing))
@@ -126,7 +126,7 @@ async fn model_catalog_refuses_expired_managed_keys_before_requesting_the_provid
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let catalog = ChronoAgentModels::new(&origin, controller).unwrap();
     let (result, failure) = capture(catalog.models(&sandbox)).await;
-    assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+    assert_eq!(result, Err(AgentModelCatalogError::AuthorityDenied));
     assert_eq!(
         failure,
         Some(Failure::new(
@@ -183,32 +183,40 @@ async fn model_catalog_classifies_local_custody_guards_before_contacting_gateway
     scope.credential.current.as_mut().unwrap().grant_fingerprint =
         layer2_core::profiles::content_digest(&Vec::<ServiceId>::new()).unwrap();
     scope.validate().unwrap();
-    for (sandbox, dependency, reason) in [
-        (corrupt, Dependency::Storage, Reason::Corrupt),
+    for (sandbox, dependency, reason, refusal) in [
+        (
+            corrupt,
+            Dependency::Storage,
+            Reason::Corrupt,
+            AgentModelCatalogError::AuthorityUnknown,
+        ),
         (
             missing,
             Dependency::AuthenticationAuthority,
             Reason::CredentialMissing,
+            AgentModelCatalogError::AuthorityDenied,
         ),
         (
             scope,
             Dependency::AuthenticationAuthority,
             Reason::ScopeMissing,
+            AgentModelCatalogError::AuthorityDenied,
         ),
         (
             expiry,
             Dependency::AuthenticationAuthority,
             Reason::InvalidEvidence,
+            AgentModelCatalogError::AuthorityDenied,
         ),
     ] {
         let (result, failure) = capture(catalog.models(&sandbox)).await;
-        assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+        assert_eq!(result, Err(refusal), "{dependency:?} {reason:?}");
         assert_eq!(failure, Some(Failure::new(dependency, reason)));
     }
     let unavailable_catalog =
         ChronoAgentModels::new("http://127.0.0.1:1", Arc::new(UnavailableCredentials)).unwrap();
     let (result, failure) = capture(unavailable_catalog.models(&valid)).await;
-    assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+    assert_eq!(result, Err(AgentModelCatalogError::AuthorityUnknown));
     assert_eq!(
         failure,
         Some(Failure::new(Dependency::Storage, Reason::Unavailable))
@@ -221,7 +229,7 @@ async fn model_catalog_classifies_local_custody_guards_before_contacting_gateway
         .unwrap()
         .insert((valid.id.clone(), 1), wrong_owner);
     let (result, failure) = capture(catalog.models(&valid)).await;
-    assert_eq!(result, Err(AgentModelCatalogError::Unavailable));
+    assert_eq!(result, Err(AgentModelCatalogError::AuthorityDenied));
     assert_eq!(
         failure,
         Some(Failure::new(

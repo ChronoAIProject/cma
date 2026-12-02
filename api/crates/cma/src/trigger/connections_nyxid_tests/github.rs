@@ -374,3 +374,6 @@ async fn reports_both_owner_visible_grants_without_claiming_a_selected_connectio
 
 #[path = "github/account.rs"]
 mod account;
+
+#[path = "github_projection.rs"]
+mod projection;

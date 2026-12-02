@@ -14,7 +14,7 @@ pub(crate) async fn erase_records(
     targets: &[Target<'_>],
     cursor: &mut Cursor,
     now: &str,
-    options: Options,
+    options: Options<'_>,
 ) -> Result<Batch, Error> {
     if targets.is_empty() {
         return Ok(Batch::default());
@@ -34,7 +34,24 @@ pub(crate) async fn erase_records(
     {
         return Err(Error::Store("erasure cohort is invalid".into()));
     }
-    super::barrier::validate(options)?;
+    let qualification = super::barrier::validate(options)?;
+    if options.sandbox_claims && !qualification.allows_sandbox_claims() {
+        return Err(Error::cohort(
+            CohortBlock::SandboxClaimQualificationRequired,
+        ));
+    }
+    if options.sandbox_claims
+        && !options.sandbox_claim_operations.is_some_and(|operations| {
+            operations.keys().eq(cohort.iter())
+                && operations
+                    .values()
+                    .all(|id| layer2_core::document_artifacts::valid_id(id.as_str(), "acd_"))
+        })
+    {
+        return Err(Error::Store(
+            "missing or invalid Sandbox erasure operations".into(),
+        ));
+    }
     let operations = progress::operations();
     progress::prepare(cursor, cohort, options, &operations);
     cursor.capacity_subject = None;
@@ -86,7 +103,7 @@ struct RunInput<'a, 'b> {
     db: &'a Database,
     targets: &'a [Target<'b>],
     now: &'a str,
-    options: Options,
+    options: Options<'a>,
 }
 async fn run(
     input: RunInput<'_, '_>,
@@ -147,6 +164,12 @@ async fn run(
             .merge_inventory(db, target.inventory)
             .await
             .map_err(|error| error.attribute(&context.subject))?;
+        if options.sandbox_claims {
+            expanded |= context
+                .discover_live_sandboxes(db)
+                .await
+                .map_err(|error| error.attribute(&context.subject))?;
+        }
         context
             .refresh(db)
             .await
@@ -231,6 +254,22 @@ async fn run(
             cursor.selector = page.selector;
             cursor.after = page.after;
             batch.has_more = true;
+            return Ok(());
+        }
+        if rules
+            .iter()
+            .any(|rule| selectors::destructive(*rule) || matches!(rule, Erasure::Reference(_)))
+            && !super::sandbox_claims::confirm_page(
+                db,
+                contexts,
+                options
+                    .sandbox_claim_operations
+                    .filter(|_| options.sandbox_claims),
+            )
+            .await?
+        {
+            batch.has_more = true;
+            batch.waiting = true;
             return Ok(());
         }
         let mut ids = vec![];

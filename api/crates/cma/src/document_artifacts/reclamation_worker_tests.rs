@@ -101,6 +101,37 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
         .delete(&owner, &deleted.id, "delete", 1)
         .await
         .unwrap();
+    let assert_snapshot = |usage, reclaim_state| {
+        let service = service.clone();
+        let owner = owner.clone();
+        let id = deleted.id.clone();
+        async move {
+            assert_eq!(
+                service.quota(&owner, Some(&id)).await,
+                Ok((
+                    DocumentQuotaSnapshot::Ready {
+                        usage,
+                        limits: [
+                            OWNER_DOCUMENT_LIMIT,
+                            OWNER_DOCUMENT_BYTES,
+                            OWNER_DOCUMENT_OBJECT_LIMIT
+                        ],
+                        reclaim_state: Some(reclaim_state),
+                    },
+                    true,
+                )),
+            );
+        }
+    };
+    assert_snapshot([5, 20, 5], DocumentReclaimState::Pending).await;
+    let other = Caller::new(
+        SubjectId::new("other"),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    assert_eq!(
+        service.quota(&other, Some(&deleted.id)).await,
+        Err(DocumentError::NotFound),
+    );
     quota
         .rows
         .update_many(
@@ -129,8 +160,8 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
         "document_schema_version":1_i64,"state":"delete_pending","claim_until":DateTime::from_millis(1)}).await.unwrap();
     let key = DocumentSourceReservation {
         owner_hash: digest(b"owner"),
-        document_id: deleted.id,
-        sha256: deleted.sha256,
+        document_id: deleted.id.clone(),
+        sha256: deleted.sha256.clone(),
         bytes: deleted.size_bytes,
     }
     .object_key();
@@ -170,6 +201,7 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
     .await
     .unwrap();
     assert_eq!(usage(&quota, "owner").await, [4, 16, 4]);
+    assert_snapshot([4, 16, 4], DocumentReclaimState::Released).await;
     assert!(quota
         .rows
         .find_one(

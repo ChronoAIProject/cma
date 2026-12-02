@@ -135,6 +135,17 @@ impl OpenDiagnostics {
         }
     }
 
+    pub(in crate::bridge) fn process_spawned(&self, elapsed: Duration) {
+        tracing::info!(
+            parent: None,
+            event = "acp_startup",
+            phase = "process_spawned",
+            agent_sha256 = %self.agent_sha256,
+            elapsed_ms = elapsed.as_millis(),
+            "ACP bridge process spawned"
+        );
+    }
+
     pub(in crate::bridge) fn input(&self, bytes: &[u8]) {
         let frame = serde_json::from_slice::<Frame<'_>>(bytes).ok();
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());

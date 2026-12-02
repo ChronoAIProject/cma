@@ -18,7 +18,12 @@ import { Alert } from '../ui/Alert';
 import { Picker } from '../ui/Picker';
 import { ShareRecipientSearch } from '../ui/ShareRecipientSearch';
 
-type Intent = { key: string; action: (options: CommandOptions) => Promise<DocumentView> };
+type Revocation = { kind: 'person' | 'link'; id: string };
+type Intent = {
+  key: string;
+  action: (options: CommandOptions) => Promise<DocumentView>;
+  revocation?: Revocation;
+};
 export function DocumentSharing({
   client,
   document,
@@ -46,9 +51,11 @@ export function DocumentSharing({
   const [notice, setNotice] = useState<string>();
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [inventoryReady, setInventoryReady] = useState(false);
+  const [refreshTarget, setRefreshTarget] = useState<Revocation>();
   const [intent, setIntent] = useState<Intent>();
   const request = useRef<AbortController | undefined>(undefined);
-  const locked = busy || intent !== undefined;
+  const locked = busy || intent !== undefined || !inventoryReady;
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!open) return;
@@ -61,6 +68,7 @@ export function DocumentSharing({
         if (!read.signal.aborted) {
           setShares(users);
           setLinks(values);
+          setInventoryReady(true);
         }
       },
       (cause) => {
@@ -75,27 +83,71 @@ export function DocumentSharing({
     const timer = setTimeout(() => setNotice(undefined), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
-  const run = async (action?: Intent['action']) => {
-    if (request.current || document.access !== 'owner') return;
-    const retained = intent ?? (action ? { key: crypto.randomUUID(), action } : undefined);
+  const readAccess = async (signal: AbortSignal, target?: Revocation) => {
+    const next = await client.read(document.id, { signal });
+    if (next.id !== document.id || next.access !== 'owner')
+      throw new Error('Access could not be confirmed.');
+    const [users, values] = await Promise.all([
+      client.shares(document.id, { signal }),
+      client.links(document.id, { signal }),
+    ]);
+    const confirmed = await client.read(document.id, { signal });
+    if (
+      confirmed.id !== next.id ||
+      confirmed.access !== 'owner' ||
+      confirmed.revision !== next.revision
+    )
+      throw new Error('Access changed while refreshing. Try again.');
+    if (signal.aborted) return;
+    onUpdated(confirmed);
+    setShares(users);
+    setLinks(values);
+    setInventoryReady(true);
+    setRefreshTarget(undefined);
+    const present =
+      target?.kind === 'person'
+        ? users.some((share) => share.subject === target.id)
+        : values.some((link) => link.id === target?.id);
+    setNotice(target && !present ? 'This share is no longer active.' : 'Access refreshed.');
+  };
+  const run = async (action?: Intent['action'], revocation?: Revocation) => {
+    if (request.current || document.access !== 'owner' || (!intent && !inventoryReady)) return;
+    const retained =
+      intent ?? (action ? { key: crypto.randomUUID(), action, revocation } : undefined);
     if (!retained) return;
     const mutation = new AbortController();
     request.current = mutation;
     setIntent(retained);
     setBusy(true);
     setError(undefined);
+    setNotice(undefined);
     try {
       const next = await retained.action({ signal: mutation.signal, idempotencyKey: retained.key });
       if (mutation.signal.aborted) return;
       onUpdated(next);
       setIntent(undefined);
+      setInventoryReady(false);
       setReload((value) => value + 1);
       setNotice('Sharing updated.');
     } catch (cause) {
       if (!mutation.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
+        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500) {
           setIntent(undefined);
-        if (cause instanceof DocumentError && cause.code === 'share_recipient_unavailable') {
+          if (retained.revocation && [404, 409].includes(cause.status)) {
+            setInventoryReady(false);
+            setRefreshTarget(retained.revocation);
+            try {
+              await readAccess(mutation.signal, retained.revocation);
+            } catch {
+              if (!mutation.signal.aborted)
+                setError('Sharing could not be confirmed. Refresh access to check the grant.');
+            }
+            return;
+          }
+        }
+        if (retained.revocation) {
+          setError('Revocation has not been confirmed. The last confirmed access is shown.');
+        } else if (cause instanceof DocumentError && cause.code === 'share_recipient_unavailable') {
           setError('This recipient is unavailable. Search for an eligible CMA user.');
         } else {
           setError(
@@ -110,17 +162,20 @@ export function DocumentSharing({
       if (!mutation.signal.aborted) setBusy(false);
     }
   };
+  const close = () => {
+    setInventoryReady(false);
+    onClose();
+  };
   const refresh = async () => {
     if (request.current) return;
     const read = new AbortController();
     request.current = read;
     setBusy(true);
+    setInventoryReady(false);
+    setNotice(undefined);
     try {
-      const next = await client.read(document.id, { signal: read.signal });
-      if (read.signal.aborted) return;
-      onUpdated(next);
-      setError(undefined);
-      setReload((value) => value + 1);
+      await readAccess(read.signal, refreshTarget);
+      if (!read.signal.aborted) setError(undefined);
     } catch (cause) {
       if (!read.signal.aborted)
         setError(cause instanceof Error ? cause.message : 'Sharing could not be refreshed.');
@@ -147,9 +202,10 @@ export function DocumentSharing({
       open={open}
       title={`Share ${document.title}`}
       dismissible={!busy}
-      onClose={onClose}
+      recoverFocusOnContentChange
+      onClose={close}
       footer={
-        <Button onClick={onClose} disabled={busy}>
+        <Button onClick={close} disabled={busy}>
           Done
         </Button>
       }
@@ -203,8 +259,10 @@ export function DocumentSharing({
                 size="sm"
                 disabled={locked}
                 onClick={() =>
-                  void run((options) =>
-                    client.revoke(document.id, share.subject, document.revision, options),
+                  void run(
+                    (options) =>
+                      client.revoke(document.id, share.subject, document.revision, options),
+                    { kind: 'person', id: share.subject },
                   )
                 }
               >
@@ -250,8 +308,10 @@ export function DocumentSharing({
                   size="sm"
                   disabled={locked}
                   onClick={() =>
-                    void run((options) =>
-                      client.revokeLink(document.id, link.id, document.revision, options),
+                    void run(
+                      (options) =>
+                        client.revokeLink(document.id, link.id, document.revision, options),
+                      { kind: 'link', id: link.id },
                     )
                   }
                 >
@@ -261,6 +321,7 @@ export function DocumentSharing({
             ))}
           </ul>
         </section>
+        {!inventoryReady && !error ? <p role="status">Refreshing access…</p> : null}
         {notice ? <p role="status">{notice}</p> : null}
         {error ? (
           <Alert

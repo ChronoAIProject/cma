@@ -1,9 +1,17 @@
-use layer3_adapter::{agent_sandbox::NativePoolAuditRequest, Result};
+use layer3_adapter::{
+    agent_sandbox::{NativePoolAuditMode, NativePoolAuditRequest},
+    Result,
+};
 use mongodb::bson::{self, doc, DateTime, Document};
 
 use super::{exact, invalid, unavailable, MongoNativePoolAdmission, DOCUMENT_SCHEMA_VERSION, KIND};
 
 const VERSION: i64 = 1;
+
+pub(super) struct Recording {
+    pub(super) mode: NativePoolAuditMode,
+    principal: String,
+}
 
 pub(super) fn dispatched(permit: &str) -> Document {
     doc! {
@@ -23,18 +31,23 @@ pub(super) fn ready_for_settlement() -> Document {
 }
 
 impl MongoNativePoolAdmission {
-    pub(crate) fn with_audit_principal(mut self, principal: Option<String>) -> Self {
-        self.audit_principal = principal;
+    pub(crate) fn with_audit_recording(mut self, principal: Option<String>, marker: bool) -> Self {
+        let mode = if marker {
+            NativePoolAuditMode::Marker
+        } else {
+            NativePoolAuditMode::Audit
+        };
+        self.audit_recording = principal.map(|principal| Recording { mode, principal });
         self
     }
 
     pub(super) fn new_audit_history(&self) -> Result<Option<Document>> {
-        let Some(principal) = self.audit_principal.as_ref() else {
+        let Some(recording) = self.audit_recording.as_ref() else {
             return Ok(None);
         };
         let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
         Ok(Some(doc! {
-            "version": VERSION, "scope": scope, "principal": principal, "sealed":false,
+            "version": VERSION, "scope": scope, "principal": &recording.principal, "sealed":false,
             "sequence": 0_i64, "requests": [],
         }))
     }
@@ -45,7 +58,10 @@ impl MongoNativePoolAdmission {
         writer: &str,
         request: &NativePoolAuditRequest,
     ) -> Result<()> {
-        let principal = self.audit_principal.as_ref().ok_or_else(invalid)?;
+        let recording = self.audit_recording.as_ref().ok_or_else(invalid)?;
+        if request.marker.is_some() != (recording.mode == NativePoolAuditMode::Marker) {
+            return Err(invalid());
+        }
         let mut entry = bson::serialize_to_document(request).map_err(|_| invalid())?;
         entry.insert("writer", writer);
         entry.insert("recorded_at", DateTime::now());
@@ -58,7 +74,10 @@ impl MongoNativePoolAdmission {
             .filter(|sequence| *sequence >= 0)
             .ok_or_else(invalid)?;
         filter.extend(open_history(previous));
-        filter.insert("dispatch_audit.principal", exact(principal.as_str()));
+        filter.insert(
+            "dispatch_audit.principal",
+            exact(recording.principal.as_str()),
+        );
         let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
         filter.insert("dispatch_audit.scope", exact(scope));
         if previous == 0 {

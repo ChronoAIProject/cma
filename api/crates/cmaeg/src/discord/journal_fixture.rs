@@ -38,6 +38,7 @@ pub struct Memory {
     pub rows: Mutex<BTreeMap<String, Row>>,
     pub record_reads: Mutex<BTreeMap<String, usize>>,
     pub channel: Mutex<Vec<u8>>,
+    pub channel_gets: AtomicUsize,
     pub now: Arc<AtomicI64>,
     pub user: Mutex<Value>,
     pub reaction_users: Mutex<BTreeMap<String, Value>>,
@@ -89,6 +90,7 @@ impl Fixture {
                 )
                 .unwrap(),
             ),
+            channel_gets: AtomicUsize::new(0),
             now: now.clone(),
             user: Mutex::new(json!({"id":"77","bot":true})),
             reaction_users: Mutex::default(),
@@ -229,6 +231,7 @@ async fn discord_channel(
     }
 }
 async fn channel(State(state): State<Arc<Memory>>) -> Response {
+    state.channel_gets.fetch_add(1, Ordering::SeqCst);
     let gate = state.channel_gate.lock().unwrap().clone();
     if let Some((entered, held)) = gate {
         entered.notify_one();

@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 pub(super) mod output;
 
 use super::{collections::collection, corrupt, Head, EVIDENCE, PROJECTIONS};
-use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::MongoSandboxStore};
+use crate::store::{
+    agent_log_integrity::TransactionLogError,
+    sandbox_mongo::MongoSandboxStore,
+    task_audit::{measure_evidence_read, EvidenceRead},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,15 +133,16 @@ pub(in crate::store) async fn read_budgeted(
         // collection's majority default, which cannot carry atClusterTime. A
         // transaction session has no snapshot_time and keeps its transaction concern.
         let snapshot = session.snapshot_time().is_some();
-        crate::store::stale_turns::find_with_proof_budget(
+        let query = crate::store::stale_turns::find_with_proof_budget(
             &projections,
             doc! {"_id":&head.agent_id},
             session,
             snapshot,
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?
+        );
+        measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+            .await
+            .map_err(TransactionLogError::Driver)?
+            .ok_or_else(corrupt)?
     };
     validate_projection(row, agent, head)
 }
@@ -191,15 +196,16 @@ pub(in crate::store) async fn evidence_budgeted(
         budget.document(&evidence, doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"evidence_generation":&head.evidence_generation,"kind":kind,"entity_key":key}, None, session).await?
     } else {
         let snapshot = session.snapshot_time().is_some();
-        crate::store::stale_turns::find_with_proof_budget(
+        let query = crate::store::stale_turns::find_with_proof_budget(
             &evidence,
             doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,
             "evidence_generation":&head.evidence_generation,"kind":kind,"entity_key":key},
             session,
             snapshot,
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?
+        );
+        measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+            .await
+            .map_err(TransactionLogError::Driver)?
     };
     let Some(row) = row else {
         return Ok(None);

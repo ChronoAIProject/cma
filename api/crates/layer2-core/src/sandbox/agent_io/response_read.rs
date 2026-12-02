@@ -169,7 +169,8 @@ impl AgentCommandService {
         reads: &crate::sandbox::AgentReadService,
         authorization: &AgentEventStreamAuthorization,
         id: &AgentResponseId,
-    ) -> Result<(AgentResponseReading, AgentEventStreamHeader), ObservedResponseReadError> {
+    ) -> Result<(AgentResponseReading, AgentEventStreamHeader, bool), ObservedResponseReadError>
+    {
         let record = reads.observed_command_unreleased(authorization, id).await;
         // Fence both the command result and its errors before exposing them.
         let header = reads.current_event_stream_header(authorization).await?;
@@ -177,7 +178,11 @@ impl AgentCommandService {
             AgentReadError::NotFound => CommandAdmissionError::Ledger(CommandLedgerError::NotFound),
             _ => CommandAdmissionError::Ledger(CommandLedgerError::Unavailable),
         })?;
-        Ok((Self::reading(authorization, id, &record)?, header))
+        Ok((
+            Self::reading(authorization, id, &record.record)?,
+            header,
+            record.review_required,
+        ))
     }
     fn reading(
         authorization: &AgentEventStreamAuthorization,

@@ -36,7 +36,7 @@ it('keeps invalid Workspace names editable and sends only the corrected name', a
     expect(name).toBeEnabled();
     expect(name).toHaveAttribute('aria-invalid', 'true');
     expect(name).toHaveAccessibleDescription(/64 characters/);
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute('aria-disabled', 'true');
   }
   expect(transport.fetch).not.toHaveBeenCalled();
   transport.reply(WIRE_WORKSPACE, 201);
@@ -89,7 +89,7 @@ it.each(['lost response', 'created but detail read failed'])(
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Creating' })).toBeNull());
     expect(name()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Workspace source' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('alert')).toHaveTextContent(/original creation.*unresolved/i);
     expect(screen.getByRole('alert')).toHaveTextContent(/same request/i);
     await user.keyboard('{Escape}');
@@ -141,12 +141,27 @@ it.each([
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(screen.getByLabelText('Workspace name')).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText('Workspace name'), {
-      target: { value: 'corrected-workspace' },
-    });
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(message);
+    const name = screen.getByLabelText('Workspace name');
+    expect(name).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Create workspace' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+    if (code === 'workspace_name_conflict') {
+      expect(name).toHaveAccessibleDescription(/already in use/);
+      fireEvent.change(name, { target: { value: ' workspace ' } });
+      expect(warning).toBeVisible();
+    }
+    fireEvent.change(name, { target: { value: 'corrected-workspace' } });
+    if (code === 'workspace_name_conflict') {
+      expect(warning).not.toBeInTheDocument();
+      expect(name).not.toHaveAttribute('aria-invalid');
+    } else {
+      expect(warning).toBeVisible();
+    }
     transport.reply(WIRE_WORKSPACE, 201);
     transport.reply(WIRE_WORKSPACE_DETAIL);
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));
@@ -181,12 +196,12 @@ it('blocks an invalid Workspace repository and submits the corrected URL with it
   const repository = screen.getByLabelText('GitHub repository URL');
   const reference = screen.getByLabelText('Branch or ref (optional)');
   const create = screen.getByRole('button', { name: 'Create workspace' });
-  expect(create).toBeDisabled();
+  expect(create).toHaveAttribute('aria-disabled', 'true');
   await user.type(repository, 'not-a-url');
   await user.click(reference);
   expect(repository).toHaveAttribute('aria-invalid', 'true');
   expect(repository).toHaveAccessibleDescription('Enter an HTTPS GitHub repository URL.');
-  expect(create).toBeDisabled();
+  expect(create).toHaveAttribute('aria-disabled', 'true');
   await user.click(create);
   expect(transport.fetch).not.toHaveBeenCalled();
 
@@ -196,7 +211,7 @@ it('blocks an invalid Workspace repository and submits the corrected URL with it
   await user.type(repository, 'https://github.com:443/example/workspace');
   await user.click(reference);
   expect(repository).toHaveAttribute('aria-invalid', 'true');
-  expect(create).toBeDisabled();
+  expect(create).toHaveAttribute('aria-disabled', 'true');
   await user.click(create);
   expect(transport.fetch).not.toHaveBeenCalled();
 
@@ -239,7 +254,7 @@ it('validates the repository basename when Workspace name is blank', async () =>
   fireEvent.change(repository, { target: { value: 'https://github.com/example/.hidden.git' } });
   expect(name).toHaveAccessibleDescription(/Enter a Workspace name for this repository/);
   expect(name).toHaveAttribute('aria-invalid', 'true');
-  expect(create).toBeDisabled();
+  expect(create).toHaveAttribute('aria-disabled', 'true');
 
   const url = `https://github.com/example/${'a'.repeat(64)}.git`;
   fireEvent.change(repository, { target: { value: url } });

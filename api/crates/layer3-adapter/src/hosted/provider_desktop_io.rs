@@ -32,16 +32,108 @@ impl Captured {
         action: &str,
         request: &T,
     ) -> crate::Result<R> {
+        let body = serde_json::to_vec(request).map_err(|_| refused())?;
+        let bytes = self
+            .http(
+                transport,
+                self.endpoint.desktop_ownership(action)?,
+                Some(body),
+                Some(action),
+            )
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|_| refused())
+    }
+
+    pub(super) async fn readiness(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        expected_boot: Option<&str>,
+        status_request: Option<&crate::RuntimeStatusRequest>,
+    ) -> crate::Result<()> {
+        let body = self
+            .http(transport, self.endpoint.readiness()?, None, None)
+            .await?;
+        let readiness: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(&body).map_err(|_| refused())?;
+        if !readiness
+            .get("status")
+            .is_some_and(|status| status == "ready")
+        {
+            return Err(refused());
+        }
+        if let Some(boot) = expected_boot {
+            match readiness.get("boot_id") {
+                Some(value) if value.as_str() == Some(boot) => {}
+                Some(_) => return Err(refused()),
+                None => {
+                    // Retained supervisors prove their boot through the original control API.
+                    let request = status_request.ok_or_else(refused)?;
+                    self.prove_legacy_boot(transport, request, boot).await?;
+                }
+            }
+        }
+        // An older receiver's omitted desktop field carries no readiness assertion.
+        let Some(desktop) = readiness.get("desktop") else {
+            return Ok(());
+        };
+        match desktop.as_str() {
+            Some("ready") => Ok(()),
+            Some(DESKTOP_STATE_STARTING | "restarting") => Err(AdapterError::DesktopStarting),
+            Some(DESKTOP_STATE_FAILED) => Err(AdapterError::DesktopFailed),
+            _ => Err(refused()),
+        }
+    }
+
+    async fn prove_legacy_boot(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        request: &crate::RuntimeStatusRequest,
+        boot: &str,
+    ) -> crate::Result<()> {
+        request.validate().map_err(|_| refused())?;
+        if self.identity.sandbox_id.as_deref() != Some(request.sandbox_id.as_str()) {
+            return Err(refused());
+        }
+        let frame = crate::wire::RequestFrame::RuntimeStatus(request.clone());
+        let body = serde_json::to_vec(&frame).map_err(|_| refused())?;
+        let response = self
+            .http(transport, self.endpoint.control()?, Some(body), None)
+            .await?;
+        let crate::wire::ResponseFrame::RuntimeStatus(status) =
+            serde_json::from_slice(&response).map_err(|_| refused())?
+        else {
+            return Err(refused());
+        };
+        status.validate_for(request).map_err(|_| refused())?;
+        if status.boot_id != boot {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    async fn http(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        url: url::Url,
+        body: Option<Vec<u8>>,
+        ownership_action: Option<&str>,
+    ) -> crate::Result<Vec<u8>> {
+        const LIMIT: usize = 8192;
         self.current(transport).await?;
-        let url = self.endpoint.desktop_ownership(action)?;
+        let is_challenge = ownership_action == Some("challenge");
         let bytes = if self.endpoint.native_binding().is_some() {
+            let method = if body.is_some() {
+                http::Method::POST
+            } else {
+                http::Method::GET
+            };
             let response = transport
                 .native_http_for(
                     &self.endpoint,
-                    http::Method::POST,
+                    method,
                     url,
-                    serde_json::to_vec(request).map_err(|_| refused())?,
-                    8192,
+                    body.unwrap_or_default(),
+                    LIMIT,
                     (
                         native_pool::NativeHttpLane::Control,
                         RuntimeWorkloadClass::Control,
@@ -49,39 +141,50 @@ impl Captured {
                 )
                 .await?;
             if !response.status.is_success() {
-                if response.status == http::StatusCode::SERVICE_UNAVAILABLE
-                    && response.desktop_failed
-                {
-                    return Err(AdapterError::DesktopFailed);
+                if ownership_action.is_none() {
+                    return Err(refused());
                 }
-                return Err(refused());
+                if response.desktop_state == Some(DESKTOP_STATE_STARTING) && is_challenge {
+                    self.current(transport).await?;
+                }
+                return Err(http_refusal(response.desktop_state, is_challenge));
             }
             response.recycle().await?
         } else {
             let (name, credential) = transport.auth_header(&self.endpoint);
-            let request = transport
-                .desktop_http
-                .post(url)
-                .header(name, credential)
-                .json(request);
-            if action == "challenge" {
+            let request = match body {
+                Some(body) => transport
+                    .desktop_http
+                    .post(url)
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .body(body),
+                None => transport.desktop_http.get(url),
+            }
+            .header(name, credential);
+            if is_challenge {
                 diagnostics::challenge_post_started();
             }
             let mut response = request.send().await.map_err(|_| refused())?;
-            if action == "challenge" {
+            if is_challenge {
                 diagnostics::challenge_post_response(response.status(), response.headers());
             }
             if !response.status().is_success() {
-                if response.status() == http::StatusCode::SERVICE_UNAVAILABLE
-                    && failed_desktop_header(response.headers())
-                {
-                    return Err(AdapterError::DesktopFailed);
+                if ownership_action.is_none() {
+                    return Err(refused());
                 }
-                return Err(refused());
+                let state = if response.status() == http::StatusCode::SERVICE_UNAVAILABLE {
+                    desktop_refusal_state(response.headers())
+                } else {
+                    None
+                };
+                if state == Some(DESKTOP_STATE_STARTING) && is_challenge {
+                    self.current(transport).await?;
+                }
+                return Err(http_refusal(state, is_challenge));
             }
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|_| refused())? {
-                if chunk.len() > 8192_usize.saturating_sub(bytes.len()) {
+                if chunk.len() > LIMIT.saturating_sub(bytes.len()) {
                     return Err(refused());
                 }
                 bytes.extend_from_slice(&chunk);
@@ -89,7 +192,7 @@ impl Captured {
             bytes
         };
         self.current(transport).await?;
-        serde_json::from_slice(&bytes).map_err(|_| refused())
+        Ok(bytes)
     }
 
     pub(super) async fn connect(
@@ -168,6 +271,14 @@ impl Captured {
             Box::new(Connection { socket, control })
         };
         Ok(connection)
+    }
+}
+
+fn http_refusal(desktop_state: Option<&str>, is_challenge: bool) -> AdapterError {
+    match desktop_state {
+        Some(DESKTOP_STATE_FAILED) => AdapterError::DesktopFailed,
+        Some(DESKTOP_STATE_STARTING) if is_challenge => AdapterError::DesktopStarting,
+        _ => refused(),
     }
 }
 

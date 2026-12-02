@@ -39,6 +39,9 @@ impl AuthState {
 
     async fn creation_reader(&self, headers: &HeaderMap) -> Result<Authority, StatusCode> {
         const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+        if self.rejects_unverified_proxy_headers(headers) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
         if headers.contains_key(nyxid_proxy::HEADER) {
             let token = jwt::identity_token(headers)
                 .ok()

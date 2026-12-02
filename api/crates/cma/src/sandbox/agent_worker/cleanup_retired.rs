@@ -1,6 +1,6 @@
 use super::super::support::bump_log_sequence;
 use super::*;
-use layer2_core::sandbox::store::retired_failed_worktree_cleanup_is_absent;
+use layer2_core::sandbox::store::validate_retired_initial_worktree_cleanup;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, Worktree};
 use layer2_core::{rfc3339_at, sandbox::store::AgentWorkMutation};
 
@@ -55,11 +55,18 @@ impl AgentWorker {
             && agent.work.step == AgentWorkStep::EnsureProcessClosed
             && worktree.status == WorktreeStatus::Creating;
         let unstarted = unstarted && !abandoned_creation;
-        if !unstarted
-            && !retired_sandbox_cleanup_is_absent(agent, &sandbox)
-            && !retired_failed_worktree_cleanup_is_absent(agent, &worktree, &sandbox)
-        {
-            return Ok(None);
+        if !unstarted && !retired_sandbox_cleanup_is_absent(agent, &sandbox) {
+            if let Err(reason) =
+                validate_retired_initial_worktree_cleanup(agent, &worktree, &sandbox)
+            {
+                tracing::debug!(target: "agent_scheduler_failure", parent: None,
+                    agent_hash = %crate::sandbox::lifecycle_failure::agent_hash(&agent.id),
+                    ?reason,
+                    step = ?agent.work.step,
+                    "Retired Agent cleanup evidence was insufficient"
+                );
+                return Ok(None);
+            }
         }
         let workspace = self
             .dependencies

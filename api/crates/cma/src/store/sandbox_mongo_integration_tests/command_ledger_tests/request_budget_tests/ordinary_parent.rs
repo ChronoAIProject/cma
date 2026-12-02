@@ -65,7 +65,7 @@ async fn ordinary_parent_retains_full_debit_and_refuses_auxiliary_requests_befor
                 &agent.id,
                 generation,
                 &mut assembly,
-                update,
+                &update,
                 layer2_core::now_rfc3339(),
             )
             .await
@@ -82,13 +82,10 @@ async fn ordinary_parent_retains_full_debit_and_refuses_auxiliary_requests_befor
         .await
         .unwrap()
         .unwrap();
+    let turn_record = turn_row.get_document("record").unwrap();
+    assert!(!turn_record.contains_key("certification"));
     let reservation: TurnReservation = mongodb::bson::deserialize_from_document(
-        turn_row
-            .get_document("record")
-            .unwrap()
-            .get_document("reservation")
-            .unwrap()
-            .clone(),
+        turn_record.get_document("reservation").unwrap().clone(),
     )
     .unwrap();
     assert_eq!(reservation.observed, 10);
@@ -123,7 +120,7 @@ async fn ordinary_parent_retains_full_debit_and_refuses_auxiliary_requests_befor
     assert_eq!(
         store
             .model_budget
-            .count_documents(doc! {"_id": {"$regex": "^request:"}})
+            .count_documents(doc! {"_id": {"$regex": "^request(-turn)?:"}})
             .await
             .unwrap(),
         0
