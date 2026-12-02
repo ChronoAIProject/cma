@@ -4,9 +4,8 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_discovery_matches_desktop_and_excludes_scoped_migration() {
     let (client, name, store, agent, _, observed) = fixture("retry_desktop_parent").await;
-    assert_eq!(observed.write().await, HintWriteResult::Recorded);
-    // The fixture captured the hint under a live claim. Both discovery
-    // entry points must be able to see the same otherwise eligible Agent.
+    seed_predecessor_hint(&store, &agent, &observed).await;
+    // Both discovery entry points must see the same otherwise eligible Agent.
     store
         .agents
         .update_one(

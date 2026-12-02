@@ -1,8 +1,6 @@
 use super::*;
-use crate::sandbox::ownership_retry_hint::{
-    AdvisoryDecision, HintWriteResult, OwnershipRetryHints,
-};
-use crate::store::agent_failure_pacing::ownership::{record::TestObservation, FIELD as HINT};
+use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
+use crate::store::agent_failure_pacing::ownership::FIELD as HINT;
 use layer2_core::agent_ownership::{
     Authority, Member, OwnershipCoordinator, OwnershipStore, DEFAULT_MAX_OWNED_AGENTS,
 };
@@ -84,12 +82,28 @@ pub(super) async fn fixture(
     MongoSandboxStore,
     Agent,
     Arc<Authority>,
-    TestObservation,
+    Document,
 ) {
     let (client, name) = database(suffix).await;
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let agent = ready_conversation_fixture(&store, suffix).await;
+    let mut agent = ready_conversation_fixture(&store, suffix).await;
     bind_runtime(&store, &agent, "runtime").await;
+    // The surviving ordinary worker discovers admitted skill work on Ready Agents.
+    use layer2_core::profiles::{SkillRef, SkillSource};
+    use layer2_core::sandbox::agent_live_skills::AgentSkillAdmissionOrigin;
+    use layer2_core::sandbox::AgentSkillInstallation;
+    let mut skill = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: layer2_core::SkillId::new("fixture-retry-skill"),
+        version: Some("1.0.0".into()),
+    });
+    skill.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: agent.work.next_fence,
+    });
+    agent.work.live_skills.push(skill);
+    agent.revision += 1;
+    replace_agent_fixture(&store, &agent).await;
     store = store
         .enable_agent_ownership("manager".into())
         .await
@@ -101,35 +115,91 @@ pub(super) async fn fixture(
     )
     .await
     .unwrap();
-    let authority = manager.acquire(&agent.id).await.unwrap().unwrap();
-    let now = SystemTime::now();
-    let claimed = authority
-        .run(store.claim_agent_work(
-            &agent.id,
-            "worker",
-            layer2_core::rfc3339_at(now),
-            layer2_core::rfc3339_at(now + Duration::from_secs(600)),
-        ))
+    let placement = store.fixture_agent_placement(&agent).await;
+    let authority = manager.acquire_target(&placement).await.unwrap().unwrap();
+    let hint = predecessor_hint(&store, &agent, authority.token.epoch).await;
+    (client, name, store, agent, authority, hint)
+}
+
+/// Construct a retained predecessor BSON envelope for compatibility tests.
+pub(super) async fn predecessor_hint(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    epoch: u64,
+) -> Document {
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let runtime = parent.runtime.unwrap();
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let now = DateTime::now();
+    doc! {
+        "version": 1_i64, "observation": uuid::Uuid::new_v4().to_string(),
+        "reason": "capability_missing", "owner_protocol": 1_i64,
+        "receiver_lease_ms": 10_000_i64, "retry_classifier_version": 1_i64,
+        "observed_at": now, "until": DateTime::from_millis(now.timestamp_millis() + 60_000),
+        "owner_epoch": i64::try_from(epoch).unwrap(), "claimed_revision": i64::try_from(agent.revision).unwrap(),
+        "key": {
+            "owner": agent.owner.as_str(), "sandbox": agent.sandbox_id.as_str(),
+            "workspace": agent.workspace_id.as_str(), "worktree": agent.worktree_id.as_str(),
+            "conversation": agent.conversation.conversation_id.as_deref().unwrap(),
+            "generation": i64::try_from(agent.conversation.runtime_generation.unwrap()).unwrap(),
+            "ready_at": &agent.work.ready_at, "attempts": i64::from(agent.work.attempts),
+            "command_generation": row.get_i64("agent_command_admission_fence").unwrap_or(0),
+            "runtime_id": runtime.runtime_id, "boot_id": runtime.boot_id,
+            "runtime_version": runtime.runtime_version,
+            "provision_generation": runtime.provision_generation.map(|value| i64::try_from(value).unwrap()),
+            "bound_at": runtime.bound_at,
+            "high_water": i64::try_from(parent.lifecycle.runtime_generation_high_water).unwrap(),
+        },
+    }
+}
+
+pub(super) async fn seed_predecessor_hint(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    hint: &Document,
+) {
+    let written = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
+            doc! {"$set": {HINT: hint.clone()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.matched_count, 1);
+    assert_eq!(read_hint(store, agent).await.as_ref(), Some(hint));
+}
+
+pub(super) async fn read_hint(store: &MongoSandboxStore, agent: &Agent) -> Option<Document> {
+    store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
         .await
         .unwrap()
         .unwrap()
-        .unwrap();
-    let captured = TestObservation::capture(&store, &claimed, &authority.token).await;
-    (client, name, store, claimed, authority, captured)
+        .get_document(HINT)
+        .ok()
+        .cloned()
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_survives_restart_and_epoch_change_without_sliding_deadline() {
     let (client, name, store, claimed, authority, observed) = fixture("retry_restart").await;
-    assert_eq!(observed.write().await, HintWriteResult::Recorded);
+    seed_predecessor_hint(&store, &claimed, &observed).await;
     let before = store
         .agents
         .find_one(doc! {"_id": claimed.id.as_str()})
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(observed.write().await, HintWriteResult::AlreadyPresent);
+    assert_eq!(store.preflight(&claimed.id).await, AdvisoryDecision::Hold);
+    assert_eq!(read_hint(&store, &claimed).await.as_ref(), Some(&observed));
     assert_eq!(
         store.get_agent(&claimed.id).await.unwrap().unwrap(),
         claimed
@@ -166,13 +236,20 @@ async fn ownership_retry_hint_survives_restart_and_epoch_change_without_sliding_
             .get(HINT),
         before.get(HINT)
     );
-    let until = *observed.document().get_datetime("until").unwrap();
+    let until = *observed.get_datetime("until").unwrap();
     restarted.ownership_retry_hint_now = Some(until);
     assert_eq!(
         restarted.preflight(&claimed.id).await,
         AdvisoryDecision::Proceed
     );
-    assert_eq!(observed.write().await, HintWriteResult::Stale);
+    assert_eq!(
+        read_hint(&restarted, &claimed).await.as_ref(),
+        Some(&observed)
+    );
+    assert_eq!(
+        restarted.get_agent(&claimed.id).await.unwrap(),
+        Some(claimed)
+    );
     client.database(&name).drop().await.unwrap();
 }
 
@@ -180,7 +257,7 @@ async fn ownership_retry_hint_survives_restart_and_epoch_change_without_sliding_
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_wakes_for_binding_admission_and_stop_but_not_bookkeeping() {
     let (client, name, store, agent, _, observed) = fixture("retry_wakes").await;
-    assert_eq!(observed.write().await, HintWriteResult::Recorded);
+    seed_predecessor_hint(&store, &agent, &observed).await;
     for (field, value, holds) in [
         (
             "record.revision",
@@ -274,11 +351,7 @@ async fn ownership_retry_hint_wakes_for_binding_admission_and_stop_but_not_bookk
     }
     let mut expired = store.clone();
     expired.ownership_retry_hint_now = Some(DateTime::from_millis(
-        observed
-            .document()
-            .get_datetime("until")
-            .unwrap()
-            .timestamp_millis(),
+        observed.get_datetime("until").unwrap().timestamp_millis(),
     ));
     assert_eq!(
         expired.preflight(&agent.id).await,
@@ -290,16 +363,57 @@ async fn ownership_retry_hint_wakes_for_binding_admission_and_stop_but_not_bookk
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_capture_rejects_later_agent_parent_and_owner_changes() {
+    use layer2_core::agent_ownership::{OwnershipFailure, WorkScope};
+    use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
+    use layer2_core::sandbox::AgentStopReason;
+    use layer3_adapter::owner_protocol::OwnershipPhase;
+
     for changed in ["admission", "parent", "owner", "drain", "marker"] {
-        let (client, name, store, agent, authority, observed) =
+        let (client, name, store, agent, authority, _) =
             fixture(&format!("retry_stale_{changed}")).await;
+        let store = store.with_agent_inspection_parking(true);
+        let now = SystemTime::now();
+        store
+            .schedule_agent_stop(AgentStopRequest {
+                target: AgentControlTarget::from(&agent),
+                reason: AgentStopReason::Owner,
+                requested_at: layer2_core::rfc3339_at(now),
+            })
+            .await
+            .unwrap();
+        let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: &authority.token.instance_id,
+            protocol: authority.token.protocol,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let due = store
+            .due_scoped_agent_controls(&scope, now, 10, &Default::default())
+            .await
+            .unwrap();
+        let [candidate] = due.as_slice() else {
+            panic!("exact numbered Stop candidate");
+        };
+        assert_eq!(candidate.id, agent.id);
+        let (claimed, parent, _, _, lease, status, epoch) = authority
+            .run(store.claim_scoped_agent_control(&scope, candidate, now))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(status, AgentStatus::Stopping);
+        assert_eq!(epoch, authority.token.epoch);
+        let binding = parent.runtime.unwrap();
+
         match changed {
             "admission" => {
                 store
                     .agents
                     .update_one(
                         doc! {"_id": agent.id.as_str()},
-                        doc! {"$inc": {"agent_command_admission_fence": 1_i64}},
+                        doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64,
+                        "agent_command_admission_fence": 1_i64}},
                     )
                     .await
                     .unwrap();
@@ -309,7 +423,8 @@ async fn ownership_retry_hint_capture_rejects_later_agent_parent_and_owner_chang
                     .sandboxes
                     .update_one(
                         doc! {"_id": agent.sandbox_id.as_str()},
-                        doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64}},
+                        doc! {"$set": {"record.runtime.boot_id": "b".repeat(32)},
+                        "$inc": {"revision": 1_i64, "record.revision": 1_i64}},
                     )
                     .await
                     .unwrap();
@@ -334,25 +449,38 @@ async fn ownership_retry_hint_capture_rejects_later_agent_parent_and_owner_chang
             }
             "marker" => {
                 store
-                    .sandboxes
+                    .agents
                     .update_one(
-                        doc! {"_id": agent.sandbox_id.as_str()},
-                        doc! {"$set": {"runtime_writer_claim_fence": i64::MAX}},
+                        doc! {"_id": agent.id.as_str()},
+                        doc! {"$inc": {"op_lease.op_fence": 1_i64}},
                     )
                     .await
                     .unwrap();
             }
             _ => unreachable!(),
         }
-        assert_eq!(observed.write().await, HintWriteResult::Stale, "{changed}");
-        assert!(store
+        let filter = doc! {"_id": agent.id.as_str()};
+        let before = store
             .agents
-            .find_one(doc! {"_id": agent.id.as_str()})
+            .find_one(filter.clone())
             .await
             .unwrap()
-            .unwrap()
-            .get(HINT)
-            .is_none());
+            .unwrap();
+        let failure = OwnershipFailure::http(OwnershipPhase::Challenge, 404);
+        assert!(
+            !store
+                .park_agent_inspection(&authority.token, &claimed, &lease, &binding, failure,)
+                .await
+                .unwrap(),
+            "{changed}"
+        );
+        let after = store.agents.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(after, before, "{changed}");
+        assert!(!after.contains_key(HINT), "{changed}");
+        assert!(
+            !after.contains_key("runtime_inspection_park_v1"),
+            "{changed}"
+        );
         client.database(&name).drop().await.unwrap();
     }
 }
@@ -363,62 +491,70 @@ async fn ownership_retry_hint_new_command_wakes_both_commit_orderings_and_replay
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
     use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservationResult};
     for hint_first in [false, true] {
-        let (client, name, store, agent, authority, mut observed) =
-            fixture("retry_command_race").await;
+        let (client, name, store, agent, authority, observed) = fixture("retry_command_race").await;
         let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
         let mut command = request(&agent, &parent, "new-command");
         command.admitted_at = layer2_core::rfc3339_at(SystemTime::now());
         command.queue_deadline =
             layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600));
-        let pending = if hint_first {
-            assert_eq!(observed.write().await, HintWriteResult::Recorded);
-            None
-        } else {
-            let gate = observed.pause_at("parent_read");
-            let writer = tokio::spawn(async move { observed.write().await });
-            tokio::time::timeout(Duration::from_secs(1), gate.arrived.notified())
-                .await
+        let candidate =
+            layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&agent)
                 .unwrap();
-            Some((gate, writer))
+        let now = SystemTime::now();
+        let ConnectionRetryAdmission::Due(captured) =
+            store.admit_connection_retry(&candidate, now).await.unwrap()
+        else {
+            panic!("unheld retained connection");
         };
+        if hint_first {
+            seed_predecessor_hint(&store, &agent, &observed).await;
+            assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Hold);
+            assert!(store
+                .record_connection_retry(&captured, REFUSAL, now, Duration::from_secs(60))
+                .await
+                .unwrap());
+        }
         assert!(matches!(
             store.reserve_command(command.clone()).await.unwrap(),
             CommandReservationResult::Created(_)
         ));
-        if let Some((gate, writer)) = pending {
-            gate.resume.notify_one();
-            assert_eq!(writer.await.unwrap(), HintWriteResult::Stale);
-        }
+        assert!(!store
+            .record_connection_retry(&captured, REFUSAL, now, Duration::from_secs(60))
+            .await
+            .unwrap());
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
+        assert_eq!(
+            read_hint(&store, &agent).await,
+            hint_first.then(|| observed.clone())
+        );
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap(),
             Some(agent.clone())
         );
-        let captured = TestObservation::capture(&store, &agent, &authority.token).await;
-        assert_eq!(captured.write().await, HintWriteResult::Recorded);
-        let hint = store
-            .agents
-            .find_one(doc! {"_id": agent.id.as_str()})
+
+        let fresh = predecessor_hint(&store, &agent, authority.token.epoch).await;
+        seed_predecessor_hint(&store, &agent, &fresh).await;
+        let ConnectionRetryAdmission::Due(current) =
+            store.admit_connection_retry(&candidate, now).await.unwrap()
+        else {
+            panic!("new command wakes the retained retry");
+        };
+        assert!(store
+            .record_connection_retry(&current, REFUSAL, now, Duration::from_secs(60))
             .await
-            .unwrap()
-            .unwrap()
-            .get(HINT)
-            .cloned();
+            .unwrap());
+        let marker_before = marker(&store, &agent.id).await;
         assert!(matches!(
             store.reserve_command(command).await.unwrap(),
             CommandReservationResult::Existing(_)
         ));
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Hold);
-        assert_eq!(
-            store
-                .agents
-                .find_one(doc! {"_id": agent.id.as_str()})
-                .await
-                .unwrap()
-                .unwrap()
-                .get(HINT),
-            hint.as_ref()
-        );
+        assert!(matches!(
+            store.admit_connection_retry(&candidate, now).await.unwrap(),
+            ConnectionRetryAdmission::Held
+        ));
+        assert_eq!(read_hint(&store, &agent).await.as_ref(), Some(&fresh));
+        assert_eq!(marker(&store, &agent.id).await, marker_before);
         client.database(&name).drop().await.unwrap();
     }
 }
@@ -426,35 +562,41 @@ async fn ownership_retry_hint_new_command_wakes_both_commit_orderings_and_replay
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_expired_observation_never_renews_or_overwrites_newer_failure() {
-    let (client, name, mut store, agent, authority, mut observed) =
-        fixture("retry_fixed_interval").await;
-    assert_eq!(observed.write().await, HintWriteResult::Recorded);
-    let until = *observed.document().get_datetime("until").unwrap();
-    observed.policy_time(until);
-    assert_eq!(observed.write().await, HintWriteResult::Stale);
+    let (client, name, mut store, agent, _, observed) = fixture("retry_fixed_interval").await;
+    seed_predecessor_hint(&store, &agent, &observed).await;
+    let until = *observed.get_datetime("until").unwrap();
     store.ownership_retry_hint_now = Some(until);
-    let fresh = TestObservation::capture(&store, &agent, &authority.token).await;
-    assert_eq!(fresh.write().await, HintWriteResult::Recorded);
-    assert_eq!(
-        fresh
-            .document()
-            .get_datetime("until")
-            .unwrap()
-            .timestamp_millis(),
-        until.timestamp_millis() + 60_000
-    );
-    assert_eq!(observed.write().await, HintWriteResult::Stale);
-    assert_eq!(fresh.write().await, HintWriteResult::AlreadyPresent);
-    assert_eq!(
-        store
-            .agents
-            .find_one(doc! {"_id": agent.id.as_str()})
-            .await
-            .unwrap()
-            .unwrap()
-            .get_document(HINT)
-            .unwrap(),
-        &fresh.document()
-    );
+    assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
+    assert_eq!(read_hint(&store, &agent).await.as_ref(), Some(&observed));
+
+    // The surviving retained-retry publisher also refuses a stale captured
+    // observation after a newer refusal has been recorded.
+    let captured = observation(&store, &agent.id, 0).await;
+    assert!(store
+        .record_connection_retry(&captured, REFUSAL, time(0), Duration::from_secs(60))
+        .await
+        .unwrap());
+    assert!(!store
+        .record_connection_retry(&captured, REFUSAL, time(60), Duration::from_secs(60))
+        .await
+        .unwrap());
+    let fresh = observation(&store, &agent.id, 60).await;
+    assert!(store
+        .record_connection_retry(&fresh, REFUSAL, time(60), Duration::from_secs(60))
+        .await
+        .unwrap());
+    let expected = marker(&store, &agent.id).await;
+    assert_eq!(expected.get_str("until").unwrap(), stamp(180));
+    assert!(!store
+        .record_connection_retry(&captured, REFUSAL, time(60), Duration::from_secs(60))
+        .await
+        .unwrap());
+    assert!(!store
+        .record_connection_retry(&fresh, REFUSAL, time(60), Duration::from_secs(60))
+        .await
+        .unwrap());
+    assert_eq!(marker(&store, &agent.id).await, expected);
+    assert_eq!(read_hint(&store, &agent).await.as_ref(), Some(&observed));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     client.database(&name).drop().await.unwrap();
 }
