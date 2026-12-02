@@ -13,7 +13,7 @@ async fn historical_archive_survives_reopening_and_remains_read_only() {
     for archive in [original.as_slice(), b"another archive"] {
         assert!(matches!(
             authority.upload(upload(archive.to_vec())).await,
-            Err(AdapterError::Rejected(_))
+            Err(AdapterError::Rejected(message)) if message == "historical archive access is read-only"
         ));
     }
     let downloaded = authority

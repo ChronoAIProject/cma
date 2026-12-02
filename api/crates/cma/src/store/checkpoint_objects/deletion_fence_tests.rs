@@ -148,6 +148,8 @@ async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
     };
     let mut abandoned = stage(4);
     abandoned.cleanup_after = now;
+    abandoned.state = ArchiveState::Deleting;
+    abandoned.upload_confirmed = true;
     let mut published = stage(5);
     published.state = ArchiveState::Published;
     published.upload_confirmed = true;
@@ -160,6 +162,25 @@ async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
             .unwrap();
         seed_manifest(&store, manifest).await;
     }
+
+    let foreign_id = "sbx_foreign_historical_snapshot";
+    let foreign = seed_legacy_archive(&store, foreign_id, archive).await;
+    let shared_id = format!("shared_{}", abandoned.id);
+    store
+        .manifests
+        .insert_one(doc! {
+            "_id": &shared_id,
+            "document_schema_version": abandoned.document_schema_version,
+            "state": "shared_receipt",
+            "sandbox_id": sandbox,
+            "snapshot_export": { "capture_epoch": 7_i64, "claim_fence": 4_i64 },
+            "object_reference": &published.object_reference,
+            "sha256": &published.sha256,
+            "size_bytes": published.size_bytes,
+            "published_stage_id": &published.id,
+        })
+        .await
+        .unwrap();
 
     assert_eq!(store.cleanup_due(now.to_system_time()).await.unwrap(), 1);
     assert!(store
@@ -200,5 +221,62 @@ async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
         .unwrap()
         .unwrap();
     assert_eq!(super::super::model::read_manifest(row).unwrap(), published);
+    let shared = store
+        .manifests
+        .find_one(doc! {"_id": &shared_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shared.get_str("published_stage_id").unwrap(), published.id);
+    assert_eq!(
+        shared.get_str("object_reference").unwrap(),
+        published.object_reference
+    );
+    assert_eq!(shared.get_str("sha256").unwrap(), published.sha256);
+    assert_eq!(shared.get_i64("size_bytes").unwrap(), published.size_bytes);
+    assert_eq!(
+        shared.get_document("snapshot_export").unwrap(),
+        &doc! {
+            "capture_epoch": 7_i64, "claim_fence": 4_i64
+        }
+    );
+    drop(reader);
+    drop(store);
+    let reopened = MongoCheckpointObjectStore::open(&client, &database)
+        .await
+        .unwrap();
+    reopened.purge_sandbox(sandbox).await.unwrap();
+    assert_eq!(
+        reopened
+            .manifests
+            .count_documents(doc! {"sandbox_id": sandbox})
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(reopened
+        .manifests
+        .find_one(doc! {"_id": &shared_id})
+        .await
+        .unwrap()
+        .is_none());
+    assert!(reopened
+        .for_sandbox(sandbox)
+        .unwrap()
+        .download(&reference)
+        .await
+        .is_err());
+    let foreign_reader = reopened.for_sandbox(foreign_id).unwrap();
+    assert_eq!(
+        bytes(
+            foreign_reader
+                .download(&foreign.object_reference)
+                .await
+                .unwrap()
+        )
+        .await
+        .unwrap(),
+        archive
+    );
     client.database(&database).drop().await.unwrap();
 }

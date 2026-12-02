@@ -2,6 +2,15 @@ use super::*;
 use crate::agent_manager::relay::tests::Instance;
 use layer2_core::sandbox::{Agent, AgentStatus};
 
+#[tokio::test]
+async fn lifecycle_worker_future_stays_within_the_stack_budget() {
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let created = harness.create().await;
+    let future = harness.worker.run_one(&created.id, start_time(&created));
+    let bytes = std::mem::size_of_val(&future);
+    assert!(bytes <= 64 * 1024, "worker future occupies {bytes} bytes");
+}
+
 pub(super) fn workers_with_renewal(
     harness: &Harness,
     instances: &[Instance],

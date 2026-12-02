@@ -39,3 +39,46 @@ async fn ambiguous_publication_reconciles_without_losing_the_new_archive() {
     assert!(current.lifecycle.checkpoints.previous.is_none());
     client.database(&database).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn ambiguous_historical_purge_reconciles_the_exact_tombstone() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let app_name = format!("cma-archived-stage-purge-{suffix}");
+    let database = format!("cma_checkpoint_purge_{suffix}");
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let store = MongoCheckpointObjectStore::open(&client, &database)
+        .await
+        .unwrap();
+    let archive = b"unconfirmed historical upload";
+    let (reference, sha256) = sealed(archive);
+    let identity = ArchiveIdentity::from_input(reference, sha256, archive.len() as u64).unwrap();
+    let stage = ManifestDoc::new("sbx_ambiguous_historical", &identity, DateTime::now());
+    seed_manifest(&store, &stage).await;
+    store
+        .objects
+        .upload(&stage.object_key, upload(archive.to_vec()))
+        .await
+        .unwrap();
+
+    configure_commit_ambiguity(&admin, &app_name).await;
+    let purged = store.purge_sandbox(&stage.sandbox_id).await;
+    disable_failpoint(&admin).await;
+    purged.unwrap();
+
+    let key = doc! {"_id": &stage.id};
+    let tombstone = store
+        .tombstones
+        .find_one(key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tombstone.get_str("_id").unwrap(), stage.id);
+    assert_eq!(tombstone.get_str("object_key").unwrap(), stage.object_key);
+    assert!(store.manifests.find_one(key).await.unwrap().is_none());
+    client.database(&database).drop().await.unwrap();
+}
