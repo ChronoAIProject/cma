@@ -109,6 +109,21 @@ pub struct InMemoryHostedBackend {
 }
 
 impl InMemoryHostedBackend {
+    fn maybe_corrupt_install_receipt(&self, commands: &mut Vec<crate::CommandReceipt>) {
+        if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
+            if let Some(first) = commands.first_mut() {
+                first.index = u32::MAX;
+            } else {
+                commands.push(crate::CommandReceipt {
+                    index: 0,
+                    exit_code: 0,
+                    stdout_sha256: state::digest(&[]),
+                    stderr_sha256: state::digest(&[]),
+                });
+            }
+        }
+    }
+
     fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
         self.observations
             .get()?
@@ -218,19 +233,7 @@ impl HostedBackend for InMemoryHostedBackend {
                 },
             )
             .await?;
-        if self.corrupt_install_receipt.swap(false, Ordering::Relaxed) {
-            let commands = &mut response.receipt.install_commands;
-            if let Some(first) = commands.first_mut() {
-                first.index = u32::MAX;
-            } else {
-                commands.push(crate::CommandReceipt {
-                    index: 0,
-                    exit_code: 0,
-                    stdout_sha256: state::digest(&[]),
-                    stderr_sha256: state::digest(&[]),
-                });
-            }
-        }
+        self.maybe_corrupt_install_receipt(&mut response.receipt.install_commands);
         Ok(response)
     }
 

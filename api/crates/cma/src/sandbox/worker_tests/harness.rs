@@ -64,6 +64,8 @@ fn routed_fixture_adapter(
     backend: Arc<dyn HostedBackend>,
     home_routes: Arc<RoutedHomeVolumes>,
 ) -> CodexAdapter {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = runtime_image();
     CodexAdapter::with_backend(
         RuntimeBackends {
             agent_sandbox: None,
@@ -72,7 +74,7 @@ fn routed_fixture_adapter(
             routing: Arc::new(FixtureRuntimeRoute),
             home_routes: Some(home_routes.clone()),
         },
-        CodexSandboxSpec::default(),
+        spec,
     )
     .with_home_volumes(home_routes)
 }
