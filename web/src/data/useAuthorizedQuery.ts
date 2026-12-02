@@ -1,4 +1,5 @@
 import {
+  focusManager,
   hashKey,
   skipToken,
   useQuery,
@@ -143,10 +144,10 @@ export function useAuthorizedQuery<Value>(
     const foreground = () => {
       if (visible()) check();
     };
-    document.addEventListener('visibilitychange', foreground);
+    const unsubscribe = focusManager.subscribe(foreground);
     window.addEventListener('focus', foreground);
     return () => {
-      document.removeEventListener('visibilitychange', foreground);
+      unsubscribe();
       window.removeEventListener('focus', foreground);
     };
   }, [check, enabled]);
