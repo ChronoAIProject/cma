@@ -1,16 +1,20 @@
 use super::*;
+use crate::outbox::home::{tests::settle_claimed_home, HomeReleaseFailure};
 use crate::sandbox::native_retire::{
     first_message_retirement_cases, RetireRequest, RetireTarget, RetirementOutcome,
     RetirementPublication,
 };
+use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::faults::RecordingRetirementProvider;
 use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::assert_seal_rollback;
-use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, WriteDisposition};
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition,
+};
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, WorktreeStore};
 use layer2_core::sandbox::{
     FirstMessageRecord, SandboxEventKind, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
-use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
 use mongodb::Client;
 
@@ -288,12 +292,12 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
     else {
         panic!("exact home debt must be claimable");
     };
-    let key = DeterministicKeyTree::new(parent.id.as_str(), &receipt.op_id, receipt.op_fence)
-        .compensation_effect_key(
-            CompensationDebtKind::HomeStorageRelease,
-            "release",
-            &home.debt_key,
-        );
+    let DebtPayload::Home(original) = &home.payload else {
+        panic!("expected a release debt for the original confirmed Home");
+    };
+    assert_eq!(original.home, attachment.request);
+    assert_eq!(original.receipt.as_ref(), Some(&attachment.receipt));
+    let release = RecordingRetirementProvider::home_release_for(native.adapter.clone(), home);
 
     if matches!(boundary, Boundary::ReplacedUid) {
         native
@@ -308,17 +312,16 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
     if matches!(boundary, Boundary::UnknownDelete) {
         native.api.state.lock().unwrap().lose_member_delete = true;
     }
-    let execute = || {
-        crate::sandbox::home::settle_retiring_native_home(
-            native.adapter.as_ref(),
-            &parent.id,
-            &attachment,
-            &key,
-        )
-    };
+    let current = || true;
+    let execute = || settle_claimed_home(&release, home, &claim, &current);
     let first = execute().await;
     if matches!(boundary, Boundary::ReplacedUid) {
-        assert!(first.is_err());
+        assert!(matches!(
+            first,
+            Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch
+            ))
+        ));
         assert!(deletions(&native).is_empty());
         assert_eq!(
             native.api.state.lock().unwrap().rows[api::MEMBER]["metadata"]["uid"],
@@ -328,8 +331,11 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
         database.drop().await.unwrap();
         return;
     }
-    let evidence = if matches!(boundary, Boundary::UnknownDelete) {
-        assert!(first.is_err());
+    let settlement = if matches!(boundary, Boundary::UnknownDelete) {
+        assert!(matches!(
+            first,
+            Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
+        ));
         assert_eq!(
             deletions(&native),
             [native.claim_path.clone(), api::MEMBER.into()]
@@ -339,15 +345,10 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
     } else {
         first.unwrap()
     };
+    assert!(matches!(settlement, AttemptResult::Settled { .. }));
     assert_eq!(
         outbox
-            .finish_claim(
-                &claim,
-                AttemptResult::Settled {
-                    evidence_id: evidence
-                },
-                now_ms
-            )
+            .finish_claim(&claim, settlement, now_ms)
             .await
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Settled)

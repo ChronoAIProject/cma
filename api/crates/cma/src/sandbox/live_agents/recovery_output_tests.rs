@@ -55,30 +55,42 @@ fn output() -> (ConversationUpdate, mpsc::Receiver<RuntimeOutputSource>) {
     )
 }
 
+fn stage(
+    registry: &Arc<LiveAgentRegistry>,
+    target: &LiveAgentTarget,
+    fence: u64,
+    updates: mpsc::Receiver<ConversationUpdate>,
+    recorder: Arc<Recorder>,
+) -> LiveAgentAttachment {
+    registry
+        .attach(
+            target.agent_id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            fence,
+            RuntimeCapabilities::default(),
+            input(),
+            updates,
+            recorder,
+        )
+        .unwrap()
+}
+
 #[tokio::test]
-async fn recovery_is_unpublished_and_keeps_the_same_pending_record_after_finish() {
+async fn staged_attachment_buffers_output_until_published_recording_commits() {
     let registry = Arc::new(LiveAgentRegistry::default());
     let target = target();
     let recorder = Arc::new(Recorder::default());
     let (send, received) = mpsc::channel(1);
-    let recovery = registry
-        .begin_recovery(
-            &target,
-            9,
-            RuntimeCapabilities::default(),
-            received,
-            recorder.clone(),
-        )
-        .unwrap();
+    let attachment = stage(&registry, &target, 9, received, recorder.clone());
     let (update, mut ack) = output();
     send.send(update).await.unwrap();
-    recorder.entered.notified().await;
-    assert!(registry.resolve(&target).is_none());
-    assert!(registry.staged_attachment(&target, 9).unwrap().is_none());
-    let attachment = recovery.finish(input()).unwrap();
-    assert!(registry.resolve(&target).is_none());
+    assert!(!registry.target_is_attached(&target));
+    assert!(ack.try_recv().is_err());
+
     registry.publish_and_activate(&attachment).unwrap();
-    assert!(registry.resolve(&target).is_some());
+    assert!(registry.target_is_attached(&target));
+    recorder.entered.notified().await;
     assert!(ack.try_recv().is_err());
     recorder.release.notify_one();
     assert_eq!(ack.recv().await.unwrap().cursor, 1);
@@ -92,37 +104,24 @@ async fn cancelled_or_superseded_recovery_never_acks_or_removes_the_replacement(
         let target = target();
         let recorder = Arc::new(Recorder::default());
         let (send, received) = mpsc::channel(1);
-        let mut recovery = registry
-            .begin_recovery(
-                &target,
-                9,
-                RuntimeCapabilities::default(),
-                received,
-                recorder.clone(),
-            )
-            .unwrap();
+        let attachment = stage(&registry, &target, 9, received, recorder.clone());
         let (update, mut ack) = output();
         send.send(update).await.unwrap();
-        recorder.entered.notified().await;
         if replace {
-            let (_send, received) = mpsc::channel(1);
-            let successor = registry
-                .begin_recovery(
-                    &target,
-                    10,
-                    RuntimeCapabilities::default(),
-                    received,
-                    recorder.clone(),
-                )
-                .unwrap();
-            recovery.stopped().await;
-            drop(recovery);
-            let attachment = successor.finish(input()).unwrap();
             registry.publish_and_activate(&attachment).unwrap();
-            assert!(registry.resolve(&target).is_some());
+            recorder.entered.notified().await;
+            let (_send, received) = mpsc::channel(1);
+            let successor = stage(&registry, &target, 10, received, recorder.clone());
+            registry.publish_and_activate(&successor).unwrap();
+            registry.rollback(&attachment);
+            assert_eq!(
+                registry.published_attachment(&target).unwrap().identity(),
+                successor.identity()
+            );
             registry.fence(&target.agent_id, Some(7), 10);
         } else {
-            drop(recovery);
+            assert!(!registry.target_is_attached(&target));
+            registry.rollback(&attachment);
         }
         send.closed().await;
         recorder.release.notify_one();
@@ -131,56 +130,45 @@ async fn cancelled_or_superseded_recovery_never_acks_or_removes_the_replacement(
 }
 
 #[tokio::test]
-async fn ended_recovery_cannot_be_published() {
+async fn stopped_recorder_cannot_publish_its_staged_attachment() {
     let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
     let (send, received) = mpsc::channel(1);
-    let mut recovery = registry
-        .begin_recovery(
-            &target(),
-            9,
-            RuntimeCapabilities::default(),
-            received,
-            Arc::new(Recorder::default()),
-        )
-        .unwrap();
-    drop(send);
-    recovery.stopped().await;
-    assert_eq!(
-        recovery.finish(input()).unwrap_err(),
-        LiveAgentRegistryError::StaleGeneration
+    let attachment = stage(
+        &registry,
+        &target,
+        9,
+        received,
+        Arc::new(Recorder::default()),
     );
-    assert!(registry.resolve(&target()).is_none());
+    registry.lock().staged[&target.agent_id].task.abort();
+    send.closed().await;
+    assert_eq!(
+        registry.publish_and_activate(&attachment),
+        Err(LiveAgentRegistryError::NotAttached)
+    );
+    assert!(!registry.target_is_attached(&target));
 }
 
 #[tokio::test]
-async fn fenced_handoff_cannot_publish_or_ack_its_pending_write() {
+async fn fenced_handoff_cannot_publish_or_ack_its_buffered_output() {
     let registry = Arc::new(LiveAgentRegistry::default());
     let target = target();
     let recorder = Arc::new(Recorder::default());
     let (send, received) = mpsc::channel(1);
-    let recovery = registry
-        .begin_recovery(
-            &target,
-            9,
-            RuntimeCapabilities::default(),
-            received,
-            recorder.clone(),
-        )
-        .unwrap();
+    let attachment = stage(&registry, &target, 9, received, recorder.clone());
     let (update, mut ack) = output();
     send.send(update).await.unwrap();
-    recorder.entered.notified().await;
-    let attachment = recovery.finish(input()).unwrap();
     registry.fence(&target.agent_id, Some(7), 9);
     assert!(registry.publish_and_activate(&attachment).is_err());
     send.closed().await;
     recorder.release.notify_one();
     assert!(ack.recv().await.is_none());
-    assert!(registry.resolve(&target).is_none());
+    assert!(!registry.target_is_attached(&target));
 }
 
 #[tokio::test]
-async fn manager_revocation_cancels_the_unpublished_output_owner() {
+async fn manager_revocation_cancels_the_current_output_owner() {
     use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
@@ -209,26 +197,18 @@ async fn manager_revocation_cancels_the_unpublished_output_owner() {
         .unwrap();
     let recorder = Arc::new(Recorder::default());
     let (send, received) = mpsc::channel(1);
-    let mut recovery = authority
-        .run(async {
-            registry.begin_recovery(
-                &target,
-                9,
-                RuntimeCapabilities::default(),
-                received,
-                recorder.clone(),
-            )
-        })
+    let attachment = authority
+        .run(async { stage(&registry, &target, 9, received, recorder.clone()) })
         .await
-        .unwrap()
         .unwrap();
+    registry.publish_and_activate(&attachment).unwrap();
     let (update, mut ack) = output();
     send.send(update).await.unwrap();
     recorder.entered.notified().await;
     TransportAuthority::revoke(authority.as_ref());
-    recovery.stopped().await;
+    send.closed().await;
     recorder.release.notify_one();
     assert!(ack.recv().await.is_none());
-    assert!(registry.resolve(&target).is_none());
-    assert!(recovery.finish(input()).is_err());
+    assert!(!registry.target_is_attached(&target));
+    assert!(registry.publish_and_activate(&attachment).is_err());
 }

@@ -1,5 +1,5 @@
 //! Recover an authenticated retained connection under the routed Agent owner.
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, ScopedCandidate, WorkScope,
@@ -13,24 +13,6 @@ use crate::store::agent_failure_pacing::{
     ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
 };
 use crate::store::MongoSandboxStore;
-
-/// Unknown transaction commit results do not prove that the commit aborted;
-/// an uncertain outcome must reach the owning operation's durable readback.
-pub(super) fn is_ambiguous_commit(error: &SandboxStoreError) -> bool {
-    matches!(
-        error,
-        SandboxStoreError::Unavailable(detail)
-            if detail.contains("ambiguous commit")
-                || detail.contains("remained unknown")
-                || detail.contains("unknown commit")
-    )
-}
-
-/// Brief bounded backoff (25ms..150ms) to absorb transient store unavailability
-/// or write conflicts from concurrent command admissions (`agent_command_admission_fence`).
-pub(super) fn publication_retry_backoff(attempt: usize) -> Duration {
-    Duration::from_millis(((attempt as u64 + 1) * 25).min(150))
-}
 
 impl AgentWorker {
     pub(super) async fn reconcile_retained_connection(
