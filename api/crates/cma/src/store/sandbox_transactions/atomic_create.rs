@@ -380,6 +380,7 @@ impl MongoSandboxStore {
 
 #[path = "atomic_create/progress.rs"]
 mod progress;
+mod receiver;
 #[path = "atomic_create/terminal.rs"]
 mod terminal;
 
