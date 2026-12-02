@@ -195,7 +195,9 @@ impl MongoSandboxStore {
                             target_image: request.target_image,
                             owner_member: request.owner_member,
                             owner_epoch: request.owner_epoch,
+                            admitted_at_ms: request.admitted_at_ms,
                             at: request.at,
+                            evidence: None,
                         },
                     )
                     .await?;
