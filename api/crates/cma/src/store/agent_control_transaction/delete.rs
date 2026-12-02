@@ -414,6 +414,48 @@ fn offline_paths(
     Ok(paths)
 }
 
+/// A manual startup has no materialized Worktree only while its original
+/// numbered admission remains unclaimed and its durable effect journal is empty.
+pub(super) fn never_claimed_manual_start(snapshot: &ControlSnapshot) -> bool {
+    use layer2_core::sandbox::{AgentOrigin, WorkspaceStatus};
+    let agent = &snapshot.agent;
+    agent.origin == AgentOrigin::Manual
+        && agent.status == AgentStatus::Starting
+        && snapshot.workspace.status == WorkspaceStatus::Removing
+        && snapshot.worktree.status == WorktreeStatus::Creating
+        && snapshot.worktree.agent_id.as_ref() == Some(&agent.id)
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.lease_until_ms > 0
+                && ActiveOpLease::successor(
+                    None,
+                    crate::store::agents::startup_operation_id(
+                        &agent.origin,
+                        &agent.owner,
+                        &agent.creation_key,
+                    ),
+                    MajorOpKind::StartAgent,
+                    crate::store::agents::STARTUP_UNCLAIMED.to_owned(),
+                    lease.lease_until_ms,
+                )
+                .is_some_and(|mut admitted| {
+                    admitted.lease_until_ms = lease.lease_until_ms;
+                    admitted == *lease
+                })
+        })
+        && agent.work.receipts.is_empty()
+        && agent.work.cleanup_debt.is_empty()
+        && agent.work.resolved_skills.is_none()
+        && agent.work.warm_conversation_id.is_none()
+        && agent.work.live_skills.is_empty()
+        && agent.conversation.conversation_id.is_none()
+        && agent.conversation.runtime_generation.is_none()
+        && agent.conversation.active_turn.is_none()
+        && agent.conversation.operation.is_none()
+        && agent.conversation.queued_messages.is_empty()
+        && agent.ready_at.is_none()
+        && super::undispatched::empty_effect_journal(&snapshot.row, agent)
+}
+
 fn guard_error(error: GuardedWriteError) -> SandboxStoreError {
     match error {
         GuardedWriteError::Mongo(error) => unavailable_store(error),

@@ -43,8 +43,11 @@ const EFFECT_WITNESSES: &[&str] = &[
 /// Only the explicit lifecycle reservation and empty persisted journal prove
 /// absence. A borrowed runtime, missing binding, or unacknowledged Open does not.
 pub(in crate::store) fn no_open_record(row: &Document, agent: &Agent) -> bool {
-    agent.has_no_runtime_effects()
-        && agent.work.original_open.is_none()
+    agent.has_no_runtime_effects() && empty_effect_journal(row, agent)
+}
+
+pub(super) fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
+    agent.work.original_open.is_none()
         && agent.work.worktree_recoveries.is_empty()
         && agent.work.cleanup_not_before.is_none()
         && agent.work.pre_restart_command_order.is_none()
@@ -473,7 +476,10 @@ pub(in crate::store) async fn paused_finality<'a>(
             }
             payload.get_str("rt_op_id").ok()
         });
-    if materialization_key.is_none() && !snapshot.agent.has_no_runtime_effects() {
+    if materialization_key.is_none()
+        && !no_open_record(&snapshot.row, &snapshot.agent)
+        && !super::delete::never_claimed_manual_start(snapshot)
+    {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(ChildDeleteFinality::Offline {
