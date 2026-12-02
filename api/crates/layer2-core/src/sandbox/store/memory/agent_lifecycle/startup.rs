@@ -11,6 +11,7 @@ use crate::sandbox::{SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod interruption;
+pub(in crate::sandbox::store::memory) mod observation;
 mod offline_worktree;
 mod parents;
 pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
