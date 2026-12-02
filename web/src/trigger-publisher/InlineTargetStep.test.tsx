@@ -22,6 +22,7 @@ function show(retainedImage?: TriggerInlineTarget['image'], agent?: TriggerInlin
   const fixture = publisherFixture(document);
   const wizard = (
     <TriggerWizard
+      owner="fixture-owner"
       client={fixture.client}
       document={document}
       onChange={vi.fn()}
