@@ -59,7 +59,12 @@ pub(in crate::store) async fn commit_effect(
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut tx = store.client.start_session().await.map_err(unavailable)?;
-    start_transaction(&mut tx).await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(|error| {
+        error
+            .get_custom::<SandboxStoreError>()
+            .cloned()
+            .unwrap_or_else(|| unavailable(error))
+    })?;
     let initialized = match publish_effect(store, &mut tx, claimed, parent, lease, effect, at).await
     {
         Ok(initialized) => initialized,
