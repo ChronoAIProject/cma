@@ -24,6 +24,8 @@ pub(super) struct ProbeFixture {
     pub owner: Arc<OwnershipCoordinator>,
     /// The scoped worker of that receiver, which also executes owner cleanup.
     pub startup: Arc<AgentWorker>,
+    /// The receiver's ownership-enabled store for scoped worker operations.
+    pub scoped: Arc<MongoSandboxStore>,
 }
 
 /// Numbered startup runs only under an acquired receiver. The probes keep the
@@ -113,7 +115,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![material])]);
     let mut h = Harness::with_store_services_home(store, skills.clone(), 1, None, true).await;
     h.now = SystemTime::now();
-    let (owner, startup) = scoped_startup(&mut h, &client, &database, skills.clone()).await;
+    let (owner, startup, scoped) = scoped_startup(&mut h, &client, &database, skills.clone()).await;
     let admitted = h.admit("lv2-publication-probe", vec![]).await;
     for _ in 0..250 {
         let current = h.stored(&admitted.id).await;
@@ -172,6 +174,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         faults,
         owner,
         startup,
+        scoped,
     }
 }
 
@@ -180,7 +183,11 @@ async fn scoped_startup(
     client: &Client,
     database: &str,
     skills: Arc<ScriptedSkills>,
-) -> (Arc<OwnershipCoordinator>, Arc<AgentWorker>) {
+) -> (
+    Arc<OwnershipCoordinator>,
+    Arc<AgentWorker>,
+    Arc<MongoSandboxStore>,
+) {
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
     use crate::sandbox::live_agents::LiveAgentRegistry;
 
@@ -230,5 +237,5 @@ async fn scoped_startup(
             layer3_adapter::codex::CodexConfig::default(),
         )
         .unwrap();
-    (owner, worker)
+    (owner, worker, store)
 }

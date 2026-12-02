@@ -67,6 +67,7 @@ async fn run(case: Case, segmented: bool) {
         faults,
         owner,
         startup,
+        scoped,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
@@ -111,6 +112,16 @@ async fn run(case: Case, segmented: bool) {
         },
         config,
     );
+    h.worker
+        .install_scoped_operations(
+            crate::sandbox::agent_worker::support::effects::ScopedAgentOperations {
+                controls: h.worker.mongo_controls(scoped.clone()),
+                connections: h.worker.scoped_connections(scoped.clone()),
+            },
+            scoped.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     let result = h
         .worker
         .execute_claimed_for_test(pending.clone(), h.now)
