@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FieldValues, UseFormReturn } from 'react-hook-form';
-import { registerNavigationGuard, type NavigationTarget } from '../../routing/navigationGuard';
+import {
+  registerNavigationGuard,
+  type NavigationConfirmation,
+  type NavigationTarget,
+} from '../../routing/navigationGuard';
 import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import type { createDraftsStore } from '../../state/drafts';
 import { Button } from '../Button';
@@ -51,8 +55,7 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
   const pendingSave = useRef<
     { timer: ReturnType<typeof setTimeout>; write: () => void } | undefined
   >(undefined);
-  const pendingNavigation = useRef<(() => void) | undefined>(undefined);
-  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
 
   const selectDraft = useEffectEvent((values: Fields) => JSON.stringify(select(values)));
   const leavesForm = useEffectEvent((target: NavigationTarget, from: URL) => {
@@ -72,11 +75,6 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
     cancelSave();
     pending?.write();
   }, [cancelSave]);
-  const stay = () => {
-    pendingNavigation.current = undefined;
-    setConfirming(false);
-  };
-
   useEffect(() => {
     const unsubscribe = subscribe({
       formState: { values: true },
@@ -105,24 +103,12 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
   useLayoutEffect(() => {
     if (!isDirty) return;
     const from = new URL(window.location.href);
-    const release = () => {
-      pendingNavigation.current = undefined;
-      setConfirming(false);
-    };
-    const unregister = registerNavigationGuard({
+    return registerNavigationGuard({
       leaves: (target) => leavesForm(target, from),
-      confirm: (proceed) => {
-        if (pendingNavigation.current) return;
-        pendingNavigation.current = proceed;
-        setConfirming(true);
-      },
-      release,
+      showConfirmation: setConfirmation,
+      beforeLeave: flush,
     });
-    return () => {
-      unregister();
-      release();
-    };
-  }, [isDirty, key]);
+  }, [isDirty, key, store, flush]);
 
   useDraftReloadWarning(isDirty);
   return {
@@ -133,22 +119,14 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
     },
     navigationPrompt: (
       <Modal
-        open={confirming && isDirty}
+        open={confirmation !== undefined && isDirty}
         title="Leave without saving?"
         description="Your changes have not been submitted."
-        onClose={stay}
+        onClose={() => confirmation?.stay()}
         footer={
           <>
-            <Button onClick={stay}>Stay</Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                const proceed = pendingNavigation.current;
-                stay();
-                flush();
-                proceed?.();
-              }}
-            >
+            <Button onClick={() => confirmation?.stay()}>Stay</Button>
+            <Button variant="primary" onClick={() => confirmation?.leave()}>
               Leave without saving
             </Button>
           </>
