@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import { useState } from 'react';
 import { absoluteFilePath } from '../agent/files/filePath';
 
@@ -21,7 +22,7 @@ function isPendingUpload(value: unknown): value is PendingUpload {
 function readPendingUploads(key: string | undefined): PendingUpload[] | undefined {
   if (key === undefined) return undefined;
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    const value: unknown = JSON.parse(tabStorage().getItem(key) ?? '[]');
     return Array.isArray(value) ? value.filter(isPendingUpload) : [];
   } catch {
     // Session storage can be unavailable. In that case feedback lasts in this panel.
@@ -31,8 +32,8 @@ function readPendingUploads(key: string | undefined): PendingUpload[] | undefine
 
 function writePendingUploads(key: string, entries: PendingUpload[]) {
   try {
-    if (entries.length === 0) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(entries));
+    if (entries.length === 0) tabStorage().removeItem(key);
+    else tabStorage().setItem(key, JSON.stringify(entries));
   } catch {
     // Keep the current panel's recovery information when storage is unavailable.
   }
