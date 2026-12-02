@@ -158,7 +158,7 @@
   {
     "issue": 5363,
     "source": "src/resources/AgentInventory.tsx",
-    "primitive": "useAuthorizedQuery",
+    "primitive": "data",
     "browserSpec": "agents-inventory-accessibility.check.ts",
     "scenario": "LOCAL Agents announces filter results",
     "status": "migrated"

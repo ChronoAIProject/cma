@@ -213,7 +213,9 @@ test("data, state and form inventory rows require a discovered, enabled browser 
       : spec,
   );
   for (const primitive of migrationPrimitives) {
-    const planned = inventory.find((entry) => entry.primitive === primitive);
+    const planned = inventory.find(
+      (entry) => entry.primitive === primitive && entry.status === "planned",
+    );
     assert.ok(planned, `Register a ${primitive} contract`);
     const migrated = { ...planned, status: "migrated", browserSpec, scenario };
     verifyMigrationInventory([migrated], config, specs);

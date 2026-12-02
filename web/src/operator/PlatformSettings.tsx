@@ -1,6 +1,12 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
+import { object } from '../api-client/schema';
+import { useCommand } from '../data/command';
+import { Form } from '../ui/Form';
+import { structuredResolver } from '../ui/forms/structuredResolver';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -24,6 +30,16 @@ import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
+
+const settingsResolver = structuredResolver(
+  object({ settings: platformSettings }),
+  ({ settings }: { settings: Settings }) =>
+    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
+      path: ['settings', ...path.split('.')],
+      code: 'range',
+      message,
+    })),
+);
 
 export function PlatformSettings({
   client,
@@ -108,11 +124,21 @@ function SettingsEditor({
   readonly canReadAudit: boolean;
 }) {
   const reads = useOperatorReadActions(client);
-  const [draft, setDraft] = useState<Settings>(initial.settings);
+  const [availability, setAvailability] = useState<SpendAvailability>(initial);
+  const form = useForm<{ settings: Settings }>({
+    defaultValues: { settings: initial.settings },
+    shouldFocusError: false,
+    resolver: settingsResolver,
+  });
+  const { isDirty, errors: formErrors } = form.formState;
+  const draft = useWatch({ control: form.control, name: 'settings' });
+  const command = useCommand({
+    send: (input: ReplaceSettingsRequest, { signal }) =>
+      client.admin.replaceSettings(input, { signal }),
+  });
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
   const [changes, setChanges] = useState(initial.setting_changes);
-  const [availability, setAvailability] = useState<SpendAvailability>(initial);
   const [current, setCurrent] = useState<StoredPlatformSettings>();
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(false);
@@ -122,14 +148,6 @@ function SettingsEditor({
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  const lastFocusedAttempt = useRef(0);
-  useEffect(() => {
-    if (validationAttempt === lastFocusedAttempt.current) return;
-    lastFocusedAttempt.current = validationAttempt;
-    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit validation request places the cursor in the invalid field.
-    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
@@ -138,7 +156,8 @@ function SettingsEditor({
   const numericErrors = validateSettingsNumericFields(draft);
   const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
-    setDraft(value);
+    form.setValue('settings', value, { shouldDirty: true });
+    form.clearErrors();
     setSaved(false);
   };
   const reread = async () => {
@@ -153,7 +172,7 @@ function SettingsEditor({
   const refresh = async () => {
     if (submitting.current) return;
     // Uncertain writes still require review even when the visible draft is clean.
-    const retainDraft = needsReview === 'write' || JSON.stringify(draft) !== JSON.stringify(base);
+    const retainDraft = needsReview === 'write' || isDirty;
     submitting.current = true;
     setRefreshing(true);
     setBusy(true);
@@ -165,7 +184,7 @@ function SettingsEditor({
         setCurrent(latest);
         setNeedsReview(needsReview === 'write' ? 'write' : 'draft');
       } else {
-        setDraft(latest.settings);
+        form.reset({ settings: latest.settings });
         setBase(latest.settings);
         setRevision(latest.revision);
         setChanges(latest.setting_changes);
@@ -182,9 +201,9 @@ function SettingsEditor({
       setBusy(false);
     }
   };
-  const save = async () => {
+  const save = async ({ settings }: { settings: Settings }) => {
     if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
-    const budget = spendBudget(draft.model_budget);
+    const budget = spendBudget(settings.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
     if (Object.keys(errors).length) {
@@ -196,11 +215,8 @@ function SettingsEditor({
     setFailure(undefined);
     setSaved(false);
     try {
-      const stored = await client.admin.replaceSettings({
-        expected_revision: revision,
-        settings: draft,
-      });
-      setDraft(stored.settings);
+      const stored = await command.run({ expected_revision: revision, settings });
+      form.reset({ settings: stored.settings });
       setBase(stored.settings);
       setRevision(stored.revision);
       setChanges(stored.setting_changes);
@@ -267,17 +283,21 @@ function SettingsEditor({
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
   return (
-    <form
-      ref={formRef}
+    <Form
+      invalidSubmit={validationAttempt}
       noValidate
       onSubmit={(event) => {
-        event.preventDefault();
-        void save();
+        void form.handleSubmit(save, () => setValidationAttempt((value) => value + 1))(event);
       }}
     >
       <p className="operator-notice">Revision {displayed.revision}</p>
       <SettingsOverview inventory={inventory} />
       <FailureNotice failure={failure} />
+      {formErrors.root?.validation?.message ? (
+        <p role="alert" className="operator-failure">
+          {formErrors.root.validation.message}
+        </p>
+      ) : null}
       <Presence>
         {needsReview ? (
           <div className="operator-conflict" role="status">
@@ -292,7 +312,7 @@ function SettingsEditor({
                 disabled={busy || current === undefined}
                 onClick={() => {
                   if (current !== undefined) {
-                    setDraft(current.settings);
+                    form.reset({ settings: current.settings });
                     setBase(current.settings);
                     setRevision(current.revision);
                     setChanges(current.setting_changes);
@@ -310,7 +330,9 @@ function SettingsEditor({
                 disabled={busy || current === undefined || !canReviewBudget || listConflict}
                 onClick={() => {
                   if (current !== undefined) {
-                    setDraft(reviewSettingsDraft(base, draft, current.settings));
+                    const reviewed = reviewSettingsDraft(base, draft, current.settings);
+                    form.reset({ settings: current.settings });
+                    form.setValue('settings', reviewed, { shouldDirty: true });
                     setBase(current.settings);
                     setRevision(current.revision);
                     setChanges(current.setting_changes);
@@ -410,6 +432,6 @@ function SettingsEditor({
           {saved ? <p role="status">Settings saved at revision {revision}.</p> : null}
         </Presence>
       </div>
-    </form>
+    </Form>
   );
 }

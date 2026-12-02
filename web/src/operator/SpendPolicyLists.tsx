@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { useEditableList } from '../ui/focus/useEditableList';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
@@ -15,6 +15,32 @@ type Props = {
   readonly errors: SpendErrors;
   readonly onChange: ChangeSpendBudget;
 };
+
+// The form copies its values. Reuse the list's proposed rows when the copy
+// arrives so the focus recovery keys follow a row across a removal.
+function useSpendRows<Row, Edit>(
+  values: readonly Row[],
+  onChange: (values: Row[], edit?: Edit) => void,
+) {
+  const [snapshot, setSnapshot] = useState({ incoming: values, rows: values });
+  const [proposed, setProposed] = useState<Row[]>();
+  let rows = snapshot.rows;
+  if (values !== snapshot.incoming) {
+    const encoded = JSON.stringify(values);
+    rows =
+      proposed && JSON.stringify(proposed) === encoded
+        ? proposed
+        : JSON.stringify(rows) === encoded
+          ? rows
+          : values;
+    setSnapshot({ incoming: values, rows });
+    setProposed(undefined);
+  }
+  return useEditableList(rows, (next, edit: Edit | undefined) => {
+    setProposed(next);
+    onChange(next, edit);
+  });
+}
 
 function useListRowFocus(keys: readonly string[], canAdd: boolean) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -52,7 +78,7 @@ export function OwnerOverridesEditor({
   errors,
   onChange,
 }: Omit<Props, 'requestWritesAvailable'>) {
-  const list = useEditableList(budget.owners, (owners, edit: Parameters<ChangeSpendBudget>[1]) =>
+  const list = useSpendRows(budget.owners, (owners, edit: Parameters<ChangeSpendBudget>[1]) =>
     onChange({ ...budget, owners }, edit),
   );
   const canAdd = !disabled && budget.owners.length < 1024;
@@ -117,7 +143,7 @@ export function RequestModelsEditor({
 }: Props) {
   const models = budget.request_models ?? emptyModels;
   const requestDisabled = disabled || !requestWritesAvailable;
-  const list = useEditableList(models, (request_models, edit: Parameters<ChangeSpendBudget>[1]) =>
+  const list = useSpendRows(models, (request_models, edit: Parameters<ChangeSpendBudget>[1]) =>
     onChange({ ...budget, request_models }, edit),
   );
   const canAdd = !requestDisabled && models.length < 64;
