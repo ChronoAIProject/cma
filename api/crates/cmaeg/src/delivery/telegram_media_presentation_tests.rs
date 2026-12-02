@@ -6,10 +6,7 @@ async fn presentation_issuance_gate_prevents_effects_and_never_grants_edit_or_re
 {
     let f = Fixture::new().await;
     let (mut sender, channel, mut event) = setup(&f);
-    sender.relay = sender
-        .relay
-        .with_telegram_effects(true)
-        .with_telegram_media_effects(true);
+    sender.relay = sender.relay.with_telegram_effects(true);
     event.activity_sha256 = Some("a".repeat(64));
     event.telegram_admission = Some(cmaeg_core::seal::TelegramAdmissionProof {
         actor_id: "42".into(),

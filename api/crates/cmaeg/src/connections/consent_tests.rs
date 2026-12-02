@@ -24,9 +24,7 @@ fn update(current: &ChannelDefinition) -> ChannelUpdateRequest {
 
 fn flags() -> WriteFlags {
     WriteFlags {
-        telegram_message_events: true,
-        telegram_topic_lifecycle: true,
-        telegram_topic_creation: true,
+        telegram_topics_ready: true,
         ..Default::default()
     }
 }

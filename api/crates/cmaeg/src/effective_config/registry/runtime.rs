@@ -82,12 +82,10 @@ cma_effective_config::settings! {
             .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED"]);
         pub(crate) DISCORD_EFFECTS_ISSUANCE: bool = Setting::boolean("discord_effects_issuance", Serve, Startup).as_effect();
         pub(crate) CUSTOM_DURABLE_EXECUTION: bool = Setting::boolean("custom_durable_execution", Serve, Startup).as_effect();
-        pub(crate) TELEGRAM_TOPIC_CREATION: bool = Setting::boolean("telegram_topic_creation", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED"]);
-        pub(crate) TELEGRAM_TOPIC_LIFECYCLE: bool = Setting::boolean("telegram_topic_lifecycle", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED"]);
+        pub(crate) TELEGRAM_TOPIC_CREATION: bool = Setting::boolean("telegram_topic_creation", Serve, Startup).as_effect();
+        pub(crate) TELEGRAM_TOPIC_LIFECYCLE: bool = Setting::boolean("telegram_topic_lifecycle", Serve, Startup).as_effect();
         pub(crate) TELEGRAM_GENERAL_TOPIC_LIFECYCLE: bool = Setting::boolean("telegram_general_topic_lifecycle", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED", "telegram_topic_lifecycle"]);
+            .with_dependencies(&["telegram_topic_lifecycle"]);
         pub(crate) DISCORD_THREAD_LIFECYCLE: bool = Setting::boolean("discord_thread_lifecycle", Serve, Startup).as_effect();
     }
 }

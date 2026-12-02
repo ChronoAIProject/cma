@@ -192,8 +192,8 @@ impl NativeMediaCapabilities {
                     let discord_controls = state.native_discord_media_controls_enabled
                         && state.discord_interactions_enabled
                         && crate::interactions::discord::eligible(channel, event, activity);
-                    let telegram_controls = state.native_telegram_media_controls_enabled
-                        && crate::interactions::telegram_media::eligible(channel, event, activity);
+                    let telegram_controls =
+                        crate::interactions::telegram_media::eligible(channel, event, activity);
                     if verified
                         && (event.consumer.is_none() || state.consumer_interactions_enabled)
                         && (discord_controls || telegram_controls)
@@ -208,8 +208,7 @@ impl NativeMediaCapabilities {
                         }
                         controls.update = (discord_controls
                             && state.native_discord_media_card_edits_enabled)
-                            || (telegram_controls
-                                && state.native_telegram_media_control_edits_enabled);
+                            || telegram_controls;
                         controls.replace_media = (discord_controls
                             && state.native_discord_media_card_edits_enabled
                             && state.native_discord_media_card_replacements_enabled)

@@ -122,10 +122,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     c::whatsapp_interactions_from_env().map_err(error)?;
     c::whatsapp_templates_from_env().map_err(error)?;
     c::telegram_message_effects_from_env().map_err(error)?;
-    let mut observed = BTreeMap::from([(
-        "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
-        c::telegram_media_effects_from_env().map_err(error)?,
-    )]);
     let config = c::Config::from_env().map_err(error)?;
     // `serve` and storage composition read these before any network call.
     let replicas = crate::replicas::config::Config::from_env()?;
@@ -151,36 +147,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             discord.forwards_enabled,
         ),
         (
-            "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
-            config.native_telegram_topic_lifecycle_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED",
-            config.native_telegram_topic_creation_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED",
-            config.native_telegram_general_topic_lifecycle_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
-            config.native_telegram_message_events_writes_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED",
-            config.native_telegram_media_control_edits_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED",
-            config.native_telegram_media_controls_enabled,
-        ),
-        (
             "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
             config.native_split_text_refs_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
-            config.native_telegram_media_edits_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",

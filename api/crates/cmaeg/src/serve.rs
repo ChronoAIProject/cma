@@ -20,7 +20,6 @@ pub(crate) struct ServeFeatureFlags {
     pub(crate) whatsapp_interactions: bool,
     pub(crate) whatsapp_templates: bool,
     pub(crate) telegram_effects: bool,
-    pub(crate) telegram_media_effects: bool,
 }
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
@@ -38,7 +37,6 @@ pub(crate) async fn serve(
         whatsapp_interactions,
         whatsapp_templates,
         telegram_effects,
-        telegram_media_effects,
     } = features;
     let replicas = crate::replicas::config::Config::from_env()?;
     let kubernetes_service_host =
@@ -185,7 +183,6 @@ pub(crate) async fn serve(
         .with_whatsapp(whatsapp, whatsapp_receipts.clone())
         .with_native_split_text_refs(config.native_split_text_refs_enabled)
         .with_native_media_edits(
-            config.native_telegram_media_edits_enabled,
             true,
             Arc::new(crate::native_media::store::Store::new(
                 (*state.records).clone(),
@@ -218,9 +215,6 @@ pub(crate) async fn serve(
         .with_discord_card_edits(true)
         .with_consumer_interactions(consumer_interactions)
         .with_telegram_effects(telegram_effects)
-        .with_telegram_media_effects(telegram_media_effects)
-        .with_telegram_media_controls(config.native_telegram_media_controls_enabled)
-        .with_telegram_media_control_edits(config.native_telegram_media_control_edits_enabled)
         .with_interactions(interactions.clone()),
         config.delivery.clone(),
         tracker.clone(),
@@ -299,13 +293,9 @@ pub(crate) async fn serve(
         commonmark_relay,
         routed_replies: Some(routed.tool_replies.clone()),
         telegram_effects_issuance_enabled: telegram_effects,
-        native_telegram_media_controls_enabled: config.native_telegram_media_controls_enabled,
-        native_telegram_media_control_edits_enabled: config
-            .native_telegram_media_control_edits_enabled,
         native_media_edits: Some(Arc::new(crate::native_media::Client::new(
             telegram.clone(),
             crate::discord::DiscordRest::new()?,
-            config.native_telegram_media_edits_enabled,
             true,
         ))),
         native_whatsapp_forms: Some(whatsapp_forms.clone()),

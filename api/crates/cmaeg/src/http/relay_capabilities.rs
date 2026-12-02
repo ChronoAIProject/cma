@@ -133,24 +133,13 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         native_lark_forms_enabled: Some(state.native_lark_admission_enabled),
         native_lark_intake_enabled: Some(state.native_lark_admission_enabled),
         native_telegram_message_events_enabled: Some(
-            state.native_telegram_message_events_writes_enabled
-                && state.native_telegram_durable_admission_enabled,
+            state.native_telegram_durable_admission_enabled,
         ),
         native_telegram_member_joins_enabled: Some(state.telegram_member_join_authoring()),
         relay_telegram_member_joins_enabled: Some(state.relay_telegram_member_join_authoring()),
-        native_telegram_topic_lifecycle_enabled: Some(
-            state.native_telegram_topic_lifecycle_enabled
-                && state.native_telegram_durable_admission_enabled,
-        ),
-        native_telegram_topic_creation_enabled: Some(
-            state.native_telegram_topic_creation_enabled
-                && state.native_telegram_durable_admission_enabled,
-        ),
-        native_telegram_general_topic_lifecycle_enabled: Some(
-            state.native_telegram_general_topic_lifecycle_enabled
-                && state.native_telegram_topic_lifecycle_enabled
-                && state.native_telegram_durable_admission_enabled,
-        ),
+        native_telegram_topic_lifecycle_enabled: Some(state.native_telegram_topics_ready),
+        native_telegram_topic_creation_enabled: Some(state.native_telegram_topics_ready),
+        native_telegram_general_topic_lifecycle_enabled: Some(state.native_telegram_topics_ready),
         native_discord_thread_history_enabled: Some(state.native_discord_thread_history_enabled),
         native_lark_conversation_history_enabled: Some(true),
         native_discord_conversation_history_enabled: Some(

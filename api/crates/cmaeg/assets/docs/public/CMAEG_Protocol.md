@@ -428,15 +428,8 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
 - `CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED`
-- `CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED`
 - `CMAEG_NATIVE_TYPING_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED`
@@ -444,7 +437,6 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
-- `CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED`
 
 These gates still default to `false`, because each needs a per-environment
 companion setting, an operator-run migration or an explicit operator
@@ -4683,9 +4675,9 @@ This capability does not widen a routed lease or send window. Native media calls
 are not automatically retried: an explicit first-call 429 is typed rate-limited,
 while a lost or malformed response is unknown. Any failure after a confirmed
 part is `unknown`/`partial_delivery`; a batch is not atomic. Confirmed media
-batches return a platform message ID. Behind the separate
-`CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED` [graduated gate](#graduated-rollout-gates), exactly one confirmed individual
-upload can also return an effects-only reference; separate text plus media,
+batches return a platform message ID. With the message-effects attestation
+enabled, exactly one confirmed individual upload can also return an
+effects-only reference. Separate text plus media,
 multiple uploads, album receipts and uncertain delivery cannot. Caption/media
 editing remains unsupported. See native Telegram media effects (maintainer guidance).
 The existing native text and interactive paths are unchanged.
@@ -5087,8 +5079,7 @@ New confirmed native Telegram bot sends can carry additional authority inside th
 existing opaque `message_ref`; no extra target-mint step is required. The operator
 must complete reader rollout and enable `CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED`.
 Legacy references retain edit behavior and explicitly do not grant new effects.
-Single native uploads additionally require the
-`CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED` [graduated gate](#graduated-rollout-gates) and carry an additive
+The effect authority for a single native upload carries an additive
 `telegram_effect.effects_only=true` marker. They cannot authorize text, caption
 or media edits. Historical text/card authority omits this marker and keeps its
 serialized identity. Media scopes use the existing durable message-fence
@@ -5707,9 +5698,8 @@ Only encrypted signed v2 `card.action.trigger` callbacks can consume these cards
 ## Exact native Telegram forum topic lifecycle
 
 Native Telegram sources may independently consent with `topic_lifecycle:true`.
-The separate `CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED` [graduated gate](#graduated-rollout-gates),
-durable routing admission/recovery and existing optional persistent fence storage
-are required. Eligible contexts advertise `capabilities.topic_lifecycle` with
+Topic lifecycle requires durable routing admission and recovery with persistent
+fence storage. Eligible contexts advertise `capabilities.topic_lifecycle` with
 `manage_original_topic`, `actions: ["close", "reopen"]` and the original expiry.
 This action list remains a conservative subset for strict older readers; rename
 uses the existing shared request schema and does not add a capability field.
@@ -5722,9 +5712,9 @@ changes only the topic name, preserving its icon and open/closed state.
 The gateway restores exact native human-message custody and the original selected
 consumer, verifies forum-supergroup bot permissions, rechecks current custody,
 and dispatches one operation. This original-topic consent accepts only its event
-target. Separate `topic_creation:true` consent and the
-`CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED` [graduated gate](#graduated-rollout-gates) allow `createEventThread` to
-create an empty named topic in the original proven forum supergroup. Telegram
+target. Separate `topic_creation:true` consent allows `createEventThread` to
+create an empty named topic in the original proven forum supergroup with the
+same durability requirements. Telegram
 requests contain `name` and omit `auto_archive_duration`; Discord still requires
 its explicit archive duration. A confirmed creation returns the existing
 `ThreadReceipt.thread` shape with a sealed Telegram v2 `thread_ref`, the created
@@ -5737,9 +5727,8 @@ advertises `topic_creation:true`. Stable keys and a persistent bot/chat creation
 fence prevent duplicate dispatch after uncertain results; no upstream list or
 lookup is inferred as reconciliation. See topic creation (maintainer guidance).
 Listing, private topics and icon selection remain outside this CMA increment.
-General original-topic management additionally requires the separate
-`CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED` [graduated gate](#graduated-rollout-gates) and
-positive `chat.is_forum:true` in the original native supergroup message, with
+General original-topic management requires positive `chat.is_forum:true` in
+the original native supergroup message, with
 both topic markers absent. Missing topic fields alone or synthetic topic ID `1`
 never grant General authority. Public Activity and ReplyAddress thread fields
 stay absent; only proven internal scope and fences use General ID `1`. Dedicated
@@ -5962,11 +5951,10 @@ optional additions. Full native contract, setup, tests and platform limits (main
 
 ### Native Telegram media with controls
 
-`CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED` is a separate issuance gate,
-graduated to default-on (see [graduated gate](#graduated-rollout-gates)). Once every live reader understands the media-card marker, a verified
-native Telegram routed human event can advertise `native_media.controls` with
-`max_attachments: 1`, `buttons: true`, `choices: true`, `caption_max_chars: 1024`
-and `update: false`. Named consumers also require the existing consumer
+A verified native Telegram routed human event can advertise `native_media.controls`
+with `max_attachments: 1`, `buttons: true`, `choices: true` and
+`caption_max_chars: 1024`. All deployed readers must understand the media-card
+marker. Named consumers also require the existing consumer
 interaction gate. Legacy relay sources do not gain this capability.
 
 One image, document, audio or video upload can carry buttons, choices and links.
@@ -5993,12 +5981,10 @@ rebinding and expiry refuse old actions. Repeated identical callbacks share one
 durable consumption and retain the same dispatch identity. Unbound cards and
 storage contention return a retryable failure without consuming an action.
 
-With the separate
-`CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED` [graduated gate](#graduated-rollout-gates), eligible Telegram
-discovery advertises `native_media.controls.update: true`. Only new media cards
-whose confirmed platform message has a bounded, verified file and presentation
-snapshot gain edit permission. Earlier cards remain uneditable even if the gate
-is enabled later. The existing `updateMessage` operation accepts an ordinary
+Eligible Telegram discovery advertises `native_media.controls.update: true`.
+A media card gains edit permission only when its confirmed platform message has
+a bounded, verified file and presentation snapshot. Earlier cards without a
+snapshot retain their original permissions. The existing `updateMessage` operation accepts an ordinary
 outbound message containing text, text blocks, buttons, choices and links. Its
 text and choice prompts form the new caption; a controls-only update keeps the
 old caption. Explicit `text: ""` clears the caption. The provided controls replace
