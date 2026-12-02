@@ -21,22 +21,26 @@ pub(super) fn receiver_fence(
     workspace: &mut Workspace,
     agent: &mut Agent,
 ) -> Result<u64, ApplyError> {
-    let Some(warm_fence) = completed.lineage.warm_receiver_fence else {
-        return Ok(agent_lease.op_fence);
-    };
-    if warm_fence.checked_add(1) != Some(ctx.lease.originating_fence())
-        || workspace_lease.op_fence != warm_fence
-    {
-        return Err(conflict());
+    if let Some(warm_fence) = completed.lineage.warm_receiver_fence {
+        let workspace_floor = ctx.lease.originating_fence();
+        if warm_fence.checked_add(1) != Some(workspace_floor)
+            || workspace_lease.op_fence != warm_fence
+        {
+            return Err(conflict());
+        }
+        workspace.work.next_fence = workspace.work.next_fence.max(workspace_floor);
     }
-    let accepted = completed.resources.authority_fence;
-    let next_agent = accepted
+    // Historical claimed rows can also complete on a later parent fence.
+    let agent_floor = completed
+        .resources
+        .authority_fence
+        .max(agent_lease.op_fence);
+    let next_agent = agent_floor
         .checked_add(1)
         .filter(|fence| *fence <= i64::MAX as u64)
         .ok_or_else(conflict)?;
-    workspace.work.next_fence = workspace.work.next_fence.max(ctx.lease.originating_fence());
     agent.work.next_fence = agent.work.next_fence.max(next_agent);
-    Ok(accepted)
+    Ok(agent_floor)
 }
 
 pub(super) async fn settle_agent(
