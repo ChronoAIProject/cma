@@ -324,3 +324,64 @@ pub(super) async fn publish_retained_abort(
         }
     })
 }
+pub(super) async fn apply_in_scope(
+    store: &MongoSandboxStore,
+    mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+    preparation: super::MaintenancePreparation<'_>,
+) -> Result<super::MaintenanceReceipt, ApplyError> {
+    let request = preparation.request;
+    scope
+        .prepare_sandbox_maintenance(store, preparation)
+        .await?
+        .apply(
+            store,
+            super::scoped::MaintenanceTransaction::Scoped(scope),
+            request,
+        )
+        .await
+}
+
+#[cfg(test)]
+pub(in crate::store::sandbox_maintenance) async fn pin_sandbox_snapshot_for_test<'session>(
+    store: &MongoSandboxStore,
+    session: &'session mut ClientSession,
+    sandbox: &SandboxId,
+) -> (
+    crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+    i64,
+) {
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+
+    let now_ms = store
+        .sandbox_phases("paused")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let mut scope = TransactionScope::start(session).await.unwrap();
+    assert!(scope
+        .find_one(&store.sandboxes, doc! {"_id": sandbox.as_str()})
+        .await
+        .unwrap()
+        .is_some());
+    (scope, now_ms)
+}
+
+#[cfg(test)]
+pub(in crate::store::sandbox_maintenance) async fn apply_custom_in_scope_for_test(
+    store: &MongoSandboxStore,
+    scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+    request: &MaintenanceRequest,
+    now_ms: i64,
+) -> Result<super::MaintenanceReceipt, ApplyError> {
+    apply_in_scope(
+        store,
+        scope,
+        super::MaintenancePreparation {
+            request,
+            sources: None,
+            failure_policy: super::IntegrityFailurePolicy::Quarantine,
+            admitted_at_ms: Some(now_ms),
+        },
+    )
+    .await
+}

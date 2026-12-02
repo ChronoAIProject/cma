@@ -31,7 +31,7 @@ impl MaintenancePlan {
         Self::complete(MaintenanceReceipt::refused(sandbox, refusal))
     }
 
-    async fn apply(
+    pub(super) async fn apply(
         self,
         store: &MongoSandboxStore,
         transaction: MaintenanceTransaction<'_>,
@@ -44,7 +44,7 @@ impl MaintenancePlan {
     }
 }
 
-enum MaintenanceTransaction<'session> {
+pub(super) enum MaintenanceTransaction<'session> {
     Scoped(TransactionScope<'session>),
     Joined(&'session mut ClientSession),
 }
@@ -146,11 +146,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         failure_policy,
         admitted_at_ms,
     };
-    scope
-        .prepare_sandbox_maintenance(store, preparation)
-        .await?
-        .apply(store, MaintenanceTransaction::Scoped(scope), request)
-        .await
+    super::request::apply_in_scope(store, scope, preparation).await
 }
 
 pub(super) struct NumberedAdmission {
