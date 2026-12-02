@@ -293,11 +293,14 @@ it('queues an explicit navigation check behind a background read without overlap
 });
 
 it('hides private content immediately and clears saved drafts after confirmation before navigation', async () => {
+  const persistedDraft = 'cma:drafts:user:owner-a';
+  sessionStorage.setItem(persistedDraft, 'saved prototype draft');
   sessionStorage.setItem('cma:task-viewer', 'owner-a');
   sessionStorage.setItem('cma:task-draft:owner-a', 'private input');
   sessionStorage.setItem('cma:agent-creation:owner-a', 'private command');
   sessionStorage.setItem('cma:agent-recovery:owner-a', 'private recovery');
   const navigate = vi.fn(() => {
+    expect(sessionStorage.getItem(persistedDraft)).toBeNull();
     expect(sessionStorage.getItem('cma:task-draft:owner-a')).toBeNull();
     expect(sessionStorage.getItem('cma:agent-creation:owner-a')).toBeNull();
     expect(sessionStorage.getItem('cma:agent-recovery:owner-a')).toBeNull();
@@ -305,6 +308,7 @@ it('hides private content immediately and clears saved drafts after confirmation
   });
   let finish = () => {};
   const signOut = vi.fn(() => {
+    expect(sessionStorage.getItem(persistedDraft)).toBe('saved prototype draft');
     expect(screen.queryByText('private content')).not.toBeInTheDocument();
     expect(sessionStorage.getItem('cma:task-draft:owner-a')).toBe('private input');
     expect(sessionStorage.getItem('cma:agent-creation:owner-a')).toBe('private command');
