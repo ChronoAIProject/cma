@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Input } from '../ui/Input';
@@ -77,13 +78,14 @@ export function PageStatus({
       {error ? (
         <Alert
           tone="error"
+          live={false}
           actions={
             <Button disabled={busy} onClick={retry}>
               Try again
             </Button>
           }
         >
-          {error}
+          <AsyncStatus kind="error" as="span" message={error} />
         </Alert>
       ) : null}
     </>
