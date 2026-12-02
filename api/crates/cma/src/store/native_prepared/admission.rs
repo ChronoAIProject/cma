@@ -67,7 +67,6 @@ impl MongoSandboxStore {
             || !sandbox
                 .operation_lease()
                 .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
-            || !row.contains_key(COLD_WORKSPACE)
         {
             return Ok(None);
         }

@@ -5,6 +5,7 @@ use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::workspace_admission::{commit, ApplyError as AdmissionError};
 use crate::store::workspaces::{read_workspace, workspace_document, workspace_replacement_fields};
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     SandboxEventKind, SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource,
     WorkspaceStatus,
@@ -122,18 +123,24 @@ impl MongoSandboxStore {
             .transition(WorkspaceStatus::Ready, at, None)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let fields = workspace_replacement_fields(&reserved).map_err(ApplyError::Domain)?;
-        let result = self
-            .workspaces
-            .update_one(
-                crate::store::work_schema::query(doc! {
-                    "_id": reserved.id.as_str(), "revision": revision, "op_lease": lease,
-                    "channel_reuse_cleanup_execution": {"$exists": false},
-                    "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        let schema_version = row.get("document_schema_version").ok_or_else(conflict)?;
+        let filter = lifecycle_admission_filter(
+            reserved.id.as_str(),
+            Some(initial_lease.op_fence),
+            "preparing",
+            doc! {
+                "document_schema_version": schema_version.clone(),
+                "revision": revision, "op_lease": lease,
+                "channel_reuse_cleanup_execution": {"$exists": false},
+                "owned_workspace_cleanup_admission_v1": {"$exists": false},
                 "workspace_operation_claim": {"$exists": false},
                 "workspace_effect_target": {"$exists": false},
-                }),
-                doc! {"$set": fields, "$unset": {"op_lease": ""}},
-            )
+            },
+        )
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        let result = self
+            .workspaces
+            .update_one(filter, doc! {"$set": fields, "$unset": {"op_lease": ""}})
             .session(session)
             .await
             .map_err(ApplyError::Driver)?;
