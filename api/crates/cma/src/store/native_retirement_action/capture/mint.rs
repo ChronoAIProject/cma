@@ -1,5 +1,5 @@
 use super::{invalid, DebtRef, GuardRef, Origin, RetirementApplyError};
-use crate::store::outbox_debts::DebtResource;
+use crate::store::outbox_debts::{CredentialTarget, DebtResource};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::CompensationDebtKind::CredentialRevoke;
 use mongodb::bson::{self, Bson, Document};
@@ -74,4 +74,37 @@ pub(super) fn require_accounted_marker(
         ));
     }
     Ok(())
+}
+
+/// Qualify the same historical mint values that the outbox will dispatch.
+pub(in super::super) fn read_migrated(
+    payload: &Document,
+) -> Result<Option<CredentialTarget>, RetirementApplyError> {
+    let fields = ["mint_op_id", "provider_identity", "request_digest"];
+    if !fields.iter().any(|field| payload.contains_key(field)) {
+        return Ok(None);
+    }
+    let error = || invalid("invalid migrated retirement mint identity");
+    let read_identity = |field: &str| {
+        payload
+            .get_str(field)
+            .ok()
+            .filter(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
+            .ok_or_else(error)
+    };
+    let mint_op_id = read_identity("mint_op_id")?;
+    let provider_identity = read_identity("provider_identity")?;
+    let request_digest = read_identity("request_digest")?;
+    if request_digest.len() != 64
+        || !request_digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(error());
+    }
+    Ok(Some(CredentialTarget::Mint {
+        mint_op_id: mint_op_id.into(),
+        provider_identity: provider_identity.into(),
+        request_digest: request_digest.into(),
+    }))
 }

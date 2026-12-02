@@ -6,6 +6,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{SandboxId, SubjectId};
 
+mod migrated_mint;
+
 fn origin() -> Origin {
     let sandbox_id = SandboxId("retirement-fixture".into());
     Origin {

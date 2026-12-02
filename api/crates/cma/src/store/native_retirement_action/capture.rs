@@ -11,7 +11,7 @@ use mongodb::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-mod mint;
+pub(super) mod mint;
 
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,

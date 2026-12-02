@@ -394,18 +394,8 @@ impl HistoricalObligations {
                 self.unobserved_mint |= original_migrated_release
                     && payload.get_bool("legacy_unobserved").ok() == Some(true);
                 self.original_mint |= self.unobserved_mint;
-                if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
-                    self.credential.push(CredentialTarget::Mint {
-                        mint_op_id: mint_op_id.into(),
-                        provider_identity: payload
-                            .get_str("provider_identity")
-                            .map_err(child_error)?
-                            .into(),
-                        request_digest: payload
-                            .get_str("request_digest")
-                            .map_err(child_error)?
-                            .into(),
-                    });
+                if let Some(mint) = super::capture::mint::read_migrated(payload)? {
+                    self.credential.push(mint);
                     self.original_mint |= original_migrated_release;
                 }
             }
