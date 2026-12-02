@@ -83,23 +83,44 @@ it('waits while hidden and ignores a timed-out old incarnation after recovery', 
   expect(fileClient.write).not.toHaveBeenCalled();
 });
 it('review 4221 preserves an in-flight listing on a direct transient refresh failure', async () => {
+  let finishListing!: (entries: Awaited<ReturnType<AgentFilesClient['list']>>) => void;
   const client = files(
     vi
       .fn()
       .mockResolvedValueOnce({ ...environment, files: available })
-      .mockRejectedValueOnce(new ApiError(503, 'Runtime unavailable')),
+      .mockRejectedValueOnce(new ApiError(503, 'Runtime unavailable'))
+      .mockResolvedValueOnce({ ...environment, files: available }),
   );
-  client.list.mockImplementationOnce(() => new Promise(() => {}));
-  render(panel(agentClient({ files: client })));
+  const list = vi.fn<AgentFilesClient['list']>(
+    () => new Promise((resolve) => (finishListing = resolve)),
+  );
+  render(panel(agentClient({ files: { ...client, list } })));
   await act(async () => {});
-  expect(client.list).toHaveBeenCalledTimes(1);
-  const signal = (client.list.mock.calls[0] as unknown as [string, string, ReadOptions])[2].signal;
+  expect(list).toHaveBeenCalledTimes(1);
+  const signal = list.mock.calls[0]?.[2]?.signal;
   expect(signal?.aborted).toBe(false);
   fireEvent.focus(window);
   await act(async () => {});
   expect(client.environment).toHaveBeenCalledTimes(2);
-  expect(client.list).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(1);
   expect(signal?.aborted).toBe(false);
+  expect(currentTab().queryByRole('button', { name: 'New file' })).toBeNull();
+
+  await act(async () =>
+    finishListing([
+      {
+        path: '/home/retained.txt',
+        name: 'retained.txt',
+        kind: 'file',
+        size_bytes: 1,
+        hidden: false,
+      },
+    ]),
+  );
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(currentTab().getByText('retained.txt')).toBeVisible();
+  expect(list).toHaveBeenCalledTimes(1);
 });
 
 it('review 4221 preserves read-only file controls when a refresh fails', async () => {
