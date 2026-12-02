@@ -164,9 +164,49 @@ async fn registered_revive_reconciles_resume_before_and_after_provider_applicati
         let adapter = Arc::new(RetainedRuntimeObservation {
             reopen_runtime: Some(replacement_status(&reviving, &previous)),
             expected_resume_image: Some(source.runtime_version.clone()),
-            resumed: AtomicBool::new(provider_already_applied),
             ..Default::default()
         });
+        if provider_already_applied {
+            // The predecessor physically resumes under the durable permit, but
+            // stops before it can record the replacement dispatch.
+            let predecessor = retained_worker(store.clone(), adapter.clone()).await;
+            let (handle, observed) = retained_fixture_scope(
+                &store,
+                &previous,
+                "fixture-version",
+                predecessor.resume_retained_sandbox(
+                    &store,
+                    &previous,
+                    &reviving,
+                    &source.runtime_version,
+                    previous.runtime_generation,
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(handle, permit.runtime);
+            assert_eq!(observed, replacement_status(&reviving, &previous));
+            assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 1);
+            assert!(adapter.resumed.load(Ordering::SeqCst));
+            assert_eq!(
+                adapter.physical_transitions.lock().unwrap().as_slice(),
+                std::slice::from_ref(&permit)
+            );
+        } else {
+            assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 0);
+            assert!(!adapter.resumed.load(Ordering::SeqCst));
+            assert!(adapter.physical_transitions.lock().unwrap().is_empty());
+        }
+        assert_eq!(
+            store.read_revive_resume_replay(&previous).await.unwrap(),
+            Some(permit.clone())
+        );
+        assert!(store
+            .read_revive_receiver_dispatch(&previous)
+            .await
+            .unwrap()
+            .is_none());
         let collection = client.database(&name).collection::<Document>("sandboxes");
         assert_eq!(collection.update_one(doc! {"_id": reviving.id.as_str()}, doc! {
             "$set": {"op_lease.owner_member": "previous-member", "op_lease.lease_until_ms": 0_i64}
@@ -191,7 +231,14 @@ async fn registered_revive_reconciles_resume_before_and_after_provider_applicati
             active.runtime.as_ref().unwrap().boot_id.as_deref(),
             Some("b".repeat(32).as_str())
         );
-        assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            adapter.resume_calls.load(Ordering::SeqCst),
+            1 + usize::from(provider_already_applied)
+        );
+        assert_eq!(
+            adapter.physical_transitions.lock().unwrap().as_slice(),
+            std::slice::from_ref(&permit)
+        );
         assert!(adapter.resumed.load(Ordering::SeqCst));
         assert_eq!(adapter.stopped_inspections.load(Ordering::SeqCst), 0);
         assert_eq!(adapter.received_credentials.lock().unwrap().len(), 1);
@@ -237,6 +284,7 @@ async fn registered_revive_refuses_changed_stopped_provider_version_before_reser
     assert!(adapter.stopped_inspections.load(Ordering::SeqCst) >= 1);
     assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 0);
     assert!(!adapter.resumed.load(Ordering::SeqCst));
+    assert!(adapter.physical_transitions.lock().unwrap().is_empty());
     assert!(adapter.received_credentials.lock().unwrap().is_empty());
     assert!(store
         .read_revive_resume_replay(&ctx)
@@ -295,11 +343,56 @@ async fn registered_pause_reconciles_suspend_without_the_original_receiver() {
                 .retained_transition_permit(&previous, &pausing, Some(&permit))
                 .await
                 .unwrap(),
-            Confirmed::Applied(Some(permit))
+            Confirmed::Applied(Some(permit.clone()))
         );
         if provider_already_applied {
-            *adapter.suspended_generation.lock().unwrap() = Some(adoption.generation);
+            // The predecessor suspends with the exact persisted permit and
+            // stops while the provider absence observation is still pending.
+            let predecessor = retained_worker(store.clone(), adapter.clone()).await;
+            {
+                let pending = retained_fixture_scope(
+                    &store,
+                    &previous,
+                    "fixture-version",
+                    predecessor.execute_retained_pause(&store, &previous),
+                );
+                tokio::pin!(pending);
+                tokio::time::timeout(Duration::from_secs(4), async {
+                    tokio::select! {
+                        () = adapter.checking_absence.notified() => {}
+                        result = &mut pending => panic!("Pause returned ahead of provider absence: {:?}", result.err()),
+                    }
+                })
+                .await
+                .expect("the predecessor must apply Suspend before observing absence");
+            }
+            assert_eq!(adapter.suspend_calls(), 1);
+            assert_eq!(
+                *adapter.suspended_generation.lock().unwrap(),
+                Some(adoption.generation)
+            );
+            assert_eq!(
+                adapter.physical_transitions.lock().unwrap().as_slice(),
+                std::slice::from_ref(&permit)
+            );
+        } else {
+            assert_eq!(adapter.suspend_calls(), 0);
+            assert_eq!(*adapter.suspended_generation.lock().unwrap(), None);
+            assert!(adapter.physical_transitions.lock().unwrap().is_empty());
         }
+        assert_eq!(
+            store.read_pause_suspend_replay(&previous).await.unwrap(),
+            Some(permit.clone())
+        );
+        assert_eq!(
+            store
+                .get_sandbox(&pausing.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            SandboxStatus::Pausing
+        );
         adapter.confirm_compute_absence();
 
         let collection = client.database(&name).collection::<Document>("sandboxes");
@@ -321,7 +414,14 @@ async fn registered_pause_reconciles_suspend_without_the_original_receiver() {
         assert!(paused.runtime.is_none());
         assert_eq!(paused.retained_runtime_binding(), Some(source));
         assert_eq!(paused.lifecycle.home, original.lifecycle.home);
-        assert_eq!(adapter.suspend_calls(), 1);
+        assert_eq!(
+            adapter.suspend_calls(),
+            1 + usize::from(provider_already_applied)
+        );
+        assert_eq!(
+            adapter.physical_transitions.lock().unwrap().as_slice(),
+            std::slice::from_ref(&permit)
+        );
         assert_eq!(
             *adapter.suspended_generation.lock().unwrap(),
             Some(adoption.generation)
