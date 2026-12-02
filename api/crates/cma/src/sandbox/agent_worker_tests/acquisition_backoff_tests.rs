@@ -319,6 +319,8 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
     let h = live_clock_harness().await;
     let cooled = admit_cooled_page(&h).await;
     let healthy = h.admit("scheduler-healthy-agent", vec![]).await;
+    // The store initializes unclaimed startup leases with its wall clock.
+    let now = SystemTime::now();
     let control = cooled.last().unwrap();
     let store = fixture::Store::new(h.store.clone());
     let (worker, coordinator, ownership) = fault(&h, store.clone(), &cooled, Some(&healthy)).await;
@@ -329,7 +331,7 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
         .store
         .due_in(
             &scope,
-            h.now,
+            now,
             None,
             MAX_PAGE_SIZE,
             AgentWorkDiscovery::new(&BTreeSet::new(), StartupWorkFilter::All),
@@ -351,7 +353,7 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
     for agent in &cooled {
         for _ in 0..2 {
             assert_eq!(
-                worker.run_scheduled(&agent.id, h.now).await,
+                worker.run_scheduled(&agent.id, now).await,
                 Err(SandboxStoreError::Conflict)
             );
         }
@@ -362,7 +364,7 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(control),
             reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(h.now),
+            requested_at: rfc3339_at(now),
         })
         .await
         .unwrap();
