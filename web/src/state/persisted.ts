@@ -14,6 +14,7 @@ export function browserStorage(): Storage {
 // Persist only calls migrate when it sees a record with a different version.
 export const firstOpen = -1;
 const ownedKey = /^cma:[a-z][a-z0-9-]*:user:/;
+export const agentShareHandoffPrefix = 'cma:agent-share:';
 const openStores = new Map<() => void, string>();
 let cleanupPending = false;
 
@@ -36,6 +37,7 @@ function clearSessionRecords() {
       if (
         key !== null &&
         (ownedKey.test(key) ||
+          key.startsWith(agentShareHandoffPrefix) ||
           key.startsWith('cma.connection.') ||
           key.startsWith('cma.connection-recovery.v1.') ||
           key === 'cma.connection-same-tab.v1')
@@ -47,6 +49,10 @@ function clearSessionRecords() {
     cleanupPending = true;
     console.warn('Could not clear persisted tab state. Cleanup will be retried.');
   }
+}
+
+export function sessionRecordsReadable(): boolean {
+  return !cleanupPending;
 }
 
 export function clearPersistedOnSignOut() {
