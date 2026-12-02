@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DesktopPanel } from './DesktopPanel';
 
+vi.mock('../ui/AsyncStatus', () => ({ AsyncStatus: () => null }));
+
 const DateTimeFormat = Intl.DateTimeFormat;
 let timeZone: string;
 beforeEach(() => {
@@ -69,17 +71,17 @@ it('refreshes after backgrounding and detects a changed device timezone', () => 
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const view = render(draw());
   visibility.mockReturnValue('hidden');
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('visibilitychange'));
   expect(vi.getTimerCount()).toBe(0);
   vi.setSystemTime(new Date('2026-11-25T01:10:00Z'));
   timeZone = 'America/Los_Angeles';
   visibility.mockReturnValue('visible');
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('visibilitychange'));
   expect(screen.getByText('Tue 17:10').closest('header')).toHaveTextContent(
     'Local time · America/Los_Angeles',
   );
   view.unmount();
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('visibilitychange'));
   expect(vi.getTimerCount()).toBe(0);
 });
 

@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useEffect } from 'react';
 import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
 import { MetricChart } from './MetricChart';
@@ -45,7 +46,11 @@ export function MetricCharts({
   return (
     <section aria-label="Measured resource charts">
       <MetricsNotice failure={charts.error} onRetry={charts.retry} />
-      {charts.loading && <p role="status">Loading measured charts…</p>}
+      {charts.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading measured charts…
+        </AsyncStatus>
+      )}
       {group === 'owner' && <p>Top owners and Other cover the entire selected cohort.</p>}
       {(initial ?? charts.data)?.map((series) => (
         <MetricChart

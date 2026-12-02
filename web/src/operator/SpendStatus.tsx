@@ -1,8 +1,10 @@
 import { useOperatorReadActions } from '../data/operator';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { PlatformSpend, SpendClosure } from '@cma/client';
-import { Button } from '../ui/Button';
-import { focusLostToDocument } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice, Timestamp } from './records';
@@ -46,26 +48,20 @@ export function SpendStatus({
   const reads = useOperatorReadActions(client);
   const [spend, setSpend] = useState<PlatformSpend>();
   const [failure, setFailure] = useState<OperatorFailure>();
-  const [busy, setBusy] = useState(false);
-  const [busyAction, setBusyAction] = useState<'check' | 'record' | null>(null);
   const [observedThrough, setObservedThrough] = useState('');
   const [units, setUnits] = useState('');
   const [errors, setErrors] = useState<ReturnType<typeof observationErrors>>({});
   const [recorded, setRecorded] = useState(false);
   const pending = useRef(false);
-  const checkButtonRef = useRef<HTMLButtonElement>(null);
-  const recordButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocusTarget = useRef<'check' | 'record' | null>(null);
-  const run = async (operation: () => Promise<PlatformSpend>, record: boolean) => {
-    if (pending.current) return;
-    if (!record && document.activeElement === checkButtonRef.current) {
-      restoreFocusTarget.current = 'check';
-    } else if (record && document.activeElement === recordButtonRef.current) {
-      restoreFocusTarget.current = 'record';
-    }
+  const disabledReason = useId();
+  const run = async (
+    operation: () => Promise<PlatformSpend>,
+    record: boolean,
+  ): Promise<ActionOutcome> => {
+    // Both controls share one request slot, including events within a render tick.
+    if (pending.current)
+      return { kind: 'rejected', message: 'A spend request is already running.' };
     pending.current = true;
-    setBusy(true);
-    setBusyAction(record ? 'record' : 'check');
     setFailure(undefined);
     setRecorded(false);
     try {
@@ -75,27 +71,19 @@ export function SpendStatus({
         setObservedThrough('');
         setUnits('');
       }
+      return {
+        kind: 'succeeded',
+        message: record ? 'Cloud observation recorded.' : 'Platform spend checked.',
+      };
     } catch (error) {
       const result = operatorFailure(error);
       const message = record ? observationFailures[result.code ?? ''] : undefined;
       setFailure(message === undefined ? result : { ...result, message });
+      return { kind: 'rejected', message: message ?? result.message };
     } finally {
       pending.current = false;
-      setBusy(false);
-      setBusyAction(null);
     }
   };
-  useLayoutEffect(() => {
-    if (busy || restoreFocusTarget.current === null) return;
-    const target = restoreFocusTarget.current;
-    restoreFocusTarget.current = null;
-    if (!focusLostToDocument()) return;
-    if (target === 'check') {
-      checkButtonRef.current?.focus({ preventScroll: true });
-    } else if (!disabled) {
-      recordButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [busy, disabled]);
   const updateObservedThrough = (next: string) => {
     setObservedThrough(next);
     if (errors.observedThrough !== undefined)
@@ -112,12 +100,13 @@ export function SpendStatus({
         units: observationErrors(observedThrough, next).units,
       }));
   };
-  const submit = () => {
+  const submit = async (): Promise<ActionOutcome> => {
     const next = observationErrors(observedThrough, units);
     setErrors(next);
-    if (next.observedThrough !== undefined || next.units !== undefined) return;
+    if (next.observedThrough !== undefined || next.units !== undefined)
+      return { kind: 'rejected', message: 'Correct the cloud observation fields.' };
     // An uncertain write is never retried automatically; the operator checks status first.
-    void run(
+    return run(
       () =>
         client.admin.recordSpendObservation({
           source: 'cloud',
@@ -127,8 +116,23 @@ export function SpendStatus({
       true,
     );
   };
+  const checkAction = useAsyncAction({
+    execute: () => run(reads.spend, false),
+    availability: { allowed: true },
+    pendingLabel: 'Checking platform spend…',
+    unknownMessage: 'The platform spend check did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected platform spend check failure.'),
+  });
+  const recordAction = useAsyncAction({
+    execute: submit,
+    availability: disabled ? { allowed: false, reasonId: disabledReason } : { allowed: true },
+    pendingLabel: 'Recording cloud observation…',
+    unknownMessage: 'The cloud observation could not be confirmed.',
+    reportUnexpectedError: () => console.warn('Unexpected cloud observation failure.'),
+  });
+  const busy = checkAction.busy || recordAction.busy;
   const statusNode = busy ? (
-    <p>{busyAction === 'record' ? 'Recording cloud observation…' : 'Checking platform spend…'}</p>
+    <p>{recordAction.busy ? recordAction.pendingLabel : checkAction.pendingLabel}</p>
   ) : spend === undefined ? null : !spend.metering_enabled ? (
     <p>
       Platform spend metering is not enabled. Configure{' '}
@@ -146,18 +150,17 @@ export function SpendStatus({
     <div>
       <h4>Platform spend status</h4>
       <div className="operator-actions">
-        <Button ref={checkButtonRef} disabled={busy} onClick={() => void run(reads.spend, false)}>
+        <ActionButton action={{ ...checkAction, canRun: checkAction.canRun && !recordAction.busy }}>
           Check platform spend
-        </Button>
+        </ActionButton>
       </div>
-      <div
+      <AsyncStatus
         className={statusNode === null ? 'sr-only' : undefined}
-        role="status"
-        aria-live="polite"
+        live="polite"
         aria-atomic="true"
       >
         {statusNode}
-      </div>
+      </AsyncStatus>
       {spend?.metering_enabled === true ? <SpendDetails spend={spend} /> : null}
       {spend?.metering_enabled === true ? (
         <div>
@@ -184,11 +187,22 @@ export function SpendStatus({
             />
           </div>
           <div className="operator-actions">
-            <Button ref={recordButtonRef} disabled={disabled || busy} onClick={submit}>
+            <ActionButton
+              action={{ ...recordAction, canRun: recordAction.canRun && !checkAction.busy }}
+            >
               Record cloud observation
-            </Button>
+            </ActionButton>
+            {disabled && (
+              <span id={disabledReason} hidden>
+                Cloud observation entry is unavailable.
+              </span>
+            )}
           </div>
-          {recorded ? <p role="status">Cloud observation recorded.</p> : null}
+          {recorded ? (
+            <AsyncStatus as="p" live="polite">
+              Cloud observation recorded.
+            </AsyncStatus>
+          ) : null}
         </div>
       ) : null}
       <FailureNotice failure={failure} />

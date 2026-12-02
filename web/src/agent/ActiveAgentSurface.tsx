@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
@@ -146,7 +147,7 @@ export function ActiveAgentSurface({
   }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
   useEffect(() => {
-    if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
+    if (state.status !== 'ready') focusTarget(headingRef.current, { preventScroll: true });
   }, [agentId, state.status]);
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
