@@ -170,7 +170,7 @@ impl MongoSandboxPhases<'_> {
             );
         }
         let result = self
-            .write_phase_where(
+            .write_phase_where_in_session(
                 ctx,
                 session,
                 ready,
@@ -188,7 +188,19 @@ impl MongoSandboxPhases<'_> {
         })
     }
 
-    async fn write_phase_where(
+    pub(in crate::store::sandbox_transactions) async fn write_phase_where(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+        predicate: Document,
+        mutation: Document,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.write_phase_where_in_session(ctx, session, predicate, mutation)
+            .await
+            .map_err(domain_error)
+    }
+
+    async fn write_phase_where_in_session(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
@@ -238,7 +250,7 @@ impl MongoSandboxPhases<'_> {
                 "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
             }],
         );
-        self.write_phase_where(
+        self.write_phase_where_in_session(
             ctx,
             session,
             predicate,
