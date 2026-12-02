@@ -250,8 +250,7 @@ impl MongoSandboxStore {
                 .publish_rolled_back_revive(
                     &custody,
                     &ctx,
-                    proof,
-                    RollbackCause::Deadline,
+                    (proof, RollbackCause::Deadline),
                     CommandFailure {
                         code: CommandFailureCode::SandboxReviveTimeout,
                         at: at.clone()

@@ -4,6 +4,7 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import {
+  sandboxCheckpointCaptureHeld,
   sandboxLifecycleLabel,
   sandboxRefreshDelay,
   sandboxUnavailableNotice,
@@ -311,6 +312,11 @@ function inputAvailability(
     return { allowed: false, notice: 'Message availability is not reported.' };
   if (sandbox.status === 'failed' || sandbox.status === 'retired')
     return { allowed: false, notice: 'This Sandbox is unavailable. Messages cannot be sent.' };
+  if (sandboxCheckpointCaptureHeld(sandbox))
+    return {
+      allowed: false,
+      notice: 'Progress is being saved. Messages will be available when saving finishes.',
+    };
   if (queueWhileStarting && observation.bootstrapAllowed) return { allowed: true };
   if (observation.revivalAllowed) return { allowed: true };
   if (

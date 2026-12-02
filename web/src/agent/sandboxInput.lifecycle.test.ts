@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail, SandboxLifecycle, SandboxStatus } from '../api/types';
 import { agentClient } from '../test/agent';
+import { checkpointHeldSandbox } from '../test/bootstrap';
 import { sandboxFixture } from '../test/hierarchy';
 import { useSandboxInput } from './sandboxInput';
 
@@ -12,19 +13,16 @@ afterEach(() => {
 
 it('keeps a parked parent input-gated and observes it no sooner than five seconds', async () => {
   vi.useFakeTimers();
-  const sandbox = transitioning('reviving', {
-    opId: 'parked-revive',
-    opKind: 'revive_sandbox',
-    phase: 'executing',
-  });
+  const sandbox = transitioning('paused');
   const readSandbox = vi.fn(async () => ({
     ...sandbox,
     lifecycle: {
       ...sandbox.lifecycle!,
+      revive: { allowed: false, reason: 'work_in_progress' as const },
       result: {
         state: 'failed' as const,
         code: 'runtime_update_parked',
-        operationId: 'parked-revive',
+        operationId: 'parked-image-update',
         continuing: false,
         actions: ['observe' as const],
       },
@@ -83,6 +81,30 @@ it('keeps input available on an Active Sandbox even when Pause is ineligible', a
   expect(result.current.inputAvailability).toEqual({ allowed: true });
   expect(result.current.resourceAvailability).toEqual({ state: 'live', runtimeVersion: '1.2.3' });
 });
+
+it.each([false, true])(
+  'holds input for a retained checkpoint until a fresh read clears it (startup queue %s)',
+  async (queueWhileStarting) => {
+    vi.useFakeTimers();
+    const readSandbox = vi
+      .fn()
+      .mockResolvedValueOnce(checkpointHeldSandbox())
+      .mockResolvedValue(sandboxFixture());
+    const client = agentClient({ readSandbox });
+    const { result } = renderHook(
+      () => useSandboxInput(client, 'agt_1', 'sbx_1', queueWhileStarting).inputAvailability,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.allowed).toBe(false);
+    expect(result.current.notice).toContain('saving');
+    await act(() => vi.advanceTimersByTimeAsync(1499));
+    expect(readSandbox).toHaveBeenCalledTimes(1);
+    expect(result.current.allowed).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(readSandbox).toHaveBeenCalledTimes(2);
+    expect(result.current).toEqual({ allowed: true });
+  },
+);
 
 it('still holds input when an admitted pause is present on the last Active observation', async () => {
   const client = agentClient({

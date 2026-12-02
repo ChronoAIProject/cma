@@ -136,6 +136,7 @@ async fn retirement_preserves_checkpoint_custody_without_unblocking_claims() {
     let fresh = MongoSandboxStore::open(&client, &name).await.unwrap();
     let retiring = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(retiring.status, SandboxStatus::Retiring);
+    assert_eq!(retiring.lifecycle.home, parent.lifecycle.home);
     let expected_lease = ActiveOpLease::successor(
         parent.operation_lease(),
         request.op_id.into(),

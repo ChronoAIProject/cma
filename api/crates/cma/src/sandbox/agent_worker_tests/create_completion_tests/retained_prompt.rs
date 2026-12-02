@@ -164,7 +164,7 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_during_ready_re
         .await
         .unwrap()
         .unwrap();
-    assert!(h.registry.published_target_is_attached(&target));
+    assert!(h.registry.target_is_attached(&target));
     for holder in ["reattached-first-command", "reattached-replacement-command"] {
         let worker =
             super::super::sdk_conformance_tests::command_worker_for_startup(h, holder).await;

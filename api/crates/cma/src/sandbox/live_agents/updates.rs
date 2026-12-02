@@ -19,6 +19,9 @@ const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[path = "updates_coalesce_tests.rs"]
 mod coalesce_tests;
 #[cfg(test)]
+#[path = "updates_replay_tests.rs"]
+mod replay_tests;
+#[cfg(test)]
 #[path = "updates_terminal_tests.rs"]
 mod terminal_tests;
 #[cfg(test)]

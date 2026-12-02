@@ -1,8 +1,5 @@
 import type { SandboxSummary, WorkspaceSummary } from '../api/types';
-import {
-  sandboxCurrentOperationResult,
-  sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
+import { sandboxCurrentOperationResult } from './parkedRuntimeUpdate';
 export { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 
 const CHECKING = 'Checking the current Sandbox status.';
@@ -38,8 +35,7 @@ export function sandboxDeletionReason(
         operation?.opKind === 'provision_sandbox')) ||
       (status === 'pausing' && operation?.opKind === 'pause_sandbox') ||
       (status === 'reviving' && operation?.opKind === 'revive_sandbox') ||
-      stalledRotation ||
-      sandboxHasParkedRuntimeUpdate(sandbox));
+      stalledRotation);
   if (canRetireDuringOperation) return undefined;
   if (operation?.opKind === 'pause_sandbox' && result !== undefined)
     return 'Deletion is unavailable for this pause. View progress for the latest status.';
