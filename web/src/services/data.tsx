@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -71,24 +71,34 @@ export function usePage<T>(service: Service, path: string, denied: Denied) {
 }
 export function PageStatus({
   busy = false,
+  showSkeleton = true,
   error,
   errorRevision,
   retry,
+  retryRef,
 }: {
   readonly busy?: boolean;
+  readonly showSkeleton?: boolean;
   readonly error?: string;
   readonly errorRevision?: number;
   readonly retry: () => void;
+  readonly retryRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <>
-      {busy ? <SkeletonRows label="Loading" /> : null}
+      {busy && showSkeleton ? <SkeletonRows label="Loading" /> : null}
       {error ? (
         <Alert
           tone="error"
           live={false}
           actions={
-            <Button disabled={busy} onClick={retry}>
+            <Button
+              ref={retryRef}
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) retry();
+              }}
+            >
               Try again
             </Button>
           }
