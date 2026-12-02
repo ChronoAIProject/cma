@@ -1,0 +1,180 @@
+use super::*;
+use crate::agent_ownership::{ScopedCandidate, WorkScope};
+use crate::sandbox::store::memory::agent_admission_tests::{admission, ready_store};
+use crate::sandbox::store::memory::startup_commands::{
+    bind_fixture_runtime, fixture_startup_proof,
+};
+use crate::sandbox::store::{AgentAdmissionStore, AgentWorkerStore};
+
+#[tokio::test]
+async fn offline_worktree_materialization_qualifies_original_open() {
+    let store = ready_store(2).await;
+    let mut request = admission("offline-worktree");
+    request.event_at = crate::now_rfc3339();
+    let admitted = store.admit_agent(request).await.unwrap();
+    let id = &admitted.creation().agent.id;
+    {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        bind_fixture_runtime(sandbox);
+        let runtime = sandbox.runtime.take();
+        sandbox.status = SandboxStatus::Paused;
+        assert_eq!(materialization(&state, id), Ok(None));
+        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        sandbox.runtime = runtime;
+        sandbox.status = SandboxStatus::Active;
+    }
+
+    let claim = claim_startup(&store, &admitted.creation().agent).await;
+    let proof = fixture_startup_proof(&store, &claim);
+    assert_pinned_open(&mut store.lock(), &claim, &proof.effect_key);
+
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &crate::now_rfc3339())
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    assert_ready_proofs(&mut store.lock(), &claim, &proof.effect_key);
+}
+
+fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
+    let id = &claim.agent.id;
+    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let runtime = sandbox.runtime.take();
+    sandbox.status = SandboxStatus::Paused;
+    let expected = Ok(Some(key.to_owned()));
+    assert_eq!(materialization(state, id), expected);
+
+    // A claimed startup without its pin has no admissible absence proof.
+    let pin = state.agent_startup.get_mut(id).unwrap().open.take();
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state.agent_startup.get_mut(id).unwrap().open = pin;
+
+    // Stop can settle startup custody while its dispatched Open stays pinned.
+    let lease = state.agent_startup.get_mut(id).unwrap().lease.take();
+    assert_eq!(materialization(state, id), expected);
+    state.agent_startup.get_mut(id).unwrap().lease = lease;
+
+    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    tree.base_commit.push('0');
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state
+        .worktrees
+        .insert(claim.worktree.id.clone(), claim.worktree.clone());
+
+    replace_home(state, &claim.sandbox);
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+
+    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    sandbox
+        .lifecycle
+        .home
+        .clone_from(&claim.sandbox.lifecycle.home);
+    sandbox.runtime = runtime;
+    sandbox.status = SandboxStatus::Active;
+}
+
+fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) {
+    let id = &claim.agent.id;
+    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    sandbox.runtime = None;
+    sandbox.status = SandboxStatus::Paused;
+    let expected = Ok(Some(key.to_owned()));
+    assert_eq!(materialization(state, id), expected);
+
+    let pin = state.agent_startup.get_mut(id).unwrap().open.take();
+    assert_eq!(materialization(state, id), expected);
+    replace_home(state, &claim.sandbox);
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state
+        .sandboxes
+        .get_mut(&claim.sandbox.id)
+        .unwrap()
+        .lifecycle
+        .home
+        .clone_from(&claim.sandbox.lifecycle.home);
+
+    state.agent_startup.get_mut(id).unwrap().publication = None;
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state.agent_startup.get_mut(id).unwrap().open = pin;
+    assert_eq!(materialization(state, id), expected);
+
+    let original = state.agents[id].work.original_open.clone().unwrap();
+    for (field, replacement) in [
+        ("operation_id", serde_json::json!("other-startup")),
+        ("originating_fence", serde_json::json!(u64::MAX)),
+        ("conversation_id", serde_json::json!("other-conversation")),
+    ] {
+        let mut record = serde_json::to_value(&original).unwrap();
+        record["startup"][field] = replacement;
+        let changed: crate::sandbox::agent_work::OriginalOpenReceipt =
+            serde_json::from_value(record).unwrap();
+        assert_eq!(changed.operation_id, original.operation_id);
+        assert_eq!(changed.request_sha256, original.request_sha256);
+        state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+        assert_eq!(
+            materialization(state, id),
+            Err(SandboxStoreError::Conflict),
+            "{field}"
+        );
+    }
+    state.agents.get_mut(id).unwrap().work.original_open = Some(original);
+    assert_eq!(materialization(state, id), expected);
+
+    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    tree.branch.push_str("-other");
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+
+    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    tree.branch = format!("cma/{}-{key}", tree.name);
+    tree.status = WorktreeStatus::Removed;
+    assert_eq!(materialization(state, id), Ok(None));
+}
+
+fn replace_home(state: &mut State, original: &Sandbox) {
+    let mut other = original.clone();
+    bind_fixture_runtime(&mut other);
+    state
+        .sandboxes
+        .get_mut(&original.id)
+        .unwrap()
+        .lifecycle
+        .home = other.lifecycle.home.take();
+}
+
+fn materialization(
+    state: &State,
+    id: &crate::ids::AgentId,
+) -> Result<Option<String>, SandboxStoreError> {
+    let agent = &state.agents[id];
+    offline_worktree_materialization(
+        state,
+        agent,
+        &state.workspaces[&agent.workspace_id],
+        &state.worktrees[&agent.worktree_id],
+    )
+}
+
+async fn claim_startup(store: &InMemorySandboxStore, agent: &Agent) -> AgentStartupClaim {
+    let shard_id = crate::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "startup-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard_id],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: 1,
+    };
+    store
+        .claim_in(&scope, &candidate, SystemTime::now(), None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap()
+}
