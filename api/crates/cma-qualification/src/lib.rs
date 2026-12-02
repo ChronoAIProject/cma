@@ -19,6 +19,7 @@ use tokio::{
     time::{timeout_at, Instant},
 };
 
+pub mod lease_contract;
 pub mod lifecycle_evidence;
 use lifecycle_evidence::{Digest, SelectedObservation};
 

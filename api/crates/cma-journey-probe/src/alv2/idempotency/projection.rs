@@ -9,6 +9,7 @@ use crate::alv2::{
         Witness as SchemaWitness,
     },
 };
+use cma_qualification::lease_contract;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
@@ -201,8 +202,8 @@ fn verify_history_facts(
         let status;
         match transition.phase {
             ReceiptPhase::Admitted => expected.push("admitted"),
-            ReceiptPhase::Executing => expected.push("executing"),
-            ReceiptPhase::FencingRollback => expected.push("fencing_rollback"),
+            ReceiptPhase::Executing => expected.push(lease_contract::EXECUTING_PHASE),
+            ReceiptPhase::FencingRollback => expected.push(lease_contract::FENCING_ROLLBACK_PHASE),
             ReceiptPhase::Superseded { by } => expected.extend(["superseded", by]),
             ReceiptPhase::Terminal(receipt) => {
                 status = receipt.status.to_string();

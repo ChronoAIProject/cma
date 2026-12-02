@@ -8,6 +8,8 @@ mod coverage;
 mod execute;
 mod global_evidence;
 mod human_report;
+#[cfg(test)]
+mod lease_alignment;
 mod redlines;
 mod report;
 mod review;
