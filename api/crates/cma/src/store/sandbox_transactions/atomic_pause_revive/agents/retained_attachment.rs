@@ -153,6 +153,15 @@ pub(in crate::store) async fn verify_retained_attachment_guard() {
     // Positive control exercises the same segmented child publication and
     // clears the original attachment under its current durable child fence.
     let original_log = store.agent_log(id, 0, 100).await.unwrap();
+    let parent_row = store
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let predecessor: Option<layer2_core::sandbox::lifecycle::ActiveOpLease> =
+        mongodb::bson::deserialize_from_bson(parent_row["op_revive_predecessor_operation"].clone())
+            .unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     store
@@ -162,7 +171,7 @@ pub(in crate::store) async fn verify_retained_attachment_guard() {
             &current,
             &change,
             &at,
-            RetainedAgentPublication::Revive(None),
+            RetainedAgentPublication::Revive(None, &ctx.lease.op_id, predecessor.as_ref()),
         )
         .await
         .unwrap();
