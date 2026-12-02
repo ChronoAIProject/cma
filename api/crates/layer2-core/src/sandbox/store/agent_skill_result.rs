@@ -138,7 +138,13 @@ fn eligible(
         // A numbered parent requires conversation lineage. The guard captures
         // the parent binding and the Agent's conversation generation separately.
         && sandbox.runtime.as_ref().is_some_and(|runtime| {
-            runtime.provision_generation.is_none() || agent.conversation.runtime_generation.is_some()
+            runtime.provision_generation.is_none_or(|generation| {
+                generation > 0
+                    && agent
+                        .conversation
+                        .runtime_generation
+                        .is_some_and(|conversation_generation| conversation_generation > 0)
+            })
         })
         && workspace.id == agent.workspace_id
         && workspace.sandbox_id == sandbox.id
@@ -235,6 +241,33 @@ mod tests {
         assert!(
             AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
         );
+
+        reattached.conversation.runtime_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&reattached, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut zero_sandbox = sandbox.clone();
+        zero_sandbox.runtime.as_mut().unwrap().provision_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&agent, &zero_sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&agent, &zero_sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut unnumbered = sandbox.clone();
+        unnumbered.runtime.as_mut().unwrap().provision_generation = None;
+        reattached.conversation.runtime_generation = None;
+        let historical =
+            AgentSkillResultGuard::capture(&reattached, &unnumbered, &workspace, &worktree)
+                .unwrap();
+        assert!(historical
+            .validate(&reattached, &unnumbered, &workspace, &worktree)
+            .is_ok());
 
         let mut successor = agent.clone();
         successor.work.lease.as_mut().unwrap().fence += 1;
