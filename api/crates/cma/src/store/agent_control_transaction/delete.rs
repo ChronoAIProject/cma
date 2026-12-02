@@ -14,7 +14,6 @@ use crate::store::{
     },
     outbox_debts::{DebtResource, DebtWriter, Origin, PendingIntent},
     sandbox_mongo::record_bson,
-    workspace_removal::IncarnationPath,
 };
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
@@ -202,7 +201,7 @@ impl MongoSandboxStore {
                 {
                     return Ok((TransitionOutcome::Superseded, None));
                 }
-                let paths = offline_paths(&snapshot, materialization_key)?;
+                let paths = companions::offline_paths(&snapshot, materialization_key)?;
                 let proof = mongodb::bson::Bson::Document(doc! {
                     "kind": "offline", "sandbox_fence": number(sandbox_fence, "Sandbox fence")?,
                 });
@@ -375,43 +374,6 @@ fn matches_purge(
         && Some(provenance.runtime.generation) == binding.provision_generation
         && Some(&provenance.runtime.boot_id) == binding.boot_id.as_ref()
         && home.as_ref() == Some(&provenance.runtime.home_identity)
-}
-
-fn offline_paths(
-    snapshot: &ControlSnapshot,
-    worktree_key: Option<&str>,
-) -> Result<Vec<IncarnationPath>, SandboxStoreError> {
-    let slot = snapshot.agent.id.as_str();
-    if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
-        return Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()));
-    }
-    let mut paths = vec![IncarnationPath {
-        incarnation_id: slot.into(),
-        path: format!("/home/cma/.cma/agents/{slot}"),
-    }];
-    if let Some(key) = worktree_key {
-        if key.len() != 64
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || snapshot.worktree.path
-                != format!(
-                    "{}/.worktrees/{}",
-                    snapshot.workspace.path, snapshot.worktree.name
-                )
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid retained Worktree identity".into(),
-            ));
-        }
-        paths.push(IncarnationPath {
-            incarnation_id: key.into(),
-            path: snapshot.worktree.path.clone(),
-        });
-    } else if snapshot.worktree.status == WorktreeStatus::Ready {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(paths)
 }
 
 /// A manual startup has no materialized Worktree only while its original
