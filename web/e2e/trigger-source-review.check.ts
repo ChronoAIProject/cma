@@ -34,6 +34,47 @@ async function expectReadableSource(review: Locator, label: string, url: string)
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Trigger Picker typeahead waits for confirmation at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      for (const [label, initial, key, match] of [
+        ['Reasoning effort', 'Medium', 'h', 'High'],
+        ['Permission level', 'Guarded', 'a', 'Autonomous'],
+      ] as const) {
+        const picker = page.getByRole('button', { name: label, exact: true });
+        const choices = page.getByRole('listbox', { name: label, exact: true });
+        await expect(picker).toHaveText(initial);
+        await picker.focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press(key);
+        await expect(choices.getByRole('option', { name: match, exact: true })).toBeFocused();
+        await expect(choices.getByRole('option', { name: initial, exact: true })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await page.keyboard.press('Escape');
+        await expect(choices).toBeHidden();
+        await expect(picker).toBeFocused();
+        await expect(picker).toHaveText(initial);
+        await page.keyboard.press('Enter');
+        await page.keyboard.press(key);
+        await expect(choices.getByRole('option', { name: match, exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(picker).toBeFocused();
+        await expect(picker).toHaveText(match);
+      }
+    });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL keeps the pending Trigger source through Review and Back at ${width}px in ${theme}`, async ({
       page,
       baseURL,

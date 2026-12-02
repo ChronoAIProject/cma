@@ -175,7 +175,7 @@ export const controlExamples: readonly Example[] = [
       </>
     ),
   },
-  { name: 'Picker', render: PickerExamples },
+  { name: 'Picker', alsoCovers: ['PickerPopup'], render: PickerExamples },
   { name: 'Pill', render: PillExamples },
   { name: 'InlineConfirm', render: ConfirmExamples },
   {

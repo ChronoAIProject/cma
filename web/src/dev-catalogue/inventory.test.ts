@@ -24,8 +24,8 @@ it('lists every shared UI component and glyph', () => {
       .map(([name]) => name),
   );
   const listed = [
-    ...[...controlExamples, ...collectionExamples, ...feedbackExamples, ...overlayExamples].map(
-      ({ name }) => name,
+    ...[...controlExamples, ...collectionExamples, ...feedbackExamples, ...overlayExamples].flatMap(
+      ({ name, alsoCovers = [] }) => [name, ...alsoCovers],
     ),
     ...Object.keys({ ...icons, ...glyphs }),
   ];

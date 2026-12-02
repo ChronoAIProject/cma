@@ -108,12 +108,14 @@ for (const width of [390, 1600]) {
 
       const openAt = async (top: number) => {
         await trigger.evaluate(async (element, offset) => {
+          const scrollport = element.closest('main');
+          if (!scrollport) throw new Error('The Popover trigger must be inside the catalogue.');
           element.focus({ preventScroll: true });
-          window.scrollBy({
+          scrollport.scrollBy({
             top: element.getBoundingClientRect().top - offset,
             behavior: 'instant',
           });
-          // Let the document dispatch the scroll before opening a scroll-dismissable overlay.
+          // Let the scroll event settle before opening an overlay that dismisses on scroll.
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         }, top);
         await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
@@ -288,6 +290,7 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
 test('AsyncStatus announces the sample only after the demo action', async ({ page }) => {
   await page.clock.install();
   await page.goto('/_dev/components#AsyncStatus');
@@ -305,4 +308,46 @@ test('AsyncStatus announces the sample only after the demo action', async ({ pag
   await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
   await expect(announcement).toHaveCount(1);
   await expect(show).toBeFocused();
+});
+
+test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/_dev/components');
+  await page.locator('a[href="#Menu"]').press('Enter');
+
+  for (const [buttonLabel, menuLabel, choice] of [
+    ['Open menu', 'Example menu', 'Remove'],
+    ['Open menu rows', 'Example menu rows', 'Down'],
+  ]) {
+    const button = page.getByRole('button', { name: buttonLabel, exact: true });
+    const menu = page.getByRole('menu', { name: menuLabel, exact: true });
+    await button.evaluate((trigger) => {
+      trigger.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Queue the same ancestor scroll as keyboard focus, in the opening key's frame.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'instant' }),
+        { once: true },
+      );
+    });
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitemradio', { name: choice, exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('menuitemradio', { name: choice, exact: true })).toBeChecked();
+    await page.locator('#Menu').getByRole('heading', { name: 'Menu', exact: true }).click();
+    await expect(menu).toBeHidden();
+  }
 });

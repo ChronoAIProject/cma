@@ -6,6 +6,7 @@ import {
   cmaSession,
   gatewaySession,
   localOwner,
+  reviewChannel,
   teamChannel,
 } from './fixtures/eventGateway';
 
@@ -41,7 +42,7 @@ function exactReads(): Readonly<Record<string, unknown>> {
     '/api/event-gateway/auth/session': gatewaySession,
     '/api/event-gateway/v1/channel-capabilities': channelCapabilities,
     '/api/event-gateway/v1/connections': { items: [] },
-    '/api/event-gateway/v1/channels': { items: [teamChannel], next_cursor: null },
+    '/api/event-gateway/v1/channels': { items: [teamChannel, reviewChannel], next_cursor: null },
     // Agent Manager
     ...agentReads(),
   };
@@ -63,6 +64,8 @@ export function fixtureReply(method: string, path: string, search = ''): Fixture
         detail: `Local fixture mode does not accept ${method} ${path}.`,
       },
     };
+  if (path === `/api/event-gateway/v1/channels/${reviewChannel.channel_id}/activity/stream`)
+    return { stream: ': no activity\n\n' };
   if (activityStream.test(path)) return { stream: channelActivityFrame };
   // The finished conversation has no live frames; history comes from the events below.
   if (path === '/api/v1/agui/events') return { stream: ': fixture replay has no new frames\n\n' };

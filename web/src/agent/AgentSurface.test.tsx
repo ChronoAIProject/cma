@@ -209,9 +209,7 @@ it.each([true, false])(
     );
     const message = await screen.findByText(notice);
     expect(message).toBeVisible();
-    await waitFor(() =>
-      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'polite'),
-    );
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(notice, 'polite'));
     expect(screen.getByText('The repository is ready.')).toBeVisible();
   },
 );

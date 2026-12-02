@@ -3,7 +3,8 @@ import { act, renderHook } from '@testing-library/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useCommand, useConcurrentCommands } from './command';
-import { QueryAuthorityEpoch } from './queryIdentity';
+import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
+import { deferred } from './testing/deferred.test-support';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -126,4 +127,69 @@ it('runs commands independently and discards a late result after unmount', async
   expect(slow.signal.aborted).toBe(true);
   await act(async () => respond('late fixture result'));
   await cancelled;
+});
+
+it.each([false, true])(
+  'applies read recheck cancellation according to the admitted-write option %s',
+  async (preserve) => {
+    const pending = deferred<string>();
+    let ready = true;
+    const submitted = vi.fn(() => pending.promise);
+    function Wrapper({ children }: { children: ReactNode }) {
+      return <QueryIdentityReady value={ready}>{children}</QueryIdentityReady>;
+    }
+
+    const hook = renderHook(
+      () => useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh: preserve }),
+      { wrapper: Wrapper },
+    );
+    const first = hook.result.current(submitted);
+    const result = preserve
+      ? expect(first.result).resolves.toBe('fixture receipt')
+      : expect(first.result).rejects.toMatchObject({ name: 'AbortError' });
+    await act(async () => {});
+    expect(submitted).toHaveBeenCalledTimes(1);
+
+    ready = false;
+    hook.rerender();
+    expect(first.signal.aborted).toBe(!preserve);
+    const duringRecheck = vi.fn(async () => 'unverified');
+    await expect(hook.result.current(duringRecheck).result).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(duringRecheck).not.toHaveBeenCalled();
+
+    await act(async () => pending.resolve('fixture receipt'));
+    await result;
+    ready = true;
+    hook.rerender();
+    await expect(hook.result.current(async () => 'verified').result).resolves.toBe('verified');
+  },
+);
+
+it('cancels a preserved write on an account epoch change and ignores its late receipt', async () => {
+  let epoch = 1;
+  const pending = deferred<string>();
+  const submitted = vi.fn(() => pending.promise);
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>;
+  }
+
+  const hook = renderHook(
+    () => useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh: true }),
+    { wrapper: Wrapper },
+  );
+  const first = hook.result.current(submitted);
+  const rejected = expect(first.result).rejects.toMatchObject({ name: 'AbortError' });
+  await act(async () => {});
+  expect(submitted).toHaveBeenCalledTimes(1);
+  epoch += 1;
+  hook.rerender();
+
+  expect(first.signal.aborted).toBe(true);
+  await act(async () => pending.resolve('earlier receipt'));
+  await rejected;
+  await expect(hook.result.current(async () => 'current receipt').result).resolves.toBe(
+    'current receipt',
+  );
 });

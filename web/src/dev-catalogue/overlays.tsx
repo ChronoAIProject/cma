@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import { MoreActions } from '../ui/MoreActions';
@@ -17,25 +17,74 @@ const menuItems: readonly MenuEntry[] = [
   { id: 'remove', label: 'Remove', danger: true },
 ];
 
-function MenuExample() {
+function MenuExample({ withChoices = false }: { readonly withChoices?: boolean }) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState('rename');
+  const pendingOpen = useRef<number | undefined>(undefined);
   const close = () => setOpen(false);
+  const cancelPendingOpen = () => {
+    if (pendingOpen.current !== undefined) cancelAnimationFrame(pendingOpen.current);
+    pendingOpen.current = undefined;
+  };
+  useEffect(() => cancelPendingOpen, []);
+  const items: readonly MenuEntry[] = withChoices
+    ? [
+        ...menuItems,
+        {
+          type: 'choices',
+          id: 'direction',
+          text: 'Direction',
+          selectedId: selection === 'down' ? 'down' : 'up',
+          choices: [
+            { id: 'up', label: 'Up' },
+            { id: 'down', label: 'Down' },
+          ],
+        },
+      ]
+    : menuItems;
   return (
-    <Sample state="Closed, open, selected, and disabled rows">
+    <Sample
+      state={
+        withChoices
+          ? 'Label, selected, disabled, separator, destructive, and choices'
+          : 'Closed, open, selected, and disabled rows'
+      }
+    >
       <Menu
         open={open}
-        items={menuItems}
+        items={items}
         selectedId={selection}
-        label="Example menu"
+        label={withChoices ? 'Example menu rows' : 'Example menu'}
         onClose={close}
         onSelect={(id) => {
           setSelection(id);
           close();
         }}
         anchor={
-          <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-            Open menu
+          <Button
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onBlur={cancelPendingOpen}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') cancelPendingOpen();
+            }}
+            onClick={(event) => {
+              cancelPendingOpen();
+              const trigger = event.currentTarget;
+              if (open || event.detail !== 0 || trigger.ownerDocument.activeElement !== trigger) {
+                setOpen(!open);
+                return;
+              }
+              // Keyboard focus can queue a scroll that would dismiss the new menu.
+              pendingOpen.current = requestAnimationFrame(() => {
+                pendingOpen.current = requestAnimationFrame(() => {
+                  pendingOpen.current = undefined;
+                  if (trigger.ownerDocument.activeElement === trigger) setOpen(true);
+                });
+              });
+            }}
+          >
+            {withChoices ? 'Open menu rows' : 'Open menu'}
           </Button>
         }
       />
@@ -172,51 +221,13 @@ function ScrimExample() {
   );
 }
 
-function MenuRowsExample() {
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState('rename');
-  const entries: readonly MenuEntry[] = [
-    ...menuItems,
-    {
-      type: 'choices',
-      id: 'direction',
-      text: 'Direction',
-      selectedId: selected === 'down' ? 'down' : 'up',
-      choices: [
-        { id: 'up', label: 'Up' },
-        { id: 'down', label: 'Down' },
-      ],
-    },
-  ];
-  return (
-    <Sample state="Label, selected, disabled, separator, destructive, and choices">
-      <Menu
-        open={open}
-        items={entries}
-        selectedId={selected}
-        label="Example menu rows"
-        onClose={() => setOpen(false)}
-        onSelect={(id) => {
-          setSelected(id);
-          setOpen(false);
-        }}
-        anchor={
-          <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-            Open menu rows
-          </Button>
-        }
-      />
-    </Sample>
-  );
-}
-
 export const overlayExamples: readonly Example[] = [
   {
     name: 'Menu',
     render: () => (
       <>
         <MenuExample />
-        <MenuRowsExample />
+        <MenuExample withChoices />
       </>
     ),
   },

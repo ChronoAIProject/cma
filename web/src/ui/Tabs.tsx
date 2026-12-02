@@ -52,7 +52,7 @@ export function Tabs<Key extends string>({
   readonly children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const previousFocus = useRef<HTMLButtonElement | null>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
   return (
     <AriaTabs
       ref={root}
@@ -69,7 +69,9 @@ export function Tabs<Key extends string>({
             previousFocus.current =
               target instanceof HTMLButtonElement && target.dataset.tabKey !== undefined
                 ? target
-                : null;
+                : target instanceof HTMLElement
+                  ? target.closest<HTMLElement>('[data-tab-panel]')
+                  : null;
           }}
           onBlurCapture={(event) => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
@@ -101,7 +103,7 @@ function TabSelectionRecovery<Key extends string>({
   readonly onSelect: (key: Key) => void;
   readonly order?: readonly string[];
   readonly root: RefObject<HTMLDivElement | null>;
-  readonly previousFocus: RefObject<HTMLButtonElement | null>;
+  readonly previousFocus: RefObject<HTMLElement | null>;
 }) {
   const state = useContext(TabListStateContext);
   const previousOrder = useRef<readonly string[]>([]);
@@ -111,11 +113,19 @@ function TabSelectionRecovery<Key extends string>({
     const available = items
       .filter((item) => !state.disabledKeys.has(item.key) && !item.props?.isDisabled)
       .map((item) => item.key as Key);
-    const fallback = resolveTabSelection(selected, available, order ?? previousOrder.current);
+    const priorOrder = previousOrder.current;
+    const fallback = resolveTabSelection(selected, available, order ?? priorOrder);
     previousOrder.current = items.map((item) => String(item.key));
     if (fallback === undefined) return;
     const focused = previousFocus.current;
-    if (focused && (!focused.isConnected || focused.disabled) && focusLostToDocument()) {
+    const panelKey = focused?.dataset.tabPanel;
+    const panelUnavailable =
+      panelKey !== undefined &&
+      priorOrder.includes(panelKey) &&
+      !available.some((key) => key === panelKey);
+    const tabUnavailable =
+      focused instanceof HTMLButtonElement && (!focused.isConnected || focused.disabled);
+    if ((panelUnavailable || tabUnavailable) && focusLostToDocument()) {
       const buttons = root.current?.querySelectorAll<HTMLButtonElement>('button[data-tab-key]');
       const next = Array.from(buttons ?? []).find((button) => button.dataset.tabKey === fallback);
       state.selectionManager.setFocusedKey(fallback);
