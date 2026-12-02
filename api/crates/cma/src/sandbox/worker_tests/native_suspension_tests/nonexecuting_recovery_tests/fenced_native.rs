@@ -1,7 +1,6 @@
 use super::super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
-use crate::sandbox::credential::tests::RoutedCredentialProvider;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::funding::NoopFundingAdapter;
 use crate::sandbox::native_image_update::NativeImageUpdate;
@@ -27,7 +26,6 @@ pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     database: mongodb::Database,
     pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
-    managed: Option<RoutedCredentialProvider>,
 }
 
 impl FencedNativeFixture {
@@ -102,52 +100,23 @@ impl FencedNativeFixture {
             database,
             store,
             custody,
-            managed: None,
         }
-    }
-
-    pub(in crate::sandbox::worker_tests) async fn new_managed(commands: Vec<String>) -> Self {
-        let mut fixture = Self::new_with_commands(commands).await;
-        fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
-        fixture
-    }
-
-    pub(in crate::sandbox::worker_tests) fn credential_custody(
-        &self,
-    ) -> Arc<MongoSandboxCredentialStore> {
-        self.custody.clone()
     }
 
     pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
         self.database.clone()
     }
 
-    pub(in crate::sandbox::worker_tests) fn managed_provider(&self) -> &RoutedCredentialProvider {
-        self.managed
-            .as_ref()
-            .expect("fixture uses managed credentials")
-    }
-
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
         let mut sandbox = self.provider.harness.create().await;
-        let material = if self.managed.is_none() {
-            let key =
-                ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
-            sandbox.credential.source = SandboxCredentialSource::Provided {
-                key_sha256: key.sha256(),
-            };
-            Some(
-                ManagedSandboxCredentials::provided_material(
-                    &sandbox.id,
-                    &sandbox.owner,
-                    &[],
-                    &key,
-                )
-                .unwrap(),
-            )
-        } else {
-            None
+        let key =
+            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+        sandbox.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key.sha256(),
         };
+        let material =
+            ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], &key)
+                .unwrap();
         let id = sandbox.id.clone();
         let name = sandbox.name.clone();
         self.store
@@ -162,9 +131,7 @@ impl FencedNativeFixture {
             )
             .await
             .unwrap();
-        if let Some(material) = material {
-            self.custody.insert(material).await.unwrap();
-        }
+        self.custody.insert(material).await.unwrap();
         self.stored(&id).await
     }
 
@@ -186,14 +153,7 @@ impl FencedNativeFixture {
         holder: &str,
     ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
-        let managed = self
-            .managed
-            .as_ref()
-            .map(|provider| provider.controller.clone());
-        let credentials: Arc<dyn SandboxCredentialController> = match &managed {
-            Some(controller) => controller.clone(),
-            None => harness.credentials.clone(),
-        };
+        let credentials = harness.credentials.clone();
         let adapter = self.adapter(image);
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
             .with_home_policy(Some(self.provider.home_policy()));
@@ -216,7 +176,7 @@ impl FencedNativeFixture {
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&worker),
                     store: self.store.clone(),
-                    managed_credentials: managed,
+                    managed_credentials: None,
                     credential_store: self.custody.clone(),
                     image_update: NativeImageUpdate::new(
                         self.store.clone(),
