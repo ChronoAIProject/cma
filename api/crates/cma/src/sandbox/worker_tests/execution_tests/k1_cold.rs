@@ -1,9 +1,9 @@
 use super::*;
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
 use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
-use crate::store::{MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore};
+use crate::store::{MongoProfileStore, MongoSandboxCredentialStore};
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::doc;
@@ -77,13 +77,53 @@ impl ColdFixture {
             .unwrap()
             .unwrap();
         assert_eq!(context.lease.op_kind, MajorOpKind::ProvisionSandbox);
-        Self {
+        let mut fixture = Self {
             mongo,
             harness,
             context,
             custody,
             credentials,
-        }
+        };
+        fixture.context = fixture.stage_execution_lease(&fixture.context).await;
+        fixture
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn stage_execution_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> OperationContext {
+        // Keep the lease live through one effect invocation without introducing
+        // a concurrent write when the test advances the provider's Tokio clock.
+        // Ordinary retry still takes over after this lease expires.
+        let now = self
+            .mongo
+            .store
+            .sandbox_phases("provisioning")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let lease_until_ms = now + 15_000;
+        assert!(lease_until_ms < ctx.lease.deadline_at_ms);
+        let lease = mongodb::bson::serialize_to_document(&ctx.lease).unwrap();
+        let receipt = self
+            .mongo
+            .rows
+            .update_one(
+                doc! {
+                    "_id": ctx.resource_id(),
+                    "status": "provisioning",
+                    "op_lease": lease,
+                    "owner_epoch": i64::try_from(ctx.owner_epoch).unwrap(),
+                    "$expr": { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+                },
+                doc! { "$set": { "op_lease.lease_until_ms": lease_until_ms } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.modified_count, 1);
+        let mut context = ctx.clone();
+        context.lease.lease_until_ms = lease_until_ms;
+        context
     }
 
     pub(in crate::sandbox::worker_tests) async fn read(&self) -> Sandbox {
@@ -98,28 +138,14 @@ impl ColdFixture {
     pub(in crate::sandbox::worker_tests) async fn execute(
         &self,
         worker: &SandboxWorker,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
     ) -> Result<ColdCreateReceipt, PhaseBError> {
-        let mut lease = ctx.clone();
-        let mut execution = std::pin::pin!(worker.execute_cold_create_in_fixture_scope(
-            store,
-            Some(&self.credentials.controller),
-            &self.custody,
-            ctx,
-        ));
-        let phases = store.sandbox_phases("provisioning");
-        loop {
-            tokio::select! {
-                result = &mut execution => return result,
-                () = tokio::time::sleep(Duration::from_secs(2)) => {
-                    let now = phases.server_time_ms().await.unwrap();
-                    match phases.renew_operation_lease(&lease, now).await.unwrap() {
-                        Confirmed::Applied(renewed) | Confirmed::Replayed(renewed) => lease.lease = renewed,
-                        result => panic!("cold Create fixture lost its lease: {result:?}"),
-                    }
-                }
-            }
-        }
+        worker
+            .execute_cold_create_in_fixture_scope(
+                &self.mongo.store,
+                Some(&self.credentials.controller),
+                &self.custody,
+                &self.context,
+            )
+            .await
     }
 }
