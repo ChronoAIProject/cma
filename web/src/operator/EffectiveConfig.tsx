@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { ApiError, type EffectiveConfigService, type EffectiveConfigSnapshot } from '@cma/client';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
@@ -87,9 +88,15 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
           Refresh snapshot
         </Button>
       </div>
-      <p id={statusId} role="status" aria-atomic="true" className="operator-notice">
+      <AsyncStatus
+        as="p"
+        id={statusId}
+        live="polite"
+        aria-atomic="true"
+        className="operator-notice"
+      >
         {snapshotStatus(result, serviceLabel)}
-      </p>
+      </AsyncStatus>
       {result?.kind === 'ready' ? (
         <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />
       ) : null}
