@@ -10,6 +10,8 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::AgentLogProjectionState;
 use std::collections::VecDeque;
 
+mod stop_dispatch_race;
+
 struct SettlementFixture {
     scoped: ScopedDeleteFixture,
     faults: Arc<Mutex<VecDeque<StopFault>>>,
