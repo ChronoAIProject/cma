@@ -32,6 +32,7 @@ export function RovingTree({
   items,
   selectedKey,
   active = true,
+  emptyTabStop,
   fallbackRef,
   onToggle,
   children,
@@ -41,6 +42,7 @@ export function RovingTree({
   readonly items: readonly CollectionItem<string>[];
   readonly selectedKey?: string;
   readonly active?: boolean;
+  readonly emptyTabStop?: boolean;
   readonly fallbackRef?: RefObject<HTMLElement | null>;
   readonly onToggle?: (key: string) => void;
   readonly children: ReactNode;
@@ -57,6 +59,7 @@ export function RovingTree({
     items,
     selectedKey,
     active,
+    emptyTabStop,
     focusMode: 'roving',
     role: 'tree',
     fallbackRef: fallbackRef ?? rootRef,

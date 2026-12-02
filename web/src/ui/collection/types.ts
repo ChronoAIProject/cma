@@ -26,6 +26,7 @@ export interface DomCollectionOptions<K extends string> extends CollectionCommon
   readonly focusMode: 'roving';
   readonly role: 'tree' | 'listbox';
   readonly fallbackRef: RefObject<HTMLElement | null>;
+  readonly emptyTabStop?: boolean;
   readonly onExpandedChange?: (key: K, expanded: boolean) => void;
   readonly onOpenActions?: (key: K) => void;
 }

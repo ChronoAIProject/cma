@@ -72,10 +72,10 @@ for (const width of [390, 1600]) {
 
       test(`collection-search-editing ${suffix}`, async ({ page, baseURL }) => {
         const boundary = await openCollections(page, baseURL!, appearance, 0);
-        await expectSingleTreeEntry(
-          page.getByRole('tree', { name: 'Personal Agents', exact: true }),
-          0,
-        );
+        const tree = page.getByRole('tree', { name: 'Personal Agents', exact: true });
+        await expect(tree.getByRole('treeitem')).toHaveCount(0);
+        await expect(tree).toHaveAttribute('tabindex', '-1');
+        await expect(tree.getByText('No agents to show.', { exact: true })).toBeVisible();
         const opener = page.getByRole('button', { name: 'Search', exact: true });
         await opener.press('Enter');
         const field = page.getByRole('combobox', { name: 'Search commands' });

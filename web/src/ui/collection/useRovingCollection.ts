@@ -150,7 +150,7 @@ export function useRovingCollection<K extends string>(
       ...(input
         ? {}
         : {
-            tabIndex: active && activeKey === undefined ? 0 : -1,
+            tabIndex: active && activeKey === undefined && options.emptyTabStop !== false ? 0 : -1,
             onFocus: (event) => {
               if (event.target === event.currentTarget)
                 owner.current = { element: event.currentTarget, key: undefined };

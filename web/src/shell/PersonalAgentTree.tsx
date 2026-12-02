@@ -280,6 +280,7 @@ export function PersonalAgentTree({
         <RovingTree
           label="Personal Agents"
           active={active}
+          emptyTabStop={false}
           selectedKey={selectedTreeKey(route)}
           items={[
             ...groups.flatMap(({ rows }) =>
@@ -299,25 +300,20 @@ export function PersonalAgentTree({
           {selectedRetired ? (
             <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
           ) : null}
-          {normalCards.length === 0 && !selectedRetired ? (
+          {matchCount === 0 ? (
             <p className="resource-tree__empty">
               {statusFilter && statusFilter !== 'all'
                 ? 'No agents match these filters.'
-                : 'No agents to show.'}
+                : selectedRetired
+                  ? 'No other agents to show.'
+                  : 'No agents to show.'}
             </p>
           ) : null}
         </RovingTree>
-        {normalCards.length === 0 && collapsedCards.length === 0 ? (
-          <>
-            {selectedRetired ? (
-              <p className="resource-tree__empty">No other agents to show.</p>
-            ) : null}
-            {statusFilter && statusFilter !== 'all' && onShowAll ? (
-              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
-                Show all
-              </Button>
-            ) : null}
-          </>
+        {matchCount === 0 && statusFilter && statusFilter !== 'all' && onShowAll ? (
+          <Button ref={showAllRef} size="sm" onClick={onShowAll}>
+            Show all
+          </Button>
         ) : null}
       </div>
     </>
