@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { useContext, useId, useRef, useState } from 'react';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
@@ -159,7 +160,7 @@ export function TreeRow({
         const wrap = dialog ? (event.shiftKey ? stops.at(-1) : stops[0]) : undefined;
         const target = next ?? wrap;
         if (target) event.preventDefault();
-        (target ?? row).focus();
+        focusTarget(target ?? row);
       } else if (
         event.target === event.currentTarget &&
         (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))

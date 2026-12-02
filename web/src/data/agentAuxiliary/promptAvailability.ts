@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../../api/client';
 import { useAgentDetailRequest } from '../agentDetails/request';
 import { useResourceAuthority } from '../resourceQuery';
+import { useTransientRead } from '../transientRead';
 
 export function useAgentPreferencesRead(
   client: CmaWebClient,
@@ -24,48 +25,42 @@ export function usePromptAvailability(
   viewerId: string | undefined,
   enabled: boolean,
 ) {
-  const readPreferences = useAgentPreferencesRead(client, agentId, viewerId);
+  const start = useTransientRead();
   const { subject, enabled: authorized } = useResourceAuthority();
-  const read =
-    enabled &&
-    authorized &&
-    (subject === undefined || subject === viewerId) &&
-    client.readAgentPreferences
-      ? readPreferences
-      : undefined;
-  const [result, setResult] = useState<{
-    signal: AbortSignal;
-    read: typeof read;
-    reason?: string;
-  }>();
+  const read = client.readAgentPreferences;
+  const [result, setResult] = useState<{ scope: object; reason?: string }>();
+  const scope = useMemo(
+    () => ({ start, client, agentId, viewerId, enabled, authorized, subject, read }),
+    [start, client, agentId, viewerId, enabled, authorized, subject, read],
+  );
   useEffect(() => {
-    if (!read) return;
-    const abort = new AbortController();
-    const check = async () => {
-      try {
-        const preferences = await read(abort.signal);
-        if (!abort.signal.aborted)
+    const { start, agentId, viewerId, enabled, authorized, subject, read } = scope;
+    if (!read || !enabled || !authorized || (subject !== undefined && subject !== viewerId)) return;
+    let active = true;
+    const request = start(viewerId, (signal) => read.call(scope.client, agentId, { signal }));
+    void request.result.then(
+      (preferences) => {
+        if (active)
           setResult({
-            signal: abort.signal,
-            read,
+            scope,
             reason: preferences.prompt_supported
               ? undefined
               : 'This runtime does not support system prompt updates. Include instructions in your next message instead.',
           });
-      } catch {
-        if (!abort.signal.aborted)
+      },
+      () => {
+        if (active)
           setResult({
-            signal: abort.signal,
-            read,
+            scope,
             reason:
               'Could not check system prompt support. Close and reopen this menu to check again.',
           });
-      }
+      },
+    );
+    return () => {
+      active = false;
+      request.cancel();
     };
-    void check();
-    return () => abort.abort();
-  }, [read]);
-  return read && result?.read === read && !result.signal.aborted
-    ? result.reason
-    : 'Checking system prompt support…';
+  }, [scope]);
+  return result?.scope === scope ? result.reason : 'Checking system prompt support…';
 }

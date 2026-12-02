@@ -25,6 +25,9 @@ export default defineConfig(({ command, mode }) => {
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
     build: {
+      // Terser keeps the production bundle within the compressed JavaScript budget.
+      minify: 'terser',
+      terserOptions: { maxWorkers: 2 },
       rollupOptions: {
         output: {
           // Let Rollup combine small chunks with compatible importers to keep

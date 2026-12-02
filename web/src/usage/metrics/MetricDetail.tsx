@@ -1,3 +1,5 @@
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -53,12 +55,12 @@ export function MetricDetail({
   useEffect(() => {
     if (!active || focusedOnMount.current) return;
     focusedOnMount.current = true;
-    sectionRef.current
-      ?.querySelector<HTMLButtonElement>('[data-usage-detail-close]')
-      ?.focus({ preventScroll: true });
+    focusTarget(sectionRef.current?.querySelector('[data-usage-detail-close]'), {
+      preventScroll: true,
+    });
   }, [active]);
   function closeHistory() {
-    historyToggle.current?.focus();
+    focusTarget(historyToggle.current);
     setShowHistory(false);
   }
   // Keep the mounted detail interactive while the same selection is revalidated.
@@ -78,7 +80,11 @@ export function MetricDetail({
         Close usage details
       </Button>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />
-      {detail.loading && <p role="status">Loading Sandbox usage details…</p>}
+      {detail.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading Sandbox usage details…
+        </AsyncStatus>
+      )}
       {detail.data && statusPresentation && (
         <>
           <div className="usage-detail-identity">

@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { useLayoutEffect, useRef, type FocusEvent, type RefObject } from 'react';
 import { recoveryOrder } from '../ui/focus/recoveryPolicy';
 import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
@@ -67,7 +68,7 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
         (fallback && isFocusAvailable(fallback) ? fallback : undefined);
       if (target) {
         focused.current = undefined;
-        target.focus();
+        focusTarget(target);
       }
     };
     // RAC commits its collection separately from the shell's status render.

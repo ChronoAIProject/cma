@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef } from 'react';
 import type { ReactNode, Ref, RefObject } from 'react';
+import { AsyncStatus } from './AsyncStatus';
 import { usePresenceExiting } from './Presence';
 import { Header } from 'react-aria-components/Header';
 import { PopoverContext } from 'react-aria-components/Popover';
@@ -132,9 +133,9 @@ export function ComboBox({ inputRef, ...props }: ComboBoxProps) {
       <InlineOptions {...props} root={root} movedRef={movedRef} />
       {props.empty !== undefined && (
         <div className={props.options.length ? 'sr-only' : props.listClassName}>
-          <p className={props.emptyClassName} role="status">
+          <AsyncStatus as="p" live="polite" className={props.emptyClassName}>
             {props.options.length ? '' : props.empty}
-          </p>
+          </AsyncStatus>
         </div>
       )}
     </AriaComboBox>

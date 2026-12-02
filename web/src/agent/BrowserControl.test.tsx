@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { BrowserPanel } from './environment/BrowserPanel';
 
+const controlStatus = { selector: '.workspace-control-status span' };
+
 const context = 'e9ed9ab9-02a9-4c1e-91f5-7e13ca191b24';
 const token = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const frame = () => ({
@@ -81,11 +83,11 @@ it('waits for acquisition receipt, sends real viewport input through the public 
   fireEvent.load(image);
   fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
   await waitFor(() => expect(acknowledge).toBeDefined());
-  expect(screen.queryByText('You are controlling')).not.toBeInTheDocument();
+  expect(screen.queryByText('You are controlling', controlStatus)).not.toBeInTheDocument();
   fireEvent.click(image);
   expect(mutations).toHaveLength(1);
   await act(async () => acknowledge?.());
-  expect(await screen.findByText('You are controlling')).toBeInTheDocument();
+  expect(await screen.findByText('You are controlling', controlStatus)).toBeInTheDocument();
   vi.spyOn(image, 'getBoundingClientRect').mockReturnValue({
     left: 0,
     top: 0,
@@ -100,7 +102,7 @@ it('waits for acquisition receipt, sends real viewport input through the public 
   fireEvent.click(screen.getByRole('button', { name: 'Type text' }));
   await waitFor(() => expect(mutations.at(-1)?.input).toEqual({ kind: 'text', text: 'USER-17' }));
   fireEvent.click(screen.getByRole('button', { name: 'Return to Agent' }));
-  await screen.findByText('Agent has browser control.');
+  await screen.findByText('Agent has browser control.', controlStatus);
   const count = mutations.length;
   fireEvent.click(image, { clientX: 100, clientY: 90 });
   expect(mutations).toHaveLength(count);
@@ -178,10 +180,10 @@ it.each([true, false])(
     expect(takeControl).toBeEnabled();
     fireEvent.click(takeControl);
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByText('You are controlling')).toBeVisible();
+    expect(screen.getByText('You are controlling', controlStatus)).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(3250));
     view.rerender(panel(admission));
-    expect(screen.getByText('Last frame · Reconnecting…')).toBeVisible();
+    expect(screen.getByText('Last frame · Reconnecting…', controlStatus)).toBeVisible();
     expect(screen.getByRole('application')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Text to type in browser')).toBeDisabled();
     fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
@@ -204,7 +206,7 @@ it.each([true, false])(
     expect(mutations[1]!.clientKey).toBe(mutations[0]!.clientKey);
     expect(mutations[1]!.clientKey).toEqual(expect.any(String));
     expect(returned.operation_id).not.toBe(acquisition.operation_id);
-    expect(screen.getByText('Control state unknown')).toBeVisible();
+    expect(screen.getByText('Control state unknown', controlStatus)).toBeVisible();
     fireEvent.keyDown(screen.getByRole('application'), { key: 'Y' });
     fireEvent.click(screen.getByRole('button', { name: 'Check original operation' }));
     await act(() => vi.advanceTimersByTimeAsync(1));
@@ -219,8 +221,8 @@ it.each([true, false])(
         operation_id: returned.operation_id,
       },
     });
-    expect(screen.getByText('Last frame · Reconnecting…')).toBeVisible();
-    expect(screen.queryByText('Control state unknown')).not.toBeInTheDocument();
+    expect(screen.getByText('Last frame · Reconnecting…', controlStatus)).toBeVisible();
+    expect(screen.queryByText('Control state unknown', controlStatus)).not.toBeInTheDocument();
     expect(screen.getByRole('application')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Take control' })).toBeDisabled();
     expect(requests.filter((request) => request.method === 'POST')).toEqual(mutations);

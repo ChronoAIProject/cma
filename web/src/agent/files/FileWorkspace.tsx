@@ -1,7 +1,7 @@
 import { createRequestCancellation } from '../../api-client/cancellation';
 import { useAgentFileCommand } from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
-import type { useAgentFileReads } from '../../data/agentFiles/reads';
+import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileExplorerProps } from './FileExplorer';
 import { useChangedDirectory } from './useChangedDirectory';
 import { useFileNavigation } from './useFileNavigation';
@@ -60,9 +60,7 @@ export function FileWorkspace({
   const [directories, setDirectories] = useState<ReadonlyMap<string, readonly AgentFileEntry[]>>(
     new Map(),
   );
-  const [loading, setLoading] = useState<ReadonlySet<string>>(
-    new Set([navigationMemory?.read() ?? initialDirectory]),
-  );
+  const { loading, reading } = useAgentFileReadProgress(reads);
   const [hidden, setHidden] = useState(false);
   const { initialRoot, rootPath, directory, expanded, navigate, setDirectory, touch } =
     useFileNavigation(initialDirectory, navigationMemory);
@@ -71,7 +69,6 @@ export function FileWorkspace({
   const [largeImage, setLargeImage] = useState<Blob>();
   const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
   const [draft, setDraft] = useState<string>();
-  const [reading, setReading] = useState(false);
   const command = useAgentFileCommand();
   const busy = command.isPending;
   const downloading = busy && command.input?.download === true;
@@ -83,8 +80,12 @@ export function FileWorkspace({
     action: (currentFile?: AgentFileEntry) => void;
   }>();
   const lifetime = useRef<AbortController | undefined>(undefined);
-  const listingRequest = useRef<AbortController | undefined>(undefined);
-  const readRequest = useRef<AbortController | undefined>(undefined);
+  const previewRevision = useRef(0);
+  const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
+  const cancelPreview = useCallback(() => {
+    ++previewRevision.current;
+    reads.cancel('preview');
+  }, [reads]);
   const mutation = useRef(false);
   const dismissInteractive = useCallback(() => {
     clearCreation();
@@ -100,17 +101,15 @@ export function FileWorkspace({
   const handleDenied = useCallback(
     (cause: AgentFileError, download: boolean) => {
       lifetime.current?.abort();
-      listingRequest.current?.abort();
-      readRequest.current?.abort();
+      cancelInitialListing();
+      cancelPreview();
       dismissInteractive();
-      setLoading(new Set());
-      setReading(false);
       setDirectories(new Map());
       clearSelection();
       if (download) onAccessChanged?.(cause.message);
       else onAccessChanged?.();
     },
-    [clearSelection, dismissInteractive, onAccessChanged],
+    [cancelInitialListing, cancelPreview, clearSelection, dismissInteractive, onAccessChanged],
   );
   const {
     denied,
@@ -135,26 +134,19 @@ export function FileWorkspace({
     (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
   const closeImage = () => setImageView('returned');
   const load = useCallback(
-    async (path: string, signal: AbortSignal, reason?: 'rename') => {
-      if (signal.aborted) return false;
-      setLoading((value) => new Set([...value, path]));
+    async (path: string, signal?: AbortSignal, reason?: 'rename') => {
+      if (signal?.aborted) return false;
       try {
         const entries = await reads.list(path, signal);
-        if (!signal.aborted) {
+        if (!signal?.aborted) {
           setDirectories((value) => new Map(value).set(path, entries));
           markListingSuccess(path);
         }
-        return !signal.aborted;
+        return !signal?.aborted;
       } catch (cause) {
-        if (!signal.aborted) markListingFailure(path, cause, reason === 'rename');
+        if (!signal?.aborted && !(cause instanceof DOMException && cause.name === 'AbortError'))
+          markListingFailure(path, cause, reason === 'rename');
         return false;
-      } finally {
-        if (!signal.aborted)
-          setLoading((value) => {
-            const next = new Set(value);
-            next.delete(path);
-            return next;
-          });
       }
     },
     [reads, markListingFailure, markListingSuccess],
@@ -165,7 +157,7 @@ export function FileWorkspace({
     initialRoot,
     navigationMemory,
     load,
-    listingRequest,
+    cancelInitialListing,
   );
   useEffect(() => {
     if (!active) return;
@@ -173,9 +165,9 @@ export function FileWorkspace({
     lifetime.current = request;
     return () => {
       request.abort();
-      readRequest.current?.abort();
+      cancelPreview();
     };
-  }, [load, active, initialRoot, navigationMemory]);
+  }, [load, active, initialRoot, navigationMemory, cancelPreview]);
   useEffect(() => {
     if (!notice || (notice === FILE_RENAMED_NOTICE && renameRefreshPath !== undefined)) return;
     const timer = setTimeout(() => setNotice(undefined), 4000);
@@ -192,37 +184,30 @@ export function FileWorkspace({
   };
   const openFile = async (file: AgentFileEntry) => {
     if (!active || lifetime.current?.signal.aborted) return;
-    readRequest.current?.abort();
-    const request = createRequestCancellation();
-    readRequest.current = request;
+    cancelPreview();
+    const revision = previewRevision.current;
     clearSelection();
     setSelected(file);
     setError(undefined);
-    if (!canPreviewFile(file)) {
-      setReading(false);
-      return;
-    }
-    setReading(true);
+    if (!canPreviewFile(file)) return;
     try {
       const mime = imageType(file.name);
       if (mime && file.size_bytes > PREVIEW_BYTES) {
-        const blob = await reads.download(file.path, request.signal);
-        if (!request.signal.aborted) {
+        const blob = await reads.image(file.path);
+        if (revision === previewRevision.current) {
           markRuntimeReady();
           setLargeImage(blob.slice(0, blob.size, mime));
         }
         return;
       }
-      const value = await reads.content(file.path, request.signal);
-      if (!request.signal.aborted) {
+      const value = await reads.content(file.path);
+      if (revision === previewRevision.current) {
         markRuntimeReady();
         setContent(value);
         if (!mime) setDraft(textContent(value));
       }
     } catch (cause) {
-      if (!request.signal.aborted) failure(cause);
-    } finally {
-      if (!request.signal.aborted) setReading(false);
+      if (revision === previewRevision.current) failure(cause);
     }
   };
   const run = async (action: (signal: AbortSignal) => Promise<void>, download = false) => {
@@ -283,7 +268,7 @@ export function FileWorkspace({
           await client.remove(agentId, path, folder, { signal });
           if (signal.aborted) return;
           if (clearsSelection) {
-            readRequest.current?.abort();
+            cancelPreview();
             clearSelection();
           }
           const parent = path.split('/').slice(0, -1).join('/');

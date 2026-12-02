@@ -9,7 +9,7 @@ import {
 } from './client';
 
 const target: ConnectionTarget = { type: 'launch', id: 'original-launch' };
-const flush = () => act(async () => undefined);
+const flush = () => act(async () => vi.dynamicImportSettled());
 const poll = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(2000);

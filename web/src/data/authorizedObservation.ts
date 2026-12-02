@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { ApiError, TransportError } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
 import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
@@ -56,7 +57,7 @@ export async function observeAuthority<Value>({
     };
   }
 
-  const timeout = new AbortController();
+  const timeout = createRequestCancellation();
   const request = AbortSignal.any([signal, timeout.signal]);
   const timer = setTimeout(() => timeout.abort(new Error(TIMEOUT)), 15_000);
   let onAbort = () => {};

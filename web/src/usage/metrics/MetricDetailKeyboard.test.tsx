@@ -138,7 +138,7 @@ it('closes only Sandbox usage details on first Escape, preserves Usage state and
   expect(opener).toHaveFocus();
 });
 
-it('keeps Escape layered across an open Menu, Sandbox usage details, and Your usage dialog', async () => {
+it('keeps Escape layered across an open sort picker, Sandbox usage details, and Your usage dialog', async () => {
   const actor = userEvent.setup();
   const { client } = personalUsageFixture();
   render(<UsageHost client={client} />);
@@ -153,14 +153,14 @@ it('keeps Escape layered across an open Menu, Sandbox usage details, and Your us
 
   const sortPicker = within(dialog).getByRole('button', { name: 'Sort usage inventory' });
   await actor.click(sortPicker);
-  expect(screen.getByRole('menu', { name: 'Sort usage inventory' })).toBeVisible();
+  expect(screen.getByRole('listbox', { name: 'Sort usage inventory' })).toBeVisible();
 
-  // 1st Escape: closes only the menu.
+  // 1st Escape: closes only the sort picker.
   await actor.keyboard('{Escape}');
   await waitFor(() =>
-    expect(screen.queryByRole('menu', { name: 'Sort usage inventory' })).not.toBeInTheDocument(),
+    expect(screen.queryByRole('listbox', { name: 'Sort usage inventory' })).not.toBeInTheDocument(),
   );
-  expect(sortPicker).toHaveFocus();
+  await waitFor(() => expect(sortPicker).toHaveFocus());
   expect(within(dialog).getByRole('region', { name: 'Sandbox usage details' })).toBeVisible();
   expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeVisible();
 
