@@ -93,7 +93,7 @@ it('preserves the seven-day allocation resource and units after one successful R
   await flush();
   const chart = () => within(screen.getByRole('region', { name: 'Allocation comparison chart' }));
   fireEvent.click(chart().getByRole('button', { name: 'Allocation chart resource' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Memory' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Memory' }));
   expect(chart().getByText('Memory · GiB-hours in the report period')).toBeVisible();
 
   api.create.mockRejectedValue(new TransportError('Disconnected'));

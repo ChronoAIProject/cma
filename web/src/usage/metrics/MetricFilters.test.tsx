@@ -21,7 +21,7 @@ const reversed: Selection = {
 };
 async function chooseRange(name: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name }));
+  await userEvent.click(screen.getByRole('option', { name }));
 }
 const submit = () => userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
 
@@ -138,7 +138,7 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
       });
     else {
       await userEvent.click(screen.getByRole('button', { name: 'Usage Sandbox status' }));
-      await userEvent.click(screen.getByRole('menuitemradio', { name: 'Live' }));
+      await userEvent.click(screen.getByRole('option', { name: 'Live' }));
     }
     expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
     await submit();

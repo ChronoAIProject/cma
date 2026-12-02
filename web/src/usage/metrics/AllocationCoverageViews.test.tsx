@@ -197,7 +197,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
   expect(last).toHaveTextContent('Missing intervals confirmed');
   expect(last).toHaveTextContent('Projection from last known state: 2m (estimated)');
   await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Disk' }));
+  await actor.click(screen.getByRole('option', { name: 'Disk' }));
   expect(caption).toHaveTextContent('Missing intervals confirmed');
   expect(caption).toHaveTextContent('1h');
   expect(caption).toHaveTextContent('Projection from last known state: 2m (estimated)');
@@ -263,7 +263,7 @@ it('uses only owner evidence and the selected ranking, with unknown interval and
     'Coverage verified',
   );
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Top 5' }));
+  await actor.click(screen.getByRole('option', { name: 'Top 5' }));
   expect(caption).toHaveTextContent('Coverage verified');
   expect(caption).not.toHaveTextContent(/Coverage unverified|Missing intervals confirmed/);
   expect(caption).toHaveTextContent('Projection details are unavailable for this scope');
@@ -313,12 +313,12 @@ it.each(['CPU', 'Disk'] as const)(
       />,
     );
     await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: resource }));
+    await actor.click(screen.getByRole('option', { name: resource }));
     const report = screen.getByRole('note', { name: 'Report allocation coverage' });
     expect(report).toHaveTextContent('Missing intervals confirmed');
     expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
     await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+    await actor.click(screen.getByRole('option', { name: 'By owner' }));
     const owners = await screen.findByRole('note', { name: 'Selected owners coverage' });
     expect(owners).toHaveTextContent('Coverage unverified');
     expect(owners).toHaveTextContent('Missing-interval durations are unavailable for this scope');

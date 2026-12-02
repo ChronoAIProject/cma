@@ -53,7 +53,7 @@ it('removes an added producer and keeps the surviving draft and its alternate co
   fireEvent.change(second.getByLabelText('Prompt template'), { target: { value: 'Remove me' } });
   fireEvent.change(third.getByLabelText('Prompt template'), { target: { value: 'Keep me' } });
   fireEvent.click(third.getByRole('button', { name: 'Producer 3 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct Telegram bot' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
   fireEvent.change(third.getByLabelText('Bot ID'), { target: { value: '123' } });
 
   fireEvent.click(second.getByRole('button', { name: 'Remove producer 2' }));
@@ -65,7 +65,7 @@ it('removes an added producer and keeps the surviving draft and its alternate co
   expect(screen.getByLabelText('Channel name')).toHaveValue('Team channel');
   expect(screen.getByLabelText('NyxID channel key')).toHaveValue('fixture-key');
   fireEvent.click(second.getByRole('button', { name: 'Producer 2 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
   expect(second.getByLabelText('Prompt template')).toHaveValue('Keep me');
 });
 
@@ -122,7 +122,7 @@ it('retains HMAC credential editing for managed connections with webhook replies
   fireEvent.click(screen.getByLabelText('Use an existing CMA-managed Telegram connection'));
   await screen.findByText(/No saved CMA connections/);
   fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Result webhook' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Result webhook' }));
   expect(screen.getByRole('button', { name: 'Add HMAC credential' })).toBeVisible();
   expect(screen.queryByLabelText('Replace HMAC credentials')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Provider agent key')).toBeRequired();
@@ -142,12 +142,10 @@ it.each(['loading', 'legacy', 'failed', 'ready'] as const)(
     );
     const producer = screen.getByRole('button', { name: 'Producer 1 connection type' });
     fireEvent.click(producer);
-    expect(
-      screen.queryByRole('menuitemradio', { name: /managed Telegram/i }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct Telegram bot' }));
+    expect(screen.queryByRole('option', { name: /managed Telegram/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
     fireEvent.click(producer);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'NyxID messaging connection' }));
+    fireEvent.click(screen.getByRole('option', { name: 'NyxID messaging connection' }));
     expect(
       screen.getByText(
         'Connect your Telegram bot in NyxID, then select a relay route for that bot.',
@@ -184,7 +182,7 @@ it('selects a saved Telegram connection in Connection setup and retains it after
   fireEvent.click(toggle);
   const picker = setup.getByRole('button', { name: 'Saved Telegram connection' });
   fireEvent.click(picker);
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'My Telegram bot' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'My Telegram bot' }));
   expect(picker).toHaveTextContent('My Telegram bot');
   mounted.rerender(view(false));
   expect(setup.getByLabelText('Use an existing CMA-managed Telegram connection')).toBeChecked();

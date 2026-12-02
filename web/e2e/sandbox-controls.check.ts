@@ -95,7 +95,7 @@ test('LOCAL shared Sandbox commands recover uncertain admission and clear on acc
   // Scope sits behind the navigation Filter button.
   await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Research', exact: true }).click();
+  await page.getByRole('option', { name: 'Research', exact: true }).click();
   const navigation = page.locator('.scoped-navigation');
   await expect(navigation.locator('a[href="/sandboxes/sbx_shared"]')).toBeVisible();
   expect(await composer.evaluate((node, original) => node === original, originalComposer)).toBe(

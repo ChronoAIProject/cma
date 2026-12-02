@@ -37,7 +37,7 @@ it.each([false, true])(
     }
     // The completed admission is retained; only the selected job may be polled.
     fireEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 7 days' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);

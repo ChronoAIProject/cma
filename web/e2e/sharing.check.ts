@@ -130,7 +130,7 @@ for (const origin of ['manual', 'trigger'] as const) {
     const dialog = page.getByRole('dialog', { name: 'Resource sharing' });
     await expect(dialog.getByText('No direct organization grants.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Share with organization', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Research', exact: true }).click();
+    await page.getByRole('option', { name: 'Research', exact: true }).click();
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => {
         document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
@@ -162,17 +162,17 @@ for (const origin of ['manual', 'trigger'] as const) {
     await dialog.getByRole('button', { name: 'Create share', exact: true }).click();
     await expect(dialog.getByText('Current access: View only')).toBeVisible();
     await dialog.getByRole('button', { name: 'Access for Research', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Use organization roles', exact: true }).click();
+    await page.getByRole('option', { name: 'Use organization roles', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save access' }).click();
     await expect(dialog.getByRole('alert')).toContainText(
       'does not have proven execution isolation',
     );
     expect(commands.every((command) => command.path.includes('/agent/'))).toBe(true);
     await dialog.getByRole('button', { name: 'Share scope', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Whole Sandbox', exact: true }).click();
+    await page.getByRole('option', { name: 'Whole Sandbox', exact: true }).click();
     await expect(dialog.getByText('No direct organization grants.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Share with organization', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Research', exact: true }).click();
+    await page.getByRole('option', { name: 'Research', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Create share', exact: true })).toBeDisabled();
     await dialog.getByRole('checkbox').check();
     await dialog.getByRole('button', { name: 'Create share', exact: true }).click();

@@ -53,7 +53,7 @@ it('loads only on explicit request, selects both exact IDs, and preserves indepe
   expect(screen.getByLabelText('NyxID service connection ID')).toHaveValue('saved-connection');
   fireEvent.click(screen.getByRole('button', { name: 'Existing bot API connection' }));
   fireEvent.click(
-    screen.getByRole('menuitemradio', {
+    screen.getByRole('option', {
       name: 'Research bot · Organization · selected-connection',
     }),
   );

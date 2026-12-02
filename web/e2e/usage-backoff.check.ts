@@ -44,7 +44,7 @@ for (const admin of [false, true]) {
     await expect(page.getByText('Retrying usage automatically…', { exact: true })).toBeVisible();
     expect(attempts).toBe(2);
     await page.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Last 7 days', exact: true }).click();
+    await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
     await page.getByRole('button', { name: 'Apply usage filters' }).click();
     await expect(page.getByText('Showing Last 24 hours', { exact: true })).toBeVisible();
     await expect(page.getByText(/not last 7 days/)).toBeVisible();
