@@ -24,6 +24,7 @@ use mongodb::bson::{serialize_to_document, DateTime};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+mod onboarding;
 mod receiver;
 use receiver::RemovalReceiver;
 
@@ -80,6 +81,7 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         ctx,
         initialized,
         "Prepared test",
+        "adopted-removal",
     )
     .await;
     client.database(&name).drop().await.unwrap();
@@ -153,81 +155,10 @@ async fn first_removal_of_historically_claimed_workspace_exceeds_warm_initializa
         ctx,
         initialized,
         "Prepared fixture",
+        "prepared-create-fixture",
     )
     .await;
     client.database(&name).drop().await.unwrap();
-}
-
-async fn assert_onboarding_replay(
-    store: &MongoSandboxStore,
-    parent: &Sandbox,
-    workspace: &layer2_core::sandbox::Workspace,
-    agent_id: &layer2_core::AgentId,
-    worktree_id: &layer2_core::WorktreeId,
-    profile: AgentProfileSnapshot,
-    title: &str,
-    command: &AdmissionReceipt,
-) {
-    use layer2_core::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
-    use layer2_core::sandbox::{AgentOrigin, FirstMessagePurpose, FirstMessageRecord};
-    let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
-        panic!("expected the prepared lifecycle origin");
-    };
-    let origin = AgentOrigin::Lifecycle {
-        operation_id: operation_id.clone(),
-    };
-    let digest = layer2_core::profiles::content_digest(&origin).unwrap();
-    let creation_key = format!("lifecycle:{digest}");
-    let event_at = layer2_core::now_rfc3339();
-    let mut first = FirstMessageRecord::new(
-        creation_key.clone(),
-        "Use the retained workspace".to_owned(),
-        &event_at,
-    )
-    .unwrap();
-    first.purpose = Some(FirstMessagePurpose::Setup);
-    let admission = AgentAdmission {
-        binding: None,
-        created_by: Some(ResourceActor::Human {
-            subject: parent.owner.clone(),
-        }),
-        owner: parent.owner.clone(),
-        workspace_id: workspace.id.clone(),
-        agent_id: layer2_core::AgentId::generate(),
-        worktree_id: layer2_core::WorktreeId::generate(),
-        profile: profile.clone(),
-        capabilities: crate::sandbox::runtime_capabilities(
-            layer3_adapter::RuntimeContract::V4.capabilities(),
-        ),
-        title: Some(title.into()),
-        first_message: Some(first),
-        origin,
-        creation_key,
-        event_at,
-    };
-    let Some(AgentAdmissionResult::Existing(creation)) =
-        store.replay_agent_admission(&admission).await.unwrap()
-    else {
-        panic!("expected the original prepared Agent and command");
-    };
-    assert_eq!(&creation.agent.id, agent_id);
-    assert_eq!(&creation.worktree.id, worktree_id);
-    assert_eq!(creation.agent.profile, profile);
-    let first = creation.agent.conversation.first_message.unwrap();
-    let binding = first.common_binding.expect("retained onboarding binding");
-    assert_eq!(binding.receipt(), command);
-    let matching_agents = store
-        .agents
-        .count_documents(doc! {"workspace_id": workspace.id.as_str()})
-        .await
-        .unwrap();
-    assert_eq!(matching_agents, 1);
-    let matching_commands = store
-        .agent_commands
-        .count_documents(doc! {"_id": command.envelope.command_id.as_str()})
-        .await
-        .unwrap();
-    assert_eq!(matching_commands, 1);
 }
 
 async fn install_fixture_credential(
@@ -270,6 +201,7 @@ async fn publish_and_remove(
     ctx: OperationContext,
     initialized: InitializeWorkspaceResponse,
     title: &str,
+    operation_key: &str,
 ) {
     let workspace_id = WorkspaceId(initialized.receipt.workspace.workspace_id.clone());
     let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -278,7 +210,8 @@ async fn publish_and_remove(
         .await
         .unwrap()
         .unwrap();
-    let owned_profile = lineage.agent_profile.clone();
+    let owned_profile = onboarding::private_profile(&store, &parent.owner, operation_key).await;
+    assert_eq!(lineage.agent_profile, owned_profile);
     let warm_profile_id = lineage.reserved.plan.workspaces[0].agents[0].id.clone();
     assert_ne!(owned_profile.id, warm_profile_id);
     let reserved_workspace = &lineage.reserved.workspaces[0];
@@ -345,12 +278,11 @@ async fn publish_and_remove(
         ready.id.as_str(),
         initialized.receipt.workspace.workspace_id
     );
-    assert_onboarding_replay(
+    onboarding::assert_replay(
         &store,
         &parent,
         &ready,
-        &agent_id,
-        &worktree_id,
+        (&agent_id, &worktree_id),
         owned_profile,
         title,
         &command,
