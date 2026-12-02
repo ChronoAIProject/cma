@@ -1,8 +1,7 @@
 use super::containment_test_support::{manager, Store};
 use super::*;
 use layer3_adapter::owner_protocol::{
-    ReceiverCleanup, ReceiverConfirmationCustody, ReceiverSettlementFailure as Failure,
-    ReceiverSettlementWatch,
+    ReceiverCleanup, ReceiverSettlementFailure as Failure, ReceiverSettlementWatch,
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::{atomic::Ordering, Arc};
@@ -25,7 +24,6 @@ impl ReceiverRevocation for ClassifiedReceiver {
     }
     async fn settle_typed(
         &self,
-        _: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, Failure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
