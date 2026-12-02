@@ -125,7 +125,8 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     assert!(value.runtime.is_none());
     assert!(value.in_flight_operation().is_none());
     assert!(value.retained_home_recovery().is_none());
-    assert!(!value.work.is_due(NOW));
+    assert!(value.work.lease.is_none());
+    assert_eq!(value.work.attempts, 0);
 }
 
 #[test]

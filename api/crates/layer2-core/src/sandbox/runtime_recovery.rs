@@ -49,6 +49,7 @@ impl Sandbox {
     }
 
     /// Reset runtime authority while preserving checkpoint history and lifecycle purpose.
+    #[cfg(test)]
     pub(crate) fn recover_runtime_loss(
         &mut self,
         recovered_agents: &[Agent],

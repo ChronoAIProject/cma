@@ -51,6 +51,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
 
     let executing = claim.clone();
     claim.lease.phase = OpExecPhase::FencingRollback;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
     assert_eq!(
         store.startup_recovery_custody(&claim).await.unwrap(),

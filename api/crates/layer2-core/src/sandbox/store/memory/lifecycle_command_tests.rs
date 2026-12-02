@@ -98,7 +98,7 @@ async fn teardown_admission_and_foreign_ownership_refuse_pause_cancellation() {
     let mut value = stored_sandbox();
     let lease = operation(&value, MajorOpKind::PauseSandbox);
     value.begin_pause(NOW.into(), None, lease).unwrap();
-    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    value.runtime = None;
     value.revision = 1;
     value.validate().unwrap();
     store.create_sandbox(value.clone()).await.unwrap();

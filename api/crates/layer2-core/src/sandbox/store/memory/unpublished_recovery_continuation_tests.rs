@@ -204,11 +204,12 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         conversations: proof.conversations.clone(),
         completed_at: NOW.into(),
     };
+    let lease = current.in_flight_operation().unwrap();
     let mut next = current.clone();
     next.complete_unpublished_runtime_quiescence(
         receipt.clone(),
-        "recovery-worker",
-        current.work.lease.as_ref().unwrap().fence,
+        &lease.owner_member,
+        lease.op_fence,
         NOW.into(),
     )
     .unwrap();

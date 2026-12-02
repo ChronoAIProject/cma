@@ -242,7 +242,10 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
     assert_eq!(takeover.lease.op_fence, 2);
     assert_eq!(takeover.lease.op_id, claimed.lease.op_id);
     assert_eq!(takeover.lease.originating_fence(), claimed.lease.op_fence);
-    assert_eq!(takeover.agent, claimed.agent);
+    assert_eq!(takeover.agent.operation_lease(), Some(&takeover.lease));
+    let mut expected_agent = claimed.agent.clone();
+    expected_agent.hydrate_operation_lease(Some(takeover.lease.clone()));
+    assert_eq!(takeover.agent, expected_agent);
 }
 
 #[tokio::test]
@@ -271,6 +274,7 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
     );
     let mut expected = current.agent.clone();
     expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(expected)
@@ -397,6 +401,7 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
     );
     let mut expected = claim.agent.clone();
     expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(expected)
@@ -439,6 +444,7 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
     );
     let mut expected = claim.agent.clone();
     expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(expected)

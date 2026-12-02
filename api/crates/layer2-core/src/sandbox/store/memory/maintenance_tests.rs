@@ -715,6 +715,9 @@ fn stored_sandbox(id: &str, owner: &str) -> Sandbox {
 
 fn rotation_sandbox(id: &str, owner: &str) -> Sandbox {
     let mut value = stored_sandbox(id, owner);
+    value.lifecycle.home = Some(Box::new(crate::sandbox::runtime_update_test_support::home(
+        &value.id,
+    )));
     value
         .request_runtime_update(TARGET_IMAGE.into(), false, IDLE_AT.into())
         .unwrap();

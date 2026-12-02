@@ -14,7 +14,7 @@ pub(super) fn native() -> Sandbox {
     sandbox
 }
 
-fn home(id: &crate::SandboxId) -> SandboxHome {
+pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
