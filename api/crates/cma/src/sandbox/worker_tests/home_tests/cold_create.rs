@@ -46,7 +46,9 @@ impl ColdHomeFixture {
             .unwrap();
         store.install_sandbox_admission_routing_fixture().unwrap();
         let harness = Harness::new(commands, 0, Duration::from_secs(60)).await;
-        let seed = harness.create().await;
+        let mut seed = harness.create().await;
+        // The routed issuer fixture grants this synthetic service.
+        seed.credential.reaches = vec![ServiceId::new("service-a")];
         let id = seed.id.clone();
         let name = SandboxAdmissionName::Allocate(seed.name.clone());
         store
