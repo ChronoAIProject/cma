@@ -1,6 +1,9 @@
 use super::*;
 
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorkspaceStore, WorktreeStore};
+use layer2_core::sandbox::store::{
+    AgentLogStore, AgentStore, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+    WorkspaceStore, WorktreeStore,
+};
 use layer2_core::sandbox::{
     Agent, AgentEffect, AgentLogKind, AgentStatus, AgentWorkReceipt, FirstMessageRecord, Worktree,
     WorktreeStatus,
@@ -42,16 +45,17 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         .await
         .unwrap();
     let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+    admit_replay_operation(
+        &harness,
+        SandboxLifecycleCommand::pause(
             active.id.clone(),
             active.owner.clone(),
             rfc3339_at(pause_at),
             None,
-        ))
-        .await
-        .unwrap();
+        ),
+        MajorOpKind::PauseSandbox,
+    )
+    .await;
     for _ in 0..4 {
         restarted_worker(&harness, pause_at)
             .await
@@ -94,16 +98,17 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
     );
 
     let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+    admit_replay_operation(
+        &harness,
+        SandboxLifecycleCommand::revive(
             active.id.clone(),
             active.owner.clone(),
             rfc3339_at(revive_at),
             SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
+        ),
+        MajorOpKind::ReviveSandbox,
+    )
+    .await;
     for _ in 0..8 {
         restarted_worker(&harness, revive_at)
             .await
@@ -143,16 +148,17 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
     let live = prepare_replay_agent(&harness, &active, now, 1).await;
     let stopped = prepare_replay_agent(&harness, &active, now, 2).await;
     let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+    admit_replay_operation(
+        &harness,
+        SandboxLifecycleCommand::pause(
             active.id.clone(),
             active.owner.clone(),
             rfc3339_at(pause_at),
             None,
-        ))
-        .await
-        .unwrap();
+        ),
+        MajorOpKind::PauseSandbox,
+    )
+    .await;
     for _ in 0..4 {
         harness.run(&active.id, pause_at).await;
     }
@@ -178,16 +184,17 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
         .await
         .unwrap();
     let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+    admit_replay_operation(
+        &harness,
+        SandboxLifecycleCommand::revive(
             active.id.clone(),
             active.owner.clone(),
             rfc3339_at(revive_at),
             SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
+        ),
+        MajorOpKind::ReviveSandbox,
+    )
+    .await;
     for _ in 0..6 {
         harness.run(&active.id, revive_at).await;
     }
@@ -207,6 +214,33 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
         reopened.conversation.conversation_id,
         live.conversation.conversation_id
     );
+}
+
+async fn admit_replay_operation(
+    harness: &Harness,
+    command: SandboxLifecycleCommand,
+    expected_kind: MajorOpKind,
+) {
+    let SandboxLifecycleCommandResult::Accepted(admitted) = harness
+        .store
+        .schedule_sandbox_lifecycle(command)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a numbered {expected_kind:?} admission");
+    };
+    assert_eq!(
+        admitted.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
+    );
+    let lease = admitted.sandbox.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, expected_kind);
+    assert_eq!(
+        lease.phase,
+        layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+    );
+    let persisted = harness.stored(&admitted.sandbox.id).await;
+    assert_eq!(persisted.in_flight_operation(), Some(lease));
 }
 
 fn image() -> String {
