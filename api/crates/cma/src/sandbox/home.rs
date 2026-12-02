@@ -2,7 +2,9 @@
 
 use crate::store::outbox_debts::{HomeReleaseTarget, HomeTarget, PendingIntent};
 use layer2_core::sandbox::SandboxHome;
-use layer2_core::{DerivedOpKey, SandboxId};
+#[cfg(test)]
+use layer2_core::DerivedOpKey;
+use layer2_core::SandboxId;
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
 use layer3_adapter::{AdapterError, HomeVolumeAttachment, HomeVolumePolicy, SandboxAdapter};
 
@@ -79,9 +81,10 @@ pub(super) async fn release_home(
     Ok(())
 }
 
-/// Called by the outbox worker with the original, committed home attachment.
+/// Exercise native cleanup using the committed original Home attachment.
 /// The native cleanup call waits for Claim, Sandbox and owned Pod absence
 /// before qualifying the controller-owned volume for final settlement.
+#[cfg(test)]
 pub(crate) async fn settle_retiring_native_home(
     adapter: &dyn SandboxAdapter,
     sandbox_id: &SandboxId,
