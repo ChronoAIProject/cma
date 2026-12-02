@@ -24,11 +24,12 @@ use mongodb::{
 };
 
 mod debt;
-mod late_mint;
 use debt::supplemental_key;
 pub(in crate::store) use debt::{supplemental_debt_key, SUPPLEMENT};
-pub(in crate::store) use late_mint::schedule_late_mint_revocation;
 pub(in crate::store) const SUPPLEMENT_KEYS: &str = "retirement_credential_supplement_keys";
+
+mod late_mint;
+pub(in crate::store) use late_mint::schedule_late_mint_revocation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum Removal {
