@@ -99,9 +99,12 @@ impl AgentWorker {
         {
             return Err(ExecError::MismatchedProof);
         }
-        let context = self.context(&agent).await.map_err(|failure| {
-            layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
-        })?;
+        let context = self
+            .control_context(&agent, lease)
+            .await
+            .map_err(|failure| {
+                layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
+            })?;
         if context.workspace.name != claim.worktree.workspace
             || context.worktree.name != claim.worktree.name
             || context.worktree.agent_id.as_ref() != Some(&agent.id)
@@ -276,7 +279,25 @@ impl AgentWorker {
     > {
         use crate::sandbox::worker::fenced_timeout::Outcome;
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
-        use layer2_core::sandbox::store::AgentLogStore as _;
+        use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
+
+        let Some(current) = store.get_agent(&agent.id).await? else {
+            return Ok(Outcome::Superseded);
+        };
+        if current.operation_fence() > lease.op_fence {
+            return Ok(Outcome::StaleFence);
+        }
+        if current.operation_lease() != Some(lease)
+            || !super::super::cleanup_retry::same_cleanup_claim(
+                agent,
+                &current,
+                &lease.owner_member,
+                std::time::SystemTime::now(),
+            )
+        {
+            return Ok(Outcome::Superseded);
+        }
+        let agent = &current;
 
         let failure = super::super::support::cleanup_failure(error);
         let base_delay = if failure.is_runtime_hold() {
