@@ -3,7 +3,7 @@ import {
   registerNavigationGuard,
   type NavigationConfirmation,
 } from '../../routing/navigationGuard';
-import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
+import { registerDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 
@@ -25,11 +25,16 @@ export function useUnsavedFormNavigation(
 ) {
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   const active = useRef<(() => void) | undefined>(undefined);
-  useDraftReloadWarning(shouldWarn);
-
   useLayoutEffect(() => {
     if (!shouldWarn) return;
     const source = new URL(window.location.href);
+    const stopReloadWarning = registerDraftReloadWarning();
+    const release = () => {
+      if (active.current !== release) return;
+      active.current = undefined;
+      stopReloadWarning();
+      unregister();
+    };
     const unregister = registerNavigationGuard({
       leaves: ({ url }) => {
         const destination = new URL(url, source);
@@ -40,22 +45,15 @@ export function useUnsavedFormNavigation(
         );
       },
       showConfirmation: setConfirmation,
+      release,
     });
-    active.current = unregister;
-    return () => {
-      if (active.current !== unregister) return;
-      active.current = undefined;
-      unregister();
-    };
+    active.current = release;
+    return release;
   }, [shouldWarn]);
 
   return {
     // Confirmed submission can navigate in the same event, before the form rerenders.
-    release: () => {
-      const unregister = active.current;
-      active.current = undefined;
-      unregister?.();
-    },
+    release: () => active.current?.(),
     navigationPrompt: (
       <Modal
         open={shouldWarn && confirmation !== undefined}
