@@ -628,6 +628,8 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     restarted.refuse_status(false);
     restarted.allow_rollback();
     restarted.accept_batch_reply();
+    Box::pin(restarted.assert_rollback_refuses_wrong_child_operation(&f.db, &rollback, &parked))
+        .await;
     assert_eq!(restarted.update(&rollback).await, Outcome::RolledBack);
     let recovered = f.stored().await;
     assert_eq!(recovered.status, SandboxStatus::Active);
