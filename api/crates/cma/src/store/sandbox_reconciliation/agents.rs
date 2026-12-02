@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use layer2_core::sandbox::store::{
     SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox};
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent, AgentLogEntry, AgentStatus, Sandbox};
 use layer2_core::SandboxId;
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
 use super::super::agent_capacity_recovery::source::{capture_segmented, fence_filter};
@@ -15,7 +15,7 @@ use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSumma
 use super::super::agent_log_segments::capture::CapturedLog;
 use super::super::agents::agent_replacement_fields;
 use super::super::lifecycle_execution::load_sandbox_agents;
-use super::super::sandbox_mongo::{is_duplicate_key, signed, MongoSandboxStore};
+use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
 use super::transaction::ApplyError;
 
@@ -193,6 +193,7 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
+                settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?;
                 let semantic = complete.semantic().cloned().ok_or(ApplyError::Domain(
                     SandboxStoreError::Corrupt(
                         "runtime reconciliation scan did not produce semantic checkpoint".into(),
@@ -270,6 +271,53 @@ pub(super) async fn publish_agents(
             })?;
     }
     Ok((agents, logs))
+}
+
+/// Retain the exact Stop identity and fence as settled evidence. The BSON
+/// reader clears active custody when this witness matches the retained lease.
+fn settle_retired_stop(
+    current: &Agent,
+    next: &Agent,
+    filter: &mut Document,
+    fields: &mut Document,
+) -> Result<(), ApplyError> {
+    if current.status != AgentStatus::Stopping || next.status != AgentStatus::Stopped {
+        return Ok(());
+    }
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let Some(lease) = current.operation_lease() else {
+        return Ok(());
+    };
+    if lease.op_kind != MajorOpKind::StopAgent
+        || lease.op_fence != current.operation_fence()
+        || next.operation_lease().is_some()
+        || next.operation_fence() != lease.op_fence
+        || !next.work.is_settled()
+    {
+        return Err(conflict());
+    }
+    let envelope = record_bson(lease)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+    filter.insert("op_lease", envelope.clone());
+    *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+        current.id.as_str(),
+        Some(lease.op_fence),
+        AgentStatus::Stopping.as_str(),
+        std::mem::take(filter),
+    )
+    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    fields.insert("op_lease", envelope);
+    fields.insert(
+        "agent_settled_operation",
+        doc! {
+            "operation_id": &lease.op_id,
+            "op_fence": signed(lease.op_fence, "retired Stop fence")
+                .map_err(SandboxStoreError::Corrupt).map_err(ApplyError::Domain)?,
+            "observation_generation": signed(next.revision, "retired Stop revision")
+                .map_err(SandboxStoreError::Corrupt).map_err(ApplyError::Domain)?,
+        },
+    );
+    Ok(())
 }
 
 fn materialize_logs(
