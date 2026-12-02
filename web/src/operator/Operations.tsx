@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, type RefObject }
 import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
 import { focusLostToDocument } from '../ui/focus';
+import { focusElement } from '../ui/focus/focusElement';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
@@ -68,7 +69,8 @@ export function Operations({
     const focused = focusedConfigurationControl.current;
     if (!focused || focused.isConnected) return;
     focusedConfigurationControl.current = null;
-    if (selectedView && focusLostToDocument()) tabButtons.current.get(selectedView.id)?.focus();
+    if (selectedView && focusLostToDocument())
+      focusElement(tabButtons.current.get(selectedView.id));
   }, [selectedView, principal.cacheKey]);
   if (selectedView === undefined) return null;
   const canControl = capabilities.includes('control_any_sandbox');
