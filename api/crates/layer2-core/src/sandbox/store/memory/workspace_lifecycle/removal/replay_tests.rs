@@ -335,6 +335,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     unexpected.name = "unexpected".into();
     unexpected.path = format!("{}/.worktrees/{}", workspace.path, unexpected.name);
     unexpected.agent_id = None;
+    unexpected.revision = 1;
     store.create_worktree(unexpected).await.unwrap();
     if case == ReplayCase::CorruptLineage {
         assert!(matches!(remove().await, Err(SandboxStoreError::Corrupt(_))));
