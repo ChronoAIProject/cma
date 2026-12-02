@@ -1,9 +1,53 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentView } from '../api/documents';
+import { QueryAuthorityEpoch } from '../data/queryIdentity';
+import { DocumentPage } from './DocumentPage';
 import { client, editorCallbacks, id, page, view } from './DocumentPage.testFixture';
 import { documentDraft, retainDocumentDraft } from './drafts';
+
+it('retries the same save after revalidation cancels an unanswered attempt', async () => {
+  let respondToFirst!: (document: DocumentView) => void;
+  const acknowledged = { ...view, title: 'Draft', revision: 4, source_revision: 4 };
+  const update = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respondToFirst = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(acknowledged);
+  const api = client({ update });
+  const navigate = vi.fn();
+  const atEpoch = (value: number) => (
+    <QueryAuthorityEpoch.Provider value={value}>
+      <DocumentPage client={api} id={id} viewer="owner" onNavigate={navigate} />
+    </QueryAuthorityEpoch.Provider>
+  );
+  const { rerender } = render(atEpoch(1));
+  const title = await screen.findByRole('textbox', { name: 'Document title' });
+  fireEvent.change(title, { target: { value: 'Draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('status')).toHaveTextContent('Saving…');
+
+  rerender(atEpoch(2));
+  const retry = await screen.findByRole('button', { name: 'Retry same save' });
+  await waitFor(() => expect(retry).toHaveAttribute('aria-disabled', 'false'));
+  expect(screen.getByRole('status')).toHaveTextContent('Save not confirmed');
+  expect(update.mock.calls[0]![2].signal.aborted).toBe(true);
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'));
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update.mock.calls[1]!.slice(0, 2)).toEqual(update.mock.calls[0]!.slice(0, 2));
+  expect(update.mock.calls[1]![2].idempotencyKey).toBe(update.mock.calls[0]![2].idempotencyKey);
+
+  await act(async () => respondToFirst({ ...view, title: 'Late stale response' }));
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toHaveValue('Draft');
+  expect(screen.getByRole('status')).toHaveTextContent('Saved');
+});
 
 it.each([403, 404])('shows access guidance when a document read returns %s', async (status) => {
   const api = client({
