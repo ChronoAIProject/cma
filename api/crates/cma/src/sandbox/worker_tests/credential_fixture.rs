@@ -119,7 +119,12 @@ impl SandboxCredentialController for MemoryCredentials {
                 expires_at: rfc3339_at(
                     now + Duration::from_secs(self.expiry_seconds.load(Ordering::SeqCst)),
                 ),
-                grant_fingerprint: format!("{generation:064x}"),
+                grant_fingerprint: layer2_core::profiles::content_digest(
+                    &sandbox.credential.effective_reaches(),
+                )
+                .map_err(|_| {
+                    CredentialError::Security("invalid fixture credential scope".into())
+                })?,
             },
             value: SecretValue::new(format!("one-time-secret-{generation}")),
         };
