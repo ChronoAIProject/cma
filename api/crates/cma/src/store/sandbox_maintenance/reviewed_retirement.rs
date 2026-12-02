@@ -1,7 +1,5 @@
 //! Read and fence the exact inactivity evidence for a reviewed retirement.
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
 };
