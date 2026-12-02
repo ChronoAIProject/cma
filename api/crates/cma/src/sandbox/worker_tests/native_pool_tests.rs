@@ -162,6 +162,16 @@ impl NativePoolControl for Pools {
         }
         Ok(claim)
     }
+    async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> layer3_adapter::Result<NativePoolClaim> {
+        let expected =
+            layer2_core::DeterministicKeyTree::runtime_allocation_name(&request.home.sandbox_id);
+        assert_eq!(allocation_key, expected);
+        self.claim(request).await
+    }
     async fn observe_claim(
         &self,
         original: &NativePoolClaim,
