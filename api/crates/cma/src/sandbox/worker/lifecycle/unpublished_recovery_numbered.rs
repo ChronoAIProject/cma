@@ -128,11 +128,12 @@ impl SandboxWorker {
         }
         let receipt = self
             .quiescence_receipt(&sandbox, now, Some((store, ctx)))
-            .await
-            .map_err(failure)?;
+            .await;
+        // Provider failures also belong to the claim that dispatched the read.
         confirm_quiescence_claim(store, ctx)
             .await
             .map_err(failure)?;
+        let receipt = receipt.map_err(failure)?;
         let mutation = quiescence_mutation(&sandbox, receipt, rfc3339_at(now + started.elapsed()))
             .map_err(failure)?;
         store
