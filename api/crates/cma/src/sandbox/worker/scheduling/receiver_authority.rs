@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -7,7 +8,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
 use layer3_adapter::wire::v4::RuntimeIdentity;
-use layer3_adapter::RuntimeHandle;
+use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::{sleep_until, Instant};
 
 use super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
@@ -15,7 +16,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::worker::execution::{persisted_sandbox_status, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    Confirmed, OperationContext, PhaseBError, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
@@ -48,8 +49,13 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
 }
 
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
-    receiver: SandboxOperationAuthority,
+    proof: DispatchProof,
     scope: ReceiverScope,
+}
+
+enum DispatchProof {
+    Receiver(SandboxOperationAuthority),
+    StoppedProvider { valid_until: Instant },
 }
 
 #[derive(Clone)]
@@ -58,6 +64,7 @@ struct ReceiverScope {
     candidate: ScopedCandidate<SandboxId>,
     store: Arc<MongoSandboxStore>,
     custody: Arc<dyn SandboxReceiverCustody>,
+    stopped: Option<(OperationContext, RetainedStartupPolicyPredecessor)>,
 }
 
 tokio::task_local! {
@@ -123,6 +130,18 @@ impl ReceiverScope {
     }
 }
 
+pub(in crate::sandbox) fn stopped_sandbox_provider(
+    claim: &OperationContext,
+) -> Option<RetainedStartupPolicyPredecessor> {
+    RECEIVER_SCOPE
+        .try_with(|scope| {
+            let (expected, proof) = scope.stopped.as_ref()?;
+            (expected == claim && scope.accepts_placement()).then(|| proof.clone())
+        })
+        .ok()
+        .flatten()
+}
+
 /// Obtain current authority for a known boot immediately before a slotless send.
 /// Provisioning can replace the boot during the enclosing operation.
 pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
@@ -153,8 +172,8 @@ impl SandboxDispatchAuthority {
             return None;
         }
         let effect = RECEIVER_SCOPE.scope(self.scope.clone(), effect);
-        match &self.receiver {
-            SandboxOperationAuthority::Receiver(receiver) => {
+        match &self.proof {
+            DispatchProof::Receiver(SandboxOperationAuthority::Receiver(receiver)) => {
                 let effect = with_acknowledged_sandbox_owner(
                     &receiver.handle,
                     &receiver.acknowledgement,
@@ -162,7 +181,10 @@ impl SandboxDispatchAuthority {
                 );
                 run_until(receiver.valid_until, effect).await
             }
-            SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
+            DispatchProof::Receiver(SandboxOperationAuthority::UndispatchedCreate {
+                valid_until,
+            })
+            | DispatchProof::StoppedProvider { valid_until } => {
                 run_until(*valid_until, effect).await
             }
         }
@@ -259,39 +281,80 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         {
             return Ok(None);
         }
-        let Some(authority) = self.custody.confirm_operation(scope, &claim).await? else {
-            return Ok(None);
+        let stopped = if matches!(
+            claim.lease.op_kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        ) {
+            let sampled = Instant::now();
+            let current_ms = phases.server_time_ms().await?;
+            let until_ms = match claim.lease.phase {
+                OpExecPhase::Executing => {
+                    claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms)
+                }
+                OpExecPhase::FencingRollback => claim.lease.lease_until_ms,
+            };
+            let remaining = u64::try_from(until_ms.saturating_sub(current_ms)).unwrap_or_default();
+            let until = sampled + Duration::from_millis(remaining);
+            if !placement_accepts(routing, candidate) || Instant::now() >= until {
+                return Ok(None);
+            }
+            match self.effects.prove_stopped_source(&claim).await {
+                Ok(proof) => proof.map(|proof| (until, proof)),
+                Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_)) => return Ok(None),
+                Err(PhaseBError::Fatal) => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "retained provider evidence could not be qualified".into(),
+                    ));
+                }
+            }
+        } else {
+            None
         };
-        if !placement_accepts(routing, candidate)
-            || !matches!(
-                phases.confirm_claim(&claim).await?,
-                Confirmed::Applied(()) | Confirmed::Replayed(())
-            )
-            || !authorizes_operation(&claim, &authority)
+        let (proof, stopped) = match stopped {
+            Some((valid_until, predecessor)) if Instant::now() < valid_until => (
+                DispatchProof::StoppedProvider { valid_until },
+                Some((claim.clone(), predecessor)),
+            ),
+            Some(_) => return Ok(None),
+            None => {
+                if !placement_accepts(routing, candidate) {
+                    return Ok(None);
+                }
+                let Some(authority) = self.custody.confirm_operation(scope, &claim).await? else {
+                    return Ok(None);
+                };
+                if !authorizes_operation(&claim, &authority) {
+                    return Ok(None);
+                }
+                (DispatchProof::Receiver(authority), None)
+            }
+        };
+        if !matches!(
+            phases.confirm_claim(&claim).await?,
+            Confirmed::Applied(()) | Confirmed::Replayed(())
+        ) || !placement_accepts(routing, candidate)
         {
             return Ok(None);
         }
-        Ok(
-            placement_accepts(routing, candidate).then_some(ScopedSandboxClaim {
-                context: claim,
-                authority: Some(SandboxDispatchAuthority {
-                    receiver: authority,
-                    scope: ReceiverScope {
-                        routing: routing.clone(),
-                        candidate: candidate.clone(),
-                        store: self.store.clone(),
-                        custody: self.custody.clone(),
-                    },
-                }),
+        Ok(Some(ScopedSandboxClaim {
+            context: claim,
+            authority: Some(SandboxDispatchAuthority {
+                proof,
+                scope: ReceiverScope {
+                    routing: routing.clone(),
+                    candidate: candidate.clone(),
+                    store: self.store.clone(),
+                    custody: self.custody.clone(),
+                    stopped,
+                },
             }),
-        )
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[tokio::test(start_paused = true)]
     async fn expired_effect_authority_never_polls_runtime_io() {

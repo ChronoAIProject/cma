@@ -45,7 +45,9 @@ mod provisioning;
 pub(crate) mod retirement;
 mod retry;
 mod scheduling;
-pub(in crate::sandbox) use scheduling::receiver_authority::with_confirmed_sandbox_receiver;
+pub(in crate::sandbox) use scheduling::receiver_authority::{
+    stopped_sandbox_provider, with_confirmed_sandbox_receiver,
+};
 mod startup_hold;
 mod support;
 
