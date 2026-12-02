@@ -233,7 +233,7 @@ pub(in crate::sandbox) mod transfer_fixture {
                 ),
             );
             worker
-                .execute_prepared_create(
+                .execute_prepared_create_in_fixture_scope(
                     &self.store,
                     &self.provider.controller,
                     &self.custody,
