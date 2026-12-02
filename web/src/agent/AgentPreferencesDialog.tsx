@@ -47,7 +47,6 @@ function PreferencesForm({
     SettingsEditorAdapter<AgentPreferencesView, string, UpdateAgentPreferences>
   >(
     () => ({
-      read: readPreferences,
       update: (body, options) => client.updateAgentPreferences!(agentId, body, options),
       proposal: (view) => (mode === 'rename' ? (view.title ?? initialTitle) : view.system_prompt),
       body: (view, proposal) => ({
@@ -71,9 +70,9 @@ function PreferencesForm({
           }
         : undefined,
     }),
-    [client, agentId, mode, initialTitle, viewerId, readPreferences],
+    [client, agentId, mode, initialTitle, viewerId],
   );
-  const editor = useSettingsEditor(adapter, !!client.readAgentPreferences);
+  const editor = useSettingsEditor(adapter, readPreferences, !!client.readAgentPreferences);
   const { snapshot: preferences, intent } = editor;
   const showIntent = intent && (mode !== 'prompt' || preferences || !viewerId);
   const value = editor.proposal ?? '';

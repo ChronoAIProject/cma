@@ -171,6 +171,16 @@ export function usePlateFocus(
       activePlates.splice(activePlates.indexOf(plate), 1);
       if (!wasTop) return;
       const remaining = topPlate();
+      const active = panel.ownerDocument.activeElement;
+      // Navigation can move focus to its destination before the drawer effect cleans up.
+      if (
+        active instanceof HTMLElement &&
+        active !== panel.ownerDocument.body &&
+        !panel.contains(active) &&
+        (!remaining || remaining.panel.contains(active)) &&
+        isFocusAvailable(active)
+      )
+        return;
       const target = getReturnFocus?.() ?? opener;
       if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
       else target?.focus();

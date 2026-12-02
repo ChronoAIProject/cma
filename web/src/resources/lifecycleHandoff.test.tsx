@@ -1,4 +1,7 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { ApiError, type AccessibleAgent } from '@cma/client';
+import { accessibleAgent } from '../api-client/agents/shared';
+import { WIRE_AGENT } from '../test/rest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentDetail } from '../api/types';
 import type { ResourceViewsClient } from './client';
@@ -53,4 +56,37 @@ it('does not reuse a lifecycle handoff for a different owner or client', () => {
   expect(alice.result.current.personalReady).toBe(true);
   expect(bob.result.current.personalReady).toBe(false);
   expect(otherClient.result.current.personalReady).toBe(false);
+});
+
+it('drops a confirmed personal view on denial and ignores a late read after unmount', async () => {
+  const agent = accessibleAgent({ ...WIRE_AGENT, id: detail.id });
+  let respond!: (value: AccessibleAgent) => void;
+  const readAccessible = vi
+    .fn<ResourceViewsClient['agents']['readAccessible']>()
+    .mockResolvedValueOnce(agent)
+    .mockRejectedValueOnce(new ApiError(403, 'Fixture forbidden'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    );
+  const client = { agents: { readAccessible } } as unknown as ResourceViewsClient;
+  const hook = renderHook(({ viewer }) => useAgentAccess(client, 'agt_1', viewer), {
+    initialProps: { viewer: 'account-a' },
+  });
+  expect(hook.result.current.state.status).toBe('loading');
+  await waitFor(() => expect(hook.result.current.personalReady).toBe(true));
+  act(() => hook.result.current.reload());
+  await waitFor(() =>
+    expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 }),
+  );
+  expect(hook.result.current.personalReady).toBe(false);
+  hook.rerender({ viewer: 'account-b' });
+  expect(hook.result.current.state.status).toBe('loading');
+  const signal = readAccessible.mock.calls[2]?.[1]?.signal;
+  hook.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => respond(agent));
+  expect(hook.result.current.personalReady).toBe(false);
 });

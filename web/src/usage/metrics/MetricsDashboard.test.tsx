@@ -11,9 +11,10 @@ afterEach(() => vi.useRealTimers());
 
 // Recharts geometry is checked in the local browser fixture; these tests prove API orchestration.
 vi.mock('./MetricChart', () => ({
-  MetricChart: ({ series }: { series: { metric: string; report_id: string } }) => (
-    <section aria-label={`${series.metric} chart`} data-report={series.report_id} />
-  ),
+  MetricChart: ({ series }: { series?: { metric: string; report_id: string } }) =>
+    series ? (
+      <section aria-label={`${series.metric} chart`} data-report={series.report_id} />
+    ) : null,
 }));
 function renderDashboard(api = metricsClient(true), admin = true) {
   const onSelection = vi.fn();
