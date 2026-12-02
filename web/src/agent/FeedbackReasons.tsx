@@ -1,6 +1,5 @@
 import { useId } from 'react';
 import { Button } from '../ui/Button';
-import { AsyncStatus } from '../ui/AsyncStatus';
 import { feedbackReasons, type FeedbackReason } from '../api/feedbackTypes';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import './FeedbackReasons.css';
@@ -24,10 +23,7 @@ export function FeedbackReasons({
   const fieldId = useId();
   const controls = feedback.reasons;
   if (!controls) return null;
-  if (controls.denied)
-    return (
-      <AsyncStatus as="span" kind="empty" message="Feedback is unavailable for this account." />
-    );
+  if (controls.denied) return <span role="status">Feedback is unavailable for this account.</span>;
   const row = controls.rows[id];
   const vote = feedback.rows[id];
   if (!row?.open)
@@ -109,20 +105,12 @@ export function FeedbackReasons({
         ) : null}
       </div>
       {row.busy ? (
-        <AsyncStatus
-          as="span"
-          kind="loading"
-          message={row.busy === 'save' ? 'Saving reasons…' : 'Loading reasons…'}
-        />
+        <span role="status">{row.busy === 'save' ? 'Saving reasons…' : 'Loading reasons…'}</span>
       ) : null}
-      {row.saved ? <AsyncStatus as="span" kind="complete" message="Reasons saved" /> : null}
-      {row.error ? <AsyncStatus as="span" kind="error" message={row.error} /> : null}
+      {row.saved ? <span role="status">Reasons saved</span> : null}
+      {row.error ? <span role="status">{row.error}</span> : null}
       {row.details && row.details.vote !== 'down' && !vote?.pending ? (
-        <AsyncStatus
-          as="span"
-          kind="empty"
-          message="Confirm a needs improvement vote before saving reasons."
-        />
+        <span role="status">Confirm a needs improvement vote before saving reasons.</span>
       ) : null}
     </section>
   );

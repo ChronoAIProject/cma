@@ -10,7 +10,7 @@
   },
   "agent": {
     "focus": 30,
-    "statusRole": 111,
+    "statusRole": 123,
     "busyState": 10,
     "abortController": 54,
     "visibilityListener": 20,
