@@ -225,8 +225,15 @@ it.each(['owner', 'agent'])(
     );
     expect(screen.queryByText('Old private skill')).not.toBeInTheDocument();
     expect(f.install).not.toHaveBeenCalled();
+    f.search.mockImplementationOnce(() => new Promise(() => {}));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Search available Ornn skills' }),
+      'new',
+    );
+    await waitFor(() => expect(f.search).toHaveBeenCalledTimes(3));
+    const unmounted = f.search.mock.calls[2]?.[1].signal;
     unmount();
-    expect(f.search.mock.calls[1]?.[1].signal.aborted).toBe(true);
+    expect(unmounted?.aborted).toBe(true);
   },
 );
 

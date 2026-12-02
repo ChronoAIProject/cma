@@ -1,8 +1,8 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type TriggerPreview } from '@cma/client';
 import { readSignupOptions, type SignupOptions } from '../auth/signup';
-import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
 import { Button } from '../ui/Button';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
@@ -29,7 +29,7 @@ export function Landing({
   readonly onStart: () => void;
   readonly onRegister: () => void;
 }) {
-  const readClient = useIsolatedReadClient();
+  const read = useBootstrapRead();
   const [signup, setSignup] = useState<SignupOptions | 'unavailable'>();
   const [throttle, setThrottle] = useState<{ message: string; retryAt?: number }>();
   const [attempt, retry] = useState(0);
@@ -48,7 +48,7 @@ export function Landing({
   }, [checking]);
   useEffect(() => {
     if (!anonymous) return;
-    const request = startCancellableRead(readClient, readSignupOptions);
+    const request = read(readSignupOptions);
     const finish = (keepRecheck: boolean) => {
       restoreFocus.current = !keepRecheck && recheckButton.current === document.activeElement;
       setChecking(false);
@@ -71,7 +71,7 @@ export function Landing({
       },
     );
     return request.cancel;
-  }, [anonymous, attempt, readClient]);
+  }, [anonymous, attempt, read]);
   return (
     <>
       <header className="public-heading">

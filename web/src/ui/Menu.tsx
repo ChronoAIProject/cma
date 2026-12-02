@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { Menu as AriaMenu, Popover as AriaPopover } from 'react-aria-components';
+import { Menu as AriaMenu, Popover as AriaPopover } from 'react-aria-components/Menu';
 import { Input } from './Input';
 import { menuCollection, MenuEntriesContext } from './MenuRow';
 import type { MenuAlign, MenuSide } from './menuPlacement';

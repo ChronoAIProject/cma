@@ -1,8 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AgentAccessPending } from './AgentAccessPending';
-import { useAuthorizedRead } from '../resources/useAuthorizedRead';
+import { useAuthorizedQueryScenario } from '../test/authorizedQueryScenario';
+import { renderWithQueryClient } from '../test/query';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -16,14 +17,14 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
     .mockRejectedValueOnce(new ApiError(429, 'Caller exhausted', undefined, undefined, 5000))
     .mockResolvedValue({ value: 'Agent ready' });
   function Page() {
-    const { state, reload } = useAuthorizedRead<string>(read);
+    const { state, reload } = useAuthorizedQueryScenario<string>(read);
     return state.status === 'ready' ? (
       <p>{state.value}</p>
     ) : (
       <AgentAccessPending access={{ state, reload }} onNavigate={vi.fn()} />
     );
   }
-  const page = render(<Page />);
+  const page = renderWithQueryClient(<Page />);
   await act(async () => {});
   expect(screen.queryByText('Agent unavailable')).not.toBeInTheDocument();
   expect(screen.getByText('Busy, retrying in 5s…')).toBeInTheDocument();
@@ -37,7 +38,7 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
   page.unmount();
 });
 it('keeps a confirmed refusal visible as an access error', () => {
-  render(
+  renderWithQueryClient(
     <AgentAccessPending
       access={{ state: { status: 'error', message: 'Forbidden' }, reload: vi.fn() }}
       onNavigate={vi.fn()}

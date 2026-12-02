@@ -13,7 +13,7 @@ import {
 const target: ConnectionTarget = { type: 'agent', id: 'agent-one' };
 const services = ['api-github', 'ornn-api', subscriptionService];
 const names = ['GitHub', 'Ornn skills', 'My Codex subscription'];
-const flush = () => act(async () => undefined);
+const flush = () => act(async () => vi.dynamicImportSettled());
 const poll = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(2000);

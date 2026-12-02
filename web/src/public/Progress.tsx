@@ -1,8 +1,8 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useState } from 'react';
 import type { Launch, TriggerPreview } from '@cma/client';
-import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -32,8 +32,8 @@ export function Progress({
   readonly owner?: string;
   readonly onNavigate: AppRouter['navigate'];
 }) {
+  const read = useBootstrapRead();
   const progress = useRecordedProgress(client, id);
-  const readClient = useIsolatedReadClient();
   const record = progress.record;
   const [preview, setPreview] = useState<TriggerPreview>();
   const [copyStatus, setCopyStatus] = useState<string>();
@@ -51,9 +51,7 @@ export function Progress({
   }, [record?.state, agentId, onNavigate]);
   useEffect(() => {
     if (publicId === undefined || !draft) return;
-    const request = startCancellableRead(readClient, (signal) =>
-      client.requests.preview(publicId, { signal }),
-    );
+    const request = read((signal) => client.requests.preview(publicId, { signal }));
     void request.result.then(
       (value) => {
         if (!request.cancelled) setPreview(value);
@@ -61,7 +59,7 @@ export function Progress({
       () => undefined,
     );
     return request.cancel;
-  }, [client, publicId, draft, readClient]);
+  }, [client, publicId, draft, read]);
   const back = (value: Launch) =>
     onNavigate({
       kind: 'public_trigger',

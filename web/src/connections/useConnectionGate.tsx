@@ -3,8 +3,7 @@ import { ConnectionWizard } from './ConnectionWizard';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import { useConnectionReadClient } from '../data/connections/transientRead';
-import { startCancellableRead } from '../data/cancellableRead';
+import { startConnectionRead, useConnectionReadClient } from '../data/connections/transientRead';
 
 const ACTION_CHECK_TIMEOUT_MS = 15_000;
 
@@ -94,7 +93,7 @@ export function useConnectionGate(
     try {
       let report = prepared?.();
       if (!report) {
-        const request = startCancellableRead(queryClient, (signal) => {
+        const request = startConnectionRead(queryClient, (signal) => {
           if (readContext === undefined) return readConnectionReadiness(target, signal);
           const bounded = AbortSignal.any([signal, AbortSignal.timeout(ACTION_CHECK_TIMEOUT_MS)]);
           return readWithConnectionCooldown(readContext, owner, bounded, () =>

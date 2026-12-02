@@ -1,3 +1,5 @@
+import { createRequestCancellation } from '../api-client/cancellation';
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { LaunchSubjectUnverifiedError } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -9,7 +11,6 @@ import {
   type TriggerPreview,
 } from '@cma/client';
 import { useAuth } from '../auth/context';
-import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
 import {
   checkCredentialRecoveryOwner,
   CredentialAccountError,
@@ -137,7 +138,6 @@ function Entry({
   const allowed =
     state.status === 'authenticated' && state.user.capabilities.includes('launch_triggers');
   const attempted = useRef(new Set<string>());
-  const readClient = useIsolatedReadClient();
   const submission = useRef<AbortController | undefined>(undefined);
   const busy =
     signingInBusy ||
@@ -154,7 +154,7 @@ function Entry({
     async (selected: BrowserIntent) => {
       if (owner === undefined || !allowed) return;
       submission.current?.abort();
-      const controller = new AbortController();
+      const controller = createRequestCancellation();
       submission.current = controller;
       setPending({ owner, client, signal: controller.signal });
       setError(undefined);
@@ -249,10 +249,9 @@ function Entry({
     },
     [allowed, client, onNavigate, owner, storageFailure],
   );
+  const read = useBootstrapRead();
   useEffect(() => {
-    const request = startCancellableRead(readClient, (signal) =>
-      client.requests.preview(route.publicId, { signal }),
-    );
+    const request = read((signal) => client.requests.preview(route.publicId, { signal }));
     void request.result.then(
       (value) => {
         if (!request.cancelled) setPreview(value);
@@ -266,7 +265,7 @@ function Entry({
       },
     );
     return request.cancel;
-  }, [client, route.publicId, revision, readClient]);
+  }, [client, route.publicId, revision, read]);
   useEffect(() => {
     if (
       preview?.availability !== 'published' ||

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
 import { useBindingObservations } from '../data/operator';
 import { ActionButton } from '../ui/actions/ActionButton';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
@@ -87,15 +88,15 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
         reporters may omit starting or unreachable processes. Reading this panel does not retry a
         binding.
       </p>
-      <p
+      <AsyncStatus
+        as="p"
         id={statusId}
         className={showVisibleBusy ? undefined : 'sr-only'}
-        role="status"
-        aria-live="polite"
+        live="polite"
         aria-atomic="true"
       >
         {statusAnnouncement}
-      </p>
+      </AsyncStatus>
       {error && (
         <div id={failureId} className="operator-failure" role="alert">
           <p>{error}</p>

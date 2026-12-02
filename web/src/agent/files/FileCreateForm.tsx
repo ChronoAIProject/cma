@@ -1,4 +1,5 @@
 import { useId, useRef, type Ref, type RefObject } from 'react';
+import { focusTarget } from '../../ui/focus';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 
@@ -54,7 +55,7 @@ export function FileCreateForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || unchanged) return;
-        input.current?.focus();
+        focusTarget(input.current);
         if (!issue) onCreate();
       }}
     >

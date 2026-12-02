@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError, type Launch } from '@cma/client';
 import { refusalSentence } from '../vocabulary/errors';
@@ -66,7 +67,7 @@ export function useRecordedProgress(client: PublicClient, id: string) {
     [scope, observe, setError, refresh],
   );
   useEffect(() => {
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cursor = observed.current?.record?.event_head ?? 0;
     let latest: Launch | undefined;

@@ -24,6 +24,15 @@ export default defineConfig(({ command, mode }) => {
       recoveryEvidence(identity, recovery, inputRefusal),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          // Let Rollup combine small chunks with compatible importers to keep
+          // the route split from inflating the total compressed output.
+          experimentalMinChunkSize: 15_000,
+        },
+      },
+    },
     css: { postcss: { plugins: [systemText()] } },
     server: {
       fs: {
@@ -56,10 +65,7 @@ export default defineConfig(({ command, mode }) => {
       globals: true,
       // Components under test render real DOM and use browser focus behavior.
       environment: 'jsdom',
-      setupFiles: [
-        './src/test/setup.ts',
-        ...(mode === 'authorized-query' ? ['./src/test/authorizedReadAdapter.ts'] : []),
-      ],
+      setupFiles: ['./src/test/setup.ts'],
       coverage: {
         provider: 'v8',
         // CLAUDE.md and the global engineering rules require >= 80%.

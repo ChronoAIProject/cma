@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import type { UsageMetricReport, UsageMetricRow, UsageMetricQuantity } from '@cma/client';
 import { AllocatedResources } from './AllocatedResources';
 import { AllocationHistory } from './AllocationHistory';
@@ -148,9 +149,9 @@ export function MetricSummary({
             </ul>
           )}
           {!report.report_complete && (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               This report is incomplete. Review measurement and allocation coverage.
-            </p>
+            </AsyncStatus>
           )}
           <div className="usage-metric-cards">
             {(['cpu', 'memory', 'disk'] as const).map((metric) => (

@@ -3,8 +3,10 @@ import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
+import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
-import { startCancellableRead, useIsolatedReadClient } from '../data/cancellableRead';
+import { useBootstrapRead } from '../data/bootstrapRead';
+import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
   connectionUrl,
@@ -14,7 +16,6 @@ import {
   type ConnectionTarget,
   type StartedConnection,
 } from './client';
-import { ConnectionWizardView } from './ConnectionWizardView';
 import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
@@ -72,7 +73,7 @@ function ConnectionSequence({
   client = connectionClient,
 }: WizardProps & { readonly onRetry: () => void; readonly onRecoverySelected: () => void }) {
   const key = JSON.stringify(target);
-  const readClient = useIsolatedReadClient();
+  const read = useBootstrapRead();
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
     () => new ConnectionIntentRecovery(`${key}:${forceSubscription}`, recoveryEnabled),
@@ -123,7 +124,7 @@ function ConnectionSequence({
     try {
       if (popup.current !== null && !popup.current.closed) {
         popup.current.location.href = url;
-        popup.current.focus();
+        focusPopup(popup.current);
         setBlocked(false);
       } else setBlocked(true);
     } catch {
@@ -222,7 +223,7 @@ function ConnectionSequence({
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
     let stopped = false;
-    let request: ReturnType<typeof startCancellableRead<ConnectionReport>> | undefined;
+    let request: ReturnType<typeof read<ConnectionReport>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
@@ -235,9 +236,7 @@ function ConnectionSequence({
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        request = startCancellableRead(readClient, (signal) =>
-          client.check(target, active, signal),
-        );
+        request = read((signal) => client.check(target, active, signal));
         const result = await request.result;
         if (stopped || cancelled.current) return;
         if (recovery.current !== null) {
@@ -378,7 +377,7 @@ function ConnectionSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, readClient, forceSubscription, expectedOwner, repositoryRecovery]);
+  }, [key, client, read, forceSubscription, expectedOwner, repositoryRecovery]);
 
   const connect = () => {
     if (busy || report === undefined) return;
@@ -470,7 +469,7 @@ function ConnectionSequence({
     return false;
   };
   return (
-    <ConnectionWizardView
+    <ConnectionWizardContent
       {...{
         report,
         handoff,

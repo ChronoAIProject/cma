@@ -1,4 +1,4 @@
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 import { validAccessServices } from '../agent/accessRequests';
 
 export interface ScopeUpdateIntent {
@@ -20,6 +20,7 @@ export function loadScopeUpdate(owner: string | undefined, agent: string) {
     if (
       saved.version !== 1 ||
       !intent ||
+      typeof intent.key !== 'string' ||
       !/^[a-zA-Z0-9-]{1,200}$/.test(intent.key) ||
       !validAccessServices(intent.services) ||
       !validAccessServices(intent.expectedServices) ||

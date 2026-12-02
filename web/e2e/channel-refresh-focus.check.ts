@@ -117,7 +117,7 @@ for (const width of [390, 1600]) {
           await expect(
             page
               .locator('[data-live-announcer] [aria-live="assertive"]')
-              .getByRole('img', { name: 'Channel list unavailable' }),
+              .getByText('Channel list unavailable', { exact: true }),
           ).toHaveCount(1);
           await expect(sidebar.getByRole('treeitem')).toHaveCount(1);
         } else {
@@ -126,7 +126,7 @@ for (const width of [390, 1600]) {
           await expect(
             page
               .locator('[data-live-announcer] [aria-live="polite"]')
-              .getByRole('img', { name: 'No channels yet.' }),
+              .getByText('No channels yet.', { exact: true }),
           ).toHaveCount(1);
         }
       }

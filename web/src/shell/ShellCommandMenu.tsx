@@ -1,10 +1,16 @@
-import { useCallback, useContext, useMemo } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import type { AppRoute } from '../routing/routes';
+import { lazyRoute } from '../routing/lazyRoute';
+import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import { setAppearance } from '../theme/appearance';
-import { CommandMenu, useCommandShortcut } from './CommandMenu';
+import { useCommandShortcut } from './useCommandShortcut';
 import { shellCommands } from './commands';
 import type { NavigationState } from './navigation';
 import { SidebarContext } from './sidebarContext';
+
+const CommandMenu = lazyRoute(() =>
+  import('./CommandMenu').then((module) => ({ default: module.CommandMenu })),
+);
 
 /**
  * The console's command menu: its ⌘K shortcut and its entries, built from
@@ -42,6 +48,8 @@ export function ShellCommandMenu({
   );
   const toggle = useCallback(() => onOpenChange(!open), [onOpenChange, open]);
   useCommandShortcut(toggle, enabled);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
   const commands = useMemo(
     () =>
       shellCommands({
@@ -55,6 +63,15 @@ export function ShellCommandMenu({
       }),
     [navigation, navigate, onOpenEnvironments, onNewAgent, canOpenTriggers, canOpenOperations],
   );
-  if (!enabled) return null;
-  return <CommandMenu open={open} onClose={() => onOpenChange(false)} commands={commands} />;
+  if (!enabled || !opened) return null;
+  // Keep the loaded menu mounted so it can restore focus and run a route command after exit.
+  return (
+    <RouteContentBoundary
+      resetKey="command-menu"
+      visible={open}
+      fallback={open && <RouteLoading label="Loading command menu" />}
+    >
+      <CommandMenu open={open} onClose={() => onOpenChange(false)} commands={commands} />
+    </RouteContentBoundary>
+  );
 }
