@@ -20,7 +20,11 @@ pub(in crate::sandbox::agent_worker_tests) async fn admit_prompt_free_trigger(
         agent_id: AgentId::generate(),
         worktree_id: WorktreeId::generate(),
         profile,
-        capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+        capabilities: RuntimeCapabilities::new([
+            RuntimeCapability::Conversation,
+            RuntimeCapability::Interrupt,
+            RuntimeCapability::Usage,
+        ]),
         title: None,
         first_message: None,
         creation_key: format!("trigger-profile:{}", content_digest(&origin).unwrap()),
