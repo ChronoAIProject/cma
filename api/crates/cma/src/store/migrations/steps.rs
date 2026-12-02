@@ -28,6 +28,7 @@ pub(super) enum Step {
     CommandReview,
     SandboxUsageCapture,
     PlatformRuntimeSwitches,
+    PlatformRuntimeSwitchesV2,
     MeasuredCustody,
     UsageProjections,
     MeasuredBatches,
@@ -36,7 +37,7 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 21] = [
+    pub(super) const ALL: [Self; 22] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
         Self::MeasuredIndex,
@@ -44,6 +45,7 @@ impl Step {
         Self::MeasuredCustody,
         Self::SandboxUsageCapture,
         Self::PlatformRuntimeSwitches,
+        Self::PlatformRuntimeSwitchesV2,
         Self::Activity,
         Self::ActivityPage,
         Self::ActivityAudit,
@@ -76,6 +78,7 @@ impl Step {
             Self::MeasuredIndex => measured_index::ID,
             Self::SandboxUsageCapture => sandbox_usage_capture::ID,
             Self::PlatformRuntimeSwitches => runtime_switches::ID,
+            Self::PlatformRuntimeSwitchesV2 => runtime_switches::V2_ID,
             Self::BindingIndexes => binding_indexes::ID,
             Self::Activity => activity_indexes::ID,
             Self::ActivityPage => activity_page_index::ID,
@@ -101,6 +104,7 @@ impl Step {
             Self::MeasuredIndex => measured_index::checksum(),
             Self::SandboxUsageCapture => sandbox_usage_capture::checksum(),
             Self::PlatformRuntimeSwitches => runtime_switches::checksum(),
+            Self::PlatformRuntimeSwitchesV2 => runtime_switches::v2_checksum(),
             Self::BindingIndexes => binding_indexes::checksum(),
             Self::Activity => activity_indexes::checksum(),
             Self::ActivityPage => activity_page_index::checksum(),
@@ -130,6 +134,7 @@ impl Step {
             Self::UsageProjections => usage_projections::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
             Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
+            Self::PlatformRuntimeSwitchesV2 => runtime_switches::V2_MAX_STEPS,
             Self::BindingIndexes => 11,
             Self::Activity => 2,
             Self::ActivityPage | Self::ActivityAudit => 1,
@@ -156,6 +161,9 @@ impl Step {
             Self::LegacyAnswerProofs => &[legacy_answer_proofs::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
+            Self::PlatformRuntimeSwitchesV2 => {
+                crate::store::runtime_switches::schema_v2::COLLECTIONS
+            }
             Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
             Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,
@@ -168,9 +176,10 @@ impl Step {
     }
     pub(super) fn effect_field(self) -> &'static str {
         match self {
-            Self::AgentLogSegments | Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
-                "applied_schema_steps"
-            }
+            Self::AgentLogSegments
+            | Self::SandboxUsageCapture
+            | Self::PlatformRuntimeSwitches
+            | Self::PlatformRuntimeSwitchesV2 => "applied_schema_steps",
             Self::Activity
             | Self::ActivityPage
             | Self::ActivityAudit
@@ -213,9 +222,9 @@ impl Step {
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
             Self::LegacyAnswerProofs => legacy_answer_proofs::inspect(database).await,
-            Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
-                Err("migration requires schema-unit inspection")
-            }
+            Self::SandboxUsageCapture
+            | Self::PlatformRuntimeSwitches
+            | Self::PlatformRuntimeSwitchesV2 => Err("migration requires schema-unit inspection"),
             Self::BindingIndexes => binding_indexes::inspect(database).await,
             Self::Activity => Ok(activity_indexes::inspect(database)
                 .await?

@@ -207,10 +207,13 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             None => sandbox_usage_capture::inspect(&database).await,
         };
     }
-    if step == Step::PlatformRuntimeSwitches {
+    if matches!(
+        step,
+        Step::PlatformRuntimeSwitches | Step::PlatformRuntimeSwitchesV2
+    ) {
         return match identity {
             Some(identity) => runtime_switches::apply(&ledger, &database, &identity).await,
-            None => runtime_switches::inspect(&database).await,
+            None => runtime_switches::inspect(step, &database).await,
         };
     }
     let indexes = step.inspect(&database).await?;
