@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { controlExamples } from './controls';
+import { collectionExamples } from './collections';
 import { feedbackExamples } from './feedback';
 import { overlayExamples } from './overlays';
 import * as icons from '../ui/icons';
@@ -17,7 +18,9 @@ it('lists every shared UI component and glyph', () => {
       .map(([name]) => name),
   );
   const listed = [
-    ...[...controlExamples, ...feedbackExamples, ...overlayExamples].map(({ name }) => name),
+    ...[...controlExamples, ...collectionExamples, ...feedbackExamples, ...overlayExamples].map(
+      ({ name }) => name,
+    ),
     ...Object.keys({ ...icons, ...glyphs }),
   ];
   expect(listed.sort()).toEqual(components.sort());
