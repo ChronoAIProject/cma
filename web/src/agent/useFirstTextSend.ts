@@ -39,8 +39,9 @@ export function useFirstTextSend({
     [v2, authEpoch, connection.scope],
   );
   const [used, setUsed] = useState<typeof binding>();
+  const [checking, setChecking] = useState<typeof binding>();
   const intent = useRef<{ binding: typeof binding } | undefined>(undefined);
-  const pending = connections.pending && intent.current !== undefined;
+  const pending = connections.pending && checking !== undefined;
   const current = useRef<typeof binding | undefined>(undefined);
   const cancelGate = connections.cancel;
   const cancel = useCallback(() => {
@@ -92,9 +93,11 @@ export function useFirstTextSend({
         return;
       const action = { binding };
       intent.current = action;
+      setChecking(binding);
       const settle = () => {
         if (intent.current !== action) return false;
         intent.current = undefined;
+        setChecking(undefined);
         return true;
       };
       void connections.checkAndRun(

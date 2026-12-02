@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useRef } from 'react';
-import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
+import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 
 /** An imperative read has one owner and one lifetime, even for repeated requests. */
 export function useTransientRead() {
@@ -14,7 +14,15 @@ export function useTransientRead() {
       owner: string | undefined,
       read: (signal: AbortSignal) => Promise<Value>,
     ) {
-      const queryKey = ['transient-read', subject ?? owner, epoch, observer, ++serial.current];
+      const queryKey = [
+        'transient-read',
+        subject ?? owner,
+        epoch,
+        resourceScopeId(session),
+        enabled,
+        observer,
+        ++serial.current,
+      ];
       const forget = () => client.removeQueries({ queryKey, exact: true });
       let response: { value: Value } | undefined;
       const result = client
