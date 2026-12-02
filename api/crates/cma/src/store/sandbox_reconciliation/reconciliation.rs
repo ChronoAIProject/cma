@@ -59,11 +59,16 @@ pub(super) async fn reconcile(
             .read_concern(ReadConcern::snapshot())
             .session(&mut session)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_agent)
-            .transpose()?;
-        if actual.as_ref() != Some(expected) {
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let Some(row) = actual else {
+            return Ok(false);
+        };
+        if read_agent(&row)? != *expected
+            || receipt
+                .retired_stops
+                .get(&expected.id)
+                .is_some_and(|stop| !stop.matches(&row))
+        {
             return Ok(false);
         }
     }
