@@ -210,6 +210,38 @@ it('ignores obsolete search responses and updates status on scope transitions', 
   expect(status).toHaveTextContent('1 document found');
 });
 
+it('announces only a successful empty shared result when there is no search query', async () => {
+  const list = vi.fn<DocumentsClient['list']>().mockResolvedValue({ items: [], next: null });
+  const { container } = mount(client(list));
+  const status = liveStatus(container);
+  const shared = screen.getByRole('button', { name: 'Shared with you' });
+  await advance();
+
+  list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  fireEvent.click(shared);
+  await advance();
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(status).toBeEmptyDOMElement();
+
+  const pending = deferred();
+  list.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await advance();
+  expect(status).toBeEmptyDOMElement();
+  await act(async () => pending.resolve({ items: [], next: null }));
+  expect(status).toHaveTextContent('No shared documents found.');
+
+  fireEvent.click(screen.getByRole('button', { name: 'All' }));
+  await advance();
+  expect(status).toBeEmptyDOMElement();
+
+  list.mockResolvedValueOnce({ items: [document('b', 'Shared report', 'read')], next: null });
+  fireEvent.click(shared);
+  await advance();
+  expect(screen.getByRole('link', { name: /Shared report/ })).toBeVisible();
+  expect(status).toBeEmptyDOMElement();
+});
+
 it('keeps the search live region empty on error and announces results after Retry recovers', async () => {
   const list = vi.fn<DocumentsClient['list']>().mockResolvedValue({ items: [], next: null });
   const { container } = mount(client(list));

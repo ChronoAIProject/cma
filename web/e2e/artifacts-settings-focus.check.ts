@@ -18,6 +18,46 @@ async function expectKeyboardFocus(control: Locator) {
   await expect(control).toBeInViewport();
 }
 
+test('LOCAL Artifacts announces a settled empty shared library without moving keyboard focus', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  await page.goto('/artifacts');
+  const library = page.getByRole('region', { name: 'Artifacts', exact: true });
+  const shared = library.getByRole('button', { name: 'Shared with you' });
+  const status = library.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+  const ownedDocument = library.getByRole('link', { name: /Product brief/ });
+  await expect(ownedDocument).toBeVisible();
+  await expect(status).toHaveText('');
+  const initialStatus = await status.elementHandle();
+
+  const gate = readGate();
+  fixture.registryGate = { query: '', wait: gate.wait };
+  const yours = library.getByRole('button', { name: 'Yours' });
+  await yours.focus();
+  await page.keyboard.press('Tab');
+  await expectKeyboardFocus(shared);
+  await page.keyboard.press('Enter');
+  await expect(library.getByRole('status', { name: 'Loading artifacts' })).toBeVisible();
+  await expect(status).toHaveText('');
+  await expectKeyboardFocus(shared);
+  gate.release();
+
+  await expect(library.getByText('No documents have been shared with you yet')).toBeVisible();
+  await expect(status).toHaveText('No shared documents found.');
+  expect(await status.evaluate((node, initial) => node === initial, initialStatus)).toBe(true);
+  await expectKeyboardFocus(shared);
+  await page.keyboard.press('Shift+Tab');
+  await expectKeyboardFocus(yours);
+  await page.keyboard.press('Enter');
+  await expect(ownedDocument).toBeVisible();
+  await expect(status).toHaveText('');
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.boundary.unexpected).toEqual([]);
+});
+
 test('LOCAL Artifacts retry keeps focus in the library for empty and matching searches', async ({
   page,
   baseURL,
