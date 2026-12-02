@@ -102,6 +102,7 @@ impl<'a> From<&'a super::worker::CredentialEffects> for CredentialRetirement<'a>
 /// instead of retried, so only an explicit operator resume reopens it.
 pub(crate) async fn deliver(
     effects: Option<&super::worker::CredentialEffects>,
+    store: &crate::store::outbox_debts::OutboxDebtStore,
     row: &DebtCandidate,
     targets: &[CredentialTarget],
     current: &(dyn Fn() -> bool + Send + Sync),
@@ -118,12 +119,30 @@ pub(crate) async fn deliver(
     if row.reauthorization_parked && !effects.reauthorization_recovery {
         return Ok(hold);
     }
+    let gated = row.reauthorization_parked || row.reauthorization_admission.is_some();
+    let qualified = if gated && effects.reauthorization_recovery {
+        match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
+            reauthorization::Qualified::Readmit(admission) => {
+                return Ok(AttemptResult::Readmit { admission })
+            }
+            reauthorization::Qualified::Send(token) => Some(token),
+            reauthorization::Qualified::Original => None,
+        }
+    } else {
+        None
+    };
     let retirement = CredentialRetirement::from(effects);
     let mut receipts = Vec::with_capacity(targets.len());
     for target in targets {
         let key = row.effect_key("revoke", &digest(target)?);
         match retirement
-            .retire_credential(&row.owner_id, target, key.as_ref(), current)
+            .retire_with(
+                &row.owner_id,
+                target,
+                key.as_ref(),
+                qualified.as_ref(),
+                current,
+            )
             .await
         {
             Ok(receipt) => receipts.push(receipt),
@@ -140,6 +159,8 @@ pub(crate) async fn deliver(
     })
 }
 
+mod reauthorization;
+
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialFailure> {
     layer3_adapter::provider_request_digest(&value)
         .map_err(|_| CredentialFailure::Permanent(AttemptError::InvalidPayload))
@@ -153,6 +174,20 @@ impl CredentialRetirement<'_> {
         owner: &SubjectId,
         target: &CredentialTarget,
         effect_key: Option<&DerivedOpKey>,
+        is_current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<String, CredentialFailure> {
+        self.retire_with(owner, target, effect_key, None, is_current)
+            .await
+    }
+
+    /// Retire one target, sending with a reauthorization-qualified token
+    /// when one was admitted under the live claim.
+    async fn retire_with(
+        &self,
+        owner: &SubjectId,
+        target: &CredentialTarget,
+        effect_key: Option<&DerivedOpKey>,
+        qualified: Option<&SecretValue>,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<String, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Permanent, Retry};
@@ -191,12 +226,15 @@ impl CredentialRetirement<'_> {
         if !is_current() {
             return Err(CustodyLost);
         }
-        let grant = self
-            .grants
-            .token_for(owner)
-            .await
-            .map_err(|_| Retry(AttemptError::Unavailable))?
-            .ok_or(Retry(AttemptError::ReauthorizationRequired))?;
+        let grant = match qualified {
+            Some(token) => token.clone(),
+            None => self
+                .grants
+                .token_for(owner)
+                .await
+                .map_err(|_| Retry(AttemptError::Unavailable))?
+                .ok_or(Retry(AttemptError::ReauthorizationRequired))?,
+        };
         if !is_current() {
             return Err(CustodyLost);
         }

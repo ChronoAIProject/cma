@@ -346,6 +346,14 @@ impl OutboxDebtStore {
                     doc! {"settlement": {"at_ms": now_ms, "evidence_id": evidence_id}},
                 )
             }
+            // The eligible due time stays; a successor re-reads and qualifies.
+            AttemptResult::Readmit { admission } => {
+                let admission = super::reauthorization::encode_admission(&admission)?;
+                let mut fields =
+                    doc! {"last_error": AttemptError::ReauthorizationRequired.as_str()};
+                fields.insert(super::reauthorization::ADMISSION, admission);
+                (PENDING, fields)
+            }
             // A held debt keeps its target, fence and due time outside
             // automatic discovery until an operator resumes it.
             AttemptResult::Hold { error } => {

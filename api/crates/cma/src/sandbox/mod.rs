@@ -53,6 +53,8 @@ pub(crate) use composition::{
     SandboxLifecycleComposition, SandboxLifecycleConfig, SandboxLifecycleDependencies,
 };
 pub(crate) use credential::IssuanceObservation;
+#[cfg(test)]
+pub(crate) use credential::RetirementAuthorityObservation;
 pub(crate) use credential::{
     CredentialCustodyError, CredentialError, CredentialIssuance, CredentialMaterial,
     CredentialRevocation, IssuanceIdentity, IssuanceState, ManagedSandboxCredentials,

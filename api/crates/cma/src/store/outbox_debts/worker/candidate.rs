@@ -1,6 +1,7 @@
 //! Parse one stored debt row into its dispatch candidate.
 
 use super::*;
+use crate::store::outbox_debts::reauthorization::{decode_admission, sealed_grant};
 
 pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let kind = kind(row)?;
@@ -15,6 +16,10 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
             origin,
         ),
         _ => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
+    };
+    let (payload, reauthorization_admission) = match decode_admission(row) {
+        Ok(admission) => (payload, admission),
+        Err(_) => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
     };
     Ok(DebtCandidate {
         debt_key: row
@@ -34,6 +39,8 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         payload,
         reauthorization_parked: row.get_str("last_error").ok()
             == Some(AttemptError::ReauthorizationRequired.as_str()),
+        reauthorization_admission,
+        sealed_grant: sealed_grant(row),
         origin_fence: fence(row).ok(),
         stored_origin_fence: row.get("op_fence").cloned(),
         stored_claim,

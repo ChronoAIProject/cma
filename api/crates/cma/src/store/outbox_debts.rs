@@ -165,6 +165,8 @@ pub(crate) struct DebtCandidate {
     pub origin: Option<Origin>,
     pub payload: DebtPayload,
     pub reauthorization_parked: bool,
+    pub reauthorization_admission: Option<RetirementAuthorityVersion>,
+    pub sealed_grant: Option<RetirementAuthorityVersion>,
     stored_origin_fence: Option<Bson>,
     stored_claim: Option<Bson>,
     stored_claim_revision: Option<Bson>,
@@ -223,6 +225,10 @@ pub(crate) enum ClaimOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AttemptResult {
+    /// Record a qualified owner authority and release the claim unsent.
+    Readmit {
+        admission: RetirementAuthorityVersion,
+    },
     Settled {
         evidence_id: String,
     },
@@ -429,8 +435,10 @@ pub(crate) trait DebtWriter {
 mod authority;
 mod claim_metadata;
 mod fields;
+use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
 mod quota;
+mod reauthorization;
 mod row_state;
 mod settlement;
 mod stored_identity;
