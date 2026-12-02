@@ -12,7 +12,7 @@ use layer2_core::profiles::{WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::binding::ProviderBinding;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxAdmission;
-use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStoreError};
+use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStoreError, Workspace, WorkspaceOrigin};
 use layer2_core::WorkspaceId;
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -28,26 +28,56 @@ struct AdmittedColdWorkspace {
     profile: WorkspaceProfileSnapshot,
 }
 
+impl AdmittedColdWorkspace {
+    fn read(row: &Document) -> Result<Self, SandboxStoreError> {
+        let document = row
+            .get_document(COLD_WORKSPACE)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        mongodb::bson::deserialize_from_document(document.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    }
+}
+
 pub(super) fn require_cold_workspace_pin(
     row: &Document,
     workspace: &layer2_core::sandbox::Workspace,
 ) -> Result<(), SandboxStoreError> {
-    let document = row
-        .get_document(COLD_WORKSPACE)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let stored: AdmittedColdWorkspace = mongodb::bson::deserialize_from_document(document.clone())
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let stored = AdmittedColdWorkspace::read(row)?;
     if stored.id != workspace.id || stored.profile != workspace.profile {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
 }
 
+#[path = "cold_workspace.rs"]
+mod cold_workspace;
 #[path = "admission_transfer.rs"]
 mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
 
 impl MongoSandboxStore {
+    pub(in crate::store) fn cold_workspace_reservation_id(
+        row: &Document,
+        sandbox: &Sandbox,
+        workspace: &Workspace,
+    ) -> Result<Option<WorkspaceId>, SandboxStoreError> {
+        if workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
+            || !matches!(&sandbox.origin, SandboxOrigin::Lifecycle { operation_id }
+                if sandbox.accepts_lifecycle_bootstrap(operation_id))
+            || !sandbox
+                .operation_lease()
+                .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+            || !row.contains_key(COLD_WORKSPACE)
+        {
+            return Ok(None);
+        }
+        let seed = AdmittedColdWorkspace::read(row)?;
+        if seed.profile != workspace.profile {
+            return Err(SandboxStoreError::WorkspaceOriginConflict);
+        }
+        Ok(Some(seed.id))
+    }
+
     /// Capture the initial Workspace while the caller still owns admission, its
     /// protected settings snapshot and any binding admission fence.
     pub(in crate::store) async fn pin_cold_create_workspace(
@@ -205,12 +235,7 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let parent = crate::store::sandboxes::read_sandbox(&row)?;
-        let document = row
-            .get_document(COLD_WORKSPACE)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let seed: AdmittedColdWorkspace =
-            mongodb::bson::deserialize_from_document(document.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let seed = AdmittedColdWorkspace::read(&row)?;
         Ok(Some((parent, seed.id, seed.profile)))
     }
 
