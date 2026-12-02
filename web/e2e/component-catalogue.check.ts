@@ -164,7 +164,9 @@ for (const width of [390, 1600]) {
       await expect(menu).toBeFocused();
 
       const search = page.locator('#ShareRecipientSearch');
-      const query = search.getByRole('textbox').and(search.locator('input:enabled'));
+      const query = search
+        .getByRole('combobox', { name: 'Find share recipients', exact: true })
+        .and(search.locator('input:enabled'));
       await query.fill('pending');
       await expect(search.getByText('Finding people…')).toBeVisible();
       await query.fill('failed');
