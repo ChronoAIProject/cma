@@ -236,3 +236,25 @@ it.each(['owner', 'agent'] as const)(
     expect(readRevocations('owner', 'agent')).toEqual(saved);
   },
 );
+
+it('aborts pending status on unmount and leaves late evidence for a fresh owner read', async () => {
+  const { client, draw, writes } = fixture();
+  let finish!: () => void;
+  const status = vi.spyOn(client.resourceRevocations, 'status').mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve(effective as Awaited<ReturnType<typeof client.resourceRevocations.status>>);
+      }),
+  );
+  retainTaskViewer('owner');
+  saveRevocation('owner', 'agent', { shareId: 'share', key: 'retained', revision: 1, operation });
+  const view = draw();
+  await waitFor(() => expect(status).toHaveBeenCalledOnce());
+  view.unmount();
+  expect(status.mock.calls[0]?.[3]?.signal?.aborted).toBe(true);
+  finish();
+  await Promise.resolve();
+  expect(readRevocations('owner', 'agent')).toMatchObject([{ shareId: 'share', operation }]);
+  expect(writes).toEqual([]);
+});

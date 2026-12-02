@@ -242,3 +242,28 @@ it('cancels source hydration when the viewer changes and ignores late choices', 
   expect(screen.getByLabelText('Name')).toHaveValue('Current worker');
   expect(client.update).not.toHaveBeenCalled();
 });
+
+it('waits for permission on a denied worker lookup and reloads before reading its source references', async () => {
+  const get = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(403, 'Worker unavailable'))
+    .mockResolvedValueOnce(record);
+  const profiles = creationClient();
+  const lookup = vi.spyOn(profiles, 'readProfile');
+  render(
+    <EventWorkerEditor
+      client={{ create: vi.fn(), get, update: vi.fn(), retire: vi.fn() }}
+      profiles={profiles}
+      profileId={record.id}
+      viewerId="owner"
+      onNavigate={vi.fn()}
+    />,
+  );
+  await waitFor(() => expect(screen.queryByLabelText('Name')).not.toBeInTheDocument());
+  await waitFor(() => expect(get).toHaveBeenCalledOnce());
+  expect(lookup).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue(record.source.name));
+  expect(get.mock.calls.map(([id]) => id)).toEqual([record.id, record.id]);
+  expect(lookup).toHaveBeenCalledTimes(3);
+});
