@@ -34,6 +34,9 @@ impl NativeImageUpdate {
             return Ok(None);
         };
         let (sandbox, target, rollback) = &admission;
+        if ctx.lease.phase == OpExecPhase::Executing && rollback.is_some() {
+            return Ok(None);
+        }
         let original = retained_runtime_request(sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
         let source = match rollback {
