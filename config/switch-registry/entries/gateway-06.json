@@ -201,7 +201,7 @@
       "kind": "bool",
       "default": {"literal": true},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "NATIVE_DISCORD"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "RECOVERY"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "config_from_env"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "RECOVERY"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "config_from_env"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
