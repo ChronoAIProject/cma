@@ -2,7 +2,7 @@
 use super::*;
 use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
-use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{
     AgentCloseRequest, AgentSlot, HomeFile, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
     WorktreeRef, WorktreeRequest,
@@ -15,14 +15,6 @@ use fixture::*;
 #[path = "supervisor_ledger_recovery_tests.rs"]
 mod recovery_faults;
 
-fn indexed_config() -> RuntimeConfig {
-    RuntimeConfig::for_test(
-        std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("cma-indexed-supervisor-{}", uuid::Uuid::new_v4())),
-    )
-}
 async fn indexed(config: &RuntimeConfig, pages: u32) -> (Arc<Supervisor>, Arc<Ledger>) {
     let mut supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
     crate::fs_durability::create_dir_all(&config.state_root).unwrap();
@@ -55,6 +47,7 @@ async fn close_store(supervisor: Arc<Supervisor>, ledger: Arc<Ledger>) {
         .unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[path = "supervisor_indexed_restart_teardown_tests.rs"]
 mod restart_teardown;
 
@@ -90,6 +83,7 @@ fn open_mutation(
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
     use restart_teardown::{open_agent, restart_agent, restarted, stop_agent, stopped};
@@ -162,6 +156,7 @@ async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
         .is_file());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_open() {
     let fixture = RuntimeFixture::new();
@@ -193,6 +188,77 @@ async fn indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_o
     let supervisor = restart_after_ledger_release(supervisor).await;
     assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, removed);
     fixture.assert_slot_absent();
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn indexed_live_slot_teardown_fails_closed_without_linux_process_evidence() {
+    use layer3_adapter::wire::v4::{
+        ControlRequest, PurgeAgentSlotPayload, StopAgentPayload, WorktreeTarget,
+    };
+
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let request = open_payload(10, base);
+    let dispatch = |request| slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, request);
+    let opened: OpenAgentCompleteResponse = receipt(dispatch(request.clone()).await);
+    let bridge = supervisor.bridge(SLOT).await.unwrap();
+    assert_eq!(
+        receipt::<OpenAgentCompleteResponse>(dispatch(request.clone()).await),
+        opened
+    );
+    assert!(Arc::ptr_eq(
+        &bridge,
+        &supervisor.bridge(SLOT).await.unwrap()
+    ));
+    let agent_home = fixture.config.agent_home(SLOT);
+    assert_eq!(
+        std::fs::read(agent_home.join("spawned")).unwrap(),
+        b"spawn\n"
+    );
+
+    let stop = submit(
+        &supervisor,
+        "/runtime/control",
+        &ControlRequest::StopAgent(fenced_v4(
+            &supervisor,
+            2,
+            2,
+            Some(WORKSPACE),
+            StopAgentPayload {
+                rt_op_id: id(11),
+                slot: AgentSlot::new(SLOT),
+            },
+        )),
+    )
+    .await;
+    assert_eq!(stop.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(stop.1["code"], "agent_process_finality_unconfirmed");
+    assert!(!bridge.is_ended());
+
+    bridge.terminate().await.unwrap();
+    let dead_bridge = slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 2, 1, request).await;
+    assert_ne!(dead_bridge.0, StatusCode::OK);
+    assert_eq!(dead_bridge.1["code"], "agent_process_not_live");
+
+    let purge = slot_request(
+        &supervisor,
+        PURGE,
+        3,
+        3,
+        PurgeAgentSlotPayload {
+            rt_op_id: id(12),
+            slot: AgentSlot::new(SLOT),
+            worktree: Some(WorktreeTarget {
+                workspace: PROJECT.into(),
+                name: SLOT.into(),
+            }),
+        },
+    )
+    .await;
+    assert_eq!(purge.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(purge.1["code"], "agent_process_finality_unconfirmed");
+    assert!(agent_home.join("config.toml").is_file());
 }
 
 #[tokio::test]
