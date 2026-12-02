@@ -11,7 +11,6 @@ import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
 
 export interface SettingsEditorAdapter<View, Proposal, Body> {
-  read(signal: AbortSignal): Promise<View>;
   update(body: Body, options: { signal: AbortSignal; idempotencyKey: string }): Promise<View>;
   proposal(view: View): Proposal;
   body(view: View, proposal: Proposal): Body;
@@ -104,7 +103,9 @@ function refreshedProposal<View, Proposal, Body>(
 
 export function useSettingsEditor<View, Proposal, Body>(
   adapter: SettingsEditorAdapter<View, Proposal, Body>,
+  readSettings: ((signal: AbortSignal) => Promise<View>) | undefined,
   active = true,
+  { finishAdmittedOnReadRefresh = false }: { finishAdmittedOnReadRefresh?: boolean } = {},
 ) {
   const [state, setState] = useState<EditorState<View, Proposal, Body>>({
     refreshRequired: false,
@@ -121,7 +122,8 @@ export function useSettingsEditor<View, Proposal, Body>(
     setState(current.current);
   }, []);
   const request = useRef<AbortSignal | undefined>(undefined);
-  const startWrite = useConcurrentCommands();
+  const startWrite = useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh });
+  const writeReadScope = finishAdmittedOnReadRefresh ? undefined : readSettings;
   const mutation = useRef<{ cancel: () => void; signal: AbortSignal } | undefined>(undefined);
   const journal = useRef<SettingsIntentJournal<Body> | undefined>(undefined);
   const observer = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
@@ -171,6 +173,27 @@ export function useSettingsEditor<View, Proposal, Body>(
     } catch {
       publish((previous) => ({ ...previous, storageBlocked: true }));
     }
+    return () => {
+      journal.current = undefined;
+      const write = mutation.current;
+      write?.cancel();
+      if (write && request.current === write.signal) request.current = undefined;
+      mutation.current = undefined;
+      publish((previous) => ({
+        ...previous,
+        saving: false,
+        ...(previous.intent?.phase === 'sending'
+          ? {
+              intent: { ...previous.intent, phase: 'uncertain' as const },
+              failure: settingsFailure(undefined),
+              refreshRequired: true,
+            }
+          : {}),
+      }));
+    };
+  }, [adapter, active, publish, startWrite, writeReadScope]);
+  useEffect(() => {
+    if (!active || !readSettings) return;
     let failures = 0;
     let readSignal: AbortSignal | undefined;
     const read = observeRead(async (signal) => {
@@ -182,7 +205,7 @@ export function useSettingsEditor<View, Proposal, Body>(
       const editRevision = current.current.editRevision;
       publish((previous) => ({ ...previous, reading: true }));
       try {
-        const next = await adapter.read(signal);
+        const next = await readSettings(signal);
         if (signal.aborted) return;
         const proposal = adapter.proposal(next);
         publish((previous) => {
@@ -242,33 +265,18 @@ export function useSettingsEditor<View, Proposal, Body>(
     observer.current = read;
     return () => {
       read.dispose();
-      journal.current = undefined;
-      const write = mutation.current;
-      write?.cancel();
-      if (request.current === readSignal || request.current === write?.signal)
-        request.current = undefined;
-      mutation.current = undefined;
+      if (readSignal && request.current === readSignal) request.current = undefined;
       if (observer.current === read) observer.current = undefined;
-      publish((previous) => ({
-        ...previous,
-        reading: false,
-        saving: false,
-        ...(previous.intent?.phase === 'sending'
-          ? {
-              intent: { ...previous.intent, phase: 'uncertain' as const },
-              failure: settingsFailure(undefined),
-              refreshRequired: true,
-            }
-          : {}),
-      }));
+      publish((previous) => ({ ...previous, reading: false }));
     };
-  }, [adapter, active, publish, startWrite]);
+  }, [adapter, active, publish, readSettings]);
 
   const apply = async (): Promise<View | undefined> => {
     const previous = current.current;
     const { snapshot, proposal } = previous;
     if (
       !active ||
+      !readSettings ||
       request.current ||
       snapshot === undefined ||
       proposal === undefined ||
@@ -438,6 +446,7 @@ export function useSettingsEditor<View, Proposal, Body>(
       state.saving || (state.intent !== undefined && state.intent.phase !== 'reenter') || pending,
     canApply:
       active &&
+      readSettings !== undefined &&
       !state.reading &&
       !state.saving &&
       !state.refreshRequired &&
