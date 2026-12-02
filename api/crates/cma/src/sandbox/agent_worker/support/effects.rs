@@ -247,7 +247,9 @@ impl AgentOperationClaim {
             if context.lease.phase == OpExecPhase::FencingRollback {
                 lease_reader.confirmed_rollback_lease(context).await
             } else {
-                store.startup_custody(startup, None).await
+                // Confirm the live lease across the hard deadline so the timeout
+                // guard can route expired execution into rollback.
+                store.startup_recovery_custody(startup).await
             }
         };
         let Some(incumbent) = tokio::time::timeout_at(sample_deadline, observe_custody)
