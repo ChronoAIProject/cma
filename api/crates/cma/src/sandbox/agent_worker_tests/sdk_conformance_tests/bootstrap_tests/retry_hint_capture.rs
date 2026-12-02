@@ -48,6 +48,7 @@ async fn bootstrap_workspace_wait_skips_all_retry_hint_reads() {
     )
     .await
     .unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let fixture = BootstrapHarness::with_store(store.clone(), None).await;
     let agent = fixture.admit(None).await;
     let authority = manager.acquire(&agent.id).await.unwrap().unwrap();

@@ -126,6 +126,7 @@ impl Fixture {
                 .unwrap()
                 .with_workspace_authority_retry(enabled),
         );
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let bootstrap = BootstrapHarness::with_store(store, None).await;
         Self {
             admin,

@@ -73,6 +73,7 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
     let store = crate::store::MongoSandboxStore::open(&client, db.name())
         .await
         .unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let parent = h
