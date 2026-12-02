@@ -1,5 +1,29 @@
 import { expect, test } from '@playwright/test';
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Table`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const table = page.getByRole('table', { name: 'Sample items', exact: true });
+    await expect(table).toBeVisible();
+    const widths = await table.evaluate((grid) => {
+      const scrollport = grid.parentElement!;
+      return {
+        screen: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+        catalogue: document.querySelector('main')!.scrollWidth,
+        scrollport: scrollport.clientWidth,
+        grid: scrollport.scrollWidth,
+      };
+    });
+    expect(widths.document).toBeLessThanOrEqual(widths.screen);
+    expect(widths.catalogue).toBeLessThanOrEqual(widths.screen);
+    expect(widths.grid).toBeGreaterThan(widths.scrollport);
+  });
+}
+
 test('shared collection examples respond to keyboard and pointer input', async ({ page }) => {
   await page.goto('/_dev/components');
 
