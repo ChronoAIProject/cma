@@ -4,7 +4,14 @@ mod admission;
 mod early;
 mod recovery;
 pub(crate) use admission::Admission;
+#[cfg(test)]
+pub(crate) use recovery::supervise_fixture;
 pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
+
+#[cfg(test)]
+tokio::task_local! {
+    static NO_NATIVE_WARM_POOL_FIXTURE: ();
+}
 use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
@@ -92,6 +99,10 @@ async fn warm_pools(
     shutdown: &mut ShutdownCoordinator,
 ) -> Result<(watch::Sender<bool>, WarmPoolStartup), String> {
     let (writer_ready, booting) = watch::channel(false);
+    #[cfg(test)]
+    if NO_NATIVE_WARM_POOL_FIXTURE.try_with(|()| ()).is_ok() {
+        return Ok((writer_ready, WarmPoolStartup::ZeroTarget));
+    }
     if let Some(controller) = &composition.runtime_pointer {
         controller.register_boot().await?;
         shutdown.push(
@@ -254,6 +265,9 @@ async fn activate_and_start_workers(
 
 fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
     composition::activity::spawn(composition.activity_worker, shutdown);
+    if let Some(refresh) = composition.runtime_switch_refresh {
+        refresh.spawn(shutdown, &composition.workers);
+    }
     shutdown.push(
         "read_telemetry",
         read_telemetry::spawn(shutdown.subscribe()),

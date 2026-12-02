@@ -185,32 +185,48 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
 }
 
 #[tokio::test]
-async fn automatic_stalled_reopen_uses_the_qualified_release_and_refuses_a_held_target() {
-    for (released, held) in [
-        ("image-latest", false),
-        ("image-queued", false),
-        ("image-latest", true),
-    ] {
+async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
+    for case in ["pinned", "queued_update", "held_pin", "unverified_pin"] {
         let (store, id) = stalled_reopen_fixture();
-        if held {
-            store.lock().held_runtime_target = Some(released.into());
+        {
+            let mut state = store.lock();
+            let sandbox = state.sandboxes.get_mut(&id).unwrap();
+            if case != "queued_update" {
+                sandbox.lifecycle.runtime_update = None;
+            }
+            if case == "unverified_pin" {
+                sandbox.runtime.as_mut().unwrap().runtime_version.clear();
+            }
+            if case == "held_pin" {
+                state.held_runtime_target =
+                    Some(sandbox.runtime.as_ref().unwrap().runtime_version.clone());
+            }
         }
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let service = SandboxRuntimeUpdateService::new(store.clone(), released.into())
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let result = service.recover_failed_unpublished(&id).await;
-        if held {
-            assert!(matches!(
-                result,
-                Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
-            ));
+        if case == "pinned" {
+            let source = &before.runtime.as_ref().unwrap().runtime_version;
+            assert_ne!(source, "image-latest");
+            let after = result.unwrap();
+            assert_eq!(
+                after.admitted_runtime_update_target(),
+                Some(source.as_str())
+            );
+            assert!(after.runtime_update_request().unwrap().automatic);
+            assert_eq!(after.lifecycle.home, before.lifecycle.home);
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
+                ),
+                "{case}"
+            );
             assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
             assert!(!store.lock().sandbox_events.contains_key(&id));
-        } else {
-            let after = result.unwrap();
-            assert_eq!(after.admitted_runtime_update_target(), Some(released));
-            assert!(after.runtime_update_request().unwrap().automatic);
         }
     }
 }

@@ -8,9 +8,14 @@ use kube::{
 use crate::HomeVolumeAttachment;
 
 use super::{
-    api_error, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup,
-    NativePoolMember, Result, API_VERSION,
+    api_error, model, rejected,
+    retirement_inventory::{associated, owners},
+    spare_inventory::{warm_pool_label_matches, CLAIM_UID_LABEL},
+    unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
+    NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
+
+use super::super::{model::dns_label, pods};
 
 impl AgentSandboxPools {
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(&self, uid: &str) -> Result<()> {
@@ -164,31 +169,65 @@ impl AgentSandboxPools {
     }
 
     pub(super) async fn cleanup_pods_absent(&self, original: &NativePoolCleanup) -> Result<()> {
-        // Include Pods whose parent CRD has already disappeared. Unadmitted
-        // members may be garbage-collected before status records their name.
-        // An orphan Sandbox-owned Pod is therefore conservatively pending,
-        // even when its old parent was not in our first discovery snapshot.
+        let claim_name = match &original.claim {
+            Some(claim) => claim.name.clone(),
+            // Cold members take the Claim name, even if the Claim disappeared
+            // before we received or persisted its UID.
+            None => model::claim(&self.config, &original.request)?.name_any(),
+        };
+        let claim_uid = original.claim.as_ref().map(|claim| claim.uid.as_str());
+        let member_names: BTreeSet<_> = std::iter::once(claim_name.as_str())
+            .chain(
+                original
+                    .claim
+                    .iter()
+                    .filter_map(|c| c.sandbox_name.as_deref()),
+            )
+            .chain(original.members.iter().map(|m| m.name.as_str()))
+            .collect();
+        let tracking_hashes: BTreeSet<_> = member_names
+            .iter()
+            .map(|name| pods::name_hash(name))
+            .collect();
         let mut live_members = None;
         for pod in complete(&self.pods).await? {
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("native cleanup Pod is outside its namespace"));
             }
-            for owner in pod.metadata.owner_references.as_deref().unwrap_or_default() {
-                if owner.kind != "Sandbox" || !owner.api_version.starts_with("agents.x-k8s.io/") {
+            let pod_name = pod.name_any();
+            let pod_claim_uid = pod.labels().get(CLAIM_UID_LABEL).map(String::as_str);
+            let tracking = pod.labels().get(pods::TRACKING_LABEL);
+            let pod_owners = owners(&pod);
+            if member_names.contains(pod_name.as_str())
+                || tracking.is_some_and(|label| tracking_hashes.contains(label))
+                || claim_uid.is_some_and(|uid| pod_claim_uid == Some(uid))
+                || pod_owners.iter().any(|owner| {
+                    claim_uid == Some(owner.uid.as_str())
+                        || (owner.kind == "SandboxClaim" && owner.name == claim_name)
+                        || original
+                            .members
+                            .iter()
+                            .any(|member| member.uid == owner.uid)
+                })
+            {
+                return Err(unavailable("native member Pods remain present"));
+            }
+            // A late member may lose its Sandbox owner reference before its
+            // identity reaches the cleanup plan. Pool evidence still blocks.
+            if !pod_owners.iter().any(is_sandbox_owner)
+                && cleanup_pod_pool_associated(&pod, &original.request.pool)
+            {
+                return Err(unavailable("native Pod parent finality remains uncertain"));
+            }
+            for owner in pod_owners {
+                if !is_sandbox_owner(owner) {
                     continue;
                 }
-                if original.members.iter().any(|m| m.uid == owner.uid)
-                    || original
-                        .claim
-                        .as_ref()
-                        .and_then(|c| c.sandbox_name.as_ref())
-                        == Some(&owner.name)
-                {
+                if member_names.contains(owner.name.as_str()) {
                     return Err(unavailable("native member Pods remain present"));
                 }
-                // One fresh, complete member snapshot after the Pod snapshot
-                // replaces a serial GET for every unrelated running Pod. Never
-                // reuse discovery from a previous cleanup item or attempt.
+                // List members after Pods so a missing parent cannot be
+                // inferred from an earlier cleanup snapshot.
                 if live_members.is_none() {
                     let mut members = BTreeMap::new();
                     for member in complete(&self.members).await? {
@@ -200,28 +239,90 @@ impl AgentSandboxPools {
                     }
                     live_members = Some(members);
                 }
-                let live = live_members
+                if let Some(live) = live_members
                     .as_ref()
                     .unwrap()
                     .get(&owner.name)
-                    .filter(|member| member.uid().as_deref() == Some(&owner.uid));
-                let Some(live) = live else {
-                    return Err(unavailable("native Pod parent finality remains uncertain"));
-                };
-                if original.claim.as_ref().is_some_and(|claim| {
-                    live.metadata
-                        .owner_references
-                        .as_deref()
-                        .unwrap_or_default()
+                    .filter(|member| member.uid().as_deref() == Some(&owner.uid))
+                {
+                    if owners(live)
                         .iter()
-                        .any(|o| o.uid == claim.uid)
-                }) {
-                    return Err(unavailable("native claim still owns a running member"));
+                        .any(|o| claim_uid == Some(o.uid.as_str()) || o.name == claim_name)
+                    {
+                        return Err(unavailable("native claim still owns a running member"));
+                    }
+                    continue;
                 }
+
+                if pod_owners.len() != 1
+                    || owner.controller != Some(true)
+                    || !dns_label(&owner.uid)
+                    || tracking.map_or(pod_name != owner.name, |label| {
+                        label != &pods::name_hash(&owner.name)
+                    })
+                    || !foreign_orphan(&pod, &owner.name, &original.request.pool)
+                {
+                    return Err(unavailable("native Pod parent finality remains uncertain"));
+                }
+                tracing::warn!(
+                    namespace = %self.config.namespace,
+                    pod = %pod_name,
+                    pod_uid = ?pod.metadata.uid,
+                    member = %owner.name,
+                    member_uid = %owner.uid,
+                    control_plane = ?pod.labels().get(OWNER_LABEL),
+                    "unrelated native Sandbox orphan Pod requires provider cleanup"
+                );
             }
         }
         Ok(())
     }
+}
+
+fn is_sandbox_owner(
+    owner: &k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference,
+) -> bool {
+    owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
+}
+
+fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBinding) -> bool {
+    let labels = pod.labels();
+    // The controller names cold members after their Claim. The caller has
+    // already checked the retiring Claim name and any known Claim UID.
+    if member_name
+        .strip_prefix("cma-claim-")
+        .is_some_and(|hash| hash.len() == 48 && lower_hex(hash))
+        && labels
+            .get(CLAIM_UID_LABEL)
+            .is_some_and(|uid| dns_label(uid))
+    {
+        return true;
+    }
+    // Warm members keep their generated pool-based names after adoption.
+    // Require the Pod template's config label to corroborate that name,
+    // and preserve finality when other metadata points to the retiring pool.
+    labels
+        .get("cma/pool-config")
+        .filter(|hash| hash.len() == 52 && lower_hex(hash))
+        .is_some_and(|hash| {
+            let member_pool = model::pool_name(hash);
+            member_pool != pool.name
+                && member_name
+                    .strip_prefix(&member_pool)
+                    .and_then(|suffix| suffix.strip_prefix('-'))
+                    .is_some_and(dns_label)
+        })
+        && !cleanup_pod_pool_associated(pod, pool)
+}
+
+fn cleanup_pod_pool_associated(pod: &DynamicObject, pool: &NativePoolBinding) -> bool {
+    associated(pod, pool) || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name))
+}
+
+fn lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub(super) async fn complete<K>(api: &Api<K>) -> Result<Vec<K>>

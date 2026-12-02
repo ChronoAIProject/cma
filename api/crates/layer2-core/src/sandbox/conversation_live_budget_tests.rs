@@ -42,7 +42,9 @@ unsafe impl GlobalAlloc for TestAllocator {
     }
 }
 
-fn requested_bytes<T>(run: impl FnOnce() -> T) -> (usize, T) {
+pub(in crate::sandbox::conversation_recorder) fn requested_bytes<T>(
+    run: impl FnOnce() -> T,
+) -> (usize, T) {
     REQUESTED.set(Some(0));
     let result = run();
     (REQUESTED.replace(None).unwrap(), result)

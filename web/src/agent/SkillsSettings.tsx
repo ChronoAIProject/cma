@@ -45,6 +45,17 @@ function SkillsSettingsForm({
   const catalogLoading = catalogState.phase === 'loading';
   const catalogError =
     catalogState.phase === 'failed' ? catalogFailure(catalogState.failure) : undefined;
+  const catalogSearch = useRef<HTMLInputElement>(null);
+  const catalogSummary = useRef<HTMLElement>(null);
+  const catalogStatus = !catalog
+    ? 'The Ornn catalog is unavailable from this connection.'
+    : catalogLoading
+      ? 'Loading available skills…'
+      : catalogError
+        ? ''
+        : entries.length === 0
+          ? 'No matching Ornn skills.'
+          : `${entries.length} ${entries.length === 1 ? 'skill' : 'skills'} loaded`;
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [installation, setInstallation] = useState<{
@@ -223,7 +234,7 @@ function SkillsSettingsForm({
         </button>
       ) : null}
       <details className="agent-skills__add" open={catalogOpen || undefined}>
-        <summary>
+        <summary ref={catalogSummary}>
           Add skills
           <span aria-hidden="true">
             <IconChevronRightOutline14 />
@@ -232,17 +243,23 @@ function SkillsSettingsForm({
         <div className="agent-skills__catalog">
           <label htmlFor={`agent-skill-search-${agentId}`}>Available Ornn skills</label>
           <Input
+            ref={catalogSearch}
             id={`agent-skill-search-${agentId}`}
             aria-label="Search available Ornn skills"
             value={query}
-            disabled={!catalogState.searchEnabled}
+            disabled={!active || !catalog || !catalogState.loaded}
+            readOnly={!catalogState.searchEnabled}
             onChange={(event) => catalogState.search(event.target.value)}
           />
-          {!catalog ? (
-            <p>The Ornn catalog is unavailable from this connection.</p>
-          ) : catalogLoading ? (
-            <p role="status">Loading available skills…</p>
-          ) : catalogError ? (
+          <p
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={catalogStatus ? undefined : 'sr-only'}
+          >
+            {catalogStatus}
+          </p>
+          {catalogError ? (
             <div className="agent-skills__catalog-failure" role="alert">
               <span aria-hidden="true">
                 <IconWarningOutline16 size={24} />
@@ -265,7 +282,13 @@ function SkillsSettingsForm({
                 <Button
                   variant="primary"
                   disabled={catalogState.waiting}
-                  onClick={catalogState.retry}
+                  onClick={(event) => {
+                    if (event.currentTarget === document.activeElement) {
+                      if (catalogState.loaded) catalogSearch.current?.focus();
+                      else catalogSummary.current?.focus();
+                    }
+                    catalogState.retry();
+                  }}
                 >
                   {catalogState.cursor === undefined ? 'Retry Ornn catalog' : 'Retry skill page'}
                 </Button>
@@ -275,8 +298,6 @@ function SkillsSettingsForm({
               ) : null}
               {onClose ? <Button onClick={onClose}>Cancel</Button> : null}
             </div>
-          ) : entries.length === 0 ? (
-            <p>No matching Ornn skills.</p>
           ) : null}
           <ul
             className="agent-skills__entries"
@@ -346,7 +367,10 @@ function SkillsSettingsForm({
               type="button"
               className="agent-details__link"
               disabled={catalogState.phase !== 'ready'}
-              onClick={catalogState.more}
+              onClick={(event) => {
+                if (event.currentTarget === document.activeElement) catalogSearch.current?.focus();
+                catalogState.more();
+              }}
             >
               More Ornn skills
             </button>

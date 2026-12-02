@@ -4,6 +4,7 @@ use tokio::time::Instant;
 
 use layer2_core::agent_ownership::ForeignReconciliationOwners;
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, PageRequest,
     SandboxStoreError, MAX_PAGE_SIZE,
@@ -334,12 +335,42 @@ impl AgentWorker {
         }
         if let Some(recovery) = self.capacity_restart.get() {
             match recovery.route(&candidate.agent_id).await {
-                Ok(ReconnectAction::Ordinary) => {}
+                Ok(ReconnectAction::Ordinary { expected_revision })
+                    if expected_revision == candidate.revision => {}
+                Ok(ReconnectAction::Ordinary { .. }) => {
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
                 Ok(ReconnectAction::Recovered) => {
                     counts.scheduled += 1;
                     return Ok(());
                 }
-                Ok(ReconnectAction::Deferred) | Err(_) => {
+                Ok(ReconnectAction::Deferred) => {
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
+                Err(RecoveryError::InvalidEvidence) => {
+                    tracing::error!(
+                        agent_id = %candidate.agent_id,
+                        "Agent connection reconciliation refused invalid capacity recovery evidence"
+                    );
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
+                Err(RecoveryError::Unavailable) => {
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        "Agent connection reconciliation capacity check unavailable"
+                    );
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        %error,
+                        "Agent connection reconciliation deferred by capacity recovery"
+                    );
                     counts.recovery_deferred += 1;
                     return Ok(());
                 }

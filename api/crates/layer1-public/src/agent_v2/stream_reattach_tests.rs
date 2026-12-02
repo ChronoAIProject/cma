@@ -221,7 +221,7 @@ async fn a_turn_start_between_binding_and_the_authorized_head_read_emits_a_gap()
         .await
         .unwrap();
     assert_eq!(current.active_turn, Some(turn));
-    open.reattach(interruption).await.unwrap();
+    open.reattach(interruption, None).await;
     assert!(!open.ended);
     assert_eq!(open.discarded_fragments, 1);
 
@@ -315,4 +315,100 @@ async fn access_withdrawal_ends_the_stream_during_reattach() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn failed_successor_header_and_terminal_catch_up_share_the_stream_trace() {
+    use super::tests::probe::Probe;
+    use std::{
+        io::{self, Write},
+        sync::{atomic::Ordering, Mutex},
+    };
+    use tracing::instrument::WithSubscriber;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Output {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    for enabled in [false, true] {
+        let (mut open, fixture, relay, _) = open_stream("owner-a").await;
+        let agent_id = open.header.id.to_string();
+        let after = open.after;
+        open.state.event_wake = true;
+        open.queue_live(false);
+        assert!(open.drained_attachment.is_some());
+        let probe = Probe::new(fixture.store.clone());
+        open.state.reads = probe.reads();
+        let output = Output::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(if enabled {
+                "info,cma_agent_event_read=debug"
+            } else {
+                "info"
+            })
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+
+        let trace_id = async {
+            let response = response(open);
+            let trace_id = response
+                .headers()
+                .get("x-cma-agent-event-trace")
+                .map(|header| Uuid::parse_str(header.to_str().unwrap()).unwrap());
+            let mut body = response.into_body().into_data_stream();
+            catch_up(&mut body).await;
+            relay.replace_owner().await;
+            probe.fail_next_snapshot.store(true, Ordering::Relaxed);
+            probe.log_failed.store(true, Ordering::Relaxed);
+            let wire = next(&mut body).await;
+            assert!(wire.contains("event: cma.agent.error"));
+            assert!(wire.contains("\"code\":\"agent_read_unavailable\""));
+            assert!(!wire.contains("private fixture store detail"));
+            assert!(body.next().await.is_none());
+            trace_id
+        }
+        .with_subscriber(subscriber)
+        .await;
+
+        let output = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(trace_id.is_some(), enabled);
+        if let Some(trace_id) = trace_id {
+            let proof = output
+                .lines()
+                .find(|line| line.contains("reattachment fell back to catch-up"))
+                .unwrap_or_else(|| panic!("missing proof record: {output}"));
+            let terminal = output
+                .lines()
+                .find(|line| line.contains("Agent event stream read failed"))
+                .unwrap_or_else(|| panic!("missing terminal record: {output}"));
+            for record in [proof, terminal] {
+                assert!(record.contains(&format!("stream_trace_id={trace_id}")));
+                assert!(record.contains(&format!("after_sequence={after}")));
+            }
+            assert!(proof.contains("outcome=\"proof_read_failed\""), "{proof}");
+            assert!(proof.contains("phase=\"reattach_header\""), "{proof}");
+            assert!(
+                proof.contains("cause=\"resource_store_unavailable\""),
+                "{proof}"
+            );
+            assert!(terminal.contains("phase=\"event_log_page\""), "{terminal}");
+            assert!(terminal.contains("error_frame_emitted=true"), "{terminal}");
+            assert!(!output.contains(&agent_id));
+            assert!(!output.contains("private fixture store detail"));
+        } else {
+            assert!(!output.contains("cma_agent_event_read"));
+        }
+    }
 }

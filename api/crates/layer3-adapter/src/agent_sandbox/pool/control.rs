@@ -3,6 +3,7 @@ use super::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolConfiguration, NativePoolSpec, NativePoolStatus, Result,
 };
+use super::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
 use crate::HomeVolumeAttachment;
 
 /// Durable allocation evidence for a fenced spare drain.
@@ -10,6 +11,8 @@ use crate::HomeVolumeAttachment;
 pub struct NativePoolDrain {
     pub homes: Vec<HomeVolumeAttachment>,
     pub claims: Vec<NativePoolClaim>,
+    /// Assigned Claims whose terminal Sandbox can no longer need the absent pair.
+    pub terminal_claim_uids: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +33,27 @@ pub enum NativePoolRetirement {
 #[async_trait::async_trait]
 pub trait ColdPoolMutationGuard: Send + Sync {
     async fn allows(&self, binding: &NativePoolBinding) -> Result<bool>;
+
+    async fn authorize(&self, binding: &NativePoolBinding, _: &ColdPoolMutation) -> Result<bool> {
+        self.allows(binding).await
+    }
+
+    async fn observe(
+        &self,
+        _: &NativePoolBinding,
+        _: &ColdPoolMutation,
+        response: ColdPoolResponse,
+    ) -> Result<bool> {
+        Ok((200..300).contains(&response.status))
+    }
+
+    async fn marker_confirmed(&self, _: &NativePoolBinding) -> Result<bool> {
+        Ok(true)
+    }
+
+    async fn confirm_absence(&self, _: &NativePoolBinding, _: ColdPoolOperation) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 /// Native pool effects exposed to durable control-plane workers and operators.
@@ -81,6 +105,12 @@ pub trait NativePoolControl: Send + Sync {
     async fn begin_retirement(&self, _binding: &NativePoolBinding) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "native pool retirement is unavailable".into(),
+        ))
+    }
+    /// Read the exact recorded pool name for display after a confirmed drain.
+    async fn retirement_pool_absent(&self, _binding: &NativePoolBinding) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "native retirement pool absence observation is unavailable".into(),
         ))
     }
     /// Drain spare capacity after the marker and a fresh complete durable scan.
@@ -222,6 +252,14 @@ pub trait NativePoolControl: Send + Sync {
             "native pool target fencing is unavailable".into(),
         ))
     }
+    /// Apply a revision authorized by an explicit operator resize.
+    async fn resize_operator_fenced(
+        &self,
+        binding: &NativePoolBinding,
+        target: &super::NativePoolTarget,
+    ) -> Result<NativePoolStatus> {
+        self.resize_fenced(binding, target).await
+    }
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim>;
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
@@ -269,6 +307,9 @@ impl NativePoolControl for AgentSandboxPools {
     async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
         self.begin_retirement(binding).await
     }
+    async fn retirement_pool_absent(&self, binding: &NativePoolBinding) -> Result<bool> {
+        self.retirement_pool_absent(binding).await
+    }
     async fn drain_pool(
         &self,
         binding: &NativePoolBinding,
@@ -282,8 +323,13 @@ impl NativePoolControl for AgentSandboxPools {
         binding: &NativePoolBinding,
         evidence: &NativePoolDrain,
     ) -> Result<NativePoolDrainStatus> {
-        self.request_spare_drain(binding, &evidence.homes, &evidence.claims)
-            .await
+        self.request_spare_drain_with_evidence(
+            binding,
+            &evidence.homes,
+            &evidence.claims,
+            &evidence.terminal_claim_uids,
+        )
+        .await
     }
     async fn retire_pool(
         &self,
@@ -358,6 +404,14 @@ impl NativePoolControl for AgentSandboxPools {
     ) -> Result<NativePoolStatus> {
         self.resize_fenced(binding, target).await
     }
+    async fn resize_operator_fenced(
+        &self,
+        binding: &NativePoolBinding,
+        target: &super::NativePoolTarget,
+    ) -> Result<NativePoolStatus> {
+        self.resize_operator_fenced(binding, target).await
+    }
+
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
         self.claim(request).await
     }

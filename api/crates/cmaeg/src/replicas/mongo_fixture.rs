@@ -29,8 +29,8 @@ use std::sync::Arc;
 mod faults;
 
 pub(crate) struct Fixture {
-    admin: Client,
-    database: String,
+    pub(super) admin: Client,
+    pub(super) database: String,
     uri: String,
     password: String,
     keys: Arc<MasterKeyRing>,
@@ -124,7 +124,7 @@ impl Fixture {
     async fn client(&self, user: &str) -> Client {
         self.client_with_handler(user, None).await
     }
-    async fn client_with_handler(
+    pub(super) async fn client_with_handler(
         &self,
         user: &str,
         handler: Option<EventHandler<CommandEvent>>,

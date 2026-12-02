@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use futures_util::{stream, StreamExt};
 use kube::{
-    api::{DynamicObject, ListParams, Patch, PatchParams},
+    api::{DynamicObject, ListParams},
     ResourceExt,
 };
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,7 @@ impl AgentSandboxPools {
                     config_sha256: &digest,
                 })
                 .await?;
-            let mut outcome = super::admission::DispatchOutcome::default();
+            let mut outcome = self.dispatch_outcome(permit.as_deref());
             let result = self
                 .exact_native_pool(&spec, &mut outcome)
                 .await
@@ -332,7 +332,7 @@ impl AgentSandboxPools {
         let config = model::binding_config(&self.config, binding);
         let desired = model::pool(&config, &binding.spec, &template, replicas)?;
         let permit = self.reserve_target(&binding.config_sha256).await?;
-        let mut outcome = super::admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
         let result = self
             .apply_target(actual, &desired, &mut outcome)
             .await
@@ -372,15 +372,7 @@ impl AgentSandboxPools {
         }
         let patch = json!({"metadata":{"uid":actual.uid(),"resourceVersion":actual.resource_version()},
             "spec":{"replicas":desired.data["spec"]["replicas"]}});
-        let response = self
-            .pools
-            .patch(
-                &actual.name_any(),
-                &PatchParams::default(),
-                &Patch::Merge(patch),
-            )
-            .await;
-        outcome.observe_write(&response);
+        let response = outcome.patch(&self.pools, desired, patch).await?;
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {

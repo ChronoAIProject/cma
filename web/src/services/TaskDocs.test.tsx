@@ -85,3 +85,13 @@ it('uses the Live Sandbox status in the paused task deletion guide', () => {
     guide.getByText(/An environment marked Deleting still occupies a Sandbox slot/),
   ).toBeVisible();
 });
+
+it('points owners to saved-document export and explains the downloaded copy', () => {
+  render(<DocsPage view="find-your-outputs" onNavigate={vi.fn()} />);
+  expect(screen.getByText(/For a document you own/)).toHaveTextContent(
+    'use Export saved document (JSON) when available',
+  );
+  expect(screen.getByText(/The JSON contains the latest saved Markdown/)).toHaveTextContent(
+    'Keep a downloaded copy for access after deletion.',
+  );
+});

@@ -104,7 +104,7 @@ impl layer2_core::sandbox::AgentUpdateRecorder for UnexpectedUpdate {
         _: &AgentId,
         _: u64,
         _: &mut layer2_core::sandbox::AgentMessageAssembly,
-        _: layer3_adapter::ConversationUpdate,
+        _: &layer3_adapter::ConversationUpdate,
         _: String,
     ) -> Result<
         layer2_core::sandbox::AgentUpdateOutcome,

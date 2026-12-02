@@ -274,6 +274,8 @@ it('offers visible read recovery and restores the saved choice before allowing e
   );
   render(draw());
   const retry = await screen.findByRole('button', { name: 'Retry feedback' });
+  expect(screen.getAllByRole('button', { name: 'Retry feedback' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Retry message feedback' })).toBeNull();
   expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
   unavailable = false;
   await userEvent.click(retry);

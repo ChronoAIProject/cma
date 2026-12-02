@@ -99,7 +99,7 @@ for (const [theme, width] of [
     const poolRow = page
       .getByRole('table', { name: 'Current runtime pools' })
       .getByRole('row', { name: 'Warm pool 1000 millicores / 1024 MiB', exact: true });
-    await poolRow.getByRole('button', { name: 'Disable pool', exact: true }).click();
+    await poolRow.getByRole('button', { name: /^Disable pool/ }).click();
     await expect(page.getByText(/Disable pool wp_contract/)).toContainText('from 2 to 0');
     const disableDialog = page.getByRole('dialog', { name: 'Disable warm pool' });
     await expect(disableDialog).toBeVisible();
@@ -110,12 +110,12 @@ for (const [theme, width] of [
     expect(writes).toEqual([]);
     await page.getByRole('button', { name: 'Cancel' }).click();
     expect(writes).toEqual([]);
-    await poolRow.getByRole('button', { name: 'Disable pool', exact: true }).click();
+    await poolRow.getByRole('button', { name: /^Disable pool/ }).click();
     await page.getByRole('button', { name: 'Confirm disable' }).click();
     await expect(page.getByText('Target saved.', { exact: true })).toBeVisible();
     expect(writes).toEqual(['disable']);
     await page.getByRole('tab', { name: 'Sandboxes & usage' }).click();
-    await page.getByRole('button', { name: 'Retire', exact: true }).click();
+    await page.getByRole('button', { name: 'Retire Research Sandbox', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Owner: Alex Chen');
     await page.screenshot({ path: info.outputPath('retirement-owner.png'), fullPage: true });

@@ -22,7 +22,7 @@ const LIMIT: i64 = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hold {
-    ReleaseUnsettled,
+    ReleaseUnsettled(ReleaseUnsettled),
     ReleaseSelected,
     Target,
     Canary,
@@ -32,24 +32,59 @@ pub(crate) enum Hold {
     Sandbox,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReleaseUnsettled {
+    pub(crate) agent: Option<ReleaseHoldCause>,
+    pub(crate) machine: Option<ReleaseHoldCause>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReleaseHoldCause {
+    MissingRecord,
+    InvalidPromotionTimestamp,
+    RecentPromotion,
+}
+
+impl ReleaseHoldCause {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingRecord => "missing_record",
+            Self::InvalidPromotionTimestamp => "invalid_promotion_timestamp",
+            Self::RecentPromotion => "recent_promotion",
+        }
+    }
+}
+
 impl MongoColdPoolRetirements {
     pub(crate) async fn durable_hold(
         &self,
         lease: &SweepLease,
         binding: &NativePoolBinding,
     ) -> Result<Option<Hold>, StoreError> {
-        let lanes = MongoReleasedRuntimes::open(&self.database, &self.deployment)
-            .observation()
-            .await
-            .map_err(|_| unavailable("read both released runtime lanes"))?;
-        let Some(machine) = lanes.1 else {
-            return Ok(Some(Hold::ReleaseUnsettled));
-        };
-        let release_cutoff = lease.lease_started_at.timestamp_millis() / 1000
-            - crate::warm_pools::RELEASE_SETTLE.as_secs() as i64;
-        if let Some(hold) = release_hold([&lanes.0, &machine], binding, release_cutoff) {
+        if let Some(hold) = self.release_evidence_hold(lease, binding).await? {
             return Ok(Some(hold));
         }
+        self.reference_hold(binding).await
+    }
+
+    pub(crate) async fn release_evidence_hold(
+        &self,
+        lease: &SweepLease,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<Hold>, StoreError> {
+        let lanes = MongoReleasedRuntimes::open(&self.database, &self.deployment)
+            .observe_lanes()
+            .await
+            .map_err(|_| unavailable("read both released runtime lanes"))?;
+        let release_cutoff =
+            lease.started_at_seconds() - crate::warm_pools::RELEASE_SETTLE.as_secs() as i64;
+        Ok(release_hold(&lanes, binding, release_cutoff))
+    }
+
+    pub(crate) async fn reference_hold(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<Hold>, StoreError> {
         let target = majority_collection::<Document>(&self.database, native_warm_pools::COLLECTION)
             .find_one(doc! {"plan.deployment": &self.deployment, "$or": [
                 {"plan.config_sha256": &binding.config_sha256},
@@ -136,30 +171,39 @@ impl MongoColdPoolRetirements {
 }
 
 fn release_hold(
-    lanes: [&ReleasedLaneRecord; 2],
+    lanes: &[Option<ReleasedLaneRecord>; 2],
     binding: &NativePoolBinding,
     cutoff: i64,
 ) -> Option<Hold> {
-    for lane in lanes {
-        if same_image(&lane.active.image, &binding.spec.image.uri)
-            || lane
-                .candidate
-                .as_ref()
-                .is_some_and(|candidate| same_image(&candidate.image, &binding.spec.image.uri))
-        {
-            return Some(Hold::ReleaseSelected);
+    let lanes = [lanes[0].as_ref(), lanes[1].as_ref()];
+    if lanes.iter().all(Option::is_some)
+        && lanes.iter().flatten().any(|lane| {
+            same_image(&lane.active.image, &binding.spec.image.uri)
+                || lane
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|candidate| same_image(&candidate.image, &binding.spec.image.uri))
+        })
+    {
+        return Some(Hold::ReleaseSelected);
+    }
+    let [agent, machine] = lanes.map(|lane| {
+        let Some(lane) = lane else {
+            return Some(ReleaseHoldCause::MissingRecord);
+        };
+        match seconds_from_rfc3339(&lane.active.promoted_at) {
+            None => Some(ReleaseHoldCause::InvalidPromotionTimestamp),
+            Some(seconds) if seconds > cutoff.max(0) as u64 => {
+                Some(ReleaseHoldCause::RecentPromotion)
+            }
+            Some(_) => None,
         }
-    }
-    if lanes.iter().any(|lane| {
-        seconds_from_rfc3339(&lane.active.promoted_at)
-            .is_none_or(|seconds| seconds > cutoff.max(0) as u64)
-    }) {
-        return Some(Hold::ReleaseUnsettled);
-    }
-    None
+    });
+    (agent.is_some() || machine.is_some())
+        .then_some(Hold::ReleaseUnsettled(ReleaseUnsettled { agent, machine }))
 }
 
-fn same_image(left: &str, right: &str) -> bool {
+pub(crate) fn same_image(left: &str, right: &str) -> bool {
     left == right
         || canary_admission::image_digest(left)
             .zip(canary_admission::image_digest(right))

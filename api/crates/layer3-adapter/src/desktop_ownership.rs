@@ -38,6 +38,22 @@ impl DesktopOpenError {
 /// Absence is unsupported; it must never select a legacy stream as a fallback.
 #[async_trait::async_trait]
 pub trait DesktopOwnedRuntime: Send + Sync {
+    /// An advisory read for discovery. Older receivers keep the existing descriptor contract.
+    async fn check_readiness(
+        &self,
+        _: &crate::RuntimeHandle,
+        _: &str,
+        expected_boot: Option<&str>,
+        _: Option<&crate::RuntimeStatusRequest>,
+    ) -> crate::Result<()> {
+        if expected_boot.is_some() {
+            return Err(crate::AdapterError::Unavailable(
+                "desktop readiness did not prove the runtime boot".into(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn challenge(
         &self,
         handle: &crate::RuntimeHandle,

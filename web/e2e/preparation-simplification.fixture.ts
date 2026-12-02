@@ -4,7 +4,11 @@ import { redesignHomeFixture } from './redesign-home.fixture';
 
 export const acceptedAt = '2026-11-22T05:58:00Z';
 export const progressAt = '2026-11-22T05:59:00Z';
-export async function preparationFixture(page: Page, baseURL: string) {
+export async function preparationFixture(
+  page: Page,
+  baseURL: string,
+  firstProgressAt = progressAt,
+) {
   const local = await redesignHomeFixture(page, baseURL, 'empty');
   let bound = false;
   let failed = false;
@@ -17,7 +21,7 @@ export async function preparationFixture(page: Page, baseURL: string) {
       phase: 'sandbox_ready',
       status: 'running',
       message: 'Recorded progress',
-      occurred_at: progressAt,
+      occurred_at: firstProgressAt,
     },
   ];
   const writes: { body: string; key?: string }[] = [];
@@ -52,7 +56,7 @@ export async function preparationFixture(page: Page, baseURL: string) {
   return {
     ...local,
     creates: writes,
-    report: (phase: string, status: 'running' | 'ready', occurredAt: string) => {
+    report: (phase: string, status: 'running' | 'ready' | 'failed', occurredAt: string) => {
       events.push({
         sequence: events.length + 1,
         phase,
@@ -73,8 +77,9 @@ export async function preparationFixture(page: Page, baseURL: string) {
     readError: (value: boolean) => {
       readError = value;
     },
-    complete: () => {
+    complete: (taskStarted = true) => {
       completed = true;
+      if (!taskStarted) return;
       local.boundary.agent = {
         ...local.boundary.agent,
         status: 'ready',

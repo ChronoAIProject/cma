@@ -77,6 +77,14 @@ pub(super) async fn with_member_permit<T>(
     admission: Option<AdmittedTransaction>,
     attempt: impl Future<Output = T>,
 ) -> T {
+    with_member_permit_until_settled(admission, attempt, |_| true).await
+}
+
+pub(super) async fn with_member_permit_until_settled<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: impl Future<Output = T>,
+    settled: impl FnOnce(&T) -> bool,
+) -> T {
     let Some(AdmittedTransaction { session_id, guard }) = admission else {
         return attempt.await;
     };
@@ -84,7 +92,9 @@ pub(super) async fn with_member_permit<T>(
     let result = ADMITTED_SESSION
         .scope((session_id, permit_id), attempt)
         .await;
-    guard.disarm();
+    if settled(&result) {
+        guard.disarm();
+    }
     result
 }
 

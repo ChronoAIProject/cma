@@ -220,7 +220,8 @@ async fn route_request(
                 .await
                 .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))
         } else {
-            relay.destination(&id).await
+            let peer_live_id = diagnostic.as_ref().and_then(RelayDiagnostic::peer_live_id);
+            relay.destination_for_request(&id, peer_live_id).await
         };
         if let Some(phase) = owner_phase {
             phase.finish(if destination.is_ok() {

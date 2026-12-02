@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::dispatch_audit::{DispatchAudit, NativePoolAuditMode, NativePoolAuditRequest};
 use super::{AgentSandboxPools, NativePoolBinding, Result};
 
 /// Identity shared by pool selection and the eventual durable Claim request.
@@ -13,6 +14,34 @@ pub struct NativePoolAllocation<'a> {
 /// uncertain dispatch retains its record until its outcome is reconciled.
 #[async_trait::async_trait]
 pub trait NativePoolAdmissionFence: Send + Sync {
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        None
+    }
+    async fn append_dispatch_audit(
+        &self,
+        _permit: &str,
+        _writer: &str,
+        _request: &NativePoolAuditRequest,
+    ) -> Result<()> {
+        Err(super::rejected("native pool dispatch audit is unavailable"))
+    }
+    async fn finish_dispatch_send(
+        &self,
+        _permit: &str,
+        _writer: &str,
+        _audit_id: &str,
+        _sequence: i64,
+    ) -> Result<()> {
+        Err(super::rejected("native pool dispatch audit is unavailable"))
+    }
+    async fn seal_dispatch_audit(
+        &self,
+        _permit: &str,
+        _writer: &str,
+        _sequence: i64,
+    ) -> Result<()> {
+        Err(super::rejected("native pool dispatch audit is unavailable"))
+    }
     async fn reserve(&self, allocation: &NativePoolAllocation<'_>) -> Result<String>;
     async fn reserve_target(&self, config_sha256: &str) -> Result<String>;
     async fn selected(&self, permit: &str, binding: &NativePoolBinding) -> Result<()>;
@@ -29,6 +58,7 @@ pub trait NativePoolAdmissionFence: Send + Sync {
 
 #[derive(Default)]
 pub(super) struct DispatchOutcome {
+    pub(super) audit: Option<DispatchAudit>,
     acknowledged: bool,
     pub uncertain: bool,
 }
@@ -48,6 +78,22 @@ impl DispatchOutcome {
 }
 
 impl AgentSandboxPools {
+    pub(super) fn dispatch_outcome(&self, permit: Option<&str>) -> DispatchOutcome {
+        let audit = self
+            .admission
+            .as_ref()
+            .zip(permit)
+            .and_then(|(admission, permit)| {
+                admission
+                    .dispatch_audit_mode()
+                    .map(|mode| DispatchAudit::new(admission.clone(), permit, mode))
+            });
+        DispatchOutcome {
+            audit,
+            ..DispatchOutcome::default()
+        }
+    }
+
     pub(in crate::agent_sandbox) fn set_admission(
         &mut self,
         admission: Arc<dyn NativePoolAdmissionFence>,
@@ -75,6 +121,7 @@ impl AgentSandboxPools {
         result: Result<NativePoolBinding>,
         outcome: &DispatchOutcome,
     ) -> Result<NativePoolBinding> {
+        outcome.seal_audit().await?;
         if let Some((admission, permit)) = self.admission.as_ref().zip(permit.as_deref()) {
             match &result {
                 Ok(binding) if !outcome.uncertain => admission.selected(permit, binding).await?,
@@ -108,6 +155,7 @@ impl AgentSandboxPools {
         outcome: &DispatchOutcome,
         result: Result<T>,
     ) -> Result<T> {
+        outcome.seal_audit().await?;
         if let Some((admission, permit)) = self.admission.as_ref().zip(permit.as_deref()) {
             if outcome.can_release(result.is_ok()) {
                 admission.release(permit).await?;

@@ -103,7 +103,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
                 &agent.id,
                 3,
                 &mut assembly,
-                ConversationUpdate::Said(update),
+                &ConversationUpdate::Said(update),
                 crate::now_rfc3339(),
             )
             .await
@@ -114,7 +114,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
             &agent.id,
             3,
             &mut assembly,
-            refusal(&working),
+            &refusal(&working),
             crate::now_rfc3339(),
         )
         .await
@@ -176,7 +176,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
             &agent.id,
             3,
             &mut assembly,
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             crate::now_rfc3339(),
         )
         .await

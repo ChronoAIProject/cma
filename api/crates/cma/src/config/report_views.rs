@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ViewPolicy {
+    pub receipts_enabled: bool,
     pub enabled: bool,
     pub aggregate_projections_enabled: bool,
     pub allocation_rollups_enabled: bool,
@@ -17,6 +18,7 @@ pub(crate) struct ViewPolicy {
 impl Default for ViewPolicy {
     fn default() -> Self {
         Self {
+            receipts_enabled: false,
             enabled: false,
             aggregate_projections_enabled: false,
             allocation_rollups_enabled: false,
@@ -185,6 +187,7 @@ impl ViewPolicy {
             return Err("usage freshness must be shorter than retention".into());
         }
         Ok(Self {
+            receipts_enabled: boolean(lookup, "CHRONO_USAGE_RECEIPTS_ENABLED")?,
             enabled,
             aggregate_projections_enabled,
             allocation_rollups_enabled,

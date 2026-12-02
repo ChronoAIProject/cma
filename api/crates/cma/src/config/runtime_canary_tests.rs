@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::{configured, TemporaryEntry};
+use super::{configured, Config, TemporaryEntry};
 use crate::config::runtime::RuntimeConfig;
 
 const CATALOG: &str = "CHRONO_RUNTIME_CANARY_RELEASES";
@@ -47,6 +47,17 @@ fn native_runtime_with(
     catalog: Option<&str>,
     overrides: &[(&str, &str)],
 ) -> Result<RuntimeConfig, String> {
+    native_config(catalog, overrides).map(|config| config.runtime)
+}
+
+pub(super) fn agent_catalog() -> String {
+    json!([agent()]).to_string()
+}
+
+pub(super) fn native_config(
+    catalog: Option<&str>,
+    overrides: &[(&str, &str)],
+) -> Result<Config, String> {
     let key = TemporaryEntry::file(b"native-control-key-fixture-padding-0000");
     let machine = format!(
         "registry.example/fixture/global-desktop@sha256:{}",
@@ -66,7 +77,7 @@ fn native_runtime_with(
     ];
     env.extend(catalog.map(|value| (CATALOG, value)));
     env.extend_from_slice(overrides);
-    configured(&env).map(|config| config.runtime)
+    configured(&env)
 }
 
 pub(crate) fn desktop_canary_config(cpu: u32, memory: u32, enabled: bool) -> RuntimeConfig {

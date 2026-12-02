@@ -1,9 +1,13 @@
 import { Picker } from '../ui/Picker';
 import type { SetStateAction } from 'react';
 import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
-import { Presence } from '../ui/Presence';
 import { Input } from '../ui/Input';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import { inlineResultSentence } from './model';
+import { EFFORT_STOPS } from '../agent/settingsChoices';
+import { PERMISSION_CHOICES } from '../agent/permissionModes';
+import { unknownEffortLabel, unknownPermissionLabel } from '../vocabulary/agentSettings';
 
 export function InlineTargetStep({
   value,
@@ -17,6 +21,8 @@ export function InlineTargetStep({
   readonly onChange: (value: SetStateAction<TriggerContent>) => void;
 }) {
   const target = value.target.inline as TriggerInlineTarget;
+  const model = target.agent.model ?? '';
+  const modelError = errors['target.inline.agent.model'];
   const updateTarget = (next: SetStateAction<TriggerInlineTarget>) =>
     onChange((current) => ({
       ...current,
@@ -29,6 +35,7 @@ export function InlineTargetStep({
     updateTarget((current) => ({ ...current, agent: { ...current.agent, ...patch } }));
   const workspace = target.workspace ?? {};
   const repository = workspace.repository;
+  const repositoryUrl = repository?.url ?? '';
   const setRepository = (next: { url: string; ref?: string } | undefined) =>
     updateTarget((current) => ({
       ...current,
@@ -41,32 +48,37 @@ export function InlineTargetStep({
           {errors['target.inline.image']}
         </p>
       )}
-      <div className="trigger-field">
-        <label htmlFor="trigger-inline-model">Model</label>
-        <Input
-          id="trigger-inline-model"
-          value={target.agent.model ?? ''}
-          disabled={disabled}
-          placeholder="Deployment default"
-          onChange={(event) => updateAgent({ model: event.target.value || undefined })}
-        />
-      </div>
+      <FormField
+        id="trigger-inline-model"
+        label="Model"
+        className="trigger-field"
+        hint={modelError === undefined ? 'Leave blank to use the deployment default.' : undefined}
+        hintClassName="trigger-caption"
+        errorClassName="trigger-error"
+        announceError
+        revision={model}
+        state={fieldState(model, modelError)}
+      >
+        {(binding) => (
+          <Input
+            {...binding}
+            value={model}
+            disabled={disabled}
+            placeholder="Deployment default"
+            onChange={(event) => updateAgent({ model: event.target.value || undefined })}
+          />
+        )}
+      </FormField>
       <div className="trigger-field">
         <label htmlFor="trigger-inline-reasoning">Reasoning effort</label>
         <Picker
           id="trigger-inline-reasoning"
           value={target.agent.reasoning_effort}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              reasoning_effort: choice as typeof target.agent.reasoning_effort,
-            })
-          }
+          onChange={(reasoning_effort) => updateAgent({ reasoning_effort })}
           label="Reasoning effort"
-          options={(['minimal', 'low', 'medium', 'high', 'x_high'] as const).map((effort) => ({
-            value: effort,
-            label: effort,
-          }))}
+          options={EFFORT_STOPS}
+          unknownValueLabel={unknownEffortLabel}
         />
       </div>
       <div className="trigger-field">
@@ -75,16 +87,10 @@ export function InlineTargetStep({
           id="trigger-inline-permission"
           value={target.agent.permission_mode}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              permission_mode: choice as typeof target.agent.permission_mode,
-            })
-          }
+          onChange={(permission_mode) => updateAgent({ permission_mode })}
           label="Permission level"
-          options={[
-            { value: 'guarded', label: 'Guarded' },
-            { value: 'autonomous', label: 'Autonomous' },
-          ]}
+          options={PERMISSION_CHOICES}
+          unknownValueLabel={unknownPermissionLabel}
         />
       </div>
       <div className="trigger-field">
@@ -130,40 +136,43 @@ export function InlineTargetStep({
           onChange={(event) => updateAgent({ system_prompt: event.target.value })}
         />
       </div>
-      <div className="trigger-field">
-        <label htmlFor="trigger-inline-repository">GitHub repository (optional)</label>
-        <Input
-          id="trigger-inline-repository"
-          value={repository?.url ?? ''}
-          disabled={disabled}
-          placeholder="https://github.com/org/repository"
-          aria-invalid={errors['target.inline.workspace.repository'] !== undefined}
-          onChange={(event) => {
-            const url = event.target.value;
-            setRepository(url === '' ? undefined : { url, ref: repository?.ref });
-          }}
-        />
-        <Input
-          aria-label="GitHub repository ref"
-          value={repository?.ref ?? ''}
-          disabled={disabled || repository === undefined}
-          placeholder="main (optional)"
-          onChange={(event) =>
-            setRepository(
-              repository === undefined
-                ? undefined
-                : { url: repository.url, ref: event.target.value || undefined },
-            )
-          }
-        />
-        <Presence>
-          {errors['target.inline.workspace.repository'] === undefined ? null : (
-            <p className="trigger-error" role="alert">
-              {errors['target.inline.workspace.repository']}
-            </p>
-          )}
-        </Presence>
-      </div>
+      <FormField
+        id="trigger-inline-repository"
+        label="GitHub repository (optional)"
+        className="trigger-field"
+        errorClassName="trigger-error"
+        announceError
+        revision={repositoryUrl}
+        state={fieldState(repositoryUrl, errors['target.inline.workspace.repository'])}
+      >
+        {(binding) => (
+          <>
+            <Input
+              {...binding}
+              value={repositoryUrl}
+              disabled={disabled}
+              placeholder="https://github.com/org/repository"
+              onChange={(event) => {
+                const url = event.target.value;
+                setRepository(url === '' ? undefined : { url, ref: repository?.ref });
+              }}
+            />
+            <Input
+              aria-label="GitHub repository ref"
+              value={repository?.ref ?? ''}
+              disabled={disabled || repository === undefined}
+              placeholder="main (optional)"
+              onChange={(event) =>
+                setRepository(
+                  repository === undefined
+                    ? undefined
+                    : { url: repository.url, ref: event.target.value || undefined },
+                )
+              }
+            />
+          </>
+        )}
+      </FormField>
       <p className="trigger-result" role="status">
         {inlineResultSentence(target)}
       </p>

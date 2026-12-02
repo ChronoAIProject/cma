@@ -266,9 +266,21 @@ pub(in crate::store) async fn protects_pool(
         filter.insert("input.request.machine_included", true);
     } else {
         filter.insert("input.request.machine_included", doc! { "$ne": true });
-        filter.insert(
-            "$or",
-            [
+        let branches = if capacity.is_some() {
+            // On a same-image Standard retirement, any active managed Standard
+            // admission targeting this image—including unpinned default-Agent
+            // operations—can select the pool unless its immutable admitted
+            // capacity differs.
+            vec![
+                doc! {"input.resolved_image": image},
+                doc! {"repository_access_pin.runtime_image": image},
+                doc! {
+                    "input.resolved_image": mongodb::bson::Bson::Null,
+                    "repository_access_pin": mongodb::bson::Bson::Null,
+                },
+            ]
+        } else {
+            vec![
                 doc! {"input.resolved_image": image, "input.request.desktop": true},
                 doc! {
                     "input.resolved_image": image,
@@ -278,12 +290,13 @@ pub(in crate::store) async fn protects_pool(
                     "repository_access_pin.runtime_image": image,
                     "input.behavior": {"$in": ["managed_repository", "repository_choice"]},
                 },
-            ],
-        );
+            ]
+        };
+        filter.insert("$or", branches);
     }
     if let Some(capacity) = capacity {
         // The admitted capacity is immutable. A differently sized operation
-        // on the same released Desktop image cannot select this exact pool.
+        // on the same released image cannot select this exact pool.
         // Legacy records without a pin must still defer retirement.
         const MAX_ADMISSIONS: i64 = 10_000;
         let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)

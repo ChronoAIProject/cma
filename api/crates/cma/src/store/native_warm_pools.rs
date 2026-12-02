@@ -400,35 +400,15 @@ impl PoolTargetStore for MongoNativeWarmPools {
         body: &ResizeWarmPoolBody,
         operator_choice: bool,
     ) -> Result<PoolTarget, WarmPoolError> {
-        let mut filter = self.scope();
-        filter.extend(doc! {"_id":id,"revision":body.expected_revision as i64,"retiring":{"$ne":true},"retired":{"$ne":true},"lease_until":{"$lte":DateTime::now()}});
-        let mut fields = doc! {"target_replicas":i64::from(body.target_replicas),
-        "error":mongodb::bson::Bson::Null,"reconciliation_failure":mongodb::bson::Bson::Null,"reconcile_after":DateTime::from_millis(0)};
-        if operator_choice {
-            // Same fenced write as the count, so the decision is never ahead of it.
-            filter.insert("machine", true);
-            fields.insert(
-                "operator_replicas",
-                doc! {"replicas":i64::from(body.target_replicas),"at":DateTime::now()},
-            );
-        }
-        let update = doc! {"$set":fields,"$inc":{"revision":1_i64}};
-        let updated = self
-            .targets
-            .find_one_and_update(filter, update)
-            .return_document(ReturnDocument::After)
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?;
-        match updated {
-            Some(target) => validate(target),
-            None => {
-                if self.find(id).await?.is_none() {
-                    Err(WarmPoolError::NotFound)
-                } else {
-                    Err(WarmPoolError::Conflict)
-                }
-            }
-        }
+        self.resize_target(id, body, operator_choice).await
+    }
+
+    async fn request_reconcile(
+        &self,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        self.request_reconcile_target(id, expected_revision).await
     }
 
     async fn latest_machine_operator_replicas(

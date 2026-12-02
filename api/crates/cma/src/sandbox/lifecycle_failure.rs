@@ -85,7 +85,7 @@ impl LifecycleAttempt {
         Self {
             phase,
             id: Uuid::new_v4(),
-            agent_hash: agent.map(|id| format!("{:x}", Sha256::digest(id.as_str().as_bytes()))),
+            agent_hash: agent.map(agent_hash),
             started: Instant::now(),
             continuation: Arc::new(AtomicU8::new(0)),
             workspace_wait_revision: None,
@@ -254,6 +254,10 @@ impl LifecycleAttempt {
             },
         )
     }
+}
+
+pub(super) fn agent_hash(id: &AgentId) -> String {
+    format!("{:x}", Sha256::digest(id.as_str().as_bytes()))
 }
 
 /// Only generated correlations, closed codes and bounded numeric fields can

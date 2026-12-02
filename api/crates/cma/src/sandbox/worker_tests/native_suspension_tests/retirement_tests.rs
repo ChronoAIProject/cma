@@ -20,33 +20,7 @@ pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::
     )
     .await
     .unwrap();
-    let mut agent =
-        lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    let launch = fixture
-        .backend
-        .snapshot()
-        .await
-        .agents
-        .into_values()
-        .next()
-        .unwrap();
-    agent
-        .work
-        .receipts
-        .push(layer2_core::sandbox::AgentWorkReceipt {
-            step: layer2_core::sandbox::AgentWorkStep::OpenConversation,
-            operation_id: launch.operation_id,
-            request_sha256: launch.request_sha256,
-            completed_at: rfc3339_at(now),
-        });
-    let revision = agent.revision;
-    agent.revision += 1;
-    fixture
-        .harness
-        .store
-        .save_agent(revision, agent.clone())
-        .await
-        .unwrap();
+    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
     fixture
         .harness
         .store

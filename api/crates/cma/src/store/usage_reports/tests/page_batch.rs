@@ -104,9 +104,17 @@ async fn report_pages_keep_lookahead_and_avoid_default_batch_get_more() {
                 .unwrap();
             assert_eq!(take_counts(&commands), (1, 0), "page limit {limit}");
             let end = (offset + usize::from(limit)).min(rows.len());
+            let expected: Vec<_> = rows[offset..end]
+                .iter()
+                .cloned()
+                .map(|mut row| {
+                    row.lifecycle = Some(UsageMetricLifecycle::unavailable());
+                    row
+                })
+                .collect();
             assert_eq!(
                 serde_json::to_value(&page.items).unwrap(),
-                serde_json::to_value(&rows[offset..end]).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
                 "page limit {limit}, offset {offset}"
             );
             assert_eq!(page.total_count, rows.len() as u64);

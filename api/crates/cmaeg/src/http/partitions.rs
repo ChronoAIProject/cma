@@ -5,7 +5,7 @@ use super::{
 use crate::{
     auth::Creator,
     channels::management::{self, ManagementError, ManagementState},
-    providers::{ConversationInspection, ProviderError},
+    providers::{ConversationInspection, ProviderError, ResetAdvice},
 };
 use axum::{
     extract::{Path, Query, State},
@@ -32,6 +32,8 @@ pub struct PartitionInspection {
     pub consumer_id: String,
     pub transport_conversation_id: String,
     pub mapping: ConversationInspection,
+    /// Current reset eligibility. The write still checks the expected version and mapping.
+    pub reset_advice: ResetAdvice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_profile_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,7 +119,7 @@ async fn read(
         &query.partition_key,
     );
     let revised = loaded.definition.secrets.profile_revisions.is_some() && consumer.id.is_default();
-    let assigned = if revised {
+    let (assigned, reset_pending) = if revised {
         let channel = state
             .resolver
             .resolve_current(channel_id.as_str())
@@ -133,18 +135,17 @@ async fn read(
                 actual: Some(channel.version),
             });
         }
-        Some(
-            crate::channels::profile_assignment::execution_channel(
-                &state.resolver,
-                channel,
-                consumer.id,
-                &conversation,
-            )
-            .await
-            .map_err(|_| ManagementError::NotFound)?,
+        let (assigned, pending) = crate::channels::profile_assignment::partition_execution(
+            &state.resolver,
+            channel,
+            consumer.id,
+            &conversation,
         )
+        .await
+        .map_err(|_| ManagementError::NotFound)?;
+        (Some(assigned), pending)
     } else {
-        None
+        (None, false)
     };
     let selected = assigned
         .as_ref()
@@ -155,7 +156,7 @@ async fn read(
             "provider credential unavailable".into(),
         ))
     })?;
-    let mapping = state
+    let mut mapping = state
         .providers
         .inspect_conversation(
             &selected.provider.slug,
@@ -165,6 +166,17 @@ async fn read(
         )
         .await
         .map_err(ManagementError::Provider)?;
+    let reset_advice = if revised && !state.profile_revisions_enabled {
+        ResetAdvice::blocked("partition_reset_disabled")
+    } else if reset_pending
+        || loaded.definition.mutation.is_some()
+        || selected.provider.binding_id != consumer.provider.binding_id
+    {
+        // Source advice alone cannot establish eligibility for a profile transfer.
+        ResetAdvice::blocked("partition_reset_eligibility_unknown")
+    } else {
+        reset_advice(mapping.reset_advice.take())
+    };
     let desired_profile_drift = if revised {
         state
             .providers
@@ -192,9 +204,26 @@ async fn read(
         consumer_id: consumer.id.to_string(),
         transport_conversation_id: conversation.to_string(),
         mapping,
+        reset_advice,
         assigned_profile_digest,
         desired_profile_drift,
     })
+}
+
+fn reset_advice(upstream: Option<ResetAdvice>) -> ResetAdvice {
+    match upstream {
+        Some(advice) if advice.eligible && advice.reason.is_none() => advice,
+        Some(advice)
+            if !advice.eligible
+                && advice
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| super::partition_resets::REFUSALS.contains(&reason)) =>
+        {
+            advice
+        }
+        _ => ResetAdvice::blocked("partition_reset_eligibility_unknown"),
+    }
 }
 
 pub(super) fn conversation_id(

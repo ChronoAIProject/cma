@@ -309,7 +309,7 @@ impl AgentObservationStore for MongoAgentObservation {
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
     ) -> Result<
-        Vec<Result<layer2_core::sandbox::agent_io::AdmittedAgentCommand, AgentReadError>>,
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
         AgentReadError,
     > {
         if ids.is_empty() || ids.len() > MAX_OBSERVATION_COHORT || !self.coordinator.is_ready() {
@@ -338,7 +338,12 @@ impl AgentObservationStore for MongoAgentObservation {
                 .response_id
                 .clone()
                 .ok_or_else(|| unavailable("command response absent"))?;
-            if records.insert(id, record).is_some() {
+            let review_required = super::agent_commands::command_requires_review(&record, &row);
+            let command = layer2_core::sandbox::agent_observation::ObservedCommand {
+                record,
+                review_required,
+            };
+            if records.insert(id, command).is_some() {
                 return Err(unavailable("duplicate response command"));
             }
         }
