@@ -118,11 +118,6 @@ async fn apply(
         return Ok((acceptance, None, false));
     }
 
-    if request.observed_process.is_none() {
-        return Err(ApplyError::Domain(
-            AgentControlStoreError::RestartEvidenceRequired,
-        ));
-    }
     let (mut next, acceptance, logs) = plan(&current, request).map_err(ApplyError::Domain)?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current

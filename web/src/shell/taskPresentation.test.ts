@@ -12,9 +12,9 @@ it('uses an unfinished image rotation even when the Sandbox still reports Active
     lifecycle: {
       ...sandbox.lifecycle!,
       operation: {
-        purpose: 'image_rotation' as const,
-        phase: 'conversation_reopen',
-        startedAt: sandbox.updatedAt,
+        opId: 'update-operation',
+        opKind: 'update_sandbox_image' as const,
+        phase: 'executing' as const,
       },
     },
   };
@@ -30,14 +30,14 @@ it('uses an unfinished image rotation even when the Sandbox still reports Active
 
 it('respects a reported pause or revival instead of interpreting it as image rotation', () => {
   const sandbox = sandboxFixture('rotating');
-  for (const purpose of ['pause', 'revive'] as const) {
+  for (const opKind of ['pause_sandbox', 'revive_sandbox'] as const) {
     const presentation = taskPresentation(
       agent,
       {
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { purpose, phase: 'pending', startedAt: sandbox.updatedAt },
+          operation: { opId: opKind, opKind, phase: 'executing' },
         },
       },
       'fresh',

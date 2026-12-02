@@ -3,6 +3,7 @@
 pub(crate) mod agent_process_proof;
 mod agent_scheduler;
 mod agent_skills;
+pub(crate) use agent_skills::validate_skill_selection;
 mod agent_worker;
 pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
 mod capacity_scheduler;
@@ -85,7 +86,7 @@ pub(crate) use worker_tests::exercise_native_retirement_finality;
 #[cfg(test)]
 pub(crate) use worker_tests::exercise_runtime_update_reopen_http;
 #[cfg(test)]
-pub(crate) use worker_tests::restart_retirement_capture_fixture;
+pub(crate) use worker_tests::sealed_retirement_worker;
 #[cfg(test)]
 pub(crate) use worker_tests::{
     seed_sandbox_profile_with_capacity, ActionLog, MemoryCredentials, WorkspaceRecorder,
