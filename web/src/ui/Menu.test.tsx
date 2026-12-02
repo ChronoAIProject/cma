@@ -1,12 +1,83 @@
+import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Menu } from './Menu';
+import { Modal } from './Modal';
 import { Presence } from './Presence';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it.each([false, true])(
+  'continues modal Tab order from the portalled menu (Shift: %s)',
+  async (shift) => {
+    const close = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Modal open title="Filters" onClose={vi.fn()}>
+        <button>Previous field</button>
+        <Menu
+          open
+          anchor={<button>Options</button>}
+          items={[{ id: 'one', label: 'One' }]}
+          onSelect={vi.fn()}
+          onClose={close}
+        />
+        <button>Next field</button>
+      </Modal>,
+    );
+    expect(screen.getByRole('menuitem', { name: 'One' })).toHaveFocus();
+    await user.tab({ shift });
+    expect(close).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole('button', { name: shift ? 'Previous field' : 'Next field' }),
+    ).toHaveFocus();
+  },
+);
+
+function InlineMenu() {
+  const [open, setOpen] = useState(true);
+  return (
+    <Menu
+      open={open}
+      anchor={<button>Options</button>}
+      items={[{ id: 'one', label: 'One' }]}
+      onSelect={vi.fn()}
+      onClose={() => setOpen(false)}
+    />
+  );
+}
+
+it('continues page Tab order when a menu has no enclosing plate', async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <InlineMenu />
+      <button>Next field</button>
+    </>,
+  );
+  expect(screen.getByRole('menuitem')).toHaveFocus();
+  await user.tab();
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+});
+
+it('preserves the focus reached by an outside pointer', async () => {
+  const user = userEvent.setup();
+  render(
+    <Modal open title="Filters" onClose={vi.fn()}>
+      <InlineMenu />
+      <button>Other filter</button>
+    </Modal>,
+  );
+  expect(screen.getByRole('menuitem')).toHaveFocus();
+  const other = screen.getByRole('button', { name: 'Other filter' });
+  await user.click(other);
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(other).toHaveFocus();
 });
 
 it('keeps an unavailable action and its reason keyboard reachable without admitting the command', async () => {
