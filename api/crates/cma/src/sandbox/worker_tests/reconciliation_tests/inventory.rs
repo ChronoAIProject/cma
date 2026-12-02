@@ -27,7 +27,7 @@ impl RetainedHomes {
         home.bind(HomeVolumeReceipt {
             volume_id: home.request.volume_id.clone(),
             request_sha256: home.request.computed_sha256(),
-            storage_reference: "fixture-home".into(),
+            storage_reference: format!("fixture-home-{}", home.request.volume_id),
             storage_generation: "original-generation".into(),
             native_authority: None,
         })
@@ -35,6 +35,82 @@ impl RetainedHomes {
         self.0.lock().unwrap().push(home.attachment().unwrap());
         home
     }
+}
+
+impl MongoReconciliation {
+    pub(super) async fn provision_next(
+        &self,
+        sandbox: &Sandbox,
+        adapter: &dyn SandboxAdapter,
+    ) -> (layer2_core::sandbox::SandboxHome, RuntimeHandle) {
+        let home = self.homes.retained_home(&sandbox.id);
+        let mut spec = sandbox_spec(sandbox, "test").unwrap();
+        spec.home_volume = Some(Box::new(home.attachment().unwrap()));
+        let request = layer3_adapter::RuntimeProvisionRequest::new(2, spec);
+        let handle = adapter.provision_runtime(&request).await.unwrap();
+        (home, handle)
+    }
+
+    pub(super) async fn ready_successor(
+        &self,
+        sandbox: &mut Sandbox,
+        old: &RuntimeHandle,
+    ) -> RuntimeHandle {
+        let adapter = self.harness.adapter.as_ref();
+        let (home, handle) = self.provision_next(sandbox, adapter).await;
+        let (_, mut request) = self
+            .harness
+            .backend
+            .bootstrap_requests()
+            .into_iter()
+            .find(|(runtime, _)| runtime == old)
+            .unwrap();
+        let status = adapter.runtime_status(&handle).await.unwrap();
+        assert_eq!(status.generation, 2);
+        assert_ne!(&handle, old);
+        let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+            None,
+            format!("fixture-generation-2:{}", sandbox.id),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-worker".into(),
+            layer2_core::seconds_from_rfc3339(&sandbox.updated_at).unwrap() as i64 * 1_000,
+        )
+        .unwrap();
+        request.request.rt_op_id = lease
+            .effect_keys(sandbox.id.as_str())
+            .supervisor_operation_key("bootstrap-runtime")
+            .to_string();
+        let identity = &mut request.provenance.as_mut().unwrap().runtime;
+        identity.generation = status.generation;
+        identity.home_identity = home.attachment().unwrap().identity().unwrap();
+        identity.boot_id = status.boot_id.clone();
+        adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+        let status = adapter.runtime_status(&handle).await.unwrap();
+        assert!(status.installation_ready && status.credential_ready);
+        sandbox.lifecycle.home = Some(Box::new(home));
+        let binding = sandbox.runtime.as_mut().unwrap();
+        binding.runtime_id = handle.0.clone();
+        binding.provision_generation = Some(status.generation);
+        binding.boot_id = Some(status.boot_id);
+        sandbox.lifecycle.runtime_generation_high_water = status.generation;
+        handle
+    }
+}
+
+pub(super) async fn adopted_status(
+    adapter: &dyn SandboxAdapter,
+    sandbox: &Sandbox,
+) -> layer3_adapter::RuntimeStatus {
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let handle = RuntimeHandle::new(binding.runtime_id.clone());
+    let adoption = layer3_adapter::RuntimeAdoptionRequest::new(
+        binding.provision_generation.unwrap(),
+        handle.clone(),
+        sandbox_spec(sandbox, "test").unwrap(),
+    )
+    .with_expected_image(&binding.runtime_version);
+    assert!(adapter.adopt_runtime(&adoption).await.unwrap().is_some());
+    adapter.runtime_status(&handle).await.unwrap()
 }
 
 #[async_trait::async_trait]
