@@ -1,5 +1,4 @@
 import {
-  focusManager,
   hashKey,
   skipToken,
   useQuery,
@@ -10,6 +9,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { observeAuthority, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
+import { subscribeForeground } from './foreground';
 import { useQuerySession } from './queryIdentity';
 
 export interface AuthorizedIdentity {
@@ -141,15 +141,7 @@ export function useAuthorizedQuery<Value>(
 
   useEffect(() => {
     if (!enabled) return;
-    const foreground = () => {
-      if (visible()) check();
-    };
-    const unsubscribe = focusManager.subscribe(foreground);
-    window.addEventListener('focus', foreground);
-    return () => {
-      unsubscribe();
-      window.removeEventListener('focus', foreground);
-    };
+    return subscribeForeground(() => check());
   }, [check, enabled]);
 
   useEffect(() => {
