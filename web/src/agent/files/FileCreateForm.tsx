@@ -1,4 +1,4 @@
-import { useId, useRef, type Ref } from 'react';
+import { useId, useRef, type Ref, type RefObject } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 
@@ -18,6 +18,7 @@ export function fileNameIssue(name: string): string | undefined {
 export function FileCreateForm({
   ref,
   kind,
+  inputRef,
   renameFrom,
   name,
   busy,
@@ -27,6 +28,7 @@ export function FileCreateForm({
 }: {
   readonly ref?: Ref<HTMLFormElement>;
   readonly kind: 'file' | 'directory';
+  readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly renameFrom?: string;
   readonly name: string;
   readonly busy: boolean;
@@ -37,7 +39,8 @@ export function FileCreateForm({
   const renaming = renameFrom !== undefined;
   const label = renaming ? 'New file name' : kind === 'directory' ? 'Folder name' : 'File name';
   const errorId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const localInput = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? localInput;
   const issue =
     fileNameIssue(name) ??
     (renaming && /[\u007f-\u009f]/u.test(name)
