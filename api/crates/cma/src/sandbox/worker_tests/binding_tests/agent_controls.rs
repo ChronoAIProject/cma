@@ -6,7 +6,7 @@ use crate::agent_manager::takeover::{
 use crate::outbox::authority::StoredHomeAuthority;
 use crate::outbox::home::{tests::settle_claimed_home, HomeRelease};
 use crate::sandbox::{
-    agent_worker::ScopedAgentOperations,
+    agent_worker::support::effects::ScopedAgentOperations,
     credential::{tests::RoutedCredentialProvider, SandboxCredentialCustody},
     funding::NoopFundingAdapter,
     native_image_update::NativeImageUpdate,
