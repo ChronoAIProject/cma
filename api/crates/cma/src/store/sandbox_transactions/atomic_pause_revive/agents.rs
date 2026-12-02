@@ -11,6 +11,9 @@ use mongodb::ClientSession;
 
 use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 
+#[path = "agents/retained_attachment.rs"]
+pub(super) mod retained_attachment;
+
 impl MongoSandboxStore {
     pub(super) async fn retained_agents_in_scope(
         &self,
@@ -176,23 +179,15 @@ impl MongoSandboxStore {
             TransactionLogError::Driver(error) => ApplyError::Driver(error),
         })?;
         if publication.attachment() == Some(None) {
-            let mut filter = identity;
-            filter.insert(
-                "revision",
-                signed(after.revision, "Agent revision").map_err(corrupt)?,
-            );
-            filter.insert("status", after.status.name());
-            let result = scope
-                .update_one(
-                    &self.agents,
-                    filter,
-                    doc! {"$unset": {"runtime_attachment": ""}},
-                )
-                .await
-                .map_err(ApplyError::Driver)?;
-            if result.matched_count != 1 {
-                return Err(conflict());
+            let child_fence = match identity.get("op_lease.op_fence") {
+                Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
+                Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
+                _ => None,
             }
+            .filter(|fence| *fence > 0)
+            .ok_or_else(conflict)?;
+            self.clear_retained_agent_attachment_in_scope(scope, after, child_fence)
+                .await?;
         }
         Ok(())
     }

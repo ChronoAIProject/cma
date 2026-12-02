@@ -640,3 +640,9 @@ async fn verify_provider_permit_readback(
         .unwrap();
     assert_eq!(read(store, &rollback, action).await.unwrap(), None);
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_revive_attachment_detach_refuses_stale_child_fence() {
+    super::super::agents::retained_attachment::verify_retained_attachment_guard().await;
+}
