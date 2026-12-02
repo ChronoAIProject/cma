@@ -208,6 +208,63 @@ async fn global_and_unknown_time_windows_use_ordered_indexes() {
     db.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires disposable replica-set MongoDB"]
+async fn fractional_channel_bounds_match_with_or_without_channel_index() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (client, name) = observing_client(commands.clone()).await;
+    let db = client.database(&name);
+    let second = DateTime::now().timestamp_millis().div_euclid(1_000) - 60;
+    let at = |offset| DateTime::from_millis(second * 1_000 + offset);
+    let exact = at(0).try_to_rfc3339_string().unwrap();
+    let whole = exact.strip_suffix('Z').unwrap();
+    let after = format!("{whole}.000001Z");
+    let later = format!("{whole}.000002Z");
+    let end = at(2).try_to_rfc3339_string().unwrap();
+    db.collection::<Document>(ACTIVITY)
+        .insert_many([
+            channel_row(0, at(0), "cli", "update"),
+            channel_row(1, at(1), "cli", "update"),
+            channel_row(2, at(2), "cli", "update"),
+        ])
+        .await
+        .unwrap();
+
+    for indexed in [false, true] {
+        if indexed {
+            prepare_page_indexes(&db).await;
+        }
+        let app = fixture(&client, &name, Router::new()).await;
+        for (from, before, expected) in [
+            (&exact, &after, Some(0)),
+            (&after, &end, Some(1)),
+            (&after, &later, None),
+        ] {
+            let page = activity_page(
+                &app,
+                &format!(
+                    "{ACTIVITY_PATH}?channel=cli&recorded_from={from}&recorded_before={before}"
+                ),
+            )
+            .await;
+            let ids = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected.map(|id| row(id).id.0).as_slice());
+            assert!(page["next"].is_null());
+        }
+        let finds = std::mem::take(&mut *commands.lock().unwrap());
+        assert_eq!(finds.len(), 3);
+        for find in finds {
+            assert_eq!(find.get_str("hint").ok(), indexed.then_some(CHANNEL_INDEX));
+        }
+    }
+    db.drop().await.unwrap();
+}
+
 async fn observing_client(commands: Arc<Mutex<Vec<Document>>>) -> (Client, String) {
     let seen = commands;
     let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
