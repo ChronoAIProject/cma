@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Menu, type MenuEntry } from '../ui/Menu';
-import { MenuRow } from '../ui/MenuRow';
 import { MoreActions } from '../ui/MoreActions';
 import { Modal } from '../ui/Modal';
 import { Popover } from '../ui/Popover';
@@ -173,6 +172,7 @@ function ScrimExample() {
 }
 
 function MenuRowsExample() {
+  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('rename');
   const entries: readonly MenuEntry[] = [
     ...menuItems,
@@ -189,17 +189,22 @@ function MenuRowsExample() {
   ];
   return (
     <Sample state="Label, selected, disabled, separator, destructive, and choices">
-      <div role="menu" aria-label="Example menu rows">
-        {entries.map((entry) => (
-          <MenuRow
-            key={entry.id}
-            entry={entry}
-            selected={entry.id === selected}
-            choosing
-            onSelect={setSelected}
-          />
-        ))}
-      </div>
+      <Menu
+        open={open}
+        items={entries}
+        selectedId={selected}
+        label="Example menu rows"
+        onClose={() => setOpen(false)}
+        onSelect={(id) => {
+          setSelected(id);
+          setOpen(false);
+        }}
+        anchor={
+          <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            Open menu rows
+          </Button>
+        }
+      />
     </Sample>
   );
 }

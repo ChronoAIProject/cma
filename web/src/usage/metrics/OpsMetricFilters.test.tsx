@@ -21,7 +21,7 @@ it('offers only dropdown filters, preserves Custom validation and clears to defa
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Custom (up to 30 days)' }));
   fireEvent.change(screen.getByLabelText('Usage range from'), {
     target: { value: '2020-01-01T00:00' },
   });
@@ -119,7 +119,7 @@ it.each([' Live', 'Live '])('finds a status with surrounding whitespace %j', asy
   );
   await actor.click(screen.getByRole('button', { name: 'Usage Sandbox status' }));
   await actor.type(screen.getByRole('textbox', { name: 'Search usage sandbox status' }), search);
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Live' }));
+  await actor.click(screen.getByRole('option', { name: 'Live' }));
   await actor.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   expect(apply).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
 });

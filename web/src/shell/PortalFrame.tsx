@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth/context';
 import { ProfileMenu } from '../profile/ProfileMenu';
+import { RouteBoundary } from '../routing/RouteBoundary';
 import type { AppRoute } from '../routing/routes';
 import { serviceFor } from '../services/ServiceMenu';
 import { AppFrame } from './AppFrame';
@@ -86,7 +87,7 @@ export function PortalFrame({
           className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
           data-layout={fullWidth ? 'workspace' : undefined}
         >
-          {children}
+          <RouteBoundary route={route}>{children}</RouteBoundary>
         </Content>
       }
     />
