@@ -287,8 +287,11 @@ impl AgentWorkState {
     }
 
     pub fn is_settled(&self) -> bool {
-        self.op_lease.is_none()
-            && self.cleanup_debt.is_empty()
+        self.op_lease.is_none() && self.is_settled_except_operation_lease()
+    }
+
+    pub(super) fn is_settled_except_operation_lease(&self) -> bool {
+        self.cleanup_debt.is_empty()
             && self.cleanup_not_before.is_none()
             && self.pending_skill().is_none()
     }

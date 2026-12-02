@@ -10,8 +10,255 @@ pub(crate) use reopen_refusal::exercise_runtime_update_reopen_http;
 
 #[path = "runtime_update_reopen_release_race.rs"]
 mod release_race;
-#[path = "runtime_update_worker_tests.rs"]
-mod worker_fixture;
+pub(super) mod worker_fixture {
+    // Add a shared driver around the existing provider and routed effects.
+    include!("runtime_update_worker_tests.rs");
+
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) struct MigrationRuntime {
+        adapter: Arc<UpdateRuntime>,
+        worker: Arc<SandboxWorker>,
+        store: Arc<MongoSandboxStore>,
+        custody: Arc<MongoSandboxCredentialStore>,
+        effects: UpdateEffects,
+    }
+
+    impl MigrationRuntime {
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn new(
+            store: Arc<MongoSandboxStore>,
+            custody: Arc<MongoSandboxCredentialStore>,
+            sandbox: &Sandbox,
+            agent: &Agent,
+        ) -> Self {
+            let adapter = Arc::new(UpdateRuntime::new(sandbox, agent, false));
+            Box::pin(Self::attach(store, custody, adapter)).await
+        }
+
+        async fn attach(
+            store: Arc<MongoSandboxStore>,
+            custody: Arc<MongoSandboxCredentialStore>,
+            adapter: Arc<UpdateRuntime>,
+        ) -> Self {
+            let worker = retained_worker(store.clone(), adapter.clone()).await;
+            let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
+                .await
+                .credentials;
+            let effects = UpdateEffects(NativeImageUpdate::new(
+                store.clone(),
+                adapter.clone(),
+                Arc::new(NoopFundingAdapter),
+                credentials,
+                custody.clone(),
+                "test".into(),
+            ));
+            Self {
+                adapter,
+                worker,
+                store,
+                custody,
+                effects,
+            }
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn restart(
+            &self,
+        ) -> Self {
+            Box::pin(Self::attach(
+                self.store.clone(),
+                self.custody.clone(),
+                self.adapter.clone(),
+            ))
+            .await
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn lose_launch_reply(&self) {
+            self.adapter.lose_next_upgrade_reply();
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn accept_batch_reply(&self) {
+            self.adapter.accept_next_batch_reply();
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn hold_launch(
+            &self,
+            hold: bool,
+        ) {
+            self.adapter.hold_upgrade.store(hold, Ordering::SeqCst);
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn refuse_status(
+            &self,
+            refuse: bool,
+        ) {
+            self.adapter.refuse_status.store(refuse, Ordering::SeqCst);
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn allow_rollback(&self) {
+            self.adapter.allow_fence.store(true, Ordering::SeqCst);
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn topology(
+            &self,
+        ) -> impl Eq + std::fmt::Debug {
+            self.adapter.topology()
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn mutations(
+            &self,
+        ) -> (usize, usize, usize, usize) {
+            self.adapter.mutations()
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn pause(
+            &self,
+            active: &Sandbox,
+        ) -> (Sandbox, OperationContext) {
+            let pause = self.store.admit_updated_sandbox_pause_fixture(active).await;
+            let pausing = self.store.get_sandbox(&active.id).await.unwrap().unwrap();
+            assert_eq!(pausing.status, SandboxStatus::Pausing);
+            assert_eq!(pausing.in_flight_operation(), Some(&pause.lease));
+            let reply = Box::pin(in_fixture_placement(
+                &self.store,
+                &pause,
+                self.worker.execute_retained_pause(&self.store, &pause),
+            ))
+            .await
+            .unwrap_or_else(|_| panic!("the fixture runtime must accept retained Pause"));
+            assert_eq!(
+                self.worker.publish_admitted_pause(
+                    &self.store, &pause, reply, &layer2_core::now_rfc3339(),
+                ).await.unwrap(),
+                Confirmed::Applied(()),
+            );
+            let paused = self.store.get_sandbox(&active.id).await.unwrap().unwrap();
+            assert_eq!(paused.status, SandboxStatus::Paused);
+            (paused, pause)
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn revive(
+            &self,
+            revive: &OperationContext,
+        ) -> Sandbox {
+            let receipt = Box::pin(retained_fixture_scope(
+                &self.store,
+                revive,
+                "2",
+                self.worker
+                    .execute_retained_revive(&self.store, revive, None, &self.custody),
+            ))
+            .await
+            .unwrap_or_else(|_| panic!("the retained runtime must reopen"));
+            let now = self
+                .store
+                .sandbox_phases("reviving")
+                .server_time_ms()
+                .await
+                .unwrap();
+            assert_eq!(
+                receipt
+                    .publish(&self.store, revive, now, &layer2_core::now_rfc3339())
+                    .await
+                    .unwrap(),
+                Confirmed::Applied(()),
+            );
+            self.store
+                .get_sandbox(&revive.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn update(
+            &self,
+            claim: &OperationContext,
+        ) -> Outcome {
+            Box::pin(execute_fixture_update(
+                &self.worker,
+                &self.store,
+                claim,
+                &self.effects,
+            ))
+            .await
+            .unwrap()
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn assert_rollback_refuses_wrong_child_operation(
+            &self,
+            db: &mongodb::Database,
+            ctx: &OperationContext,
+            child: &Agent,
+        ) {
+            use mongodb::bson::{doc, Document};
+
+            let (proof, receipt) = Box::pin(in_fixture_placement(
+                &self.store,
+                ctx,
+                self.effects.fence_and_confirm(ctx),
+            ))
+            .await
+            .unwrap()
+            .expect("the anchored boot returned a rollback receipt");
+            assert!(matches!(&receipt, ImageUpdateRollbackReceipt::Reopened(_)));
+
+            let sandboxes = db.collection::<Document>("sandboxes");
+            let sandbox_id = doc! {"_id": ctx.sandbox_id.as_str()};
+            let parent = sandboxes
+                .find_one(sandbox_id.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            let agents = db.collection::<Document>("agents");
+            let child_id = doc! {"_id": child.id.as_str()};
+            let original = agents.find_one(child_id.clone()).await.unwrap().unwrap();
+            let mut other_lease = child.operation_lease().unwrap().clone();
+            other_lease.op_id = "fixture-unrelated-image-update".into();
+            assert_ne!(other_lease.op_id, ctx.lease.op_id);
+            let switched = agents
+                .update_one(
+                    child_id.clone(),
+                    doc! {"$set": {"op_lease.op_id": &other_lease.op_id}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(switched.modified_count, 1);
+            let current = self.store.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(current.operation_lease(), Some(&other_lease));
+            assert_eq!(current.status, child.status);
+            assert_eq!(current.revision, child.revision);
+            assert_eq!(current.conversation, child.conversation);
+            let wrong_child = agents.find_one(child_id.clone()).await.unwrap().unwrap();
+
+            let result = self
+                .effects
+                .commit_phase_r(ctx, proof, receipt, RollbackCause::EffectRefused)
+                .await;
+            assert!(
+                matches!(result, Err(SandboxStoreError::Conflict)),
+                "expected Conflict for the unrelated child operation, got {result:?}"
+            );
+            assert_eq!(sandboxes.find_one(sandbox_id).await.unwrap(), Some(parent));
+            assert_eq!(
+                agents.find_one(child_id.clone()).await.unwrap(),
+                Some(wrong_child)
+            );
+            let restored = agents
+                .update_one(
+                    child_id.clone(),
+                    doc! {"$set": {"op_lease.op_id": &ctx.lease.op_id}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(restored.modified_count, 1);
+            assert_eq!(agents.find_one(child_id).await.unwrap(), Some(original));
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn retry(
+            &self,
+            claim: &OperationContext,
+        ) -> OperationContext {
+            wait_for_retry(&self.store, claim).await
+        }
+    }
+}
 
 mod b4_mongo_contracts {
     use super::worker_fixture;
@@ -56,107 +303,160 @@ mod b4_mongo_contracts {
 
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-async fn active() -> (Fixture, Sandbox, SystemTime) {
-    let mut fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    (fixture, active, now)
-}
-
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
-    use layer3_adapter::hosted::HostedBackend;
+    use crate::sandbox::funding::NoopFundingAdapter;
+    use crate::sandbox::native_image_update::NativeImageUpdate;
+    use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
+    use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+    use crate::store::runtime_canary::CanaryPolicy;
+    use crate::store::sandbox_maintenance::retained_transition::{
+        RetainedRuntimeGrant, RetainedRuntimeGrantPolicy,
+    };
+    use layer2_core::sandbox::RetainedRuntimeTransitionRequest;
+    use layer3_adapter::RetainedStartupPolicyControl;
+    use mongodb::bson::{doc, DateTime, Document};
 
-    let (f, active, mut now) = active().await;
-    let paused = f.pause(&active, &mut now).await;
-    let binding = paused.lifecycle.suspended_runtime.as_deref().unwrap();
+    let (client, name, store) = database().await;
+    let db = client.database(&name);
+    let store = Arc::new(store);
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let paused = store
+        .seed_retained_paused_sandbox("sbx-restarted-predecessor")
+        .await;
+    let binding = paused.retained_runtime_binding().unwrap();
     let request =
         crate::sandbox::runtime_attachment::retained_runtime_request(&paused, binding, "test")
             .unwrap();
-    let predecessor = f
-        .adapter(&runtime_image())
-        .retained_startup_policy()
-        .unwrap()
+    let home = request.spec.home_volume.as_ref().unwrap();
+    let adapter = Arc::new(RestartedPredecessor {
+        request: request.clone(),
+        stopped: layer3_adapter::RetainedStartupPolicyPredecessor {
+            uid: home
+                .receipt
+                .native_authority
+                .as_ref()
+                .unwrap()
+                .sandbox_uid
+                .clone(),
+            resource_version: "17".into(),
+            request_sha256: "a".repeat(64),
+            home_identity: home.identity().unwrap(),
+            image: binding.runtime_version.clone(),
+            generation: request.generation,
+            journal_recovery: false,
+        },
+        boot: Mutex::new(None),
+        inspections: AtomicUsize::new(0),
+    });
+    let predecessor = adapter
         .inspect_retained_startup_policy(&request)
         .await
         .unwrap();
-    let mut admitted = paused.clone();
-    let lease = ActiveOpLease::successor(
-        paused.operation_lease(),
-        "retained-restarted-predecessor".into(),
-        MajorOpKind::ReviveSandbox,
-        "fixture-member".into(),
-        i64::try_from(
-            now.duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-        )
-        .unwrap(),
+    let grant = RetainedRuntimeGrant {
+        request: RetainedRuntimeTransitionRequest {
+            sandbox_id: paused.id.clone(),
+            owner: paused.owner.clone(),
+            expected_revision: paused.revision,
+            grant_id: uuid::Uuid::new_v4().simple().to_string(),
+            policy_revision: 1,
+            target_image: predecessor.image.clone(),
+            target_config_digest: format!("sha256:{}", "c".repeat(64)),
+            journal_recovery: true,
+            predecessor,
+        },
+        release_key: "fixture-retained-release".into(),
+        catalog_sha256: "c".repeat(64),
+        owner_scope_sha256: "d".repeat(64),
+        issued_by: SubjectId("fixture-operator".into()),
+        consent_sha256: "e".repeat(64),
+        custody_sha256: "f".repeat(64),
+        expires_at: DateTime::from_millis(DateTime::now().timestamp_millis() + 120_000),
+        receipt: None,
+        aborted_at: None,
+    };
+    CanaryPolicy::configure_retained(
+        &db,
+        0,
+        true,
+        grant.catalog_sha256.clone(),
+        grant.owner_scope_sha256.clone(),
     )
+    .await
     .unwrap();
-    let receipt = admitted
-        .begin_retained_runtime_transition(
-            layer2_core::sandbox::RetainedRuntimeTransitionRequest {
-                sandbox_id: paused.id.clone(),
-                owner: paused.owner.clone(),
-                expected_revision: paused.revision,
-                grant_id: "retained-restarted-predecessor".into(),
-                policy_revision: 1,
-                target_image: predecessor.image.clone(),
-                target_config_digest: format!("sha256:{}", "c".repeat(64)),
-                journal_recovery: true,
-                predecessor,
-            },
-            &[],
-            rfc3339_at(now),
-            lease.clone(),
+    store
+        .issue_retained_runtime_grant(&db, &grant)
+        .await
+        .unwrap();
+    let receipt = store
+        .redeem_retained_runtime_grant(
+            &db,
+            grant.request.clone(),
+            Some(RetainedRuntimeGrantPolicy {
+                release_key: &grant.release_key,
+                catalog_sha256: &grant.catalog_sha256,
+                owner_scope_sha256: &grant.owner_scope_sha256,
+                target_image: &grant.request.target_image,
+                target_config_digest: &grant.request.target_config_digest,
+            }),
+        )
+        .await
+        .unwrap();
+    let shard = layer2_core::sandbox_shard_id(paused.id.as_str());
+    let admission = store
+        .read_admitted_sandbox_operation(&paused.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admission.lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(admission.lease.phase, OpExecPhase::Executing);
+    assert_eq!(admission.lease.op_id, receipt.operation_id);
+
+    let rows = db.collection::<Document>("sandboxes");
+    let filter = doc! {"_id": paused.id.as_str()};
+    let admitted = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    let boot = "b".repeat(32);
+    assert_ne!(binding.boot_id.as_deref(), Some(boot.as_str()));
+    *adapter.boot.lock().unwrap() = Some(boot.clone());
+    let custody =
+        Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let effects = RetainedSandboxEffects {
+        worker: Arc::downgrade(&worker),
+        store: store.clone(),
+        managed_credentials: None,
+        credential_store: custody.clone(),
+        image_update: NativeImageUpdate::new(
+            store.clone(),
+            adapter.clone(),
+            Arc::new(NoopFundingAdapter),
+            Harness::new(Vec::new(), 0, Duration::from_secs(60))
+                .await
+                .credentials,
+            custody,
+            "test".into(),
+        ),
+    };
+    worker
+        .install_scoped_operations(
+            store.clone(),
+            SandboxReceiver(Arc::new(RestartedPredecessorReceiver)),
+            effects,
         )
         .unwrap();
-    f.harness
-        .store
-        .save_sandbox(paused.revision, admitted)
-        .await
-        .unwrap();
+    assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 0);
 
-    let previous = f.backend.request().await;
-    f.backend
-        .resume(&request.handle, &previous, &previous)
-        .await
-        .unwrap();
-    let before = f.backend.calls.snapshot().len();
-    now += Duration::from_secs(6);
-    f.step(&paused.id, now, &runtime_image()).await;
-
-    let calls = f.backend.calls.snapshot();
-    assert!(calls[before..]
-        .iter()
-        .any(|call| call == "inspect-retained-predecessor"));
-    assert!(!calls[before..]
-        .iter()
-        .any(|call| matches!(call.as_str(), "suspend" | "upgrade" | "resume")));
-    assert_eq!(f.backend.snapshot().await.request, previous);
-    let pending = f.harness.stored(&paused.id).await;
+    assert_eq!(adapter.inspections.load(Ordering::SeqCst), 2);
+    assert_eq!(adapter.request, request);
+    assert_eq!(*adapter.boot.lock().unwrap(), Some(boot));
+    assert_eq!(rows.find_one(filter).await.unwrap(), Some(admitted));
+    let pending = store.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert_eq!(
         pending.admitted_retained_runtime_transition(),
         Some(&receipt)
     );
-    assert_eq!(pending.in_flight_operation(), Some(&lease));
+    assert_eq!(pending.in_flight_operation(), Some(&admission.lease));
     assert!(pending.runtime.is_none());
     assert!(pending.lifecycle.runtime_provision.is_none());
     assert_eq!(pending.lifecycle.home, paused.lifecycle.home);
@@ -164,6 +464,139 @@ async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
         pending.lifecycle.suspended_runtime,
         paused.lifecycle.suspended_runtime
     );
+    assert_eq!(
+        store
+            .redeem_retained_runtime_grant(&db, grant.request, None)
+            .await
+            .unwrap(),
+        receipt
+    );
+    db.drop().await.unwrap();
+}
+
+struct RestartedPredecessorReceiver;
+
+#[async_trait::async_trait]
+impl crate::sandbox::worker::SandboxReceiverCustody for RestartedPredecessorReceiver {
+    async fn confirm_operation(
+        &self,
+        _: &layer2_core::agent_ownership::WorkScope<'_>,
+        _: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<Option<crate::agent_manager::takeover::SandboxOperationAuthority>, SandboxStoreError>
+    {
+        Ok(None)
+    }
+}
+
+struct RestartedPredecessor {
+    request: layer3_adapter::RuntimeAdoptionRequest,
+    stopped: layer3_adapter::RetainedStartupPolicyPredecessor,
+    boot: Mutex<Option<String>>,
+    inspections: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for RestartedPredecessor {
+    fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+        Default::default()
+    }
+
+    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl> {
+        Some(self)
+    }
+
+    async fn provision(
+        &self,
+        _: &layer3_adapter::SandboxSpec,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("the running replacement must not be provisioned")
+    }
+
+    async fn resources(
+        &self,
+        _: &RuntimeHandle,
+    ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+        panic!("the running replacement must not enter an operation")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("the running replacement must not be deleted")
+    }
+
+    async fn teardown_retained_runtime(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("the running replacement's retained Home must not be deleted")
+    }
+
+    async fn reconnect_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: u64,
+        _: &layer3_adapter::AgentOpenRequest,
+        _: &str,
+        _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+        panic!("the running replacement must not reopen an Agent")
+    }
+
+    async fn prepare_runtime_transition(
+        &self,
+        _: &layer3_adapter::RuntimeAdoptionRequest,
+        _: &str,
+        _: layer3_adapter::RuntimeTransitionAction,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeTransitionPermit> {
+        panic!("the running replacement must not reserve Suspend or Resume")
+    }
+
+    async fn suspend_runtime_with_permit(
+        &self,
+        _: &layer3_adapter::RuntimeAdoptionRequest,
+        _: &layer3_adapter::RuntimeTransitionPermit,
+    ) -> layer3_adapter::Result<()> {
+        panic!("the running replacement must not be suspended")
+    }
+
+    async fn resume_runtime_with_permit(
+        &self,
+        _: &layer3_adapter::RuntimeAdoptionRequest,
+        _: &layer3_adapter::RuntimeProvisionRequest,
+        _: &layer3_adapter::RuntimeTransitionPermit,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("the running replacement must not be resumed")
+    }
+}
+
+#[async_trait::async_trait]
+impl layer3_adapter::RetainedStartupPolicyControl for RestartedPredecessor {
+    async fn inspect_retained_startup_policy(
+        &self,
+        request: &layer3_adapter::RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::RetainedStartupPolicyPredecessor> {
+        assert_eq!(request, &self.request);
+        self.inspections.fetch_add(1, Ordering::SeqCst);
+        if self.boot.lock().unwrap().is_some() {
+            return Err(layer3_adapter::AdapterError::Rejected(
+                "provider has a running boot".into(),
+            ));
+        }
+        Ok(self.stopped.clone())
+    }
+
+    async fn upgrade_retained_runtime_policy(
+        &self,
+        _: &layer3_adapter::RuntimeAdoptionRequest,
+        _: &layer3_adapter::RuntimeProvisionRequest,
+        _: &layer3_adapter::RetainedStartupPolicyUpgrade<'_>,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("the running replacement must not be upgraded")
+    }
+
+    async fn verify_retained_startup_policy(
+        &self,
+        _: &RuntimeHandle,
+        _: &layer3_adapter::RetainedStartupPolicyReadback<'_>,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeStartupPolicyObservation> {
+        panic!("no upgrade was dispatched")
+    }
 }
 
 #[tokio::test]

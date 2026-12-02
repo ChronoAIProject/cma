@@ -323,15 +323,16 @@ fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyErro
             MajorOpKind::StopAgent,
             MajorOpKind::RestartAgent,
             MajorOpKind::DeleteAgent,
+            MajorOpKind::PauseSandbox,
+            MajorOpKind::ReviveSandbox,
+            MajorOpKind::UpdateSandboxImage,
         ],
     )?;
     let revision = number(row, "revision")?;
-    let active_lease = lease.is_some_and(|lease| {
-        text(row, "agent_settled_operation.operation_id").ok() != Some(lease.op_id.as_str())
-            || number(row, "agent_settled_operation.op_fence").ok() != Some(lease.op_fence)
-            || !number(row, "agent_settled_operation.observation_generation")
-                .is_ok_and(|observed| observed > 0 && observed <= revision)
-    });
+    let active_lease = match lease {
+        Some(lease) => !agent_lease_settled(row, status, &lease, revision, cleanup)?,
+        None => false,
+    };
     Ok(!queued.is_empty()
         || (status != AgentStatus::Deleted && present(row, "record.conversation.active_turn"))
         || operation
@@ -346,6 +347,51 @@ fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyErro
                 | AgentStatus::Failed
                 | AgentStatus::Deleted
         ))
+}
+
+fn agent_lease_settled(
+    row: &Document,
+    status: AgentStatus,
+    lease: &ActiveOpLease,
+    revision: u64,
+    cleanup: &[Bson],
+) -> Result<bool, ApplyError> {
+    if text(row, "agent_settled_operation.operation_id").ok() != Some(lease.op_id.as_str())
+        || number(row, "agent_settled_operation.op_fence").ok() != Some(lease.op_fence)
+        || !number(row, "agent_settled_operation.observation_generation")
+            .is_ok_and(|observed| observed > 0 && observed <= revision)
+    {
+        return Ok(false);
+    }
+    if !matches!(
+        lease.op_kind,
+        MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+    ) {
+        return Ok(true);
+    }
+    if status != AgentStatus::Ready
+        || lease.phase != OpExecPhase::Executing
+        || lease.originating_fence() != lease.op_fence
+        || present(row, "record.conversation.turn_timeout")
+        || !cleanup.is_empty()
+        || present(row, "record.work.cleanup_not_before")
+    {
+        return Ok(false);
+    }
+    let last_skill = match get(row, "record.work.live_skills") {
+        Some(Bson::Array(skills)) => skills.last(),
+        None => None,
+        _ => return Err(invalid()),
+    };
+    match last_skill {
+        None => Ok(true),
+        Some(Bson::Document(skill)) => match text(skill, "status")? {
+            "installed" | "failed" => Ok(true),
+            "pending" => Ok(false),
+            _ => Err(invalid()),
+        },
+        _ => Err(invalid()),
+    }
 }
 
 pub(super) fn command(row: &Document) -> Result<RuntimeActivityRecord, ApplyError> {
