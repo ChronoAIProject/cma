@@ -111,6 +111,148 @@ async fn predecessor_interrupted_preparation_remains_started_across_restarts() {
     }
 }
 
+#[tokio::test]
+async fn predecessor_preproof_preparation_verifies_the_previous_archive_before_retrying() {
+    for profile in [true, false] {
+        for boundary in [
+            "previous_extracted",
+            "new_extracted",
+            "receipt_staged",
+            "changed_original",
+        ] {
+            let (config, request) = fixture(profile).await;
+            let parent = root(&config, &request).unwrap();
+            let target = parent.join(&request.skill.id);
+            let stage = staging(&parent, &request);
+            let proof = proof_path(&config, &request).unwrap();
+            let original = request.upgrade.as_ref().unwrap();
+            let receipt = AgentSkillInstallReceipt::from_request(&request);
+            let client = reqwest::Client::new();
+            let note = target.join("owner-note");
+            std::fs::write(&note, b"owner data through retry").unwrap();
+            preparation::begin(&proof, &request).unwrap();
+            std::fs::create_dir_all(&stage).unwrap();
+            crate::skills::install_prepared(
+                &config,
+                &client,
+                &original.previous,
+                &stage.join("previous"),
+            )
+            .await
+            .unwrap();
+            if boundary != "previous_extracted" {
+                crate::skills::install_prepared(
+                    &config,
+                    &client,
+                    &request.skill,
+                    &stage.join("new"),
+                )
+                .await
+                .unwrap();
+            }
+            if matches!(boundary, "receipt_staged" | "changed_original") {
+                crate::agent_skill_install::write_receipt(
+                    &tree::directory(&stage.join("new")).unwrap(),
+                    &receipt,
+                )
+                .unwrap();
+            }
+            if boundary == "changed_original" {
+                // Even a matching staged comparison must not override the exact archive.
+                std::fs::write(target.join("SKILL.md"), b"owner changed the original").unwrap();
+                std::fs::write(
+                    stage.join("previous/SKILL.md"),
+                    b"owner changed the original",
+                )
+                .unwrap();
+            }
+            let stage_before = tree::directory(&stage).unwrap();
+            let operation = Operation::install_agent_skill(&request);
+            let store = Store::new(config.clone(), None);
+            store
+                .admit(1, std::slice::from_ref(&operation))
+                .await
+                .unwrap();
+            assert!(matches!(
+                store
+                    .begin::<AgentSkillInstallReceipt>(&operation)
+                    .await
+                    .unwrap(),
+                Begin::New(_)
+            ));
+            drop(store);
+
+            let supervisor = restart_supervisor(&config).await;
+            let store = Store::new(config.clone(), None);
+            if boundary == "changed_original" {
+                retry_started_upgrade(&store, &operation, &config, &request).await;
+                assert!(
+                    matches!(store.begin::<AgentSkillInstallReceipt>(&operation).await.unwrap(), Begin::Failed(error) if !error.retryable && error.code == "agent_skill_upgrade_recovery_conflict")
+                );
+                assert_eq!(
+                    std::fs::read(target.join("SKILL.md")).unwrap(),
+                    b"owner changed the original"
+                );
+                assert_eq!(
+                    std::fs::read(stage.join("previous/SKILL.md")).unwrap(),
+                    b"owner changed the original"
+                );
+                tree::require_directory(&tree::directory(&stage).unwrap(), &stage_before).unwrap();
+            } else {
+                let error = install(&config, &client, &request).await.unwrap_err();
+                assert!(
+                    error.retryable && error.code == "agent_skill_upgrade_unavailable",
+                    "{boundary}: {error:?}"
+                );
+                assert!(matches!(
+                    store
+                        .begin::<AgentSkillInstallReceipt>(&operation)
+                        .await
+                        .unwrap(),
+                    Begin::Started(_)
+                ));
+                assert_eq!(
+                    std::fs::read(target.join("SKILL.md")).unwrap(),
+                    b"# Research 1.0\n"
+                );
+                assert!(!stage.exists());
+                let isolated =
+                    stage.with_file_name(format!("{}-interrupted", request.request_sha256));
+                tree::require_directory(&tree::directory(&isolated).unwrap(), &stage_before)
+                    .unwrap();
+            }
+            assert!(!proof.exists());
+            assert!(proof.with_extension("attempt-1").is_file());
+            assert_eq!(
+                tree::read_receipt(&tree::directory(&target).unwrap()).unwrap(),
+                original.previous_receipt
+            );
+            assert_eq!(std::fs::read(&note).unwrap(), b"owner data through retry");
+            drop(store);
+            drop(supervisor);
+            if boundary != "changed_original" {
+                let supervisor = restart_supervisor(&config).await;
+                let store = Store::new(config.clone(), None);
+                retry_started_upgrade(&store, &operation, &config, &request).await;
+                assert!(
+                    matches!(store.begin::<AgentSkillInstallReceipt>(&operation).await.unwrap(), Begin::Completed(replayed) if replayed == receipt)
+                );
+                assert_eq!(
+                    std::fs::read(target.join("SKILL.md")).unwrap(),
+                    b"# Research 1.1\n"
+                );
+                assert_eq!(
+                    std::fs::read(stage.join("new/owner-note")).unwrap(),
+                    b"owner data through retry"
+                );
+                drop(store);
+                drop(supervisor);
+            }
+            cleanup(&config);
+        }
+    }
+}
+
 async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
     let owner_edited = matches!(
         case,

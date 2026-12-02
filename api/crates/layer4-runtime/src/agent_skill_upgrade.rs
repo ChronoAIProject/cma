@@ -160,13 +160,14 @@ async fn replace(
     let receipt_matches = tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt);
     let proof = load_proof(&evidence, request);
     let predecessor = predecessor::recover(
-        config,
+        (config, client),
         request,
         (&parent, &skills, &installed),
         (&default_stage, &evidence),
         (&proof, receipt_matches.then_some(&receipt)),
         check,
-    )?;
+    )
+    .await?;
     if receipt_matches {
         let (published, pending_exchange) =
             Stage::verify_publication(&reservation_path, &skills, &installed)

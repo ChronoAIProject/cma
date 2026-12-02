@@ -11,6 +11,7 @@ use crate::{
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
@@ -52,14 +53,15 @@ pub(super) fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Res
 
 /// The predecessor journal has a request-bound preparation attempt and two
 /// tree digests, but no directory identity or private publication receipt.
-pub(super) fn recover(
-    config: &RuntimeConfig,
+pub(super) async fn recover(
+    runtime: (&RuntimeConfig, &reqwest::Client),
     request: &AgentSkillInstallRequest,
     target: (&Path, &File, &File),
     paths: (&Path, &Path),
     evidence: (&Result<Option<Proof>>, Option<&AgentSkillInstallReceipt>),
     check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<bool> {
+    let (config, client) = runtime;
     let (parent, skills, installed) = target;
     let (stage, proof_path) = paths;
     let (proof, receipt) = evidence;
@@ -70,26 +72,23 @@ pub(super) fn recover(
     }
     let isolation = proof_path.with_extension("interrupted-stage");
     let proof = match proof {
-        Ok(None) if receipt.is_none() => {
-            if present(stage)? && preparation::used(proof_path, request)?.0 != 0 {
-                return Err(recovery_conflict());
-            }
-            remove_isolation_record(&isolation)?;
-            return Ok(false);
-        }
+        Ok(None) if receipt.is_none() => None,
         Ok(Some(proof))
             if proof.candidate_directory.is_none()
                 && proof.previous_directory.is_none()
                 && proof.comparison_directory.is_none()
                 && proof.comparison_tree.is_none() =>
         {
-            proof
+            Some(proof)
         }
         Ok(Some(_)) => return Ok(false),
         _ => return Err(recovery_conflict()),
     };
     let (count, interrupted) =
         preparation::used(proof_path, request).map_err(|_| recovery_conflict())?;
+    if proof.is_none() && !present(&isolation)? && (count == 0 || !present(stage)?) {
+        return Ok(false);
+    }
     if count == 0 || interrupted.is_some() {
         return Err(recovery_conflict());
     }
@@ -98,18 +97,17 @@ pub(super) fn recover(
     } else {
         None
     };
-    let displaced = match &staged {
-        Some(directory) if child_present(directory, "new")? => {
-            Some(tree::child_directory(directory, "new").map_err(|_| recovery_conflict())?)
-        }
-        _ => None,
-    };
-    let previous = request
-        .upgrade
-        .as_ref()
-        .and_then(|upgrade| upgrade.previous_receipt.as_ref());
+    let upgrade = request.upgrade.as_ref().expect("upgrade intent checked");
+    let previous = upgrade.previous_receipt.as_ref();
 
     if let Some(receipt) = receipt {
+        let proof = proof.ok_or_else(recovery_conflict)?;
+        let displaced = match &staged {
+            Some(directory) if child_present(directory, "new")? => {
+                Some(tree::child_directory(directory, "new").map_err(|_| recovery_conflict())?)
+            }
+            _ => None,
+        };
         if let Some(directory) = &displaced {
             let staged_receipt = tree::read_receipt(directory).map_err(|_| recovery_conflict())?;
             if staged_receipt
@@ -135,7 +133,21 @@ pub(super) fn recover(
         return Ok(true);
     }
 
-    if !digest_matches(installed, previous, &proof.previous_tree) {
+    let original_digest = if let Some(proof) = proof {
+        proof.previous_tree.clone()
+    } else if let Some(saved) = read_isolation_record(&isolation)? {
+        saved.original_digest
+    } else {
+        verify_preproof_original(
+            (config, client),
+            request,
+            stage.parent().expect("skill stage parent"),
+            installed,
+            check,
+        )
+        .await?
+    };
+    if !digest_matches(installed, previous, &original_digest) {
         return Err(recovery_conflict());
     }
     check()?;
@@ -147,16 +159,58 @@ pub(super) fn recover(
         (stage, &isolation),
         staged.as_ref(),
         &request.request_sha256,
-        |isolated| reclaimable_stage(isolated, &receipt, proof),
+        &original_digest,
+        |isolated| proof.is_some_and(|proof| reclaimable_stage(isolated, &receipt, proof)),
     )?;
     // Clear the obsolete preparation proof after removing its stage from the
     // active name. Keep the attempt record to preserve the retry budget.
-    crate::fs_durability::remove_file(proof_path).map_err(io)?;
-    remove_isolation_record(&isolation)?;
+    remove_record(proof_path)?;
+    remove_record(&isolation)?;
     Err(RuntimeError::unavailable(
         "agent_skill_upgrade_unavailable",
         "interrupted predecessor skill preparation was retired; retry the operation",
     ))
+}
+
+async fn verify_preproof_original(
+    (config, client): (&RuntimeConfig, &reqwest::Client),
+    request: &AgentSkillInstallRequest,
+    stage_parent: &Path,
+    installed: &File,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<String> {
+    check()?;
+    let upgrade = request.upgrade.as_ref().expect("upgrade intent checked");
+    let key = format!(
+        "{:x}",
+        Sha256::digest(format!(
+            "predecessor-verification:{}",
+            request.request_sha256
+        ))
+    );
+    let evidence = config.state_root.join(format!("skill-stage-{key}.json"));
+    if let Some(previous) = Stage::read(config, &evidence, stage_parent, &key)? {
+        previous.clean(&evidence)?;
+    }
+    let scratch = Stage::reserve(config, &evidence, stage_parent, &key)?;
+    let result = async {
+        let archive = tree::install_staged_archive(
+            config,
+            client,
+            &upgrade.previous,
+            &scratch,
+            "previous",
+            check,
+        )
+        .await?;
+        let (original, _) =
+            tree::prove_previous(&archive, installed, upgrade.previous_receipt.as_ref())?;
+        Ok::<_, RuntimeError>(original.digest())
+    }
+    .await;
+    scratch.clean(&evidence)?;
+    Stage::finish_search(&evidence)?;
+    result.map_err(|_| recovery_conflict())
 }
 
 fn digest_matches(
@@ -208,6 +262,7 @@ fn reclaimable_stage(stage: &File, receipt: &AgentSkillInstallReceipt, proof: &P
 struct StageIsolation {
     identity: DirectoryIdentity,
     name: String,
+    original_digest: String,
     reclaim: bool,
     isolated: bool,
 }
@@ -217,6 +272,7 @@ fn retire_stage(
     paths: (&Path, &Path),
     staged: Option<&File>,
     request: &str,
+    original_digest: &str,
     reclaimable: impl FnOnce(&File) -> bool,
 ) -> Result<()> {
     let (stage, isolation) = paths;
@@ -235,6 +291,7 @@ fn retire_stage(
             let saved = StageIsolation {
                 identity: DirectoryIdentity::from_file(staged)?,
                 name: vacant_isolation_name(&parent, &prefix)?,
+                original_digest: original_digest.to_owned(),
                 reclaim: false,
                 isolated: false,
             };
@@ -255,7 +312,7 @@ fn retire_stage(
             .is_some_and(|index| {
                 crate::agent_attachment::staging_name(&prefix, index) == saved.name
             });
-    if !valid_name {
+    if !valid_name || saved.original_digest != original_digest {
         return Err(recovery_conflict());
     }
     // Legacy preparation never recorded child identities. Isolate its data
@@ -329,7 +386,7 @@ fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
     }
 }
 
-fn remove_isolation_record(path: &Path) -> Result<()> {
+fn remove_record(path: &Path) -> Result<()> {
     match crate::fs_durability::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
