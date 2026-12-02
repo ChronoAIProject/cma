@@ -425,12 +425,7 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn finish(&self) {
-        self.mongo
-            .client
-            .database(&self.mongo.rows.namespace().db)
-            .drop()
-            .await
-            .unwrap();
+        self.database().drop().await.unwrap();
     }
 }
 
