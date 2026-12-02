@@ -99,7 +99,17 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
             Duration::from_millis(read_ms),
         );
         let before = mongodb::bson::DateTime::now().timestamp_millis();
-        let outcome = fixture.run(&candidate).await;
+        let outcome = tokio::select! {
+            outcome = fixture.run(&candidate) => outcome,
+            _ = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(
+                        layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+                    )).await;
+                    fixture.coordinator.maintain().await.unwrap();
+                }
+            } => unreachable!("ownership maintenance runs until startup returns"),
+        };
         let after = mongodb::bson::DateTime::now().timestamp_millis();
         let retry = harness.stored(&admitted.id).await;
         let pending = fixture.lease(&admitted.id).await;
