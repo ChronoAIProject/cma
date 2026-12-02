@@ -152,7 +152,12 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
             assert_eq!(deltas.len(), 1);
             assert_eq!(deltas[0].0, first_id + 1);
             assert_eq!(deltas[0].1["delta"], "second");
-            assert_eq!(wire.matches(terminal_type).count(), 1);
+            // Each SSE frame also carries the event type in its JSON payload.
+            let terminal_events = wire
+                .lines()
+                .filter(|line| line.strip_prefix("event: ") == Some(terminal_type))
+                .count();
+            assert_eq!(terminal_events, 1);
         }
         assert_eq!(f.store.get_agent(&id).await.unwrap(), Some(settled));
         assert_eq!(
