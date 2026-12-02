@@ -23,6 +23,9 @@ from staging_cd_versions import DEPLOYABLES, REPOSITORY, SEMVER
 
 COMPONENTS = {"api": "am", "runtime": "runtime", "runtime-omarchy": "runtime-omarchy"}
 WAIT_SECONDS = 23 * 60
+# A changed AM publication can spend over 45 minutes building and scanning
+# the reserved archive. Give it time to finalize before starting a duplicate.
+AM_WAIT_SECONDS = 55 * 60
 POLL_SECONDS = 30
 PULL_SECONDS = 5 * 60
 SHA256 = r"sha256:[0-9a-f]{64}"
@@ -93,7 +96,8 @@ def matching_receipt(ref, oid, component, source, tree, api):
 
 
 def await_ref(component, source, *, lookup=refs, clock=time.monotonic, sleep=time.sleep):
-    deadline = clock() + WAIT_SECONDS
+    wait = AM_WAIT_SECONDS if component == "am" else WAIT_SECONDS
+    deadline = clock() + wait
     last_miss = "no-final"
     while clock() < deadline:
         remaining = deadline - clock()

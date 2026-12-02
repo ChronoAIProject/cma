@@ -56,6 +56,14 @@
     "status": "migrated"
   },
   {
+    "issue": 5175,
+    "source": "src/resources/AgentInventory.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "agents-inventory-accessibility.check.ts",
+    "scenario": "LOCAL Agents announces filter results",
+    "status": "migrated"
+  },
+  {
     "issue": 5192,
     "source": "src/profile/PrivacyExportDialog.tsx",
     "primitive": "useFocusRecovery",

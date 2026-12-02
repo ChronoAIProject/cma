@@ -6,6 +6,7 @@ import './ChannelActivity.css';
 import {
   useChannelActivity,
   type ActivityConsumer,
+  type ActivityPage,
   type ChannelActivityEvent,
   type ChannelActivityFeed,
 } from './useChannelActivity';
@@ -79,6 +80,16 @@ export function ChannelActivity({
   return <ChannelActivityView feed={feed} />;
 }
 
+function activityHistoryBoundary(page: ActivityPage | undefined) {
+  if (!page) return '';
+  if (page.has_more) return 'Earlier activity is unavailable in this view.';
+
+  const retention = `${page.retention_days} ${page.retention_days === 1 ? 'day' : 'days'}`;
+  return page.items.length === 0
+    ? `No events recorded in the last ${retention}.`
+    : `End of available activity. Activity is retained for up to ${retention}.`;
+}
+
 export function ChannelActivityView({
   feed,
   recovery,
@@ -101,11 +112,6 @@ export function ChannelActivityView({
       {!page ? (
         <p className="channel-activity__notice">
           Activity records haven’t loaded. No event or delivery status is confirmed by this view.
-        </p>
-      ) : null}
-      {page?.items.length === 0 ? (
-        <p className="channel-activity__notice">
-          No events recorded in the last {page.retention_days} days.
         </p>
       ) : null}
       <ol className="channel-activity__events">
@@ -206,6 +212,9 @@ export function ChannelActivityView({
       </ol>
       <p className="channel-activity__notice">
         An agent’s reply isn’t proof the other side received it.
+      </p>
+      <p className="channel-activity__notice" role="status" aria-label="Activity history boundary">
+        {activityHistoryBoundary(page)}
       </p>
       {page?.has_more ? (
         <p className="channel-field-hint">
