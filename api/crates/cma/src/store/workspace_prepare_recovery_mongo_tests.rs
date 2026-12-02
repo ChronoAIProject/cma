@@ -212,7 +212,8 @@ async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard(
     use mongodb::bson::doc;
     use std::time::{Duration, SystemTime};
 
-    let (client, name, store) = database("prepare_recovery_fence").await;
+    let (client, name, _) = database("prepare_recovery_fence").await;
+    let (store, selectors) = guarded_effects::observe_workspace_writes(&name).await;
     let mut parent = sandbox(
         "sbx_discard",
         "owner",
@@ -305,10 +306,17 @@ async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard(
         pending
     );
 
+    selectors.lock().unwrap().clear();
     let discarded = store
         .publish_workspace_initialization_discard(&claim, &parent, &rollback, &at)
         .await
         .unwrap();
+    guarded_effects::assert_workspace_write_selector(
+        &selectors.lock().unwrap(),
+        &claim,
+        &rollback,
+        "workspace_effect_target",
+    );
     assert_eq!(discarded.status, WorkspaceStatus::Failed);
     let settled = store
         .workspaces
