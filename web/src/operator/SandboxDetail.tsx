@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
 import { runtimeUpdate } from '../api/rest/hierarchy';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
@@ -94,11 +95,11 @@ export function SandboxDetail({
         />
         <FailureNotice failure={state.error} />
         {state.loading ? (
-          <div className="operator-skeleton" role="status" aria-label="Loading details">
+          <AsyncStatus className="operator-skeleton" live="polite" aria-label="Loading details">
             <span />
             <span />
             <span />
-          </div>
+          </AsyncStatus>
         ) : null}
         {detail === undefined ? null : (
           <>
