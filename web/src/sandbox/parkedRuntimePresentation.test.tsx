@@ -28,7 +28,7 @@ const permissions = {
 };
 
 it('replaces parked revival recovery animation with static attention and observes a later retry', () => {
-  const sandbox = parkedRuntimeResultFixture('revive');
+  const sandbox = parkedRuntimeResultFixture('paused');
   const view = render(<SandboxRecoveryNotice sandbox={sandbox} />);
   expect(screen.queryByText(/Resuming —|recovery is continuing/)).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Sandbox recovery' })).toHaveAttribute(
@@ -41,13 +41,15 @@ it('replaces parked revival recovery animation with static attention and observe
     <SandboxRecoveryNotice
       sandbox={{
         ...sandbox,
+        status: 'reviving',
         lifecycle: {
           ...sandbox.lifecycle!,
+          operation: { opId: 'revive-retry', opKind: 'revive_sandbox', phase: 'executing' },
           result: {
-            ...sandbox.lifecycle!.result!,
+            operationId: 'revive-retry',
             state: 'in_progress',
-            code: undefined,
             continuing: true,
+            actions: ['observe'],
           },
         },
       }}
@@ -76,7 +78,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
     .mockResolvedValue([]);
   const view = render(
     <LifecycleProgress
-      sandbox={parkedRuntimeResultFixture('revive')}
+      sandbox={parkedRuntimeResultFixture('paused')}
       stale
       client={agentClient({ readSandboxEvents })}
     />,
@@ -101,7 +103,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
 });
 
 it('renders the authorized sidebar observation without a revival animation or task-failure invention', async () => {
-  const sandbox = parkedRuntimeResultFixture('revive');
+  const sandbox = parkedRuntimeResultFixture('paused');
   const view = render(
     <Tree
       viewerId="owner"
