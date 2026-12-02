@@ -1,38 +1,25 @@
-import { persisted, firstOpen } from './persisted';
+import { decodeDraftSnapshot, fitsDraftSnapshot, type DraftSnapshot } from './drafts/codec';
 import { readLegacyDrafts } from './legacyDrafts';
-
-interface DraftSnapshot {
-  readonly byScope: Readonly<Record<string, string>>;
-}
+import { firstOpen, persisted } from './persisted';
 
 interface Drafts extends DraftSnapshot {
-  readonly save: (scope: string, text: string) => void;
+  /** Returns whether the draft was accepted by this live store. */
+  readonly save: (scope: string, text: string) => boolean;
   readonly clear: (scope: string) => void;
-}
-
-function usableScope(scope: string) {
-  return scope.length > 0 && !Object.hasOwn(Object.prototype, scope);
-}
-
-function decode(stored: unknown): DraftSnapshot {
-  if (stored === null || typeof stored !== 'object' || !('byScope' in stored))
-    throw new Error('Invalid saved drafts.');
-  const { byScope } = stored;
-  if (byScope === null || typeof byScope !== 'object' || Array.isArray(byScope))
-    throw new Error('Invalid saved draft scopes.');
-  const entries = Object.entries(byScope);
-  if (!entries.every(([scope, draft]) => usableScope(scope) && typeof draft === 'string'))
-    throw new Error('Invalid saved draft entry.');
-  return { byScope: Object.fromEntries(entries) };
 }
 
 export function createDraftsStore(owner: string) {
   return persisted<Drafts, DraftSnapshot>(
-    (set) => ({
+    (set, get) => ({
       byScope: {},
       save: (scope, text) => {
-        if (!usableScope(scope)) throw new Error('Draft scope is invalid.');
-        set(({ byScope }) => ({ byScope: { ...byScope, [scope]: text } }));
+        const byScope = { ...get().byScope, [scope]: text };
+        if (!fitsDraftSnapshot(byScope)) {
+          console.warn('Could not save a form draft with an invalid scope or payload.');
+          return false;
+        }
+        set({ byScope });
+        return get().byScope === byScope;
       },
       clear: (scope) =>
         set(({ byScope }) => {
@@ -46,7 +33,7 @@ export function createDraftsStore(owner: string) {
       owner,
       version: 1,
       partialize: ({ byScope }) => ({ byScope }),
-      decode,
+      decode: decodeDraftSnapshot,
       migrate: (_stored, version, storage) => {
         if (version !== firstOpen) throw new Error('Unsupported saved drafts version.');
         return { byScope: readLegacyDrafts(owner, storage) };
