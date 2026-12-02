@@ -1,21 +1,19 @@
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { useMemo, useState } from 'react';
-import type {
-  AgentCreationCategory,
-  AgentStatus,
-  AgentProvenanceInventoryOptions,
-} from '@cma/client';
+import { useMemo, useRef, useState } from 'react';
+import type { AgentCreationCategory, AgentProvenanceInventoryOptions } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useAuthorizedRead } from './useAuthorizedRead';
 import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel } from '../vocabulary/status';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
+import { inventoryStatuses, type InventoryStatus } from '../routing/inventoryStatus';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import './AgentInventory.css';
@@ -24,12 +22,13 @@ import { ExportInventoryPage } from './ExportInventoryPage';
 import { channelFilters, channelQuery, channelLabel, type ChannelFilter } from './channelLabels';
 
 type Category = 'all' | AgentCreationCategory;
-type Status = 'all' | AgentStatus;
 
 interface Props {
   readonly client: ResourceViewsClient;
   readonly organization?: string;
   readonly shared?: boolean;
+  readonly personalStatus?: InventoryStatus;
+  readonly onPersonalStatusChange?: (value: InventoryStatus) => void;
   readonly onNavigate: (route: AppRoute) => void;
 }
 
@@ -40,40 +39,36 @@ const categories: readonly { value: Category; label: string }[] = [
     label,
   })),
 ];
-const statuses: readonly { value: Status; label: string }[] = [
+const statuses: readonly { value: InventoryStatus; label: string }[] = [
   { value: 'all', label: 'All statuses' },
-  ...(
-    [
-      'starting',
-      'ready',
-      'working',
-      'waiting_approval',
-      'paused',
-      'stopped',
-      'failed',
-      'deleted',
-    ] as const
-  ).map((value) => ({ value, label: statusLabel(value) })),
+  ...inventoryStatuses.map((value) => ({ value, label: statusLabel(value) })),
 ];
 
-export function AgentInventory({ client, organization, shared, onNavigate }: Props) {
-  return (
-    <Inventory
-      key={scopeValue(organization, shared)}
-      client={client}
-      organization={organization}
-      shared={shared}
-      onNavigate={onNavigate}
-    />
-  );
+export function AgentInventory(props: Props) {
+  return <Inventory key={scopeValue(props.organization, props.shared)} {...props} />;
 }
 
-function Inventory({ client, organization, shared, onNavigate }: Props) {
+function Inventory({
+  client,
+  organization,
+  shared,
+  personalStatus,
+  onPersonalStatusChange,
+  onNavigate,
+}: Props) {
   useDocumentTitle('Agents');
   const [category, setCategory] = useState<Category>('all');
-  const [status, setStatus] = useState<Status>('all');
+  const [localStatus, setLocalStatus] = useState<InventoryStatus>('all');
+  const updatePersonalStatus =
+    organization === undefined && shared !== true ? onPersonalStatusChange : undefined;
+  const status = updatePersonalStatus ? (personalStatus ?? 'all') : localStatus;
   const [channel, setChannel] = useState<ChannelFilter>('all');
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
+  const [cursorStatus, setCursorStatus] = useState(status);
+  if (cursorStatus !== status) {
+    setCursorStatus(status);
+    setCursors([undefined]);
+  }
   const cursor = cursors.at(-1);
   const options = useMemo<AgentProvenanceInventoryOptions>(
     () => ({
@@ -108,6 +103,13 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
   const inventory = useAuthorizedRead(read);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, inventory.reload);
+  const focusRoot = useRef<HTMLElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: focusRoot,
+    keys: ['retry', 'paging'],
+    fallbackRef: refreshButton,
+  });
   const readChoices = useMemo(
     () => async (signal: AbortSignal) => ({
       value: (await client.resourceAccess.organizations({ signal })).items,
@@ -134,6 +136,19 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
   if (organization !== undefined && selected === undefined)
     scopes.push({ value: scopeValue(organization), label: 'Selected organization (Organization)' });
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
+  const emptyPage = page?.items.length === 0;
+  let resultStatus = '';
+  if (page !== undefined) {
+    if (emptyPage) {
+      resultStatus =
+        page.next === undefined
+          ? 'No Agents match this scope and these filters.'
+          : 'No matches on this page. Continue to check the next page.';
+    } else {
+      const count = page.items.length;
+      resultStatus = `Showing ${String(count)} ${count === 1 ? 'Agent' : 'Agents'} on this page.`;
+    }
+  }
   const accessSummaries = useAccessSummaries(
     client,
     'agent',
@@ -141,7 +156,12 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     scope,
   );
   return (
-    <section className="agent-inventory" aria-labelledby="inventory-title">
+    <section
+      ref={focusRoot}
+      tabIndex={-1}
+      className="agent-inventory"
+      aria-labelledby="inventory-title"
+    >
       <div className="agent-inventory__header">
         <PageHeader
           breadcrumb={[
@@ -155,7 +175,11 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
           title="Agents"
           headingId="inventory-title"
           description="Find an Agent by how it was created, what it is doing now, or whether it is linked to a chat channel."
-          actions={<Button onClick={refresh}>Refresh</Button>}
+          actions={
+            <Button ref={refreshButton} onClick={refresh}>
+              Refresh
+            </Button>
+          }
         />
         <div className="agent-inventory__filters">
           <Picker
@@ -178,7 +202,8 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
             value={status}
             options={statuses}
             onChange={(value) => {
-              setStatus(value);
+              if (updatePersonalStatus) updatePersonalStatus(value);
+              else setLocalStatus(value);
               setCursors([undefined]);
             }}
           />
@@ -208,24 +233,28 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         ) : null}
       </div>
       <div className="agent-inventory__body">
+        <p
+          className={emptyPage ? undefined : 'sr-only'}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {resultStatus}
+        </p>
         {inventory.state.status === 'loading' ? (
           <SkeletonRows rows={5} label="Loading Agents" />
         ) : null}
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button onClick={refresh}>Try again</Button>
+            <Button ref={itemRef('retry')} onClick={refresh}>
+              Try again
+            </Button>
           </div>
         ) : null}
         {page === undefined ? null : (
           <>
-            {page.items.length === 0 ? (
-              <p>
-                {page.next === undefined
-                  ? 'No Agents match this scope and these filters.'
-                  : 'No matches on this page. Continue to check the next page.'}
-              </p>
-            ) : (
+            {emptyPage ? null : (
               <>
                 {accessSummaries.pending ? (
                   <p className="sr-only" role="status">
@@ -274,7 +303,11 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
                 </ul>
               </>
             )}
-            <nav className="agent-inventory__pages" aria-label="Agent inventory pages">
+            <nav
+              ref={itemRef('paging')}
+              className="agent-inventory__pages"
+              aria-label="Agent inventory pages"
+            >
               <Button
                 disabled={cursors.length === 1}
                 onClick={() => setCursors((values) => values.slice(0, -1))}

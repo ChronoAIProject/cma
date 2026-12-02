@@ -200,8 +200,18 @@ impl SandboxAdapter for Files {
             }
         }
         if let Some(Some(previous)) = files.get(&request.path) {
-            if previous != &bytes && request.expected_sha256.as_ref() != Some(&digest(previous)) {
-                return Err(AdapterError::Rejected("file changed".into()));
+            if previous != &bytes {
+                match request.expected_sha256.as_ref() {
+                    None => {
+                        return Err(AdapterError::Rejected(
+                            "file_name_taken: destination already exists".into(),
+                        ))
+                    }
+                    Some(expected) if *expected != digest(previous) => {
+                        return Err(AdapterError::Rejected("file changed".into()));
+                    }
+                    Some(_) => {}
+                }
             }
         } else if request.expected_sha256.is_some() {
             return Err(AdapterError::Rejected("file changed".into()));

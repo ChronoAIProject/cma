@@ -368,7 +368,10 @@ it('keeps native recoverable reconnects alive beyond five errors and accepts the
     expect(screen.getByText('Reconnecting live activity…')).toBeVisible();
   }
   expect(screen.getByText('Queued')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   act(() => feed.snapshot(snapshot('produced')));
   expect(screen.getByText('Live activity')).toBeVisible();
   expect(screen.getByText('Response produced', { selector: 'span' })).toBeVisible();
@@ -438,21 +441,27 @@ it('shows asynchronous WhatsApp recipient outcomes separately from API acceptanc
   expect(Feed.instances).toHaveLength(1);
 });
 
-it('refreshes the same read-only stream once and disables refresh until a snapshot arrives', async () => {
+it('keeps the focused activity refresh available for retry when the read settles', async () => {
   vi.stubGlobal('EventSource', Feed);
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const { rerender } = render(<ChannelActivity owner="owner" channelId="first" active />);
   act(() => Feed.instances[0]!.snapshot(snapshot()));
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  const actor = userEvent.setup();
+  const refresh = screen.getByRole('button', { name: 'Refresh activity' });
+  refresh.focus();
+  await actor.keyboard('{Enter}');
   expect(Feed.instances[0]!.closed).toBe(true);
   expect(Feed.instances[1]!.url).toBe(Feed.instances[0]!.url);
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  expect(refresh).toHaveFocus();
   expect(screen.getByText('event-one')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await actor.keyboard('{Enter} ');
+  await actor.click(refresh);
   expect(Feed.instances).toHaveLength(2);
   act(() => Feed.instances[1]!.snapshot(snapshot('produced')));
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeEnabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'false');
+  expect(refresh).toHaveFocus();
   rerender(<ChannelActivity owner="owner" channelId="second" active />);
   expect(Feed.instances[1]!.closed).toBe(true);
   expect(screen.queryByText('event-one')).not.toBeInTheDocument();

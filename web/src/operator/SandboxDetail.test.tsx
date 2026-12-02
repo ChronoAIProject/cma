@@ -212,3 +212,34 @@ describe('SandboxDetail lifecycle status presentation', () => {
     );
   });
 });
+
+it.each([
+  ['retryable_transient', 'Retryable failure'],
+  ['terminal_validation', 'Permanent failure'],
+  ['terminal_security', 'Security failure'],
+  ['resource_quota', 'Resource limit'],
+  ['service_not_granted', 'Service access required'],
+  ['unrecognized_class', 'Unknown failure category'],
+])(
+  'uses the same readable failure category in the summary and timeline for %s',
+  async (category, label) => {
+    const client = operatorClient();
+    client.admin.readSandbox.mockResolvedValue({
+      ...detail,
+      sandbox: { ...detail.sandbox, failure: { class: category, detail: 'Summary diagnostic' } },
+    });
+    client.admin.sandboxEvents.mockResolvedValue([
+      {
+        sandbox_id: detail.sandbox.id,
+        seq: 1,
+        appended_at: now,
+        kind: { type: 'failed', failure: { class: category, detail: 'Timeline diagnostic' } },
+      },
+    ]);
+    render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
+    expect(await screen.findByText('Summary diagnostic')).toBeVisible();
+    expect(screen.getByText('Timeline diagnostic')).toBeVisible();
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(screen.queryByText(category)).not.toBeInTheDocument();
+  },
+);

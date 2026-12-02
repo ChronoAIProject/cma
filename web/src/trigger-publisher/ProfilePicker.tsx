@@ -1,5 +1,7 @@
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import { useEffect, useRef, useState } from 'react';
 import type { ProfileKind, ProfileReference } from '@cma/client';
 import { Button } from '../ui/Button';
@@ -101,94 +103,102 @@ export function ProfilePicker({
   const id = `publisher-${kind}`;
   const current = value === undefined ? '' : `${value.id}:${String(value.revision)}`;
   return (
-    <div className="trigger-field">
-      <label htmlFor={id}>{kind} profile</label>
-      <div className="trigger-picker__controls">
-        <Picker
-          label={`${kind} profile source`}
-          value={selectedSource}
-          disabled={disabled}
-          onChange={(choice) => {
-            setSource(choice as typeof source);
-            setChoices([]);
-            setNext(undefined);
-          }}
-          options={[
-            ...(kind === 'workspace' && references.length > 0
-              ? [{ value: 'sandbox', label: 'From Sandbox profile' }]
-              : []),
-            { value: 'own', label: 'My profiles' },
-            { value: 'public', label: 'Public profiles' },
-          ]}
-        />
-        <Picker
-          id={id}
-          value={current}
-          disabled={disabled || busy}
-          describedBy={`${id}-summary${error === undefined ? '' : ` ${id}-error`}`}
-          invalid={error !== undefined}
-          onChange={(choice) => {
-            const chosen = choices.find((item) => `${item.id}:${String(item.revision)}` === choice);
-            if (chosen !== undefined) onSelect(chosen);
-          }}
-          label={`${kind} profile`}
-          options={[
-            {
-              value: '',
-              label: busy ? 'Loading profiles' : 'Choose a published revision',
-              unavailable: 'Choose a published revision below.',
-            },
-            ...(value !== undefined &&
-            !choices.some((item) => item.id === value.id && item.revision === value.revision)
-              ? [
-                  {
-                    value: current,
-                    label: `${value.name} / Revision ${value.revision}`,
-                    unavailable: 'This revision is not in the current catalog.',
-                  },
-                ]
-              : []),
-            ...choices.map((choice) => ({
-              value: `${choice.id}:${String(choice.revision)}`,
-              label: `${choice.name} / Revision ${choice.revision}${choice.public ? '' : ' / Private'}`,
-            })),
-          ]}
-        />
-      </div>
-      {value === undefined ? null : (
-        <p>
-          <ReferenceLink kind={kind} id={value.id} name={value.name} />
-        </p>
-      )}
-      <p id={`${id}-summary`} className="trigger-caption">
-        {value === undefined ? 'No revision selected' : profileSummary(value)}
-      </p>
-      <Presence>
-        {error === undefined ? null : (
-          <p id={`${id}-error`} className="trigger-error" role="alert">
-            {error}
-          </p>
-        )}
-      </Presence>
-      <Presence>
-        {failure === undefined ? null : (
-          <div role="alert">
-            <p>{failure}</p>
-            <Button
-              icon={<IconRefreshOutline16 />}
-              disabled={disabled || loading}
-              onClick={() => setReload((current) => current + 1)}
-            >
-              Try again
+    <FormField
+      id={id}
+      label={`${kind} profile`}
+      className="trigger-field"
+      hint={value === undefined ? 'No revision selected' : profileSummary(value)}
+      hintSuffix="summary"
+      hintClassName="trigger-caption"
+      errorClassName="trigger-error"
+      announceError
+      revision={current}
+      state={fieldState(current, error)}
+      footer={
+        <>
+          <Presence>
+            {failure === undefined ? null : (
+              <div role="alert">
+                <p>{failure}</p>
+                <Button
+                  icon={<IconRefreshOutline16 />}
+                  disabled={disabled || loading}
+                  onClick={() => setReload((current) => current + 1)}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
+          </Presence>
+          {next === undefined ? null : (
+            <Button disabled={disabled || loading} onClick={() => void loadMore()}>
+              Load more
             </Button>
+          )}
+        </>
+      }
+    >
+      {(binding) => (
+        <>
+          <div className="trigger-picker__controls">
+            <Picker
+              label={`${kind} profile source`}
+              value={selectedSource}
+              disabled={disabled}
+              onChange={(choice) => {
+                setSource(choice as typeof source);
+                setChoices([]);
+                setNext(undefined);
+              }}
+              options={[
+                ...(kind === 'workspace' && references.length > 0
+                  ? [{ value: 'sandbox', label: 'From Sandbox profile' }]
+                  : []),
+                { value: 'own', label: 'My profiles' },
+                { value: 'public', label: 'Public profiles' },
+              ]}
+            />
+            <Picker
+              field={binding}
+              value={current}
+              disabled={disabled || busy}
+              onChange={(choice) => {
+                const chosen = choices.find(
+                  (item) => `${item.id}:${String(item.revision)}` === choice,
+                );
+                if (chosen !== undefined) onSelect(chosen);
+              }}
+              label={`${kind} profile`}
+              options={[
+                {
+                  value: '',
+                  label: busy ? 'Loading profiles' : 'Choose a published revision',
+                  unavailable: 'Choose a published revision below.',
+                },
+                ...(value !== undefined &&
+                !choices.some((item) => item.id === value.id && item.revision === value.revision)
+                  ? [
+                      {
+                        value: current,
+                        label: `${value.name} / Revision ${value.revision}`,
+                        unavailable: 'This revision is not in the current catalog.',
+                      },
+                    ]
+                  : []),
+                ...choices.map((choice) => ({
+                  value: `${choice.id}:${String(choice.revision)}`,
+                  label: `${choice.name} / Revision ${choice.revision}${choice.public ? '' : ' / Private'}`,
+                })),
+              ]}
+            />
           </div>
-        )}
-      </Presence>
-      {next === undefined ? null : (
-        <Button disabled={disabled || loading} onClick={() => void loadMore()}>
-          Load more
-        </Button>
+          {value === undefined ? null : (
+            <p>
+              <ReferenceLink kind={kind} id={value.id} name={value.name} />
+            </p>
+          )}
+        </>
       )}
-    </div>
+    </FormField>
   );
 }

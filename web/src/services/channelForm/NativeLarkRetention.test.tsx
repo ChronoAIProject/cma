@@ -145,11 +145,11 @@ it.each(['lark', 'feishu'])(
       </>,
     );
     const direct = await screen.findByRole('button', {
-      name: `Producer: ${platform} (Direct ${platform} app)`,
+      name: new RegExp(`^Producer: ${platform}, Direct ${platform} app,`),
     });
     expect(direct.querySelector(`[data-identity="${region}"] svg`)).not.toBeNull();
     expect(
-      screen.getByRole('button', { name: `Producer: ${platform} (NyxID relay)` }),
+      screen.getByRole('button', { name: new RegExp(`^Producer: ${platform}, NyxID relay,`) }),
     ).toBeVisible();
     const inspector = screen.getByRole('region', { name: platform });
     expect(within(inspector).getByText(identity.tenant_key)).toBeVisible();
