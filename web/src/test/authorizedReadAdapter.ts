@@ -1,6 +1,6 @@
-import { QueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { vi } from 'vitest';
+import { createFixtureQueryClient } from '../data/queryFixtures.test-support';
 import { useAuthorizedQuery } from '../data/useAuthorizedQuery';
 import type { useAuthorizedRead } from '../resources/useAuthorizedRead';
 
@@ -8,7 +8,7 @@ const readers = new WeakMap<object, number>();
 let nextReader = 0;
 
 const useAuthorizedReadAdapter: typeof useAuthorizedRead = (read, retainStale, retryPolicy) => {
-  const [client] = useState(() => new QueryClient());
+  const [client] = useState(createFixtureQueryClient);
   const scope = useId();
   if (read && !readers.has(read)) readers.set(read, ++nextReader);
   return useAuthorizedQuery(

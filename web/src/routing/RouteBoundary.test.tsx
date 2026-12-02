@@ -1,8 +1,8 @@
 import { lazy, useState, type ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
+import { createSuspenseQueryFixture } from '../data/queryFixtures.test-support';
 import { RouteBoundary } from './RouteBoundary';
 import { RouteNavigation } from './RouteNavigation';
 import type { AppRoute } from './routes';
@@ -76,21 +76,20 @@ it('preserves a user focus move while the next route is suspended', async () => 
 
 it('resets the failed query before a route retry', async () => {
   const user = userEvent.setup();
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const queryFn = vi
     .fn<() => Promise<string>>()
     .mockRejectedValueOnce(new Error('Fixture network failure'))
     .mockResolvedValueOnce('Loaded documentation');
+  const { Provider, useValue, dispose } = createSuspenseQueryFixture('documentation', queryFn);
   function Documentation() {
-    const { data } = useSuspenseQuery({ queryKey: ['documentation'], queryFn });
-    return <h1>{data}</h1>;
+    return <h1>{useValue()}</h1>;
   }
   const { unmount } = render(
-    <QueryClientProvider client={client}>
+    <Provider>
       <NavigationFixture>
         <Documentation />
       </NavigationFixture>
-    </QueryClientProvider>,
+    </Provider>,
   );
   await user.click(screen.getByRole('button', { name: 'Open documentation' }));
   const retry = await screen.findByRole('button', { name: 'Retry' });
@@ -104,5 +103,5 @@ it('resets the failed query before a route retry', async () => {
   expect(screen.getByRole('heading', { name: 'Loaded documentation' })).toHaveFocus();
   expect(document.title).toBe('Loaded documentation · CMA');
   unmount();
-  client.clear();
+  dispose();
 });
