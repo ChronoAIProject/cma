@@ -1,17 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   accessDecisionStorageKey,
-  controlRecovery,
   feedbackAuthority,
   loadAccessDecision,
-  loadScopeUpdate,
   pendingFeedback,
   reasonDraft,
   retainFeedback,
   retainReasonDraft,
   saveAccessDecision,
-  saveScopeUpdate,
 } from './agentRecovery';
+import { controlRecovery } from './browserControlRecovery';
+import { loadScopeUpdate, saveScopeUpdate } from './scopeUpdateStorage';
 import {
   agentDraftKey,
   requireDraftIdentity,

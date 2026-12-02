@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -384,7 +385,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           </Button>
         </form>
         {error ? <p role="alert">{error}</p> : null}
-        {completed ? <p role="status">{completed}</p> : null}
+        {completed ? (
+          <AsyncStatus as="p" live="polite">
+            {completed}
+          </AsyncStatus>
+        ) : null}
         {!loading && !loadError ? (
           <UnresolvedRevocations client={client} owner={ownerId} kind="agent" id={agentId} />
         ) : null}
@@ -402,7 +407,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           ))}
         <section className="agent-share__links" aria-label="Active share links">
           <h3>Active links</h3>
-          {loading ? <p role="status">Loading share links…</p> : null}
+          {loading ? (
+            <AsyncStatus as="p" live="polite">
+              Loading share links…
+            </AsyncStatus>
+          ) : null}
           {loadError ? (
             <p role="alert">
               {loadError}{' '}

@@ -8,6 +8,13 @@ import {
   type BrowserInput,
 } from '@cma/client';
 import { Button } from '../../ui/Button';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useCommand } from '../../data/command';
+import {
+  browserControlConnected,
+  subscribeToBrowserControlConnection,
+  useBrowserControlPolling,
+} from '../../data/agentDetails/browserControlPolling';
 import { useAgentDetailRequest } from '../../data/agentDetails/request';
 import { controlRecovery } from './browserControlRecovery';
 
@@ -76,11 +83,14 @@ export function BrowserControl({
   const renewAt = useRef(0);
   const readRetry = useRef({ at: 0, failures: 0 });
   const [view, setView] = useState<View>({ phase: 'loading' });
-  const [sending, setSending] = useState(false);
+  const operation = useCommand({
+    send: (perform: (signal: AbortSignal) => Promise<Control>, { signal }) => perform(signal),
+  });
+  const sending = operation.isPending;
   const [text, setText] = useState('');
   const [notice, setNotice] = useState('');
   const [clock, setClock] = useState(Date.now);
-  const visible = () => document.visibilityState !== 'hidden' && navigator.onLine;
+  const visible = browserControlConnected;
   const publish = (value: View) => {
     current.current = value;
     setView(value);
@@ -109,7 +119,6 @@ export function BrowserControl({
     if (busy.current || !lifetime.current.alive) return false;
     const version = lifetime.current;
     busy.current = true;
-    setSending(true);
     recovery.save(request);
     publish({
       ...current.current,
@@ -119,7 +128,7 @@ export function BrowserControl({
         : current.current.phase,
     });
     try {
-      const value = await client.change(agentId, request);
+      const value = await operation.run((signal) => client.change(agentId, request, { signal }));
       recovery.clear(request.operation_id);
       if (!version.alive) return false;
       accept(value);
@@ -130,7 +139,6 @@ export function BrowserControl({
     } finally {
       if (version.alive) {
         busy.current = false;
-        setSending(false);
         queueMicrotask(() => actions.current.drain());
       }
     }
@@ -161,12 +169,11 @@ export function BrowserControl({
       ...(input ? { input } : {}),
     });
   };
-  const read = async () => {
+  const read = async (pollSignal?: AbortSignal) => {
     if (busy.current || !lifetime.current.alive || !visible() || Date.now() < readRetry.current.at)
       return;
     const version = lifetime.current;
     busy.current = true;
-    setSending(true);
     try {
       const pending = current.current.pending ?? recovery.read();
       const selection = pending
@@ -178,20 +185,24 @@ export function BrowserControl({
             operation_id: pending.operation_id,
           }
         : scope;
-      const value = await readDetail('browser-control', undefined, (signal) =>
-        client.read(agentId, selection, { signal }),
+      const value = await operation.run((signal) =>
+        readDetail(
+          'browser-control',
+          pollSignal ? AbortSignal.any([signal, pollSignal]) : signal,
+          (scoped) => client.read(agentId, selection, { signal: scoped }),
+        ),
       );
+      if (pollSignal?.aborted) return;
       recovery.clear(pending?.operation_id);
       if (version.alive) accept(value);
     } catch (error) {
-      if (version.alive) {
+      if (version.alive && !pollSignal?.aborted) {
         readRetry.current.at = Date.now() + readRetryDelay(error, ++readRetry.current.failures);
         fail(error, current.current.pending);
       }
     } finally {
       if (version.alive) {
         busy.current = false;
-        setSending(false);
         queueMicrotask(() => actions.current.drain());
       }
     }
@@ -227,38 +238,15 @@ export function BrowserControl({
     queueMicrotask(() => {
       if (version.alive) void actions.current.read();
     });
-    const timer = setInterval(() => {
-      setClock(Date.now());
-      if (!ready.current || !visible() || busy.current) return;
-      const value = current.current;
-      if (value.phase === 'forbidden' || value.phase === 'transferring') return;
-      if (value.phase !== 'ready') {
-        void actions.current.read();
-        return;
-      }
-      if (value.token && Date.parse(value.value?.expires_at ?? '') <= Date.now()) {
-        inputs.current = [];
-        publish({ ...value, phase: 'unknown', token: undefined });
-        return;
-      }
-      if (value.token && Date.now() >= renewAt.current) void actions.current.command('renew');
-      else if (!value.token) void actions.current.read();
-    }, 1000);
-    const reconnect = () => {
-      if (!visible()) {
+    const unsubscribe = subscribeToBrowserControlConnection(() => {
+      if (!browserControlConnected()) {
         inputs.current = [];
         publish({ ...current.current, phase: 'unknown' });
       } else void actions.current.read();
-    };
-    document.addEventListener('visibilitychange', reconnect);
-    window.addEventListener('offline', reconnect);
-    window.addEventListener('online', reconnect);
+    });
     return () => {
       version.alive = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', reconnect);
-      window.removeEventListener('offline', reconnect);
-      window.removeEventListener('online', reconnect);
+      unsubscribe();
       const value = current.current;
       if (value.token && value.value && !busy.current && value.phase === 'ready') {
         const request: BrowserControlChange = {
@@ -276,6 +264,23 @@ export function BrowserControl({
       }
     };
   }, [client, agentId, scope, recovery]);
+  useBrowserControlPolling(binding, active, async (signal) => {
+    const now = Date.now();
+    setClock(now);
+    if (!ready.current || !visible() || busy.current) return;
+    const value = current.current;
+    if (value.phase === 'forbidden' || value.phase === 'transferring') return;
+    if (value.phase !== 'ready' || !value.token) {
+      await actions.current.read(signal);
+      return;
+    }
+    if (Date.parse(value.value?.expires_at ?? '') <= now) {
+      inputs.current = [];
+      publish({ ...value, phase: 'unknown', token: undefined });
+      return;
+    }
+    if (now >= renewAt.current) await actions.current.command('renew');
+  });
   const owned =
     view.phase === 'ready' &&
     view.value?.state === 'user' &&
@@ -312,14 +317,16 @@ export function BrowserControl({
   return (
     <>
       <div className="agent-browser__control">
-        <p className="workspace-control-status" role="status">
+        <p className="workspace-control-status">
           <span
             className={`workspace-control-dot${running && !owned ? ' workspace-control-dot--running' : ''}`}
             aria-hidden="true"
           />
-          {observationMessage ? <span>{observationMessage}</span> : null}
+          {observationMessage ? (
+            <AsyncStatus as="span" kind="refresh" message={observationMessage} />
+          ) : null}
           {!observationMessage || view.phase !== 'ready' || view.value?.state !== 'agent' ? (
-            <span>{label}</span>
+            <AsyncStatus as="span" kind="complete" message={label} />
           ) : null}
         </p>
         {view.phase === 'ready' && view.value?.state === 'agent' ? (

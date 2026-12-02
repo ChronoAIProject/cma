@@ -67,7 +67,7 @@ it('uses one personal identity for recorded and optimistic messages and one Agen
     expect(avatar.parentElement).toHaveAttribute('aria-hidden', 'true');
   }
   expect(within(own[0]!).getByText('Recorded message')).toBeVisible();
-  expect(within(own[1]!).getByRole('status')).toHaveTextContent('Sending…');
+  expect(within(own[1]!).getByText('Sending…')).toBeVisible();
   const agents = screen.getAllByRole('article', { name: 'Chrono Agent' });
   expect(agents).toHaveLength(2);
   // The live reply continues the recorded one, so only the first draws the identity.

@@ -4,6 +4,7 @@ import {
   type StoredAttachment,
 } from '../agent/draftAttachments';
 import type { DraftAttachment } from '../agent/attachments';
+import { tabStorage } from './tabStorage';
 
 export const agentDraftPrefix = 'cma:agent-draft:';
 export const draftTextLimit = 256 * 1024;
@@ -77,7 +78,7 @@ export function parseAgentDraft(raw: string, owner: string, agentId: string): Dr
 export function readAgentDraft(
   owner: string,
   agentId: string,
-  storage: DraftStorage = sessionStorage,
+  storage: DraftStorage = tabStorage(),
 ): DraftValue {
   const raw = storage.getItem(agentDraftKey(owner, agentId));
   return raw === null ? emptyDraft : parseAgentDraft(raw, owner, agentId);
@@ -86,7 +87,7 @@ export function saveAgentDraft(
   owner: string,
   agentId: string,
   value: DraftValue,
-  storage: DraftStorage = sessionStorage,
+  storage: DraftStorage = tabStorage(),
 ) {
   if (!owner || !agentId || bytes(value.content) > draftTextLimit) throw new Error(draftWriteError);
   const key = agentDraftKey(owner, agentId);
@@ -117,7 +118,7 @@ export function saveAgentDraft(
 export function removeAgentDraft(
   owner: string,
   agentId: string,
-  storage: DraftStorage = sessionStorage,
+  storage: DraftStorage = tabStorage(),
 ) {
   storage.removeItem(agentDraftKey(owner, agentId));
 }
@@ -128,7 +129,7 @@ export function importEmptyAgentDraft(
   agentId: string,
   content: string,
   current: () => boolean,
-  storage: DraftStorage = sessionStorage,
+  storage: DraftStorage = tabStorage(),
 ): DraftValue | undefined {
   const empty = (value: DraftValue) =>
     !value.content && value.attachments.length === 0 && !value.commandKey;
@@ -147,7 +148,7 @@ export function importEmptyAgentDraft(
     throw new Error(draftWriteError);
   return saved;
 }
-export function clearOwnerDrafts(owner: string, storage: DraftStorage = sessionStorage) {
+export function clearOwnerDrafts(owner: string, storage: DraftStorage = tabStorage()) {
   // Invalidate mounted callbacks even when the browser refuses deletion.
   for (const notify of listeners) notify(owner);
   for (const key of keys(storage)) {
@@ -200,19 +201,19 @@ export function requireDraftIdentity() {
 export function retainAgentDraftOwner(owner?: string) {
   if (!owner) cleanupRequired = true;
   try {
-    const previous = sessionStorage.getItem(marker);
+    const storage = tabStorage();
+    const previous = tabStorage().getItem(marker);
     cleanupRequired ||= previous !== null && previous !== owner;
     if (owner && previous === owner && !cleanupRequired) {
       isolated = true;
       return;
     }
-    const keys = Array.from({ length: sessionStorage.length }, (_, index) =>
-      sessionStorage.key(index),
-    ).filter((key): key is string => key?.startsWith(agentDraftPrefix) === true);
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter(
+      (key): key is string => key?.startsWith(agentDraftPrefix) === true,
+    );
     // Retry interrupted logout cleanup before exposing a later owner's drafts.
-    if (cleanupRequired && (previous !== null || keys.length > 0))
-      sessionStorage.setItem(marker, '');
-    if (cleanupRequired && previous) clearOwnerDrafts(previous);
+    if (cleanupRequired && (previous !== null || keys.length > 0)) storage.setItem(marker, '');
+    if (cleanupRequired && previous) clearOwnerDrafts(previous, storage);
     for (const key of keys) {
       let identity: unknown;
       try {
@@ -221,9 +222,9 @@ export function retainAgentDraftOwner(owner?: string) {
         /* Malformed namespace keys cannot belong to the verified owner. */
       }
       if (cleanupRequired || !Array.isArray(identity) || identity[1] !== owner)
-        sessionStorage.removeItem(key);
+        storage.removeItem(key);
     }
-    if (owner) sessionStorage.setItem(marker, owner);
+    if (owner) storage.setItem(marker, owner);
     isolated = true;
     cleanupRequired = false;
   } catch {

@@ -1,7 +1,7 @@
 {
   ".": {
     "focus": 2,
-    "statusRole": 6,
+    "statusRole": 5,
     "busyState": 1,
     "abortController": 5,
     "visibilityListener": 3,
@@ -109,7 +109,7 @@
   },
   "landing": {
     "focus": 0,
-    "statusRole": 2,
+    "statusRole": 0,
     "busyState": 0,
     "abortController": 0,
     "visibilityListener": 1,
@@ -127,11 +127,11 @@
   },
   "preparation": {
     "focus": 0,
-    "statusRole": 1,
+    "statusRole": 0,
     "busyState": 0,
     "abortController": 0,
     "visibilityListener": 0,
-    "storage": 6,
+    "storage": 0,
     "widgetRole": 0
   },
   "profile": {
@@ -154,7 +154,7 @@
   },
   "public": {
     "focus": 0,
-    "statusRole": 5,
+    "statusRole": 0,
     "busyState": 4,
     "abortController": 7,
     "visibilityListener": 0,
@@ -189,17 +189,17 @@
     "widgetRole": 0
   },
   "services": {
-    "focus": 21,
-    "statusRole": 27,
-    "busyState": 13,
-    "abortController": 6,
+    "focus": 12,
+    "statusRole": 20,
+    "busyState": 6,
+    "abortController": 5,
     "visibilityListener": 0,
-    "storage": 1,
+    "storage": 0,
     "widgetRole": 1
   },
   "shell": {
     "focus": 8,
-    "statusRole": 4,
+    "statusRole": 1,
     "busyState": 0,
     "abortController": 3,
     "visibilityListener": 4,
@@ -216,10 +216,10 @@
     "widgetRole": 0
   },
   "trigger-publisher": {
-    "focus": 6,
-    "statusRole": 6,
-    "busyState": 1,
-    "abortController": 9,
+    "focus": 5,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 5,
     "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 0

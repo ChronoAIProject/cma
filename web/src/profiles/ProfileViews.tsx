@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useProfileViewKey } from '../data/profiles/queries';
 import type { EventWorkerProfiles } from '@cma/client';
 import type { CreationClient } from '../create/client';
@@ -108,7 +109,9 @@ function ScopedProfileViews({
           {client.eventWorkers === undefined ? (
             <p>Event Worker Profiles are unavailable.</p>
           ) : (
-            <Suspense fallback={<p role="status">Loading Event Worker Profiles</p>}>
+            <Suspense
+              fallback={<AsyncStatus kind="loading" message="Loading Event Worker Profiles" />}
+            >
               <EventWorkersHome
                 client={client.eventWorkers}
                 onNavigate={onNavigate}
@@ -123,7 +126,7 @@ function ScopedProfileViews({
         viewerId !== undefined &&
         client.eventWorkers !== undefined &&
         client.creation !== undefined ? (
-        <Suspense fallback={<p role="status">Loading Event Worker Profile</p>}>
+        <Suspense fallback={<AsyncStatus kind="loading" message="Loading Event Worker Profile" />}>
           <EventWorkerEditor
             key={`${viewerId}:${route.profileId}`}
             viewerId={viewerId}

@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type TriggerPreview } from '@cma/client';
 import { readSignupOptions, type SignupOptions } from '../auth/signup';
@@ -77,7 +78,9 @@ export function Landing({
         <p>{preview.description}</p>
       </header>
       {preview.availability !== 'published' ? (
-        <p role="status">{publicCopy.unavailable}</p>
+        <AsyncStatus as="p" live="polite">
+          {publicCopy.unavailable}
+        </AsyncStatus>
       ) : (
         <>
           <WhatHappensNext sentences={preview.what_happens} />
@@ -106,7 +109,9 @@ export function Landing({
                   >
                     Check account options
                   </Button>
-                  <p role="status">{checking ? 'Checking account options…' : null}</p>
+                  <AsyncStatus as="p" live="polite">
+                    {checking ? 'Checking account options…' : null}
+                  </AsyncStatus>
                 </>
               ) : (
                 <p ref={signupMessage} tabIndex={-1}>

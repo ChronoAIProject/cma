@@ -1,1 +1,1 @@
-export { controlRecovery } from '../../state/agentRecovery';
+export { controlRecovery } from '../../state/browserControlRecovery';

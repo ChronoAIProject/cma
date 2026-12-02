@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { PendingRequestPanel } from './PendingRequestPanel';
 import { AgentDetailFailure } from './AgentDetailFailure';
 import type { Ref } from 'react';
@@ -84,8 +85,8 @@ export function AgentSurfaceIssue({
   return (
     <Presence>
       {issue === undefined ? null : historyIncomplete ? (
-        <p className="agent-surface__history-notice" role="status">
-          {issue}
+        <p className="agent-surface__history-notice">
+          <AsyncStatus as="span" kind="refresh" message={issue} />
         </p>
       ) : (
         <Alert

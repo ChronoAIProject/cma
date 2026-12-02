@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import type { SetStateAction } from 'react';
 import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
@@ -173,9 +174,9 @@ export function InlineTargetStep({
           </>
         )}
       </FormField>
-      <p className="trigger-result" role="status">
+      <AsyncStatus as="p" live="polite" className="trigger-result">
         {inlineResultSentence(target)}
-      </p>
+      </AsyncStatus>
     </>
   );
 }

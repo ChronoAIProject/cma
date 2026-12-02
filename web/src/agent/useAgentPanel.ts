@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { focusable } from '../ui/plate';
+import { focusable, recoverFocus } from '../ui/plate';
 import type { AgentPanel } from './AgentSidePanel';
 
 export function useAgentPanel(
@@ -69,8 +69,7 @@ export function useAgentPanel(
       (element) => element.getAttribute('aria-controls') === 'agent-files-panel',
     );
     const more = controls.find((element) => element.getAttribute('aria-haspopup') === 'menu');
-    const target = opener ?? more ?? main;
-    target.focus();
+    recoverFocus(opener ?? more ?? main);
   }, [scope, panel, conversation]);
   const dismissDetails = () => {
     if (computerExpanded) setComputerExpanded(false);

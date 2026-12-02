@@ -1,1 +1,5 @@
-export { loadScopeUpdate, saveScopeUpdate, type ScopeUpdateIntent } from '../state/agentRecovery';
+export {
+  loadScopeUpdate,
+  saveScopeUpdate,
+  type ScopeUpdateIntent,
+} from '../state/scopeUpdateStorage';

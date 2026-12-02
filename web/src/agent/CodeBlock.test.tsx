@@ -1,9 +1,13 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MessageContent } from './MessageContent';
 
+const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
+vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
+
 afterEach(() => {
+  announcement.mockClear();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -56,12 +60,18 @@ describe('CodeBlock', () => {
 
     const button = screen.getByRole('button', { name: 'Copy code' });
     await user.click(button);
-    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
-      screen.getByRole('status'),
+    const failure = 'Copy failed. Select and copy the code above.';
+    const message = await screen.findByText(failure);
+    expect(message).toBeVisible();
+    await waitFor(() =>
+      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'assertive'),
     );
     expect(button).toBeEnabled();
     await user.click(button);
-    expect(await screen.findByText('Code copied')).toBe(screen.getByRole('status'));
+    const copied = await screen.findByText('Code copied');
+    await waitFor(() =>
+      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': copied.id }, 'polite'),
+    );
     expect(writeText.mock.calls).toEqual([[code], [code]]);
   });
 
@@ -70,8 +80,11 @@ describe('CodeBlock', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     render(<MessageContent content={'```\nls\n```'} />);
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
-    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
-      screen.getByRole('status'),
+    const failure = 'Copy failed. Select and copy the code above.';
+    const message = await screen.findByText(failure);
+    expect(message).toBeVisible();
+    await waitFor(() =>
+      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'assertive'),
     );
   });
 

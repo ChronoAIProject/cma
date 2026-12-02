@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useMemo, useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
@@ -7,7 +8,7 @@ import {
   type RevocationEvidence,
   type RevocationScope,
 } from './revocationEvidence';
-import { observeRevocationEffects } from './revocationObservation';
+import { useRevocationEffectsQuery } from '../data/revocations';
 
 export function UnresolvedRevocations({
   client,
@@ -77,52 +78,25 @@ function EvidenceRow({
   readonly scope: RevocationScope;
   readonly record: RevocationEvidence;
 }) {
-  const { owner, kind, id } = scope;
   const { operation, shareId, revision, organization, mode, revoked } = record;
   const evidence = useMemo(
     () => ({ operation, shareId, revision, organization, mode, revoked }),
     [operation, shareId, revision, organization, mode, revoked],
   );
   const [retry, setRetry] = useState(0);
-  const context = useMemo(
-    () => ({ client, owner, kind, id, evidence, retry }),
-    [client, owner, kind, id, evidence, retry],
-  );
-  const [result, setResult] = useState<{ context: typeof context; error: boolean }>();
-  const busy = result?.context !== context;
-  const error = !busy && result.error;
-  useEffect(() => {
-    const request = new AbortController();
-    let retired = false;
-    const timer = setTimeout(() => request.abort(), 15_000);
-    void observeRevocationEffects(context.client, context, context.evidence, request.signal)
-      .then(() => {
-        if (!retired) setResult({ context, error: false });
-      })
-      .catch(() => {
-        if (!retired) setResult({ context, error: true });
-      })
-      .finally(() => {
-        clearTimeout(timer);
-      });
-    return () => {
-      retired = true;
-      request.abort();
-      clearTimeout(timer);
-    };
-  }, [context]);
+  const { isPending, isError } = useRevocationEffectsQuery(client, scope, evidence, retry);
   return (
     <div>
-      <p role="status">
+      <AsyncStatus as="p" live="polite">
         {revoked ? 'Access revoked.' : 'Access change confirmed.'} Previously submitted external
         requests may still complete.
-      </p>
-      {error ? (
+      </AsyncStatus>
+      {isError ? (
         <p role="alert">
           The latest external request status could not be checked. The previous warning is retained.
         </p>
       ) : null}
-      <Button disabled={busy} onClick={() => setRetry((value) => value + 1)}>
+      <Button disabled={isPending} onClick={() => setRetry((value) => value + 1)}>
         Check external requests
       </Button>
     </div>

@@ -1,40 +1,4 @@
-import { useState } from 'react';
-
-function headerStorageKey(viewerId: string | undefined): string {
-  return viewerId === undefined ? 'cma:agent-header:pinned' : `cma:agent-header:${viewerId}:pinned`;
-}
-
-/** Whether this viewer pinned the Agent header open. Unreadable storage means not pinned. */
-export function storedHeaderPin(viewerId: string | undefined): boolean {
-  try {
-    return localStorage.getItem(headerStorageKey(viewerId)) === 'true';
-  } catch {
-    // Blocked or unavailable storage: the header starts collapsed, as for a new viewer.
-    return false;
-  }
-}
-
-/**
- * The Agent header's pin, remembered per viewer in this browser — §13.
- *
- * A failed write still pins the header for this view; it only means the
- * choice will not be there on the next visit, which is the same as storage
- * not existing at all.
- */
-export function useHeaderPin(viewerId: string | undefined): [boolean, (pinned: boolean) => void] {
-  const [pinned, setPinned] = useState(() => storedHeaderPin(viewerId));
-  const change = (next: boolean) => {
-    setPinned(next);
-    try {
-      if (next) localStorage.setItem(headerStorageKey(viewerId), 'true');
-      else localStorage.removeItem(headerStorageKey(viewerId));
-    } catch {
-      // The pin applies to this view only; see above.
-    }
-  };
-  return [pinned, change];
-}
-
+import { tabStorage } from './tabStorage';
 interface ReadingAnchor {
   readonly key: string;
   readonly offset: number;
@@ -79,7 +43,7 @@ export class AgentViewPositions {
   constructor(private readonly owner?: string) {
     if (owner === undefined) return;
     try {
-      const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as {
+      const stored = JSON.parse(tabStorage().getItem(storageKey) ?? 'null') as {
         owner?: unknown;
         positions?: unknown;
       } | null;
@@ -111,7 +75,7 @@ export class AgentViewPositions {
   private persist() {
     if (this.storageFailed) return;
     try {
-      sessionStorage.setItem(
+      tabStorage().setItem(
         storageKey,
         JSON.stringify({ owner: this.owner, positions: [...this.values] }),
       );

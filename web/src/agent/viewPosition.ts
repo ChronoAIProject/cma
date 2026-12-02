@@ -1,1 +1,1 @@
-export { AgentViewPositions, type AgentViewPosition } from '../state/agentUi';
+export { AgentViewPositions, type AgentViewPosition } from '../state/viewPosition';
