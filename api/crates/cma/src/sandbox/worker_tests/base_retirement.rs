@@ -173,6 +173,39 @@ pub(super) async fn exercise_retirement_mint_reservation() {
         };
         let guard_filter = doc! { "_id": &guard.debt_key };
         let before = debts.find_one(guard_filter.clone()).await.unwrap().unwrap();
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "credential_issuance_fence": 1_i64 } },
+            )
+            .await
+            .unwrap();
+        if !reserved {
+            let before_marker = retirement_snapshot(&database, &sandbox).await;
+            let events = store.sandbox_events(&sandbox.id, 0, 50).await.unwrap();
+            assert!(matches!(
+                store
+                    .seal_retirement_with_wake(&request, |_, _| panic!("refused seal woke outbox"))
+                    .await,
+                Err(SandboxStoreError::Corrupt(detail))
+                    if detail == "retirement credential issuance fence has no original intent"
+            ));
+            assert_eq!(
+                retirement_snapshot(&database, &sandbox).await,
+                before_marker
+            );
+            assert_eq!(
+                store.sandbox_events(&sandbox.id, 0, 50).await.unwrap(),
+                events
+            );
+            parents
+                .update_one(
+                    filter.clone(),
+                    doc! { "$unset": { "credential_issuance_fence": "" } },
+                )
+                .await
+                .unwrap();
+        }
         if reserved {
             parents
                 .update_one(

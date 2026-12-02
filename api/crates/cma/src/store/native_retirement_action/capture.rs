@@ -11,6 +11,8 @@ use mongodb::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod mint;
+
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
     HomeReleaseTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
@@ -166,8 +168,6 @@ pub(super) async fn retirement_inventory(
     parent: &Document,
     retire: &Origin,
 ) -> Result<RetirementInventory, RetirementApplyError> {
-    use crate::store::outbox_debts::DebtResource;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
     let mut sandbox: Sandbox = decode(parent, "record")?;
     if sandbox.lifecycle.runtime_provision.is_some() {
@@ -177,6 +177,7 @@ pub(super) async fn retirement_inventory(
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
+    let mut prepared_predecessor = false;
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
     let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
@@ -206,56 +207,18 @@ pub(super) async fn retirement_inventory(
         let reference =
             super::transaction::inherited_reference(store, tx, &row, retire, kind).await?;
         let fence = reference.origin_fence;
-        let key = &reference.key;
         if kind == CredentialRevoke
             && row
                 .get_document("payload")
                 .is_ok_and(|p| p.contains_key("mint_op_id"))
             && row.get_str("resource_id").ok() == Some(retire.sandbox_id.as_str())
         {
-            let predecessor_op = row.get_str("op_id").map_err(invalid)?;
-            let current: Option<ActiveOpLease> = parent
-                .get("op_lease")
-                .filter(|value| **value != Bson::Null)
-                .cloned()
-                .map(bson::deserialize_from_bson)
-                .transpose()
-                .map_err(invalid)?;
-            let write_fence = current
-                .as_ref()
-                .filter(|lease| {
-                    lease.op_id == predecessor_op
-                        && matches!(
-                            lease.op_kind,
-                            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-                        )
-                })
-                .map_or(fence, |lease| lease.op_fence);
-            let origin = Origin {
-                resource: DebtResource::Sandbox(retire.sandbox_id.clone()),
-                sandbox_id: retire.sandbox_id.clone(),
-                owner_id: retire.owner_id.clone(),
-                op_id: predecessor_op.into(),
-                op_fence: fence,
-                write_fence,
-            };
-            let mint_key = origin.key_tree().credential_issuance_key();
-            if origin.debt_key(CredentialRevoke) != *key
-                || row
-                    .get_document("payload")
-                    .map_err(invalid)?
-                    .get_str("mint_op_id")
-                    .ok()
-                    != Some(mint_key.as_str())
-                || inventory.mint_guard.is_some()
-            {
+            if inventory.mint_guard.is_some() {
                 return Err(invalid("retirement predecessor mint authority conflicts"));
             }
-            inventory.mint_guard = Some(GuardRef {
-                origin,
-                debt_key: key.to_owned(),
-                mint_key,
-            });
+            let (guard, prepared) = mint::capture_guard(parent, retire, &row, reference)?;
+            inventory.mint_guard = Some(guard);
+            prepared_predecessor = prepared;
             continue;
         }
         historical.record(&row, kind, migrated_release == Some(fence))?;
@@ -266,14 +229,19 @@ pub(super) async fn retirement_inventory(
         }
     }
 
-    let mut issuance_authority = None;
-    if let Some(row) = database
+    let issuance = database
         .collection::<Document>("sandbox_credential_issuance")
         .find_one(doc! { "_id": retire.sandbox_id.as_str() })
         .session(&mut *tx)
         .await
-        .map_err(RetirementApplyError::Driver)?
-    {
+        .map_err(RetirementApplyError::Driver)?;
+    mint::require_accounted_marker(
+        parent,
+        issuance.is_some() || historical.original_mint || prepared_predecessor,
+    )?;
+
+    let mut issuance_authority = None;
+    if let Some(row) = issuance {
         let issuance: CredentialIssuance = decode(&row, "record")?;
         if issuance.owner != retire.owner_id
             || issuance.sandbox_id != retire.sandbox_id

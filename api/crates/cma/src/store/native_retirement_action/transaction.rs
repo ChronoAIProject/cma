@@ -338,6 +338,7 @@ pub(super) struct HistoricalObligations {
     keys: BTreeSet<String>,
     pub(super) credential: Vec<CredentialTarget>,
     pub(super) unobserved_mint: bool,
+    pub(super) original_mint: bool,
     homes: Vec<Document>,
 }
 
@@ -392,6 +393,7 @@ impl HistoricalObligations {
                 }
                 self.unobserved_mint |= original_migrated_release
                     && payload.get_bool("legacy_unobserved").ok() == Some(true);
+                self.original_mint |= self.unobserved_mint;
                 if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
                     self.credential.push(CredentialTarget::Mint {
                         mint_op_id: mint_op_id.into(),
@@ -404,6 +406,7 @@ impl HistoricalObligations {
                             .map_err(child_error)?
                             .into(),
                     });
+                    self.original_mint |= original_migrated_release;
                 }
             }
         }
