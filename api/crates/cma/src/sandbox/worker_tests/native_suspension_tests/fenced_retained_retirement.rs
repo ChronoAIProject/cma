@@ -72,8 +72,9 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         );
         tokio::pin!(suspend);
         tokio::select! {
-            () = tokio::time::timeout(Duration::from_secs(10), wait_for_suspend(&native))
-                .await.expect("the original provider must observe the physical Suspend") => {}
+            result = tokio::time::timeout(Duration::from_secs(10), wait_for_suspend(&native)) => {
+                result.expect("the original provider must observe the physical Suspend");
+            }
             result = &mut suspend => panic!("Pause finished before provider Pod removal: {:?}", result.err()),
         }
         // The controller applies Suspend independently of the caller.
