@@ -127,7 +127,7 @@ async fn confirmed_fence_cleans_uncertain_stage_without_creating_a_tombstone() {
 async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
     use super::super::model::SnapshotExportOrigin;
 
-    let (client, store, database) = test_store("historical_snapshot_fence").await;
+    let (client, store, database) = test_store("hist_fence").await;
     let archive = b"same archived bytes across claims";
     let (reference, digest) = sealed(archive);
     let identity =
