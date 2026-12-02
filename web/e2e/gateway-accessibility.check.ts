@@ -383,13 +383,12 @@ for (const settings of [
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(/\/bots\/consumer-second$/);
       await expect(consumerRows.nth(1)).toHaveAttribute('aria-selected', 'true');
-      await expect(
-        page.getByRole('heading', { name: 'Research assistant', exact: true }),
-      ).toBeVisible();
+      const consumerHeading = page.getByRole('heading', {
+        name: 'Research assistant',
+        exact: true,
+      });
+      await expect(consumerHeading).toBeFocused();
       await expect(page.getByText('Active', { exact: true })).toBeVisible();
-      await expect(
-        page.getByRole('heading', { name: 'Research assistant', exact: true }),
-      ).toBeFocused();
       await consumerRows.nth(1).focus();
       await page.keyboard.press('ArrowUp');
       await expect(consumerRows.nth(0)).toBeFocused();

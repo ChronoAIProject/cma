@@ -43,8 +43,7 @@ it('keeps same-name channel rows concise and independently selectable with the k
     const label = `Updates · Channel ${index + 1}`;
     expect(row).toHaveAccessibleName(`${label}, Created ${date}`);
     expect(within(row).getByRole('button')).toHaveAccessibleName(`${label}, Created ${date}`);
-    expect(within(row).getByText(label)).toBeVisible();
-    expect(row).not.toHaveAccessibleName(new RegExp(items[index]!.record_id));
+    expect(within(row).getByText(`${label}`)).toBeVisible();
     expect(row).not.toHaveAttribute('aria-label');
     expect(row.querySelector('.sr-only')).toHaveTextContent(`, Created ${date}`);
     expect(row.querySelector('time')).toHaveTextContent(date);

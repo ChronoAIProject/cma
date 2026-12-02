@@ -12,8 +12,7 @@ export function duplicateChannelLabels(channels: readonly ChannelListItem[]) {
   for (const [name, group] of idsByName) {
     const ids = [...group];
     if (ids.length < 2) continue;
-    // Use the order of the visible channels to distinguish otherwise identical titles.
-    ids.forEach((id, index) => labels.set(id, `${name} · Channel ${index + 1}`));
+    for (const [index, id] of ids.entries()) labels.set(id, `${name} · Channel ${index + 1}`);
   }
   return labels;
 }
