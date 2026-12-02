@@ -218,7 +218,10 @@ it('reports the history boundary only from a loaded snapshot', () => {
   expect(
     screen.queryByText('Earlier activity is unavailable in this view.'),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  const refresh = screen.getByRole('button', { name: 'Refresh activity' });
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(refresh);
+  expect(retry).toHaveBeenCalledTimes(1);
   expect(screen.getByText('sample-event')).toBeVisible();
 
   rerender(
