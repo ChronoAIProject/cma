@@ -565,9 +565,13 @@ Full procedure in private maintainer guidance.
 
 ## 7. Frontend design authority
 
-the shared tokens and components in `web/src/styles` and `web/src/ui` is the **single source of truth** for all frontend design and style. No colour, spacing value, type scale, component pattern, or interaction rule may be introduced in `web/` that is not in that document.
+The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions.
 
-Keep component contracts and their tests aligned with deliberate design changes.
+- Route application data reads through domain hooks in `web/src/data/`. The data layer uses the existing API client and owns query keys, caching, cancellation, retries, and polling.
+- Keep cross-component client state and browser storage access in `web/src/state/`. Component-local state belongs with its component.
+- Use interactive controls from `web/src/ui/`. Keep React Aria Components imports inside that layer and preserve the shared controls' props and styling.
+
+Apply these rules to new work and to surfaces as they migrate. Keep component contracts and their tests aligned with deliberate design changes.
 
 ---
 
