@@ -55,6 +55,8 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
     </CmaClientProvider>
   );
   const view = render(draw());
+  const deletion = await screen.findByRole('dialog', { name: 'Deleting Sandbox' });
+  fireEvent.click(within(deletion).getByText('Close', { selector: '.modal__footer button' }));
   const group = await screen.findByRole('group', { name: 'Retired' });
   expect(
     within(group).getByRole('link', { name: 'Retained original task, Retired' }),
@@ -207,7 +209,9 @@ it.each(['ready', 'error'] as const)(
       expect.objectContaining({ cache: 'no-store', maxPages: 256 }),
     );
     expect(liveSignal?.aborted).toBe(true);
-    expect(screen.getByText('Loading retained conversation.')).toBeVisible();
+    expect(
+      screen.getByText('Loading retained conversation.', { selector: '.retained-agent *' }),
+    ).toBeVisible();
     const expectRetained = () => {
       expect(document.querySelector('.agent-side-panel')).toBeNull();
       expect(document.querySelector('.agent-computer')).toBeNull();
@@ -224,14 +228,18 @@ it.each(['ready', 'error'] as const)(
     });
     expectRetained();
     expect(
-      screen.getByText(
+      await screen.findByText(
         outcome === 'ready' ? 'The repository is ready.' : 'Conversation couldn’t be loaded',
       ),
     ).toBeVisible();
     const replays = replay.mock.calls.length;
     view.rerender(draw());
     expectRetained();
-    expect(screen.getByText('Checking access to the retained conversation.')).toBeVisible();
+    expect(
+      screen.getByText('Checking access to the retained conversation.', {
+        selector: '.agent-surface *',
+      }),
+    ).toBeVisible();
     expect(replay).toHaveBeenCalledTimes(replays);
     const accessReads = readAccessible.mock.calls.length;
     let releaseAccess!: () => void;

@@ -260,7 +260,7 @@ it('resumes shared desktop and repository only on explicit connection action wit
   fireEvent.click(screen.getByRole('button', { name: 'Continue original task' }));
   await screen.findByRole('dialog', { name: 'Connect your accounts' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Close' }), { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
   expect(screen.getByText('Shared desktop')).toBeInTheDocument();

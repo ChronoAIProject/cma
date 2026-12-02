@@ -90,7 +90,9 @@ async function setup(prepared = false, detailsOpen = false, finishConnections?: 
   const field = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(field, { target: { value: '  Keep this message  ' } });
   if (finishConnections !== undefined) await act(async () => finishConnections());
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Send message', hidden: true })).toBeEnabled(),
+  );
   return { ...view, send, field, controller, lifecycleClient };
 }
 
@@ -248,7 +250,7 @@ it('checks each send in the background, holds duplicate submissions, and sends t
   );
   submit();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(test.field).toBeEnabled();
   expect(test.send).not.toHaveBeenCalled();
@@ -290,7 +292,7 @@ it('opens connection recovery only for a missing connection and sends once after
   await screen.findByText('Connection needed');
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('');
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(window.open).not.toHaveBeenCalled();
   vi.mocked(connectionClient.check).mockResolvedValue(connected);
   await waitFor(() => expect(test.send).toHaveBeenCalledOnce(), { timeout: 3000 });
@@ -313,7 +315,7 @@ it('cancels connection recovery without sending or changing the draft', async ()
   await act(async () => undefined);
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('  Keep this message  ');
-  expect(screen.getByText('Not sent')).toBeInTheDocument();
+  expect(screen.getByText('Not sent', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 });
 
@@ -400,8 +402,10 @@ it('does not clear the draft when an already dispatched send accepts after acces
   );
   act(() => test.send.mock.calls[0]?.[1]?.({ runId: 'old-generation' }));
   expect(test.field).toHaveValue('  Keep this message  ');
-  expect(screen.queryByText('Sending…')).not.toBeInTheDocument();
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Sending…', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
 });
 
 it('keeps one durable access dialog when the Agent surface and resource footer refresh', async () => {
@@ -416,7 +420,7 @@ it('keeps one durable access dialog when the Agent surface and resource footer r
   ]);
   const view = await setup();
   await screen.findByRole('dialog', { name: 'Agent key access' });
-  submit();
+  fireEvent.submit(view.field.closest('form')!);
   await waitFor(() => expect(view.send).toHaveBeenCalledOnce());
   expect(screen.getAllByRole('dialog', { name: 'Agent key access' })).toHaveLength(1);
 });
