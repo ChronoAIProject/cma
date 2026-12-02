@@ -191,9 +191,9 @@ fn authority_witness_requires_a_successful_scoped_reconciliation_page() {
     let mut unrelated = entry.clone();
     unrelated["command"]["filter"]["owner"] = json!("fixture-owner");
     assert!(!successful_page(&unrelated));
-    let mut equality = entry.clone();
-    equality["command"]["filter"]["_id"] = json!({"$eq":"sbx_fixture_00031"});
-    assert!(!successful_page(&equality));
+    let mut point_lookup = entry.clone();
+    point_lookup["command"]["filter"]["_id"] = json!({"$in":["sbx_fixture_00031"]});
+    assert!(!successful_page(&point_lookup));
     let mut partial = entry.clone();
     partial["command"]["filter"]["shard_id"]["$in"] = json!([0, 1]);
     assert!(!successful_page(&partial));
