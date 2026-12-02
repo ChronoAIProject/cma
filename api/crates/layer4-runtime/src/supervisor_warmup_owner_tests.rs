@@ -3,9 +3,10 @@ use super::*;
 use crate::supervisor::Supervisor;
 use axum::http::HeaderMap;
 use layer3_adapter::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, TransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION,
-    SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
+    OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
+    SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
+    OWNER_HEADER, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH,
+    SANDBOX_OWNER_HEADER,
 };
 
 async fn confirm_sandbox(supervisor: &Arc<Supervisor>, owner: &SandboxTransportOwner) {
@@ -33,11 +34,21 @@ pub(super) fn sandbox_headers(owner: &SandboxTransportOwner) -> HeaderMap {
     headers
 }
 
+pub(super) fn agent_headers(owner: &TransportOwner) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(OWNER_HEADER, owner.header().unwrap().parse().unwrap());
+    headers
+}
+
 pub(super) async fn adopt_with_sandbox_ownership(
     supervisor: &Arc<Supervisor>,
     open: &OpenAgentCompleteRequest,
     mut adopt: PrepareAgentResourcesRequest,
-) -> (PrepareAgentResourcesResponse, SandboxTransportOwner) {
+) -> (
+    PrepareAgentResourcesResponse,
+    SandboxTransportOwner,
+    TransportOwner,
+) {
     let route = "/runtime/control";
     let initial_owner = SandboxTransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
@@ -126,7 +137,7 @@ pub(super) async fn adopt_with_sandbox_ownership(
     let (status, body) = post_with_headers(
         supervisor,
         route,
-        &ControlRequest::PrepareAgentResources(Box::new(adopt)),
+        &ControlRequest::PrepareAgentResources(Box::new(adopt.clone())),
         sandbox_headers(&successor),
     )
     .await;
@@ -137,5 +148,56 @@ pub(super) async fn adopt_with_sandbox_ownership(
     };
     assert_eq!(replay.authority_fence, 6);
     assert_eq!(replay.receipt, adopted.receipt);
-    (adopted, successor)
+    let owner_path = format!("/runtime/agents/{}/manager-ownership", agent_owner.agent_id);
+    let challenge: OwnerChallenge =
+        receipt(supervisor, &format!("{owner_path}/challenge"), &agent_owner).await;
+    let acknowledgement: OwnerAcknowledgement = receipt(
+        supervisor,
+        &format!("{owner_path}/confirm"),
+        &OwnerConfirmation {
+            owner: agent_owner.clone(),
+            nonce: challenge.nonce,
+        },
+    )
+    .await;
+    assert_eq!(acknowledgement.owner, agent_owner);
+
+    let installed = Some(adopt.request.credential.value.clone());
+    assert_eq!(supervisor.credential.current().await, installed);
+    let mut fresh = adopt.clone();
+    fresh.authority_fence = 50;
+    fresh.provenance.as_mut().unwrap().originating_fence = 50;
+    fresh.request.rt_op_id = format!("{:064x}", 106);
+    fresh.request.credential.value = layer3_adapter::RuntimeCredential::new("fixture-successor");
+    fresh.request.credential.custody_generation = Some(3);
+    for request in [
+        higher_fence,
+        ControlRequest::PrepareAgentResources(Box::new(fresh)),
+    ] {
+        let (status, body) =
+            post_with_headers(supervisor, route, &request, sandbox_headers(&successor)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+            "manager_ownership_stale"
+        );
+    }
+    assert_eq!(supervisor.credential.current().await, installed);
+    adopt.authority_fence = 7;
+    let (status, body) = post_with_headers(
+        supervisor,
+        route,
+        &ControlRequest::PrepareAgentResources(Box::new(adopt)),
+        agent_headers(&agent_owner),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let ControlResponse::PrepareAgentResources(agent_replay) =
+        serde_json::from_slice(&body).unwrap()
+    else {
+        panic!("expected the Agent owner to replay its slot receipt");
+    };
+    assert_eq!(agent_replay.authority_fence, 7);
+    assert_eq!(agent_replay.receipt, adopted.receipt);
+    (adopted, successor, agent_owner)
 }

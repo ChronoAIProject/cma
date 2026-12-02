@@ -10,6 +10,8 @@ use crate::supervisor::restore_tests::{
 
 #[path = "supervisor_warmup_owner_tests.rs"]
 mod owner_tests;
+#[cfg(target_os = "linux")]
+use owner_tests::agent_headers;
 use owner_tests::{adopt_with_sandbox_ownership, sandbox_headers};
 
 #[tokio::test]
@@ -112,7 +114,9 @@ done
         },
     );
     adopt.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
-    let (adopted, successor) = adopt_with_sandbox_ownership(&supervisor, &open, adopt).await;
+    let (adopted, successor, agent_owner) =
+        adopt_with_sandbox_ownership(&supervisor, &open, adopt).await;
+    assert_eq!(agent_owner.agent_id, slot.as_str());
     assert_eq!(adopted.receipt.resources, opened.receipt.resources);
     assert_eq!(
         adopted.receipt.conversation_id,
@@ -151,19 +155,22 @@ done
     {
         let mut stop = fixture.request(
             &supervisor,
-            7,
+            8,
             StopAgentPayload {
                 rt_op_id: format!("{:064x}", 105),
                 slot,
             },
         );
         stop.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
-        let response: ControlResponse = receipt(
+        let (status, body) = post_with_headers(
             &supervisor,
             "/runtime/control",
             &ControlRequest::StopAgent(stop),
+            agent_headers(&agent_owner),
         )
         .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let response: ControlResponse = serde_json::from_slice(&body).unwrap();
         let ControlResponse::StopAgent(stopped) = response else {
             panic!("expected process-zero receipt");
         };
