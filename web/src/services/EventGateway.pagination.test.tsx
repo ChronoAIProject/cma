@@ -8,11 +8,16 @@ import type { Channel } from './channelTypes';
 vi.mock('./DeliveryFlow', async () => ({
   DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
 }));
+// Keep the selected channel's map and editor. Omit auxiliary panels in this fixture.
+vi.mock('./GatewayWelcome', () => ({ GatewayWelcome: () => null }));
+vi.mock('./ChannelActivity', () => ({ ChannelActivityView: () => null }));
+vi.mock('./ChannelOutboundMessage', () => ({ ChannelOutboundMessage: () => null }));
+vi.mock('./ProfileRevisionPanel', () => ({ ProfileRevisionPanel: () => null }));
 
 const session = {
   authenticated: true as const,
   subject: 'owner',
-  permissions: ['cma-eg:admin'],
+  permissions: ['cma-eg:channels:read', 'cma-eg:channels:update', 'cma-eg:channels:delete'],
   expires_at: 9999999999,
 };
 const record = (id: string, name: string): Channel => ({
@@ -61,11 +66,13 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
   const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
   const tree = within(sidebar.getByRole('tree', { name: 'Channels' }));
   async function openSecondPage() {
-    fireEvent.click(sidebar.getByRole('button', { name: 'Load more channels' }));
-    fireEvent.click(await tree.findByRole('button', { name: /^Second page/ }));
-    const detail = within(screen.getByRole('region', { name: 'Second page details' }));
+    await act(async () =>
+      fireEvent.click(sidebar.getByRole('button', { name: 'Load more channels' })),
+    );
+    fireEvent.click(await tree.findByText('Second page', { selector: 'button span' }));
+    const detail = within(screen.getByLabelText('Second page details', { selector: 'section' }));
     const refresh = detail.getByRole('button', { name: 'Refresh channel status' });
-    fireEvent.click(await detail.findByRole('button', { name: /^Channel: Second page/ }));
+    fireEvent.click(await detail.findByLabelText(/^Channel: Second page/, { selector: 'button' }));
     const settings = within(await screen.findByRole('dialog', { name: 'Channel settings' }));
     return { settings, refresh };
   }
@@ -73,15 +80,17 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
   const { settings, refresh } = await openSecondPage();
   const input = settings.getByLabelText('Channel name');
   fireEvent.change(input, { target: { value: 'Uncertain second-page draft' } });
-  await act(async () => fireEvent.click(settings.getByRole('button', { name: 'Save channel' })));
+  await act(async () =>
+    fireEvent.click(settings.getByText('Save channel', { selector: 'button' })),
+  );
   const original = writes[0]!;
   for (const nextStatus of [503, 200]) {
     status = nextStatus;
     await act(async () => fireEvent.click(refresh));
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue('Uncertain second-page draft');
-    expect(settings.getByRole('button', { name: 'Retry same request' })).toBeDisabled();
-    expect(settings.getByRole('button', { name: 'Delete channel' })).toBeDisabled();
+    expect(settings.getByText('Retry same request', { selector: 'button' })).toBeDisabled();
+    expect(settings.getByText('Delete channel', { selector: 'button' })).toBeDisabled();
     await act(async () => fireEvent.submit(input.closest('form')!));
     expect(writes).toHaveLength(1);
   }
@@ -89,7 +98,7 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
   const { settings: reopened } = await openSecondPage();
   expect(reopened.getByLabelText('Channel name')).toBe(input);
   expect(input).toHaveValue('Uncertain second-page draft');
-  const retry = reopened.getByRole('button', { name: 'Retry same request' });
+  const retry = reopened.getByText('Retry same request', { selector: 'button' });
   expect(retry).toBeEnabled();
   expect(writes).toHaveLength(1);
   await act(async () => fireEvent.click(retry));
