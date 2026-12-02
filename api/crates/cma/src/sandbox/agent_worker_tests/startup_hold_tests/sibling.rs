@@ -337,52 +337,132 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_claim() {
-    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let control = h.admit("timed-control", vec![]).await;
+    use super::super::sdk_conformance_tests::ScopedBootstrap;
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+    use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+    use layer2_core::agent_ownership::ScopedCandidate;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let fixture = ScopedBootstrap::with_startup_hold(client.clone(), true).await;
+    let (h, control) = fixture.admit_startup_with_ready_parent().await;
     let sibling = h.admit("verified-closed", vec![]).await;
+    let sibling_before = h.stored(&sibling.id).await;
+    assert!(layer2_core::sandbox::store::StartupWorkFilter::can_hold(
+        &sibling_before
+    ));
+    let now = SystemTime::now();
     h.store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&control),
             reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(h.now),
+            requested_at: rfc3339_at(now),
         })
         .await
         .unwrap();
     let store = fixture::Store::new(h.store.clone());
-    let (owners, owner) = coordinator().await;
-    let worker = runner(&h, store.clone(), Some(owner), true);
-    let _ = record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
+    let owner = &fixture.coordinator;
+    let owners = h.store.agent_ownership.as_ref().unwrap();
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: h.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: h.registry.clone(),
+            updates: h.updates.clone(),
+            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
+        },
+        AgentWorkerConfig::new(owner.instance_id.as_str(), DEPLOYMENT_ID)
+            .with_ownership(Some(owner.clone()))
+            .with_startup_sibling_hold(true),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(h.store.clone()),
+                connections: worker.scoped_connections(h.store.clone()),
+            },
+            AgentStartupWrites::new(
+                client,
+                fixture.database.collection("agents"),
+                Arc::new(MongoAgentStartupCustody::new(h.store.clone())),
+                owners.clone(),
+            ),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    record_hold(h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
+    let router = Arc::new(ShardRouter::new(owner.instance_id.clone()));
+    let membership = owner.subscribe_membership().borrow().clone();
+    router
+        .replace_membership(&membership, Instant::now())
+        .unwrap();
+    let routing = DispatchRouting::new(owner.clone(), router);
+    let placement = routing.snapshot(Instant::now()).unwrap();
+    let scope = placement.work_scope().unwrap();
+    let candidate = |agent: &Agent| ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        placement_revision: scope.placement_revision,
+    };
     let before = h.stored(&control.id).await;
     let stop = before.operation_lease().expect("owner Stop is admitted");
     assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
-    // Only the advisory reads are delayed. The claim and post-work read use
-    // the healthy store, and the held sibling can still be verified.
+    let requests = h.backend.requests().await.len();
+    // Start with a routed candidate so the delay lands on the advisory read.
     store.delay_read("get_agent", 1, Duration::from_secs(2));
-    store.delay_read("get_agent", 2, Duration::from_secs(2));
     let started = Instant::now();
-    assert!(tokio::time::timeout(
-        Duration::from_millis(350),
-        worker.run_one(&control.id, h.now)
-    )
-    .await
-    .expect("both advisory reads must time out before the control loses its slot")
-    .unwrap());
-    assert!(started.elapsed() >= Duration::from_millis(300));
+    let target = candidate(&control);
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&control.id));
+    let run = worker.run_scheduled_outcome_in(&target, now, &attempt, &routing);
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        _ = &mut run => panic!("the control completed before the advisory timeout"),
+        _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+    }
+    assert_eq!(
+        store.agent_reads.lock().unwrap().as_slice(),
+        [control.id.clone()]
+    );
+    assert!(!store.calls.lock().unwrap().contains_key("claim_agent_work"));
+    assert!(owners.owner(&control.id).await.unwrap().is_none());
+    let outcome = tokio::time::timeout_at(started + Duration::from_millis(350), run)
+        .await
+        .expect("the advisory timeout must leave time to settle Stop")
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(150));
+    // The no-Open control settles inside claim without giving the worker an effect.
+    assert_eq!(outcome, ScheduleOutcome::Idle);
     let current = h.stored(&control.id).await;
-    assert_ne!(current.operation_lease(), Some(stop));
+    assert_eq!(current.status, AgentStatus::Stopped);
+    assert_eq!(current.stop_reason, Some(AgentStopReason::Owner));
+    assert!(current.operation_lease().is_none());
+    assert_eq!(current.operation_fence(), stop.op_fence);
+    assert_eq!(store.calls.lock().unwrap().get("get_agent"), Some(&1));
+    let sibling_attempt = LifecycleAttempt::new(Phase::Execution, Some(&sibling.id));
+    assert_eq!(
+        worker
+            .run_scheduled_outcome_in(&candidate(&sibling), now, &sibling_attempt, &routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Idle
+    );
     assert_eq!(
         store.calls.lock().unwrap().get("claim_agent_work"),
         Some(&1)
     );
-    assert_eq!(store.calls.lock().unwrap().get("get_agent"), Some(&3));
-    owners.partition(true);
-    assert!(!worker.run_one(&sibling.id, h.now).await.unwrap());
-    assert_eq!(
-        store.calls.lock().unwrap().get("claim_agent_work"),
-        Some(&1)
-    );
+    assert!(owners.owner(&sibling.id).await.unwrap().is_none());
+    assert_eq!(h.stored(&sibling.id).await, sibling_before);
+    assert_eq!(h.backend.requests().await.len(), requests);
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
