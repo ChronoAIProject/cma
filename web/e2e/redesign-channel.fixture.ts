@@ -249,6 +249,7 @@ export async function setupChannelList(
     reads: [] as string[],
     writes: [] as string[],
     status: 200,
+    transportFailure: false,
     hold: undefined as Promise<void> | undefined,
   };
   await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
@@ -270,8 +271,10 @@ export async function setupChannelList(
     if (path.endsWith('/activity/stream')) {
       state.reads.push(path);
       const snapshot = structuredClone(state.snapshot),
-        status = state.status;
+        status = state.status,
+        transportFailure = state.transportFailure;
       await state.hold;
+      if (transportFailure) return route.abort('failed');
       return route.fulfill({
         status,
         contentType: 'text/event-stream',
