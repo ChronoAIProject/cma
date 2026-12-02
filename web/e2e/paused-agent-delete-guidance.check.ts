@@ -37,9 +37,7 @@ for (const width of [390, 1600]) {
         const trigger =
           source === 'header'
             ? page.getByRole('button', { name: 'More Agent actions', exact: true })
-            : resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
-                name: /^Options for /,
-              });
+            : resourceRow(page, 'agent', boundary.agent.id);
         const menu = page.getByRole('menu');
         const remove = menu.getByRole('menuitem', {
           name: source === 'header' ? /^Delete task\b/ : /^Delete\b/,
@@ -47,10 +45,8 @@ for (const width of [390, 1600]) {
         const recovery = menu.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
         const reason = 'Resume the Sandbox before deleting this Agent and its Worktree.';
         await expect(async () => {
-          if ((await trigger.getAttribute('aria-expanded')) === 'true') {
-            await page.keyboard.press('Escape');
-          }
-          await trigger.press('Enter');
+          if (await menu.isVisible()) await page.keyboard.press('Escape');
+          await trigger.press(source === 'header' ? 'Enter' : 'Shift+F10');
           await expect(remove).toContainText(reason, { timeout: 500 });
         }).toPass({ timeout: 10_000 });
         await expect(remove).toHaveAttribute('aria-disabled', 'true');

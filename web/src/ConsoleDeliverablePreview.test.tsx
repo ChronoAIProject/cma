@@ -6,6 +6,8 @@ import { Console } from './Console';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
 import { WIRE_AGENT } from './test/rest';
 import './test/connectedAccounts';
+// Keep the lazy module's first evaluation outside the composer query timeout.
+import './agent/AgentRoutes';
 
 const first: AnswerDeliverable = {
   id: `delivery_${'a'.repeat(64)}`,
