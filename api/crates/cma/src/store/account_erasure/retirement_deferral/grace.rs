@@ -146,14 +146,17 @@ impl MongoSandboxStore {
 
 pub(in crate::store) fn retired_purge_claim(
     sandbox: &Sandbox,
+    retirement: &SealedRetirement,
     mut work: Document,
 ) -> Result<Option<Document>, SandboxStoreError> {
-    let Some(lease) = sandbox
-        .operation_lease()
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
-    else {
+    let lease = &retirement.op_lease;
+    if sandbox.status != SandboxStatus::Retired
+        || sandbox.owner != retirement.owner
+        || sandbox.operation_lease() != Some(lease)
+        || lease.op_kind != MajorOpKind::RetireSandbox
+    {
         return Ok(None);
-    };
+    }
     let Some(purge_after) = sandbox.purge_after.as_deref() else {
         return Ok(None);
     };
@@ -162,7 +165,8 @@ pub(in crate::store) fn retired_purge_claim(
     work.remove("work_pending");
     Ok(Some(doc! {"$and": [work, {
         "status": "retired",
-        "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+        "owner": retirement.owner.as_str(),
+        "shard_id": i32::from(retirement.shard_id),
         "purge_after": purge_after,
         "op_lease": crate::store::sandbox_mongo::record_bson(lease)
             .map_err(SandboxStoreError::Corrupt)?,
