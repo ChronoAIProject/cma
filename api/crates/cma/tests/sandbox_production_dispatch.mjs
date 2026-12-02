@@ -55,10 +55,18 @@ export function matchOperation(rows, kind, sandbox) {
 
 function parseAdmission(line) {
   if (!line.includes(admissionTrace + ': native prepared admission completed')) return undefined;
-  const outcome = line.match(/\boutcome="?(hit|miss_[a-z0-9_]+)"?(?=\s|$)/)?.[1];
+  const outcome = line.match(/\boutcome="?(hit|miss_[a-z0-9_]+|replay)"?(?=\s|$)/)?.[1];
   const sandbox = line.match(/\bsandbox_id=([A-Za-z0-9_.:-]+)(?=\s|$)/)?.[1];
   assert(outcome && sandbox, 'prepared admission outcome is missing');
   return {outcome, sandbox_sha256: digest(sandbox)};
+}
+
+function matchAdmission(rows, sandbox) {
+  const originals = rows.filter(row => row.sandbox_sha256 === sandbox && row.outcome !== 'replay');
+  const admission = originals[0];
+  if (!admission) return undefined;
+  assert(originals.every(row => row.outcome === admission.outcome), 'conflicting Sandbox Create admission outcomes');
+  return admission;
 }
 
 async function until(read, accepted, label, interval = 250, timeout = 180000) {
@@ -245,7 +253,7 @@ async function run(fixture) {
       assert.equal(operation.id, admitted.id);
       assert(!['failed', 'waiting_for_connection'].includes(operation.status));
       return operation;
-    }, row => row.status === 'succeeded' && row.agent_id, 'prepared creation');
+    }, row => row.status === 'succeeded' && row.agent_id, 'Sandbox creation');
     const agentPath = '/api/v1/agents/' + encodeURIComponent(created.agent_id);
     const agent = await request(agentPath, 200);
     assert(typeof agent.sandbox?.id === 'string' && agent.sandbox.id.length > 0);
@@ -258,8 +266,11 @@ async function run(fixture) {
     }, Boolean, kind + ' with matching receiver custody');
     const status = expected => until(() => request(sandboxPath, 200),
       detail => detail.sandbox?.status === expected, expected);
-    admission = await until(() => output.admissions.find(row => row.sandbox_sha256 === sandboxHash),
-      Boolean, 'Sandbox Create admission outcome');
+    admission = await until(() => {
+      assert(!serving.exited, 'composed CMA exited while waiting for Create admission');
+      assertDispatchHealthy(output);
+      return matchAdmission(output.admissions, sandboxHash);
+    }, Boolean, 'Sandbox Create admission outcome');
     const createKind = admission.outcome === 'hit' ? 'ClaimPreparedSandbox' : 'ProvisionSandbox';
     operations.push(await witness(createKind));
     const original = await status('active');
@@ -301,6 +312,7 @@ async function run(fixture) {
     }
   }
   assert.equal(serving.code, 0, 'updated CMA generation failed to shut down cleanly');
+  assert.deepEqual(matchAdmission(output.admissions, sandboxHash), admission);
   for (const operation of operations) {
     assert.deepEqual(matchOperation(output.rows, operation.kind, sandboxHash), operation);
   }
@@ -312,6 +324,18 @@ async function run(fixture) {
 
 async function testWitness() {
   const {test} = await import('node:test');
+  test('distinguishes a replay from a definitive admission for the same Sandbox', () => {
+    const row = (outcome, sandbox) => parseAdmission(admissionTrace
+      + `: native prepared admission completed outcome="${outcome}" sandbox_id=${sandbox}`);
+    const sandbox = 'fixture-sandbox';
+    const hash = digest(sandbox);
+    const replay = row('replay', sandbox);
+    const cold = row('miss_no_ready_capacity', sandbox);
+    assert.equal(replay.outcome, 'replay');
+    assert.equal(matchAdmission([replay, row('hit', 'another-sandbox')], hash), undefined);
+    assert.deepEqual(matchAdmission([replay, cold, replay], hash), cold);
+    assert.throws(() => matchAdmission([cold, row('hit', sandbox)], hash), /conflicting Sandbox Create/);
+  });
   test('matches a cold Create terminal to its own durable allocation authority', () => {
     const admission = parseAdmission(admissionTrace + ': native prepared admission completed '
       + 'outcome="miss_no_candidate" sandbox_id=fixture-sandbox');
