@@ -41,9 +41,9 @@ export function Popover({
   /** Hover previews leave keyboard focus where it is. */
   readonly autoFocus?: boolean;
 }) {
+  const dialogId = useId();
   const root = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const dialogId = useId();
   const pressedInside = useRef<Event | undefined>(undefined);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;

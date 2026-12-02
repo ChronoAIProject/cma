@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useGithubConnectionReport } from '../data/connections/githubReport';
+import { renderHookWithQueryClient } from '../test/query';
 import { GitHubConnectionCard } from './GithubConnectionCard';
 import type { ConnectionTarget } from './client';
 import { parseGitHubConnectionReport } from './githubConnectionProjection';
@@ -67,7 +69,11 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 it('uses only owner- and target-bound facts, with an explicit legacy fallback', () => {
   expect(parseGitHubConnectionReport(wire(), owner, target)).toMatchObject({
@@ -332,3 +338,44 @@ it('discards an in-flight report when the owner or target changes', async () => 
   await act(async () => pending.resolve(Response.json(wire())));
   expect(screen.queryByText(/First grant/)).not.toBeInTheDocument();
 });
+
+it.each([403, 503])(
+  'retries an unavailable GitHub projection after HTTP %i without republishing a stale grant',
+  async (status) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let finish!: (response: Response) => void;
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(wire()))
+      .mockResolvedValueOnce(Response.json({}, { status, headers: { 'Retry-After': '2' } }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    const hook = renderHookWithQueryClient(() => useGithubConnectionReport(owner, target));
+
+    expect(hook.result.current.report.kind).toBe('loading');
+    await act(async () => {});
+    expect(hook.result.current.report.kind).toBe('available');
+    act(() => hook.result.current.refresh());
+    await act(async () => {});
+    expect(hook.result.current.report.kind).toBe('unavailable');
+    act(() => hook.result.current.refresh());
+    await act(async () => {});
+    if (status === 503) {
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.report.kind).not.toBe('available');
+    const signal = fetch.mock.calls[2]?.[1]?.signal;
+    hook.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(Response.json(wire())));
+    expect(hook.result.current.report.kind).not.toBe('available');
+  },
+);
