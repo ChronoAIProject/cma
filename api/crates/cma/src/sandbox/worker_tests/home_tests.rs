@@ -1,17 +1,13 @@
 use super::*;
-use crate::sandbox::credential::tests::RoutedCredentialProvider;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::sandbox::worker::native_create::ColdCreateReceipt;
-use crate::store::{
-    DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
-};
-use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
-use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
-use layer2_core::sandbox::SandboxHome;
+use crate::store::MongoSandboxStore;
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
     HomeVolumeStore,
 };
+
+mod cold_create;
+
+use cold_create::ColdHomeFixture;
 
 pub(super) fn home_policy() -> HomeVolumePolicy {
     HomeVolumePolicy {
@@ -66,158 +62,6 @@ impl Homes {
             entered: Notify::new(),
             resume: Notify::new(),
         })
-    }
-}
-
-struct ColdHomeFixture {
-    database: mongodb::Database,
-    store: Arc<MongoSandboxStore>,
-    custody: Arc<MongoSandboxCredentialStore>,
-    provider: RoutedCredentialProvider,
-    harness: Harness,
-    homes: Arc<Homes>,
-    adapter: Arc<dyn SandboxAdapter>,
-    claim: OperationContext,
-}
-
-impl ColdHomeFixture {
-    async fn new(commands: Vec<String>) -> Self {
-        let (client, name, store) =
-            crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
-        let database = client.database(&name);
-        let profiles = MongoProfileStore::open(&client, &name).await.unwrap();
-        profiles
-            .seed_default_profiles(
-                &DefaultProfileSpec {
-                    cpu_millis: 1_000,
-                    memory_mib: 1_024,
-                    agent_model: "fixture-model".into(),
-                    agent_effort: ThinkingEffort::High,
-                },
-                ProfileCapacityBounds {
-                    min_cpu_millis: 100,
-                    max_cpu_millis: 8_000,
-                    min_memory_mib: 128,
-                    max_memory_mib: 16_384,
-                },
-                &[],
-            )
-            .await
-            .unwrap();
-        store.install_sandbox_admission_routing_fixture().unwrap();
-        let harness = Harness::new(commands, 0, Duration::from_secs(60)).await;
-        let seed = harness.create().await;
-        let id = seed.id.clone();
-        let name = SandboxAdmissionName::Allocate(seed.name.clone());
-        store
-            .admit_sandbox(
-                SandboxAdmission::new(seed, name, 1, layer2_core::now_rfc3339()).unwrap(),
-            )
-            .await
-            .unwrap();
-        let claim = store
-            .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
-            .await
-            .unwrap()
-            .unwrap();
-        let store = Arc::new(store);
-        let custody = Arc::new(store.create_credential_custody_fixture().await);
-        let provider = RoutedCredentialProvider::new(custody.clone()).await;
-        let homes = Homes::with_authority(&harness, "local", store.clone());
-        let adapter = adapter(&harness, homes.clone());
-        // The in-memory provider has no cluster router. Persist the routing
-        // fixture under the real Create lease before exercising storage.
-        assert_eq!(
-            store.begin_cold_create_allocation(&claim).await.unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
-        );
-        let mut parent = store.read_executing_create(&claim).await.unwrap().unwrap();
-        let revision = parent.revision;
-        let home = SandboxHome {
-            request: HomeVolumeRequest {
-                scope: Some(homes.scope.clone()),
-                volume_id: format!(
-                    "home_{}",
-                    claim.keys().supervisor_operation_key("home-allocation")
-                ),
-                sandbox_id: parent.id.to_string(),
-                policy: home_policy(),
-            },
-            receipt: None,
-            released: false,
-            native_pool: None,
-        };
-        parent.lifecycle.home = Some(Box::new(home));
-        parent.revision += 1;
-        assert_eq!(
-            store
-                .save_cold_create_progress(&claim, revision, &parent)
-                .await
-                .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
-        );
-        Self {
-            database,
-            store,
-            custody,
-            provider,
-            harness,
-            homes,
-            adapter,
-            claim,
-        }
-    }
-
-    fn worker(&self, claim: &OperationContext) -> Arc<SandboxWorker> {
-        SandboxWorker::new(
-            self.harness.worker_dependencies(
-                self.store.clone(),
-                self.adapter.clone(),
-                self.provider.controller.clone(),
-            ),
-            SandboxWorkerConfig::new(
-                &claim.lease.owner_member,
-                "test",
-                runtime_image(),
-                self.harness.policy.clone(),
-            )
-            .with_home_policy(Some(home_policy())),
-        )
-    }
-
-    async fn create(
-        &self,
-        claim: &OperationContext,
-    ) -> Result<ColdCreateReceipt, crate::sandbox::worker::fenced_timeout::PhaseBError> {
-        self.worker(claim)
-            .execute_cold_create_in_fixture_scope(
-                &self.store,
-                Some(self.provider.controller.as_ref()),
-                &self.custody,
-                claim,
-            )
-            .await
-    }
-
-    async fn publish(&self, claim: &OperationContext, receipt: ColdCreateReceipt) -> Sandbox {
-        assert_eq!(
-            self.store
-                .commit_cold_create(claim, &self.custody, receipt, &layer2_core::now_rfc3339())
-                .await
-                .unwrap(),
-            Confirmed::Applied(())
-        );
-        let active = self.parent().await;
-        assert_eq!(active.status, SandboxStatus::Active);
-        active
-    }
-
-    async fn parent(&self) -> Sandbox {
-        self.store
-            .get_sandbox(&self.claim.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap()
     }
 }
 
@@ -375,49 +219,9 @@ pub(super) fn worker_with_image(
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_credentials() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let homes = Homes::new(&harness);
-    homes.lose_response.store(true, Ordering::SeqCst);
-    worker(&harness, homes.clone(), "first")
-        .run_one(&created.id, now)
-        .await
-        .unwrap();
-    let interrupted = harness.stored(&created.id).await;
-    assert_eq!(interrupted.status, SandboxStatus::Provisioning);
-    assert!(interrupted
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .receipt
-        .is_none());
-    assert!(harness.actions.snapshot().is_empty());
-    let disk = homes.inventory().await.unwrap().pop().unwrap();
-    let restarted = worker(&harness, homes.clone(), "restarted");
-    for _ in 0..5 {
-        restarted
-            .run_one(&created.id, now + Duration::from_secs(31))
-            .await
-            .unwrap();
-    }
-    let active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(
-        active.lifecycle.home.unwrap().attachment(),
-        Some(disk.clone())
-    );
-    assert_eq!(homes.prepare_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(homes.inventory().await.unwrap(), [disk]);
-    let snapshot = harness
-        .backend
-        .snapshot(&RuntimeHandle::new(&active.runtime.unwrap().runtime_id))
-        .await
-        .unwrap();
-    assert_eq!(snapshot.request.volumes.len(), 3);
-    assert!(snapshot.credential_delivered);
+    Box::pin(cold_create::lost_allocation_response()).await;
 }
 
 #[tokio::test]
