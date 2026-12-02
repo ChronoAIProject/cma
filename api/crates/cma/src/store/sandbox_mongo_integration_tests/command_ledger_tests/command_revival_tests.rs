@@ -349,24 +349,13 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sa
     source: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
 ) -> (Sandbox, Sandbox) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use mongodb::bson::doc;
 
     let (client, name) = database("command_revival_release").await;
     let fixture = Fixture::new(&client, &name).await;
-    let mut original = fixture.parent.clone();
-    let retained = retained_sandbox(original.id.as_str());
-    original.lifecycle.home = retained.lifecycle.home;
-    original.lifecycle.suspended_runtime = retained.runtime.map(Box::new);
-    original.revision += 1;
-    original.validate().unwrap();
+    let original = fixture.parent.clone();
     assert!(original.supports_retained_runtime_update());
-    fixture
-        .store
-        .save_sandbox(fixture.parent.revision, original.clone())
-        .await
-        .unwrap();
     let proof = fixture.proof(MAX_MEMBERSHIP_AGE).await;
     let store = MongoSandboxStore::open(&client, &name)
         .await
