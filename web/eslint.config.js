@@ -77,6 +77,23 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/ui/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['react-aria-components', 'react-aria-components/*'],
+              message: 'Use the shared UI components.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [

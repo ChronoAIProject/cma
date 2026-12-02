@@ -1,0 +1,136 @@
+import { useContext, useLayoutEffect, type ForwardedRef, type ReactNode } from 'react';
+import { useHover } from 'react-aria/useHover';
+import { useObjectRef } from 'react-aria/useObjectRef';
+import { useTab } from 'react-aria/useTabList';
+import {
+  createLeafComponent,
+  type Key,
+  TabListStateContext,
+  TabList as AriaTabList,
+  TabPanel as AriaTabPanel,
+  Tabs as AriaTabs,
+} from 'react-aria-components';
+import { observeHorizontalItem } from './revealHorizontalItem';
+
+export function Tabs<Key extends string>({
+  selected,
+  onSelect,
+  className,
+  children,
+}: {
+  readonly selected: Key | null;
+  readonly onSelect: (key: Key) => void;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <AriaTabs
+      className={className}
+      style={className === undefined ? { display: 'contents' } : undefined}
+      selectedKey={selected ?? undefined}
+      onSelectionChange={(key) => onSelect(key as Key)}
+    >
+      {children}
+    </AriaTabs>
+  );
+}
+
+export function TabList({
+  label,
+  className,
+  children,
+}: {
+  readonly label: string;
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <AriaTabList aria-label={label} className={className}>
+      {children}
+    </AriaTabList>
+  );
+}
+
+interface TabProps {
+  readonly id: string;
+  readonly children: ReactNode;
+  readonly onFocus?: (element: HTMLElement) => void;
+  readonly onHover?: () => void;
+  readonly reveal?: boolean;
+}
+
+// The collection uses the same selection state as the React Aria tab list and
+// panels. Using the tab hook here preserves the native button styling contract.
+export const Tab = createLeafComponent<unknown, TabProps, HTMLButtonElement>(
+  'item',
+  function Tab(
+    { children, onFocus, onHover, reveal }: TabProps,
+    forwardedRef: ForwardedRef<HTMLButtonElement>,
+    item: { readonly key: Key },
+  ) {
+    const ref = useObjectRef(forwardedRef);
+    const state = useContext(TabListStateContext);
+    if (state === null) throw new Error('Tab requires Tabs.');
+    const { tabProps, isSelected } = useTab({ key: item.key }, state, ref);
+    const { hoverProps } = useHover({ onHoverStart: onHover });
+    useLayoutEffect(() => {
+      const button = ref.current;
+      const list = button?.parentElement;
+      if (reveal && isSelected && list && button) return observeHorizontalItem(list, () => button);
+    }, [isSelected, item.key, ref, reveal]);
+    return (
+      <button
+        {...tabProps}
+        {...hoverProps}
+        ref={ref}
+        type="button"
+        onFocus={(event) => {
+          tabProps.onFocus?.(event);
+          onFocus?.(event.currentTarget);
+        }}
+      >
+        {children}
+      </button>
+    );
+  },
+);
+
+export function TabPanel({
+  id,
+  className,
+  keepMounted,
+  hidden,
+  busy,
+  onFocus,
+  children,
+}: {
+  readonly id: string;
+  readonly className?: string;
+  readonly keepMounted?: boolean;
+  readonly hidden?: boolean;
+  readonly busy?: boolean;
+  readonly onFocus?: (target: EventTarget) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <AriaTabPanel
+      id={id}
+      className={className}
+      shouldForceMount={keepMounted}
+      render={(props, state) => (
+        <div
+          {...props}
+          data-tab-panel={id}
+          hidden={hidden || Boolean(state.isInert)}
+          aria-busy={busy}
+          onFocus={(event) => {
+            props.onFocus?.(event);
+            onFocus?.(event.target);
+          }}
+        />
+      )}
+    >
+      {children}
+    </AriaTabPanel>
+  );
+}
