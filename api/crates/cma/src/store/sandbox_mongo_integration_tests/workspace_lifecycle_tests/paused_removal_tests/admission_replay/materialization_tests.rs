@@ -85,6 +85,17 @@ async fn verify_materialization(phase: OpExecPhase) {
             )
         };
 
+        let assert_refusal = || async {
+            let before = read_snapshot().await;
+            let outcome = if phase == OpExecPhase::Executing {
+                Err(SandboxStoreError::Conflict)
+            } else {
+                Ok(removing.clone())
+            };
+            assert_eq!(replay().await, outcome, "{phase:?} {timing:?}");
+            assert_eq!(read_snapshot().await, before);
+        };
+
         let mut wrong_checkout = original_pin.clone();
         wrong_checkout.resources.worktree.name = "wt-99".into();
         for pin in [None, Some(&ready_pin), Some(&wrong_checkout)] {
@@ -103,19 +114,57 @@ async fn verify_materialization(phase: OpExecPhase) {
                     .matched_count,
                 1
             );
-            let before = read_snapshot().await;
-            let outcome = if phase == OpExecPhase::Executing {
-                Err(SandboxStoreError::Conflict)
-            } else {
-                Ok(removing.clone())
-            };
-            assert_eq!(replay().await, outcome, "{phase:?} {timing:?}");
-            assert_eq!(read_snapshot().await, before);
+            assert_refusal().await;
         }
-        assert_eq!(store.agents.update_one(
-            target_filter,
-            doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&original_pin).unwrap()}},
-        ).await.unwrap().matched_count, 1);
+        let original_provenance = row(&store.agents, target.as_str())
+            .await
+            .get_document("startup_open_provenance")
+            .unwrap()
+            .clone();
+        let mut foreign_home: MutationProvenance =
+            mongodb::bson::deserialize_from_document(original_provenance.clone()).unwrap();
+        foreign_home.runtime.home_identity = "fixture-foreign-home".into();
+        assert_eq!(
+            store.agents.update_one(
+                target_filter.clone(),
+                doc! {"$set": {
+                    "startup_open_payload": mongodb::bson::serialize_to_document(&original_pin).unwrap(),
+                    "startup_open_provenance": mongodb::bson::serialize_to_document(&foreign_home).unwrap(),
+                }},
+            ).await.unwrap().matched_count,
+            1
+        );
+        assert_refusal().await;
+        assert_eq!(
+            store
+                .agents
+                .update_one(
+                    target_filter,
+                    doc! {"$set": {"startup_open_provenance": original_provenance}},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+
+        for branch in ["cma/unrelated-checkout", removed_tree.branch.as_str()] {
+            assert_eq!(
+                store
+                    .worktrees
+                    .update_one(
+                        doc! {"_id": removed_tree.id.as_str()},
+                        doc! {"$set": {"record.branch": branch}},
+                    )
+                    .await
+                    .unwrap()
+                    .matched_count,
+                1
+            );
+            if branch != removed_tree.branch {
+                assert_refusal().await;
+            }
+        }
         let before = read_snapshot().await;
         assert!(!before.parent.contains_key("pending_dir_tombstones"));
         if phase == OpExecPhase::FencingRollback {
@@ -127,6 +176,11 @@ async fn verify_materialization(phase: OpExecPhase) {
             assert_eq!(removed.revision, removing.revision + 1);
             let after = read_snapshot().await;
             assert_one_removal(&before, &after, &workspace, &ready_tree, &ready_pin);
+            let tombstones = after.parent.get_array("pending_dir_tombstones").unwrap();
+            assert!(tombstones.iter().all(|entry| {
+                entry.as_document().unwrap().get_str("path").unwrap() != removed_tree.path
+            }));
+            assert_eq!(after.trees[1], before.trees[1]);
             assert_eq!(replay().await, Ok(removed));
             assert_eq!(read_snapshot().await, after);
         }
