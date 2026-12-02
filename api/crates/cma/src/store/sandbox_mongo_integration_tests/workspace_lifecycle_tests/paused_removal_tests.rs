@@ -509,6 +509,13 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .unwrap()
         .unwrap();
     let original_unopened_history = store.agent_log(&unopened.id, 0, 10).await.unwrap();
+    let sandbox_filter = doc! {"_id": parent.id.as_str()};
+    let original_sandbox = store
+        .sandboxes
+        .find_one(sandbox_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
     let workspace_filter = doc! {"_id": removed.id.as_str()};
     let original_workspace = store
         .workspaces
@@ -550,6 +557,15 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     assert_eq!(
         store.agent_log(&unopened.id, 0, 10).await.unwrap(),
         original_unopened_history
+    );
+    assert_eq!(
+        store
+            .sandboxes
+            .find_one(sandbox_filter.clone())
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&original_sandbox)
     );
     assert!(backend.requests().await.is_empty());
     store
@@ -613,6 +629,15 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
             events_before
+        );
+        assert_eq!(
+            store
+                .sandboxes
+                .find_one(sandbox_filter.clone())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&original_sandbox)
         );
         assert!(backend.requests().await.is_empty());
         store
