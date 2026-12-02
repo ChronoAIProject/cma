@@ -180,7 +180,6 @@ pub(in crate::store) async fn seek_turn(
 ) -> Result<Option<AgentLogEntry>> {
     use crate::store::sandbox_mongo::signed;
     use layer2_core::sandbox::AgentLogKind;
-
     let ordinal =
         signed(after.max(1), "turn cursor").map_err(|_| SandboxStoreError::InvalidPage)?;
     let sequence = turn

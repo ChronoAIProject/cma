@@ -1,5 +1,8 @@
 use super::*;
 use crate::store::sandbox_mongo::is_duplicate_key;
+use cma_am_mongo_primitives::guarded::{
+    side_write_on_terminal, GuardedWriteError, TransitionOutcome,
+};
 
 /// Low-level child creation follows the same parent fence as public admissions.
 pub(in crate::store) async fn insert_child(
@@ -59,36 +62,36 @@ pub(in crate::store) async fn settle_retired_agent(
     lease: &Document,
     fence: u64,
 ) -> Result<(), ApplyError> {
-    let fence = signed(fence, "Agent retirement fence").map_err(transaction::child_error)?;
+    let stored_fence = signed(fence, "Agent retirement fence").map_err(transaction::child_error)?;
     let revision =
         signed(agent.revision, "Agent retirement revision").map_err(transaction::child_error)?;
     let mut lease = lease.clone();
-    lease.insert("op_fence", fence);
+    lease.insert("op_fence", stored_fence);
     let op_id = lease.get_str("op_id").map_err(transaction::child_error)?;
-    let result = store
-        .agents
-        .update_one(
-            doc! {
-                "_id": agent.id.as_str(),
-                "$expr": {"$and": [
-                    {"$eq": ["$status", "deleted"]},
-                    {"$eq": ["$revision", revision]},
-                    {"$eq": ["$op_lease", {"$literal": &lease}]},
-                ]},
-            },
-            doc! {"$set": {"agent_settled_operation": {
-                "operation_id": op_id,
-                "op_fence": fence,
-                "observation_generation": revision,
-            }}},
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    let result = side_write_on_terminal(
+        &store.agents,
+        session,
+        agent.id.as_str(),
+        "deleted",
+        agent.revision,
+        &lease,
+        doc! {"$set": {"agent_settled_operation": {
+            "operation_id": op_id,
+            "op_fence": stored_fence,
+            "observation_generation": revision,
+        }}},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(detail) => transaction::child_error(detail),
+    })?;
+    match result {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::StaleFence | TransitionOutcome::Superseded => {
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        }
     }
-    Ok(())
 }
 
 pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {

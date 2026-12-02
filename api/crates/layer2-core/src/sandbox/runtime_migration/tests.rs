@@ -148,6 +148,16 @@ fn paused_custom_migration_restarts_and_replays_after_settled_rollback() {
             NOW.into(),
         )
         .unwrap();
+    let mut during_rollback = admission(&entry(&rolled_back));
+    during_rollback.migration = first.migration.clone();
+    during_rollback.basis.authority_id = "restart-fixture".into();
+    during_rollback.restart_failed = true;
+    assert!(matches!(
+        apply_custom_runtime_migration(&rolled_back, &[], &during_rollback, |_| {
+            panic!("an unsettled rollback must retain custody")
+        }),
+        Err(SandboxStoreError::Conflict)
+    ));
     rolled_back.lifecycle.suspended_runtime = rolled_back.runtime.take().map(Box::new);
     rolled_back
         .transition(SandboxStatus::Paused, NOW.into(), None)
@@ -170,6 +180,7 @@ fn paused_custom_migration_restarts_and_replays_after_settled_rollback() {
     let lease = sandbox.in_flight_operation().unwrap();
     assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(lease.op_fence, update.op_fence + 1);
+    assert_ne!(lease.op_id, update.op_id);
     assert_eq!(sandbox.lifecycle.home, original.lifecycle.home);
     assert_eq!(
         sandbox.retained_runtime_binding(),
