@@ -1,3 +1,5 @@
+import { getStaticValue } from '@eslint-community/eslint-utils';
+
 const browserGlobals = new Set(['window', 'self', 'globalThis']);
 const storageNames = new Set(['localStorage', 'sessionStorage']);
 
@@ -51,16 +53,18 @@ export const migrationRules = {
   ),
   'no-local-visibility-change': rule(
     'Use the shared data layer for refresh on visibility changes.',
-    (_sourceCode, report) => ({
+    (sourceCode, report) => ({
       CallExpression(node) {
         const callee = node.callee;
+        const event = node.arguments[0];
         const method =
           callee.type === 'MemberExpression'
             ? propertyName(callee.property, callee.computed)
             : callee.name;
         if (
           (method === 'addEventListener' || method === 'removeEventListener') &&
-          staticString(node.arguments[0]) === 'visibilitychange'
+          event &&
+          getStaticValue(event, sourceCode.getScope(node))?.value === 'visibilitychange'
         )
           report(node);
       },

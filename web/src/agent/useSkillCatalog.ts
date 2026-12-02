@@ -1,5 +1,6 @@
 import { ApiError, ProtocolError } from '@cma/client';
 import { useEffect, useState } from 'react';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { SkillCatalogClient, SkillCatalogEntry } from '../profiles/client';
 import { rateLimitDelay } from './transport/readRetry';
 
@@ -38,7 +39,13 @@ const initial = (
 });
 
 /** Catalog reads have no access to installation commands or their retained intent. */
-export function useSkillCatalog(source: SkillCatalogClient | undefined, active: boolean) {
+export function useSkillCatalog(
+  source: SkillCatalogClient | undefined,
+  active: boolean,
+  agentId = '',
+  viewer?: string,
+) {
+  const readDetail = useAgentDetailRequest(agentId, viewer);
   const [state, setState] = useState(() => initial(source, active));
   if (state.source !== source || state.active !== active)
     setState(
@@ -64,7 +71,9 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
         void Promise.resolve()
           .then(() => {
             request.signal.throwIfAborted();
-            return source.searchSkills(query, { cursor, signal: request.signal });
+            return readDetail('skill-catalogue', request.signal, (signal) =>
+              source.searchSkills(query, { cursor, signal }),
+            );
           })
           .then((page) => {
             if (request.signal.aborted) return;
@@ -121,7 +130,7 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
       request.abort();
       clearTimeout(timer);
     };
-  }, [source, active, query, cursor, revision, notBefore]);
+  }, [source, active, query, cursor, revision, notBefore, readDetail]);
   useEffect(() => {
     if (!state.retryAt) return;
     const timer = setTimeout(

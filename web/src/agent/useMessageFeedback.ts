@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
 import { useFeedbackReasons, type FeedbackReasonControls } from './useFeedbackReasons';
 
@@ -29,6 +30,7 @@ export function useMessageFeedback(
   cursor?: number,
 ): MessageFeedbackControls | undefined {
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(agentId, viewerId);
   const supported =
     enabled &&
     viewerId !== undefined &&
@@ -95,7 +97,9 @@ export function useMessageFeedback(
         if (read.waitingForWrites) return;
         const request = new AbortController();
         reading = request;
-        void client.readMessageFeedback!(agentId, { signal: request.signal })
+        void readDetail('message-feedback', request.signal, (active) =>
+          client.readMessageFeedback!(agentId, { signal: active }),
+        )
           .then((items) => {
             if (request.signal.aborted || active.current !== scope || refreshQueued) return;
             const rows: Record<string, FeedbackRow> = Object.fromEntries(
@@ -182,7 +186,7 @@ export function useMessageFeedback(
       window.removeEventListener('blur', leaveForeground);
       window.removeEventListener('focus', foreground);
     };
-  }, [scope, supported, client, agentId, viewerId]);
+  }, [scope, supported, client, agentId, viewerId, readDetail]);
 
   return useMemo(() => {
     if (!supported) return undefined;

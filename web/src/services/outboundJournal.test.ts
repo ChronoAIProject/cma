@@ -188,3 +188,18 @@ it.each([1, 2])(
     expect(JSON.parse(sessionStorage.getItem(activeKey)!).version).toBe(version);
   },
 );
+
+it('switches journal snapshots when the owner or channel changes on the same mount', () => {
+  storeOutboundIntent(activeKey, intent);
+  const { result, rerender } = renderHook(
+    ({ owner, record }) => useOutboundJournal(owner, record),
+    { initialProps: { owner: 'alice', record: 'record' } },
+  );
+  expect(result.current.intent).toEqual(intent);
+  rerender({ owner: 'bob', record: 'record' });
+  expect(result.current.intent).toBeUndefined();
+  rerender({ owner: 'alice', record: 'another-record' });
+  expect(result.current.intent).toBeUndefined();
+  rerender({ owner: 'alice', record: 'record' });
+  expect(result.current.intent).toEqual(intent);
+});
