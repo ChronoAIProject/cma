@@ -30,7 +30,6 @@ async fn production_resolution_reduces_reads_of_sealed_malformed_records_and_rec
         });
         let policy = timing(
             &NativeDiscordConfig {
-                enabled: true,
                 authority_refused_backoff_enabled: enabled,
                 ..NativeDiscordConfig::default()
             },

@@ -261,6 +261,8 @@ pub(crate) async fn compose(
         .map(|provider| provider.slug.as_str().to_owned())
         .collect();
     let provider_start = plans.start_measurement.clone();
+    state.native_discord =
+        crate::discord::selection::Selection::discovering(config.native_discord.records.clone());
     let ingress = Arc::new(
         RoutedIngress::new(
             plans,

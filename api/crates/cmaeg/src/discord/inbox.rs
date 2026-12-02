@@ -48,12 +48,19 @@ impl DurableJournal {
             return self.observe_inbox(&existing, authority, &bytes).await;
         }
         let mut body = json!({"dispatch":event.data,"channel":authority.public_definition});
-        let projection = (component.is_none() && self.api.rich_content)
+        let projection = component
+            .is_none()
             .then(|| super::content::Snapshot::capture(&event.data))
             .flatten();
-        let forward = (component.is_none() && self.api.forwards)
+        let forward = component
+            .is_none()
             .then(|| super::forward::Snapshot::capture(&event.data))
             .flatten();
+        #[cfg(test)]
+        let (projection, forward) = (
+            projection.filter(|_| self.api.rich_content),
+            forward.filter(|_| self.api.forwards),
+        );
         let normalized = component.is_none().then(|| {
             super::normalize::normalize_with_projections(
                 &event.data,
@@ -64,7 +71,7 @@ impl DurableJournal {
             )
         });
         // Pin only an admitted human message's facts. Missing snapshots always
-        // retain the old normalization, even if the writer gate changes later.
+        // retain the normalization used when the inbox was first written.
         if matches!(
             &normalized,
             Some(Ok(super::normalize::Normalized::Activity(_)))

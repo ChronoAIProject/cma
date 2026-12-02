@@ -138,8 +138,12 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
             .management
             .native_discord_conversation_history_enabled = enabled;
         service.management.native_discord_reactions_enabled = enabled;
-        service.management.native_discord_rich_content_enabled = enabled;
-        service.management.native_discord_forwards_enabled = !enabled;
+        if enabled {
+            service.management.native_discord =
+                crate::discord::selection::Selection::discovering(Default::default());
+        } else {
+            service.management.native_discord = Default::default();
+        }
         service.management.thread_contract_writes_enabled = !enabled;
         service.management.outbound_messages_writes_enabled = !enabled;
         service.management.outbound_relay = Some(
@@ -177,7 +181,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(relay["native_lark_conversation_history_enabled"], true);
         assert_eq!(relay["native_discord_reactions_enabled"], enabled);
         assert_eq!(relay["native_discord_rich_content_enabled"], enabled);
-        assert_eq!(relay["native_discord_forwards_enabled"], !enabled);
+        assert_eq!(relay["native_discord_forwards_enabled"], enabled);
         assert_eq!(relay["multi_consumer_writes_enabled"], true);
         assert_eq!(relay["native_bot_mentions_writes_enabled"], true);
         assert_eq!(relay["thread_contract_writes_enabled"], !enabled);

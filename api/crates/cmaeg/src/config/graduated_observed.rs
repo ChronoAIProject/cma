@@ -1,6 +1,6 @@
 use super::{
-    depends_on, names, prerequisites, probe, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED,
-    CMAEG_ROUTED_RECOVERY_ENABLED, STAGING, STAGING_SECRETS,
+    depends_on, names, prerequisites, probe, ConfigError, CMAEG_ROUTED_RECOVERY_ENABLED, STAGING,
+    STAGING_SECRETS,
 };
 use std::collections::BTreeMap;
 
@@ -64,6 +64,47 @@ fn retired_lark_rollout_settings_are_ignored_at_startup() {
     }
 }
 
+#[test]
+fn retired_native_discord_rollout_keys_are_ignored() {
+    use crate::effective_config::registry::flags;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt;
+
+    const RETIRED: &[&str] = &[
+        "CMAEG_NATIVE_DISCORD_ENABLED",
+        "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
+        "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
+        "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
+    ];
+    for name in RETIRED {
+        assert!(flags::get(name).is_none());
+        assert!(prerequisites(name).is_none());
+        for active in names() {
+            assert!(super::flag(active, &mut |queried| {
+                assert_ne!(queried, *name, "{active} queried the retired prerequisite");
+                Err(std::env::VarError::NotPresent)
+            })
+            .unwrap());
+        }
+        for value in ["true", "false", "", "TRUE", "1", "invalid"] {
+            probe(name, STAGING, STAGING_SECRETS, &[(name, value)], "on");
+        }
+    }
+    probe("unset", STAGING, STAGING_SECRETS, &[], "on");
+    for value in ["false", "invalid"] {
+        let overrides: Vec<_> = RETIRED.iter().map(|&name| (name, value)).collect();
+        probe(value, STAGING, STAGING_SECRETS, &overrides, "on");
+    }
+    #[cfg(unix)]
+    super::probe_with("non-Unicode", STAGING, STAGING_SECRETS, "on", |command| {
+        command.envs(
+            RETIRED
+                .iter()
+                .map(|&name| (name, std::ffi::OsStr::from_bytes(&[0xff]))),
+        );
+    });
+}
+
 /// Every graduated gate as the started service reads it.
 fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     use crate::config as c;
@@ -92,7 +133,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     crate::channels::mutation::enabled_from_env().map_err(error)?;
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
     let routing = &config.routing;
-    let discord = &config.native_discord;
     observed.extend([
         (
             "CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED",
@@ -104,19 +144,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         ),
         ("CMAEG_ROUTED_ADMISSION_ENABLED", routing.admission_enabled),
         (CMAEG_ROUTED_RECOVERY_ENABLED, routing.recovery_enabled),
-        (CMAEG_NATIVE_DISCORD_ENABLED, discord.enabled),
-        (
-            "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
-            discord.discovery_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
-            discord.rich_content_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
-            discord.forwards_enabled,
-        ),
         (
             "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
             config.thread_contract_writes_enabled,

@@ -163,8 +163,8 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
             state.native_discord_thread_lifecycle_enabled,
         ),
         native_discord_reactions_enabled: Some(state.native_discord_reactions_enabled),
-        native_discord_rich_content_enabled: Some(state.native_discord_rich_content_enabled),
-        native_discord_forwards_enabled: Some(state.native_discord_forwards_enabled),
+        native_discord_rich_content_enabled: Some(state.native_discord.discovery_enabled()),
+        native_discord_forwards_enabled: Some(state.native_discord.discovery_enabled()),
         native_discord_writes_enabled: Some(state.native_discord_writes_enabled),
         native_discord_auto_activation_enabled: Some(
             state.native_discord.discovery_enabled() && state.native_discord_admission_enabled,
