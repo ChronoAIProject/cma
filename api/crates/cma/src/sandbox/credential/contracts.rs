@@ -3,7 +3,6 @@ use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
@@ -17,14 +16,6 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    pub(crate) fn into_runtime_plan(self) -> CredentialPlan {
-        CredentialPlan {
-            value: RuntimeCredential::new(self.value.expose()),
-            custody_generation: Some(self.authority.generation),
-            github_route: self.github_route,
-        }
-    }
-
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
         let expected = sandbox.credential.selected_connection();
         match (expected, &self.github_route) {

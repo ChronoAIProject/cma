@@ -35,9 +35,8 @@ use crate::auth::persistence::SecretValue;
 use super::credential::{CredentialError, CredentialMaterial, SandboxCredentialController};
 use super::live_agents::LiveAgentRegistry;
 use super::worker::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker,
-    SandboxWorkerConfig, SandboxWorkerDependencies, CREDENTIAL_EXPIRY_MARGIN,
-    CREDENTIAL_ROTATION_AGE,
+    ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
+    SandboxWorkerDependencies, CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE,
 };
 
 mod background_checkpoint_tests;
