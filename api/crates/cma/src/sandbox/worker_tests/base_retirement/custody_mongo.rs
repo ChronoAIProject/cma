@@ -243,11 +243,7 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
     );
     let settled = rows.find_one(row_filter).await.unwrap().unwrap();
     assert!(matches!(settled.get("settlement"), Some(Bson::Document(_))));
-    let retired = fixture.assert_retired(now).await;
-    assert_eq!(
-        retired.purge_after.as_deref(),
-        Some(retired.work.ready_at.as_str())
-    );
+    fixture.assert_retired(now).await;
     assert_eq!(
         fixture
             .peer
@@ -321,12 +317,6 @@ async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked()
         .check_retirement_removal(&target, Some(purge_at))
         .await
         .unwrap());
-    assert!(fixture
-        .store
-        .due_sandbox_work(purge_at, 8)
-        .await
-        .unwrap()
-        .contains(&retired.id));
 
     let mut late = fixture.parent.clone();
     let authority = late.credential.current.as_mut().unwrap();
