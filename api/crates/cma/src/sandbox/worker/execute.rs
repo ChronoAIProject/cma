@@ -1,3 +1,4 @@
+use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 use super::{
     execution::{persisted_sandbox_status, SandboxOperationDispatcher, SandboxOperationEffects},
     fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome},
@@ -19,11 +20,23 @@ impl SandboxWorker {
         })
     }
 
-    /// Execute a persisted claim after scoped acquisition and confirmed receiver custody.
+    #[cfg(test)]
     pub(crate) async fn execute_admitted<E: SandboxOperationEffects>(
         &self,
         store: &MongoSandboxStore,
         claimed: &OperationContext,
+        effects: &E,
+    ) -> Result<Outcome, ExecError> {
+        self.execute_admitted_with_authority(store, claimed, None, effects)
+            .await
+    }
+
+    /// Execute a persisted claim after scoped acquisition and confirmed custody.
+    pub(super) async fn execute_admitted_with_authority<E: SandboxOperationEffects>(
+        &self,
+        store: &MongoSandboxStore,
+        claimed: &OperationContext,
+        authority: Option<&SandboxDispatchAuthority>,
         effects: &E,
     ) -> Result<Outcome, ExecError> {
         if claimed.lease.owner_member != self.config.holder {
@@ -46,7 +59,8 @@ impl SandboxWorker {
             &claimed.keys(),
             claimed.attempt,
         );
-        let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects);
+        let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects)
+            .with_receiver_authority(authority);
         let result = if let Some(ownership) = self.lifecycle_renewal.get() {
             dispatcher.with_renewal(ownership, store).run(claimed).await
         } else {

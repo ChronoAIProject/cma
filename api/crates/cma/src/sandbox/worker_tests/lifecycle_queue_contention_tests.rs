@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::lifecycle::reopen_owned::{
     ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
 };
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStoreError};
@@ -67,8 +68,12 @@ async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_o
         let effect = first.dispatch_identity(&handle).unwrap();
         let (receipt, ()) = tokio::time::timeout(Duration::from_secs(4), async {
             tokio::join!(
-                worker.dispatch_retained_reopen(
-                    &store, &original, &reviving, &handle, &status, first
+                retained_dispatch_fixture_scope(
+                    &store,
+                    &original,
+                    worker.dispatch_retained_reopen(
+                        &store, &original, &reviving, &handle, &status, first
+                    )
                 ),
                 adapter.before_releasing_reply(async {}),
             )
@@ -155,13 +160,17 @@ async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_o
         let restarted = retained_worker(store.clone(), adapter.clone()).await;
         let (receipt, ()) = tokio::time::timeout(Duration::from_secs(4), async {
             tokio::join!(
-                restarted.dispatch_retained_reopen(
+                retained_dispatch_fixture_scope(
                     &store,
                     &retry,
-                    &after_conflict,
-                    &handle,
-                    &status,
-                    repeated
+                    restarted.dispatch_retained_reopen(
+                        &store,
+                        &retry,
+                        &after_conflict,
+                        &handle,
+                        &status,
+                        repeated
+                    )
                 ),
                 adapter.before_releasing_reply(async {}),
             )

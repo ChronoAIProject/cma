@@ -298,6 +298,9 @@ impl SandboxWorker {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
+                    return Ok(None);
+                }
                 adapter.fence_runtime_transition(&source, &permit).await?;
             }
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {
@@ -318,6 +321,9 @@ impl SandboxWorker {
             else {
                 return Ok(None);
             };
+            if !super::home_recovery::rollback_provider_placement(ctx)? {
+                return Ok(None);
+            }
             adapter
                 .suspend_runtime_with_permit(&attempted, &permit)
                 .await?;
@@ -355,6 +361,9 @@ impl SandboxWorker {
             .adapter
             .prepare_runtime_transition(attempted, key.as_str(), RuntimeTransitionAction::Suspend)
             .await?;
+        if !super::home_recovery::rollback_provider_placement(ctx)? {
+            return Ok(None);
+        }
         match store
             .retained_revive_rollback_permit(ctx, sandbox, Some(&proposed))
             .await

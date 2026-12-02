@@ -18,7 +18,7 @@ use layer3_adapter::{
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, credential_failure};
-use super::SandboxWorker;
+use super::{with_confirmed_sandbox_receiver, SandboxWorker};
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -193,10 +193,21 @@ impl SandboxWorker {
             credential,
         )
         .map_err(|error| provider_failure(ctx, error))?;
-        let resources = adapter
-            .prepare_agent_resources(&handle, &request)
-            .await
-            .map_err(|error| provider_failure(ctx, error))?;
+        let identity = &request
+            .provenance
+            .as_ref()
+            .ok_or(PhaseBError::Fatal)?
+            .runtime;
+        let resources = with_confirmed_sandbox_receiver(
+            ctx,
+            &handle,
+            identity,
+            adapter.prepare_agent_resources(&handle, &request),
+        )
+        .await
+        .map_err(|_| retry(ctx))?
+        .ok_or(PhaseBError::CustodyLost)?
+        .map_err(|error| provider_failure(ctx, error))?;
         let branch = crate::sandbox::native_prepared::prepared_worktree_branch(current.id.as_str());
         crate::sandbox::native_prepared::verify_prepared_create_receipt(
             &request, &resources, &branch,
