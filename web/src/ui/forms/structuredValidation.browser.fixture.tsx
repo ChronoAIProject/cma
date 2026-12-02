@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { useController, useForm, type Control } from 'react-hook-form';
+import { Form } from '../Form';
 import { FormField } from './FormField';
 import { fieldState } from './fieldBinding';
 import { Input } from '../Input';
@@ -84,10 +85,13 @@ function Example({
     defaultValues: initial,
     resolver: structuredResolver(parse, collectIssues),
     criteriaMode: 'all',
+    shouldFocusError: false,
   });
   const [result, setResult] = useState('');
+  const { submitCount, isSubmitSuccessful } = form.formState;
   return (
-    <form
+    <Form
+      invalidSubmit={isSubmitSuccessful ? undefined : submitCount}
       aria-label={label}
       noValidate
       onSubmit={form.handleSubmit(
@@ -145,7 +149,7 @@ function Example({
       </button>
       <button type="submit">Validate</button>
       <output aria-label="Result">{result}</output>
-    </form>
+    </Form>
   );
 }
 startAppearance();

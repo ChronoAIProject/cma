@@ -8,7 +8,8 @@ import { Button } from '../Button';
 import { Form } from '../Form';
 import { FormField } from './FormField';
 import { fieldState } from './fieldBinding';
-import { schemaResolver } from './schemaResolver';
+import { structuredResolver } from './structuredResolver';
+import { checkSchema, type FormIssue } from './structuredValidation';
 import { formDraftDefaults, useFormDraft } from './useFormDraft';
 
 const initial = { name: '', summary: '', privateValue: '' };
@@ -21,7 +22,12 @@ function required(value: unknown) {
 }
 
 const parse = object({ name: required, summary: required });
-const resolver = schemaResolver<typeof initial, ReturnType<typeof parse>>(parse);
+const resolver = structuredResolver<typeof initial, ReturnType<typeof parse>>(parse, (values) => {
+  const issues: FormIssue[] = [];
+  checkSchema(issues, ['name'], required, values.name);
+  checkSchema(issues, ['summary'], required, values.summary);
+  return issues;
+});
 
 function FormInput({
   label,
