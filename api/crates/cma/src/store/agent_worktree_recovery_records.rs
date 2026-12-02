@@ -2,12 +2,13 @@
 use super::{
     agent_log_integrity::carry_integrity_for_revision,
     agents::{agent_replacement_fields, read_agent},
-    sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
+    sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
     sandboxes::read_sandbox,
     shared_child_capacity::CapacityError,
     workspaces::{read_workspace, workspace_replacement_fields},
     worktrees::{read_worktree, worktree_document, worktree_replacement_fields},
 };
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     store::{AgentControlStoreError as Domain, SandboxStoreError},
     Agent, AgentWorktreeRecoveryMutation, Sandbox, Workspace, Worktree,
@@ -166,7 +167,20 @@ pub(super) async fn replace(
         .session(&mut *session)
         .await?
         .ok_or(Domain::NotFound)?;
+    let predecessor_fence = current.agent.operation_fence();
+    if let Some(lease) = current_row.get("op_lease") {
+        agent.insert("op_lease", lease);
+    }
+    let agent = lifecycle_admission_filter(
+        current.agent.id.as_str(),
+        (predecessor_fence > 0).then_some(predecessor_fence),
+        "failed",
+        agent,
+    )
+    .map_err(|error| Domain::Corrupt(error.to_string()))?;
+    let successor = next.agent.operation_lease().ok_or(Domain::Conflict)?;
     let mut agent_fields = agent_replacement_fields(&next.agent)?;
+    agent_fields.insert("op_lease", record_bson(successor).map_err(Domain::Corrupt)?);
     carry_integrity_for_revision(&current_row, &current.agent, &next.agent, &mut agent_fields)?;
     let result = store
         .agents
@@ -282,6 +296,8 @@ pub(super) async fn reconcile(
         }
         if !super::agent_control_transaction::same_agent_incarnation(&current, &expected.agent)
             || current.revision < expected.agent.revision
+            || (current.revision == expected.agent.revision
+                && current.operation_lease() != expected.agent.operation_lease())
             || current.work.worktree_recoveries != expected.agent.work.worktree_recoveries
             || read_worktree(&retained)? != expected.retained_worktree
             || read_worktree(&successor)? != expected.successor_worktree
