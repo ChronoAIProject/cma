@@ -35,6 +35,8 @@ fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWork
                 actions: h.actions.clone(),
             }),
             registry: h.registry.clone(),
+            updates: DurableAgentUpdateRecorder::new(h.store.clone()),
+            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
         },
         SandboxWorkerConfig::new("native-test", "test", runtime_image(), h.policy.clone())
             .with_home_policy(Some(policy))
@@ -88,137 +90,208 @@ async fn native_create_retry_cannot_overwrite_retirement_or_successor_authority_
     }
 }
 
+#[path = "native_create_retry_mongo_fixture.rs"]
+mod mongo;
+use mongo::{due_successor, reopen_cold_store, retry_due_at};
+
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_create_retry_observes_fourteen_second_cold_assignment_on_original_claim() {
-    for enabled in [false, true] {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = h.create().await;
-        let pools = pools(&h, &[]);
-        pools.pending_claim.store(true, Ordering::SeqCst);
-        let now = start_time(&created);
-        let start = Instant::now();
-        let ready = async {
-            tokio::time::sleep(Duration::from_secs(14)).await;
-            pools.pending_claim.store(false, Ordering::SeqCst);
-        };
-        let drive = async {
-            let mut original = None;
-            let mut pending_home = None;
-            for _ in 0..6 {
-                // A fresh worker each attempt proves the budget/authority are durable.
-                let worker = cold_worker(&h, pools.clone(), enabled);
-                assert!(worker
-                    .run_one(&created.id, now + start.elapsed())
-                    .await
-                    .unwrap());
-                let stored = h.stored(&created.id).await;
-                let home = stored.lifecycle.home.as_deref().unwrap();
-                let native = home.native_pool.as_ref().unwrap();
-                let claim = native.claim.as_ref().unwrap();
-                assert!(native.cleanup.is_none() && !native.cleaned && !home.released);
-                if let Some(original) = &original {
-                    assert_eq!(&claim.uid, original);
-                } else {
-                    original = Some(claim.uid.clone());
-                }
-                if stored.runtime.is_some() {
-                    assert_eq!(claim.sandbox_name.as_deref(), Some("warm-member"));
-                    let receipt = home.receipt.as_ref().unwrap();
-                    assert_eq!(receipt.storage_generation, "pvc-uid");
-                    let authority = receipt.native_authority.as_ref().unwrap();
-                    assert_eq!(authority.claim, *claim);
-                    assert_eq!(authority.sandbox_uid, "member-uid");
-                    assert_eq!(authority.pvc_uid, "pvc-uid");
-                    return start.elapsed();
-                }
-                if let Some(previous) = &pending_home {
-                    assert_eq!(home, previous);
-                }
-                pending_home = Some(home.clone());
-                let due = Duration::from_secs(
-                    seconds_from_rfc3339(&stored.work.ready_at).unwrap()
-                        - now
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .unwrap()
-                            .as_secs(),
+    use super::super::cadence::{
+        drive_observations, hold_observation_clock, with_observation_clock,
+    };
+
+    let _clock = hold_observation_clock();
+    for fast in [false, true] {
+        let mut fixture = ColdFixture::open(vec![], None).await;
+        let pools = pools_with_store(Arc::new(fixture.mongo.store.clone()), &[]);
+        let mut ctx = fixture.context.clone();
+        let origin = ctx.lease.clone();
+        let mut pending_home: Option<SandboxHome> = None;
+        let mut started_ms = 0_u64;
+
+        let assigned_ms = loop {
+            reopen_cold_store(&mut fixture).await;
+            let worker =
+                mongo_native_worker(&fixture, pools.clone(), &ctx.lease.owner_member, fast);
+            let ready_in = 14_000_u64.saturating_sub(started_ms);
+            pools.pending_claim.store(ready_in > 0, Ordering::SeqCst);
+            let (outcome, server_ms, elapsed_ms) = with_observation_clock(async {
+                let tick = Instant::now();
+                let store = &fixture.mongo.store;
+                let phases = store.sandbox_phases("provisioning");
+                let server_ms = phases.server_time_ms().await.unwrap();
+                let clock = || server_ms + i64::try_from(tick.elapsed().as_millis()).unwrap();
+                let guard = FencedTimeoutGuard::new(&phases, &clock);
+                let (outcome, ()) = tokio::join!(
+                    guard.run::<_, QuiescenceProof>(
+                        &ctx,
+                        fixture.execute_b2(&worker, store, &ctx),
+                        async |_| panic!("the original Claim must be observed within its deadline"),
+                        async |receipt| store
+                            .commit_cold_create(
+                                &ctx,
+                                &fixture.custody,
+                                receipt,
+                                &layer2_core::now_rfc3339()
+                            )
+                            .await,
+                        async |_, _| panic!("the original Claim must not be rolled back"),
+                    ),
+                    drive_observations(&pools, (ready_in > 0).then_some(ready_in), 0, 5_000, fast),
                 );
-                if enabled {
-                    assert_eq!(now + due, now + start.elapsed() + Duration::from_secs(1));
-                    assert!(!worker
-                        .run_one(&created.id, now + start.elapsed())
-                        .await
-                        .unwrap());
-                }
-                tokio::time::sleep(due.saturating_sub(start.elapsed())).await;
+                (
+                    outcome.unwrap(),
+                    server_ms,
+                    u64::try_from(tick.elapsed().as_millis()).unwrap(),
+                )
+            })
+            .await;
+            let stored = fixture.read().await;
+            let home = stored.lifecycle.home.as_deref().unwrap();
+            let native = home.native_pool.as_ref().unwrap();
+            let claim = native.claim.as_ref().unwrap();
+            assert!(native.cleanup.is_none() && !native.cleaned && !home.released);
+            assert_eq!(claim.uid, "claim-uid");
+            assert_eq!(ctx.lease.op_id, origin.op_id);
+            assert_eq!(ctx.lease.originating_fence(), origin.op_fence);
+
+            if outcome == Outcome::Published {
+                assert_eq!(stored.status, SandboxStatus::Active);
+                assert_eq!(claim.sandbox_name.as_deref(), Some("warm-member"));
+                let receipt = home.receipt.as_ref().unwrap();
+                assert_eq!(receipt.storage_generation, "pvc-uid");
+                let authority = receipt.native_authority.as_ref().unwrap();
+                assert_eq!(authority.claim, *claim);
+                assert_eq!(authority.sandbox_uid, "member-uid");
+                assert_eq!(authority.pvc_uid, "pvc-uid");
+                let original = pending_home.unwrap();
+                assert_eq!(
+                    &claim.request,
+                    &original
+                        .native_pool
+                        .as_ref()
+                        .unwrap()
+                        .claim
+                        .as_ref()
+                        .unwrap()
+                        .request
+                );
+                break started_ms + elapsed_ms;
             }
-            panic!("cold preparation did not finish")
+
+            assert_eq!(outcome, Outcome::RetryScheduled);
+            assert_eq!(stored.status, SandboxStatus::Provisioning);
+            assert!(stored.runtime.is_none() && home.receipt.is_none());
+            if let Some(previous) = &pending_home {
+                assert_eq!(home, previous);
+            }
+            pending_home = Some(home.clone());
+            let ready_at = retry_due_at(&fixture, &ctx).await;
+            let delay = if fast { 6_000 } else { 30_000 };
+            assert_eq!(ready_at, server_ms + delay);
+            started_ms += u64::try_from(delay).unwrap();
+            assert!(ctx.attempt < 5, "cold preparation did not finish");
+            ctx = due_successor(&fixture, &ctx, ctx.attempt + 1, fast).await;
         };
-        let (elapsed, ()) = tokio::join!(drive, ready);
-        if enabled {
-            // The readiness transition and a poll can wake on the same tick;
-            // the next 250 ms poll is still the intended observation bound.
-            assert!((Duration::from_secs(14)..=Duration::from_millis(14_250)).contains(&elapsed));
+        if fast {
+            assert!((14_000..=14_250).contains(&assigned_ms));
         } else {
-            assert_eq!(elapsed, Duration::from_secs(30));
+            assert_eq!(assigned_ms, 30_000);
         }
-        assert_eq!(call_count(&pools, "claim"), 1);
-        assert_eq!(call_count(&pools, "select"), 1);
-        assert_eq!(call_count(&pools, "adopt"), 1);
+        println!("Original Claim assignment: short retry={fast}, {assigned_ms} ms");
+        for operation in ["claim", "select", "adopt"] {
+            assert_eq!(call_count(&pools, operation), 1);
+        }
         assert_eq!(call_count(&pools, "remove"), 0);
         assert_eq!(call_count(&pools, "reclaim"), 0);
+        fixture.mongo.drop_database().await;
     }
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_create_retry_budget_survives_worker_replacement_without_resetting_attempts() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let pools = pools(&h, &[]);
+    use super::super::cadence::{
+        drive_observations, hold_observation_clock, with_observation_clock,
+    };
+
+    let _clock = hold_observation_clock();
+    let mut fixture = ColdFixture::open(vec![], None).await;
+    fixture.accept_managed_key().await;
+    let pools = pools_with_store(Arc::new(fixture.mongo.store.clone()), &[]);
     pools.pending_claim.store(true, Ordering::SeqCst);
-    let mut now = start_time(&created) + Duration::from_millis(500);
+    let mut ctx = fixture.context.clone();
     let mut original = None;
     for attempt in 0..7 {
-        assert!(cold_worker(&h, pools.clone(), true)
-            .run_one(&created.id, now)
-            .await
-            .unwrap());
-        let stored = h.stored(&created.id).await;
-        assert_eq!(stored.work.attempts, attempt + 1);
+        reopen_cold_store(&mut fixture).await;
+        let worker = mongo_native_worker(&fixture, pools.clone(), &ctx.lease.owner_member, true);
+        let start_ms = with_observation_clock(async {
+            let began = Instant::now();
+            let (start_ms, ()) = tokio::join!(
+                schedule_pending_create(&fixture, &worker, &ctx),
+                drive_observations(&pools, None, 0, 5_000, attempt < 5),
+            );
+            assert_eq!(began.elapsed(), Duration::from_secs(5));
+            start_ms
+        })
+        .await;
+        let stored = fixture.read().await;
         assert_eq!(stored.status, SandboxStatus::Provisioning);
+        let row = fixture
+            .mongo
+            .rows
+            .find_one(doc! {"_id": ctx.resource_id()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i64("op_attempt").unwrap(), i64::from(attempt + 1));
         if let Some(home) = &original {
             assert_eq!(&stored.lifecycle.home, home);
         } else {
-            original = Some(stored.lifecycle.home.clone());
+            original = Some(stored.lifecycle.home);
         }
-        // The first five retries start at the rounded completion of the
-        // readiness observation. Later retries use the ordinary backoff.
-        let observed_at = stamp_time(&stored.updated_at);
-        let delay = if attempt < 5 {
-            assert!(observed_at >= now + Duration::from_secs(5));
-            Duration::from_secs(1)
-        } else {
-            assert!(observed_at >= now);
-            Duration::from_secs(30)
-        };
-        assert_eq!(stored.work.ready_at, rfc3339_at(observed_at + delay));
-        now = stamp_time(&stored.work.ready_at);
+        assert_eq!(
+            retry_due_at(&fixture, &ctx).await,
+            start_ms + if attempt < 5 { 6_000 } else { 30_000 },
+        );
+        if attempt < 6 {
+            ctx = due_successor(&fixture, &ctx, attempt + 1, true).await;
+        }
     }
     assert_eq!(call_count(&pools, "claim"), 1);
     assert_eq!(call_count(&pools, "adopt"), 0);
+    fixture.mongo.drop_database().await;
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_create_retry_excludes_crashes_credentials_retirement_and_recovery() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let pools = pools(&h, &[]);
+    use super::super::cadence::{
+        drive_observations, hold_observation_clock, with_observation_clock,
+    };
+
+    let _clock = hold_observation_clock();
+    let fixture = ColdFixture::open(vec![], None).await;
+    let pools = pools_with_store(Arc::new(fixture.mongo.store.clone()), &[]);
     pools.pending_claim.store(true, Ordering::SeqCst);
-    let worker = cold_worker(&h, pools.clone(), true);
-    worker
-        .run_one(&created.id, start_time(&created))
-        .await
-        .unwrap();
-    let original = h.stored(&created.id).await;
+    let worker = mongo_native_worker(
+        &fixture,
+        pools.clone(),
+        &fixture.context.lease.owner_member,
+        true,
+    );
+    with_observation_clock(async {
+        tokio::join!(
+            schedule_pending_create(&fixture, &worker, &fixture.context),
+            drive_observations(&pools, None, 0, 5_000, true),
+        );
+    })
+    .await;
+    let original = fixture.read().await;
+    let rows = &fixture.mongo.rows;
+    let filter = doc! {"_id": fixture.context.resource_id()};
+    let durable = rows.find_one(filter.clone()).await.unwrap().unwrap();
     assert_eq!(
         worker.native_retry_delay_for_test(&original, pending_deadline()),
         Duration::from_secs(1)
@@ -239,7 +312,7 @@ async fn native_create_retry_excludes_crashes_credentials_retirement_and_recover
         generation: 1,
         provider_key_id: "fixture".into(),
         provider_state_version: 1,
-        issued_at: created.created_at.clone(),
+        issued_at: original.created_at.clone(),
         expires_at: String::new(),
         grant_fingerprint: "a".repeat(64),
     };
@@ -336,7 +409,9 @@ async fn native_create_retry_excludes_crashes_credentials_retirement_and_recover
             "{case}"
         );
     }
-    assert_eq!(h.stored(&created.id).await, original);
+    assert_eq!(fixture.read().await, original);
+    assert_eq!(rows.find_one(filter).await.unwrap(), Some(durable));
     assert_eq!(call_count(&pools, "claim"), 1);
     assert_eq!(call_count(&pools, "adopt"), 0);
+    fixture.mongo.drop_database().await;
 }
