@@ -1,6 +1,10 @@
 //! Response-specific reads retain the stream's nonrenewing release authority.
 use super::*;
-use crate::sandbox::{store::AgentResponseLogWindow, AgentLogKind};
+use crate::sandbox::{
+    agent_io::CommandOutputBinding,
+    store::{AgentResponseCapture, AgentResponseLogWindow},
+    AgentLogKind,
+};
 
 #[path = "response_indexed.rs"]
 pub mod indexed;
@@ -10,6 +14,36 @@ pub mod indexed;
 pub enum AgentResponseObservation<T> {
     Indexed(T),
     Legacy(AgentEventStreamSnapshot),
+}
+
+pub enum AgentResponseObservationError {
+    Authorization(AgentReadError),
+    Source(AgentReadError),
+    Release(AgentReadError),
+    SourceAndRelease {
+        source: AgentReadError,
+        release: AgentReadError,
+    },
+}
+
+impl AgentResponseObservationError {
+    fn public_error(self) -> AgentReadError {
+        match self {
+            Self::Authorization(error) | Self::Source(error) | Self::Release(error) => error,
+            Self::SourceAndRelease { release, .. } => release,
+        }
+    }
+
+    fn fence<T>(
+        source: Result<T, AgentReadError>,
+        release: Result<(), AgentReadError>,
+    ) -> Result<T, Self> {
+        match (source, release) {
+            (source, Ok(())) => source.map_err(Self::Source),
+            (Ok(_), Err(error)) => Err(Self::Release(error)),
+            (Err(source), Err(release)) => Err(Self::SourceAndRelease { source, release }),
+        }
+    }
 }
 
 impl AgentReadService {
@@ -41,28 +75,10 @@ impl AgentReadService {
         // evidence. Keep the same current snapshot and release fence used by
         // every other response observation.
         if turn_sequence.is_none() {
-            let result = authorization
-                .bounded(async {
-                    let snapshot = self.current_event_stream_snapshot(authorization).await?;
-                    let agent = snapshot
-                        .lineage
-                        .agent
-                        .ok_or_else(|| corrupt("authorized response has no Agent"))?;
-                    Ok(AgentEventStreamSnapshot {
-                        source_generation: None,
-                        model: agent.selected_model(),
-                        id: agent.id,
-                        created_at: agent.created_at,
-                        initial_model: agent.profile.content.model,
-                        runtime_generation: agent.conversation.runtime_generation,
-                        active_turn: agent.conversation.active_turn,
-                        head: agent.conversation.last_seq,
-                        history: vec![],
-                    })
-                })
-                .await;
-            self.validate_event_stream(authorization).await?;
-            return result;
+            return self
+                .read_unbound_response_snapshot(authorization)
+                .await
+                .map_err(AgentResponseObservationError::public_error);
         }
         if self.response_logs.is_none() {
             return self.event_stream_snapshot(authorization).await;
@@ -74,7 +90,7 @@ impl AgentReadService {
                     .lineage
                     .agent
                     .ok_or_else(|| corrupt("authorized response has no Agent"))?;
-                self.read_response_window(&agent, turn_sequence, authorization.resource().2)
+                self.read_response_window(&agent, turn_sequence, authorization.resource().2, false)
                     .await
             })
             .await;
@@ -85,6 +101,35 @@ impl AgentReadService {
             Some(snapshot) => Ok(snapshot),
             None => self.event_stream_snapshot(authorization).await,
         }
+    }
+
+    pub async fn read_unbound_response_snapshot(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+    ) -> Result<AgentEventStreamSnapshot, AgentResponseObservationError> {
+        authorization
+            .bounded(async {
+                let snapshot = self.current_event_stream_snapshot(authorization).await?;
+                let result = snapshot
+                    .lineage
+                    .agent
+                    .ok_or_else(|| corrupt("authorized response has no Agent"))
+                    .map(|agent| AgentEventStreamSnapshot {
+                        source_generation: None,
+                        model: agent.selected_model(),
+                        id: agent.id,
+                        created_at: agent.created_at,
+                        initial_model: agent.profile.content.model,
+                        runtime_generation: agent.conversation.runtime_generation,
+                        active_turn: agent.conversation.active_turn,
+                        head: agent.conversation.last_seq,
+                        history: vec![],
+                    });
+                let release = self.validate_event_stream(authorization).await;
+                Ok(AgentResponseObservationError::fence(result, release))
+            })
+            .await
+            .map_err(AgentResponseObservationError::Authorization)?
     }
 
     /// Select one command-bound source under a single nonrenewing IO budget.
@@ -101,23 +146,117 @@ impl AgentReadService {
                 &'a mut indexed::AgentOutputObservation<'b>,
             ) -> indexed::OutputReadFuture<'a, T>,
     {
+        self.read_response_observation(authorization, turn, None, None, operation)
+            .await
+            .map_err(AgentResponseObservationError::public_error)
+    }
+
+    pub async fn read_response_observation<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: u64,
+        operation_key: Option<[u8; 32]>,
+        binding: Option<&CommandOutputBinding>,
+        operation: F,
+    ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
+    where
+        F: Send
+            + for<'a, 'b> FnOnce(
+                &'a mut indexed::AgentOutputObservation<'b>,
+            ) -> indexed::OutputReadFuture<'a, T>,
+    {
+        self.read_response_capture(
+            authorization,
+            turn,
+            indexed::OutputCapture::Exact(operation_key),
+            binding,
+            operation,
+        )
+        .await
+    }
+
+    pub async fn read_response_stream_page<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: u64,
+        operation_key: [u8; 32],
+        opening: bool,
+        binding: Option<&CommandOutputBinding>,
+        operation: F,
+    ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
+    where
+        F: Send
+            + for<'a, 'b> FnOnce(
+                &'a mut indexed::AgentOutputObservation<'b>,
+            ) -> indexed::OutputReadFuture<'a, T>,
+    {
+        self.read_response_capture(
+            authorization,
+            turn,
+            indexed::OutputCapture::Live {
+                key: operation_key,
+                opening,
+            },
+            binding,
+            operation,
+        )
+        .await
+    }
+
+    async fn read_response_capture<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: u64,
+        capture: indexed::OutputCapture,
+        binding: Option<&CommandOutputBinding>,
+        operation: F,
+    ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
+    where
+        F: Send
+            + for<'a, 'b> FnOnce(
+                &'a mut indexed::AgentOutputObservation<'b>,
+            ) -> indexed::OutputReadFuture<'a, T>,
+    {
         authorization
             .bounded(async {
+                let current = self.current_event_stream_snapshot(authorization).await?;
+                let agent = current
+                    .lineage
+                    .agent
+                    .ok_or_else(|| corrupt("authorized response has no Agent"))?;
                 let result = async {
-                    let current = self.current_event_stream_snapshot(authorization).await?;
-                    let agent = current
-                        .lineage
-                        .agent
-                        .ok_or_else(|| corrupt("authorized response has no Agent"))?;
                     let personal = authorization.resource().2;
                     if let Some(result) = self
-                        .read_output_observation(&agent, Some(turn), personal, operation)
+                        .read_output_observation(
+                            &agent,
+                            Some(turn),
+                            personal,
+                            capture,
+                            binding,
+                            operation,
+                        )
                         .await?
                     {
                         return Ok(AgentResponseObservation::Indexed(result));
                     }
+                    if let Some(binding) = binding {
+                        let snapshot = self
+                            .read_bound_response_window(
+                                agent,
+                                binding,
+                                personal,
+                                capture.allows_advance(),
+                            )
+                            .await?;
+                        return Ok(AgentResponseObservation::Legacy(snapshot));
+                    }
                     let snapshot = match self
-                        .read_response_window(&agent, Some(turn), personal)
+                        .read_response_window(
+                            &agent,
+                            Some(turn),
+                            personal,
+                            capture.allows_advance(),
+                        )
                         .await?
                     {
                         Some(snapshot) => snapshot,
@@ -126,10 +265,43 @@ impl AgentReadService {
                     Ok(AgentResponseObservation::Legacy(snapshot))
                 }
                 .await;
-                self.current_event_stream_snapshot(authorization).await?;
-                result
+                let release = self
+                    .current_event_stream_snapshot(authorization)
+                    .await
+                    .map(|_| ());
+                Ok(AgentResponseObservationError::fence(result, release))
             })
             .await
+            .map_err(AgentResponseObservationError::Authorization)?
+    }
+
+    async fn read_bound_response_window(
+        &self,
+        mut agent: Agent,
+        binding: &CommandOutputBinding,
+        personal: bool,
+        allow_advance: bool,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
+        if let Some(store) = &self.response_logs {
+            let capture = store
+                .agent_bound_response_window(&agent, binding, allow_advance)
+                .await
+                .map_err(capture_open_error)?;
+            if let Some(captured) = capture.advanced {
+                agent = captured;
+            }
+            if let Some(window) = capture.source {
+                return project_window(&agent, Some(binding.turn_sequence), window, personal);
+            }
+        }
+        // The entire fallback prefix must come from one capture. A paged
+        // compatibility fold could otherwise stitch together repaired rows.
+        let entries = self
+            .store
+            .agent_bound_log_prefix(&agent, binding)
+            .await
+            .map_err(log_store_error)?;
+        Self::project_complete_snapshot(agent, entries, personal)
     }
 
     async fn read_response_window(
@@ -137,13 +309,14 @@ impl AgentReadService {
         agent: &Agent,
         turn_sequence: Option<u64>,
         personal: bool,
+        allow_advance: bool,
     ) -> Result<Option<AgentEventStreamSnapshot>, AgentReadError> {
         let Some(reader) = &self.response_logs else {
             return Ok(None);
         };
         let flight = match &self.observation {
             Some(service) => service
-                .output_flight(agent, turn_sequence)
+                .output_flight(agent, turn_sequence, false)
                 .await
                 .map_err(log_store_error)?,
             None => None,
@@ -158,30 +331,50 @@ impl AgentReadService {
         }
         let previous = flight.as_ref().and_then(|flight| flight.previous_window());
         let suffix = match previous.as_ref() {
-            Some(previous) if previous.through < agent.conversation.last_seq => reader
-                .agent_response_log_suffix(agent, previous)
-                .await
-                .map_err(log_store_error)?,
+            Some(previous) if previous.through < agent.conversation.last_seq => if allow_advance {
+                reader.agent_response_suffix_capture(agent, previous).await
+            } else {
+                reader
+                    .agent_response_log_suffix(agent, previous)
+                    .await
+                    .map(|window| window.map(AgentResponseCapture::exact))
+            }
+            .map_err(capture_open_error)?,
             _ => None,
         };
-        let window = match suffix {
-            Some(window) => Some(window),
-            None => reader
-                .agent_response_log_window(agent, turn_sequence)
-                .await
-                .map_err(log_store_error)?,
+        let capture = match suffix {
+            Some(capture) => capture.map(Some),
+            None => if allow_advance {
+                reader
+                    .agent_response_log_capture(agent, turn_sequence)
+                    .await
+            } else {
+                reader
+                    .agent_response_log_window(agent, turn_sequence)
+                    .await
+                    .map(AgentResponseCapture::exact)
+            }
+            .map_err(capture_open_error)?,
         };
-        window
-            .map(|window| {
-                let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
-                snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
-                if let Some(flight) = &flight {
-                    flight.remember_window(window.clone());
-                    flight.insert(b"window", window);
-                }
-                Ok(snapshot)
-            })
-            .transpose()
+        let Some(window) = capture.source else {
+            return match capture.advanced {
+                Some(captured) => self
+                    .complete_event_stream_snapshot(captured, personal)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            };
+        };
+        if let Some(captured) = capture.advanced.as_ref() {
+            return project_window(captured, turn_sequence, window, personal).map(Some);
+        }
+        let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
+        snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
+        if let Some(flight) = &flight {
+            flight.remember_window(window.clone());
+            flight.insert(b"window", window);
+        }
+        Ok(Some(snapshot))
     }
 }
 

@@ -1,7 +1,7 @@
 use layer2_core::sandbox::{Agent, AgentWorkStep};
-use layer3_adapter::{WorktreeReceipt, WorktreeRequest};
+use layer3_adapter::{AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest};
 
-use super::support::{AgentContext, WorkerFailure};
+use super::support::{runtime_options, AgentContext, WorkerFailure};
 use crate::sandbox::live_agents::{LiveAgentRegistryError, LiveAgentTarget};
 
 pub(super) fn live_target(agent: &Agent) -> Result<LiveAgentTarget, WorkerFailure> {
@@ -67,4 +67,12 @@ pub(super) fn has_startup_evidence(agent: &Agent, step: AgentWorkStep) -> bool {
         .iter()
         .any(|receipt| receipt.step == step)
         || agent.work.cleanup_debt.iter().any(|debt| debt.step == step)
+}
+
+pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
+    AgentOpenRequest::new(
+        AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
+        runtime_options(agent, &context.sandbox, &context.worktree),
+        None,
+    )
 }

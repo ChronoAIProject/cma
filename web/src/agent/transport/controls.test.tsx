@@ -6,13 +6,107 @@ import { commandStatus, observation } from './controls.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
-function activeHarness() {
+function activeHarness(turn = 1, response = binding.response_id) {
   const h = harness();
+  const prefix =
+    turn === 1
+      ? []
+      : [
+          item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+          item(2, { type: 'turn_completed', turn_sequence: 1 }),
+        ];
   h.snapshot.mockImplementation(async () =>
-    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+    json(
+      page(
+        [
+          ...prefix,
+          item(
+            turn,
+            { type: 'turn_started', turn_sequence: turn },
+            { ...binding, response_id: response, turn_sequence: turn },
+          ),
+        ],
+        turn,
+      ),
+    ),
   );
+  h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
   return h;
 }
+
+function busyStop(retryAfter: string) {
+  const response = json(
+    {
+      error: {
+        type: 'server_error',
+        code: 'response_control_busy',
+        message: 'Busy',
+        param: null,
+      },
+    },
+    503,
+  );
+  response.headers.set('retry-after', retryAfter);
+  return response;
+}
+
+it.each([
+  [1, 'resp_1'],
+  [3, 'resp_followup'],
+] as const)(
+  'retries a busy Stop on turn %s with the original path, body and key',
+  async (turn, response) => {
+    const h = activeHarness(turn, response);
+    h.control.mockResolvedValueOnce(busyStop('1'));
+    const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+    await act(() => result.current.interrupt());
+    expect(h.control).toHaveBeenCalledTimes(2);
+    const [originalTarget, original] = h.control.mock.calls[0]!;
+    const [retryTarget, retry] = h.control.mock.calls[1]!;
+    expect([originalTarget, retryTarget]).toEqual([response, response]);
+    expect(JSON.parse(String(original?.body))).toMatchObject({
+      turn_sequence: turn,
+      command: { type: 'cancel' },
+    });
+    expect(retry?.body).toBe(original?.body);
+    const key = new Headers(original?.headers).get('idempotency-key');
+    expect(key).toBeTruthy();
+    expect(new Headers(retry?.headers).get('idempotency-key')).toBe(key);
+    const paths = h.fetch.mock.calls
+      .filter(([url, init]) => String(url).endsWith('/controls') && init?.method === 'POST')
+      .map(([url]) => url);
+    expect(paths).toEqual(Array(2).fill(`/api/v2/agents/agt_1/responses/${response}/controls`));
+    expect(h.observe).toHaveBeenCalledOnce();
+    expect(result.current.pendingControl).toBe(false);
+    unmount();
+  },
+);
+
+it('keeps a follow-up cancellation recoverable after the one busy retry is exhausted', async () => {
+  const h = activeHarness(3, 'resp_followup');
+  h.control.mockImplementation(async () => busyStop('1'));
+  const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+  await act(() => result.current.interrupt());
+  expect(h.control).toHaveBeenCalledTimes(2);
+  expect(result.current.stopRequest).toBe('checking-request');
+  expect(result.current.stopPresentation).toBeUndefined();
+  expect(result.current.pendingControl).toBe(true);
+  expect(h.command).not.toHaveBeenCalled();
+  unmount();
+});
+
+it('retains Stop response when Retry-After is longer than the action budget', async () => {
+  const h = activeHarness();
+  h.control.mockResolvedValueOnce(busyStop('60'));
+  const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+  await act(() => result.current.interrupt());
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(result.current.pendingControl).toBe(true);
+  unmount();
+});
 
 it.each(['cancel', 'approval'] as const)(
   'recovers unknown %s on its original response, revision, turn, body and key after reload',
@@ -139,7 +233,10 @@ it('reports an accepted control delivery failure from GET without sending anothe
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  await waitFor(() => expect(result.current.controlNotice).toContain('could not be delivered'));
+  await waitFor(() =>
+    expect(result.current.stopPresentation).toMatchObject({ phase: 'delivery-failed' }),
+  );
+  expect(result.current.controlNotice).toBeUndefined();
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.command).toHaveBeenCalledOnce();

@@ -14,6 +14,8 @@ struct RuntimeBoundary {
     close_proofs: Option<Arc<AtomicUsize>>,
     restart_supported: Arc<AtomicBool>,
     close_refusal: Arc<Mutex<Option<&'static str>>>,
+    replay_restart_history: bool,
+    touch_sandbox_on_restart: Option<(Arc<MongoSandboxStore>, layer2_core::SandboxId)>,
 }
 
 #[async_trait::async_trait]
@@ -90,10 +92,29 @@ impl HostedBackend for RuntimeBoundary {
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        let replay_history = self.replay_restart_history && launch.restart_runtime.is_some();
         let (channel, receipt) = self
             .backend
-            .open_agent(handle, launch, resume, settings, updates)
+            .open_agent(handle, launch, resume, settings, updates.clone())
             .await?;
+        if replay_history {
+            owner_stop::replay_retained_history(
+                channel.conversation_id.as_deref().unwrap(),
+                &updates,
+            )
+            .await?;
+        }
+        if let Some((store, sandbox_id)) = self
+            .touch_sandbox_on_restart
+            .as_ref()
+            .filter(|_| replay_history)
+        {
+            let mut sandbox = store.get_sandbox(sandbox_id).await.unwrap().unwrap();
+            let previous = sandbox.revision;
+            sandbox.revision += 1;
+            sandbox.last_activity_at = rfc3339_at(SystemTime::now() + Duration::from_secs(1));
+            store.save_sandbox(previous, sandbox).await.unwrap();
+        }
         let prompts = self.prompts.clone();
         let lose_response = self.lose_prompt_response;
         let input = ConversationInputSender::spawn(1, move |input| {
@@ -178,6 +199,8 @@ async fn exercise_restart(phase: &str) {
             close_proofs: None,
             restart_supported: Arc::new(AtomicBool::new(false)),
             close_refusal: Arc::new(Mutex::new(None)),
+            replay_restart_history: false,
+            touch_sandbox_on_restart: None,
         }),
         CodexSandboxSpec::default(),
     ));
@@ -189,6 +212,8 @@ async fn exercise_restart(phase: &str) {
     let (status, receipt) = create(&service, &body, "restart-task").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{receipt}");
     let identity = admitted_identity(&service, &receipt).await;
+    let command =
+        first_task::BoundFirstTask::open(&harness, &identity, "command-before-restart").await;
     let expected = match phase {
         "queued" => "queued",
         "uncertain" => "recovery_required",
@@ -207,6 +232,9 @@ async fn exercise_restart(phase: &str) {
                 .run_one(&identity, SystemTime::now())
                 .await
                 .unwrap();
+            if phase != "queued" {
+                command.run().await;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -224,12 +252,17 @@ async fn exercise_restart(phase: &str) {
     assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
     assert_eq!(replay["id"], receipt["id"]);
     assert_eq!(admitted_identity(&restarted, &replay).await, identity);
+    let recovered =
+        first_task::BoundFirstTask::open(&harness, &identity, "command-after-restart").await;
+    assert_eq!(recovered.receipt(), command.receipt());
+    drop(command);
     for _attempt in 0..8 {
         harness
             .worker
             .run_one(&identity, SystemTime::now())
             .await
             .unwrap();
+        recovered.run().await;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let detail = first_message(&restarted, &identity).await;
@@ -273,3 +306,4 @@ async fn initial_task_public_uncertain_runtime_write_requires_recovery_without_r
 }
 
 mod owner_stop;
+mod workspace_removal;

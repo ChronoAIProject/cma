@@ -10,9 +10,12 @@ export function useValidationPath(path?: string) {
   return path.startsWith('/') ? path : scope ? `${scope}/${path}` : undefined;
 }
 
-export function useServerFieldError(path?: string) {
+export function useServerFieldError(path?: string, matchDescendant = false) {
   const error = useContext(ValidationMessageScope);
   if (!error || !path) return undefined;
   const parsed = fieldError(error);
-  return parsed.path === path ? parsed.message : undefined;
+  if (!parsed.path) return undefined;
+  return parsed.path === path || (matchDescendant && parsed.path.startsWith(`${path}/`))
+    ? parsed.message
+    : undefined;
 }

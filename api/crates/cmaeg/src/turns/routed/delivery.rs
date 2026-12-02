@@ -1,14 +1,15 @@
 //! Fenced delivery of one already authenticated provider replay frame.
 //! Projection chooses the effect; observing a frame never implicitly sends.
 use super::{
+    answer_dispatch::AnswerDispatch,
+    answer_identity::FrameOperation,
     custom_delivery::{effect_for, CustomFrame},
     delivery_gate::{CancelSend, DeliveryGate, SEND_WINDOW},
     delivery_receipts::answer_response_id,
     delivery_state::{DeliveryCheckpoint, DeliveryStatus},
     dispatcher::{admission_error, current_target},
-    storage,
     tool_reply_gate::{CancelReply, ReplyGate},
-    tool_reply_store::{Admission, Kind, ReplyStore},
+    tool_reply_store::{Admission, ReplyStore},
     Authority, CustomCheckpoint, ExecutionError, Journal, Lease, Phase, RoutedToolReplies,
     ToolReplyStatus,
 };
@@ -131,7 +132,7 @@ impl RoutedDelivery {
         if !super::replay_frame::shape_matches(frame) {
             return Err(ExecutionError::Invalid);
         }
-        let effect_hash = bounded_effect_hash(&effect)?;
+        let effect_hash = super::replay_frame::bounded_effect_hash(&effect)?;
         let answer_response_id = answer_response_id(frame, &effect);
         let custom_effect = effect_for(&body, frame, &effect)?;
         if custom_effect.is_some() && !self.coordinator.supports_custom_stream() {
@@ -159,13 +160,15 @@ impl RoutedDelivery {
                     | ResponsesEvent::Incomplete { .. }
             ),
         };
-        let operation = storage::hash(&storage::bytes(&(
-            &target.id,
-            &checkpoint.response_id,
-            checkpoint.cursor,
-            &checkpoint.frame_hash,
-            &checkpoint.effect_hash,
-        ))?);
+        let frame_operation = FrameOperation::new(
+            target,
+            frame,
+            &effect,
+            &checkpoint,
+            body.delivery.destination,
+            self.journal.accepted_answer_receipts,
+        )?;
+        let operation = &frame_operation.id;
         if let Some(previous) = &lease.state.delivery {
             if previous.cursor == checkpoint.cursor {
                 if previous.response_id != checkpoint.response_id
@@ -175,13 +178,22 @@ impl RoutedDelivery {
                 {
                     return Err(ExecutionError::Invalid);
                 }
-                match &previous.status {
-                    DeliveryStatus::Settled { receipt } if previous.status.settled() => {
+                let mut status = previous.status.clone();
+                if matches!(status, DeliveryStatus::Intent)
+                    && matches!(effect, ReplayEffect::Reply(_))
+                    && custom_effect.is_none()
+                {
+                    status = self
+                        .reconcile_automatic_receipt(&plan, target, lease, &frame_operation)
+                        .await?;
+                }
+                match &status {
+                    DeliveryStatus::Settled { receipt } if status.settled() => {
                         let receipt = match receipt {
                             Some(receipt) => Some(
                                 self.journal
                                     .receipts(
-                                        &operation,
+                                        operation,
                                         &lease.state.owner,
                                         lease.state.retained_until,
                                     )
@@ -330,10 +342,7 @@ impl RoutedDelivery {
         let mut suppressed = false;
         let mut replayed = None;
         if matches!(effect, ReplayEffect::Reply(_)) {
-            match store
-                .admit(&plan, target, Kind::Automatic, operation.clone())
-                .await?
-            {
+            match frame_operation.admit(&store, &plan, target).await? {
                 Admission::Claimed(claim) => automatic = Some(claim),
                 Admission::Replay(receipt) => replayed = Some(receipt),
                 Admission::Suppressed => suppressed = true,
@@ -346,6 +355,7 @@ impl RoutedDelivery {
         let mut next = lease.state.clone();
         next.delivery = Some(checkpoint);
         self.journal.commit(lease, next).await?;
+        let mut dispatch = AnswerDispatch::NotDispatched;
         let receipt = match effect {
             ReplayEffect::Custom(_) => return Err(ExecutionError::Corrupt),
             ReplayEffect::NoEffect => None,
@@ -401,7 +411,7 @@ impl RoutedDelivery {
                         *message,
                         reply_gate,
                         destination,
-                        answer_response_id.map(str::to_owned),
+                        super::delivery_receipts::reply_source(frame, answer_response_id),
                     );
                     let result = scope
                         .run("automatic_reply", tokio::time::timeout(SEND_WINDOW, send))
@@ -413,19 +423,27 @@ impl RoutedDelivery {
                             reason: "delivery_deadline".into(),
                         })
                     });
+                    dispatch = cancel.0.close_dispatch();
                     drop(cancel_reply);
                     drop(cancel);
                     Some(result)
                 }
             }
         };
-        if !super::live_scope::receipt(self.record_receipt(
-            lease,
-            &operation,
-            automatic.as_deref(),
-            receipt.as_ref(),
-        ))
-        .await?
+        if !self
+            .persist_frame_receipt(
+                lease,
+                &crate::telemetry::external_outcome::Scope {
+                    stage: crate::telemetry::external_outcome::Stage::Delivery,
+                    operation,
+                    target: &target.id,
+                    admitted_at: plan.admitted_at,
+                },
+                automatic.as_deref(),
+                receipt.as_ref(),
+                dispatch,
+            )
+            .await?
         {
             return Ok(FrameDelivery::Unknown);
         }
@@ -476,11 +494,4 @@ impl RoutedDelivery {
             .status = status;
         self.journal.commit(lease, next).await
     }
-}
-fn bounded_effect_hash(effect: &ReplayEffect) -> Result<String, ExecutionError> {
-    let bytes = storage::bytes(effect)?;
-    if bytes.len() > 256 * 1024 {
-        return Err(ExecutionError::Invalid);
-    }
-    Ok(storage::hash(&bytes))
 }

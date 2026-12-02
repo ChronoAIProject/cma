@@ -3,18 +3,36 @@ use super::*;
 use axum::Router;
 mod openapi;
 
-impl ControlPlaneComposition {
+pub(crate) enum StartupComposition {
+    Execution(Box<ControlPlaneComposition>),
+    ReleaseQuarantined(Router),
+}
+
+impl StartupComposition {
     pub(crate) async fn build(
         config: &Config,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        Self::assemble(
-            config,
-            #[cfg(feature = "qualification-hooks")]
-            qualification,
-        )
-        .await
+        let stores = stores::connect(config).await?;
+        if stores
+            .runtime_pointer
+            .as_ref()
+            .is_some_and(|source| source.is_quarantined())
+        {
+            return runtime_quarantine::compose(config, stores)
+                .await
+                .map(Self::ReleaseQuarantined);
+        }
+        Ok(Self::Execution(Box::new(
+            ControlPlaneComposition::assemble(
+                config,
+                stores,
+                #[cfg(feature = "qualification-hooks")]
+                qualification,
+            )
+            .await?,
+        )))
     }
 }
 
@@ -24,6 +42,7 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub runtime_switch_refresh: Option<crate::runtime_policy::Refresh>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,

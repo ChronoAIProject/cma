@@ -1,86 +1,25 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, createClient } from '@cma/client';
-import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
+import { ApiError, createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { ReadOptions } from '../api/client';
-import { agentClient, AGENT_DETAIL } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
-import type { AgentEnvironment } from '@cma/client';
-import { AgentComputerObservation } from './environment/observation';
 import { computerClient } from '../api/rest/computer';
+import { ArtifactPublicationScope } from '../resources/artifactRecovery';
+import { agentClient, AGENT_DETAIL } from '../test/agent';
+import { AgentSidePanel } from './AgentSidePanel';
+import {
+  available,
+  currentTab,
+  environment,
+  files,
+  panel,
+  unavailable,
+} from './AgentSidePanel.availability.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-const unavailable = {
-  state: 'unsupported' as const,
-  writable: false,
-  reason: 'unsupported',
-  scope: 'agent',
-};
-const environment: AgentEnvironment = {
-  agent_id: 'agt_1',
-  policy_revision: 1,
-  revalidate_at: null,
-  runtime_incarnation: null,
-  replay: unavailable,
-  files: unavailable,
-  browser: unavailable,
-  control: unavailable,
-  operation_output: unavailable,
-};
-const available = { ...unavailable, state: 'available' as const, writable: true };
-function files(read: (agentId: string, options?: ReadOptions) => Promise<AgentEnvironment>) {
-  return {
-    environment: vi.fn(read),
-    list: vi.fn(async () => []),
-    read: vi.fn(),
-    download: vi.fn(),
-    write: vi.fn(),
-    remove: vi.fn(),
-  };
-}
-function panel(
-  client: ReturnType<typeof agentClient>,
-  tab: AgentPanel = 'files',
-  shared = false,
-  { viewerId = 'owner-a', agentId = 'agt_1', runtimeVersion = 'runtime-a' } = {},
-) {
-  const observation = new AgentComputerObservation({
-    client,
-    subject: viewerId,
-    agentId,
-  });
-  observation.publish([
-    {
-      id: 'command',
-      runId: '1',
-      title: 'printf capability-proof',
-      kind: 'execute',
-      status: 'completed',
-      output: { text: 'capability-proof', truncated: false },
-    },
-  ]);
-  return (
-    <CmaClientProvider client={client}>
-      <AgentSidePanel
-        agentId={agentId}
-        shared={shared}
-        viewerId={viewerId}
-        observation={observation}
-        panel={tab}
-        detail={{ ...AGENT_DETAIL, id: agentId, desktop: false }}
-        resourceAvailability={{ state: 'live', runtimeVersion }}
-        onClose={vi.fn()}
-        onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
-      />
-    </CmaClientProvider>
-  );
-}
-const currentTab = () => within(screen.getByRole('tabpanel'));
 
 it.each([
   ['files', 'Checking file access…'],
@@ -152,21 +91,70 @@ it('offers a safe environment retry in owner Files and coalesces pending focus e
   );
   render(panel(agentClient({ files: fileClient })));
   await act(async () => {});
-  expect(currentTab().getByText('We couldn’t check file availability.')).toBeVisible();
   expect(screen.queryByText('<private upstream error>')).not.toBeInTheDocument();
   expect(fileClient.list).not.toHaveBeenCalled();
-  const retry = currentTab().getByRole('button', { name: 'Try again' });
-  fireEvent.click(retry);
-  fireEvent.click(retry);
   fireEvent.focus(window);
   fireEvent.focus(window);
   await act(async () => {});
   expect(fileClient.environment).toHaveBeenCalledTimes(2);
-  expect(currentTab().getByText('Checking file access…')).toBeVisible();
   await act(async () => resolve({ ...environment, files: available }));
   expect(fileClient.list).toHaveBeenCalledTimes(1);
   expect(currentTab().queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   expect(fileClient.write).not.toHaveBeenCalled();
+});
+
+it('offers a retry before starting a Files listing after an initial environment failure', async () => {
+  const fileClient = files(vi.fn().mockRejectedValueOnce(new ApiError(503, 'Runtime unavailable')));
+  render(panel(agentClient({ files: fileClient })));
+  await act(async () => {});
+  expect(fileClient.list).not.toHaveBeenCalled();
+  expect(currentTab().getByText('We couldn’t check file availability.')).toBeVisible();
+  expect(currentTab().getByRole('button', { name: 'Try again' })).toBeEnabled();
+});
+
+it('keeps an in-flight Files listing alive through environment revalidation loading', async () => {
+  let resolveEnvironment!: (value: AgentEnvironment) => void;
+  let listSignal: AbortSignal | undefined;
+  const fileClient = files(
+    vi
+      .fn()
+      .mockResolvedValueOnce({ ...environment, files: available })
+      .mockImplementationOnce(
+        () => new Promise<AgentEnvironment>((resolve) => (resolveEnvironment = resolve)),
+      ),
+  );
+  const listing = vi.fn(
+    (_agentId: string, _path: string, options?: ReadOptions) =>
+      new Promise<never[]>(() => {
+        listSignal = options?.signal;
+      }),
+  );
+  fileClient.list = listing as typeof fileClient.list;
+  render(panel(agentClient({ files: fileClient })));
+  await act(async () => {});
+  expect(fileClient.list).toHaveBeenCalledTimes(1);
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(fileClient.environment).toHaveBeenCalledTimes(2);
+  expect(listSignal?.aborted).toBe(false);
+  await act(async () => resolveEnvironment({ ...environment, files: available }));
+  expect(listSignal?.aborted).toBe(false);
+});
+
+it('keeps Files read-only when a previously available environment becomes transient', async () => {
+  const fileClient = files(
+    vi
+      .fn()
+      .mockResolvedValueOnce({ ...environment, files: { ...available, writable: false } })
+      .mockRejectedValueOnce(new ApiError(503, 'Runtime unavailable')),
+  );
+  render(panel(agentClient({ files: fileClient })));
+  await act(async () => {});
+  expect(currentTab().queryByRole('button', { name: 'New file' })).toBeNull();
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(fileClient.environment).toHaveBeenCalledTimes(2);
+  expect(currentTab().queryByRole('button', { name: 'New file' })).toBeNull();
 });
 
 it.each(['not_enabled', 'unsupported', 'forbidden', 'temporarily_unavailable'] as const)(
@@ -185,7 +173,7 @@ it.each(['not_enabled', 'unsupported', 'forbidden', 'temporarily_unavailable'] a
       not_enabled: 'is not enabled for this environment.',
       unsupported: 'is not supported by this environment.',
       forbidden: 'access is not permitted.',
-      temporarily_unavailable: 'is temporarily unavailable. Try again.',
+      temporarily_unavailable: 'is temporarily unavailable.',
     }[state];
     const fileDescription = {
       not_enabled: 'File browsing is not available for this environment.',
@@ -330,10 +318,7 @@ it('honors the environment 429 deadline through retry buttons, focus and the per
   );
   render(panel(agentClient({ files: fileClient })));
   await act(async () => {});
-  for (let count = 0; count < 5; count++) {
-    fireEvent.click(currentTab().getByRole('button', { name: 'Try again' }));
-    fireEvent.focus(window);
-  }
+  for (let count = 0; count < 5; count++) fireEvent.focus(window);
   await act(() => vi.advanceTimersByTimeAsync(40_499));
   expect(fileClient.environment).toHaveBeenCalledTimes(1);
   expect(fileClient.list).not.toHaveBeenCalled();
@@ -369,12 +354,8 @@ it('honors the owner retry header across first open and same-scope reopen', asyn
   const client = agentClient({ files: { ...fileClient, environment: rest.environment } });
   const view = render(panel(client));
   await act(async () => {});
-  const retry = () => {
-    fireEvent.click(currentTab().getByRole('button', { name: 'Try again' }));
-    fireEvent.focus(window);
-  };
-  retry();
-  retry();
+  fireEvent.focus(window);
+  fireEvent.focus(window);
   view.rerender(panel(client, 'details'));
   await act(() => vi.advanceTimersByTimeAsync(200));
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -430,64 +411,3 @@ it.each([{ viewerId: 'owner-b' }, { agentId: 'agt_2' }, { runtimeVersion: 'runti
     expect(fileClient.list).not.toHaveBeenCalled();
   },
 );
-
-it('withdraws file IO on 403 and distinguishes denial from a transient read failure', async () => {
-  const fileClient = files(
-    vi
-      .fn()
-      .mockResolvedValueOnce({ ...environment, files: available })
-      .mockRejectedValue(new ApiError(403, 'Private refusal detail')),
-  );
-  const client = agentClient({ files: fileClient });
-  const view = render(panel(client));
-  await act(async () => {});
-  expect(fileClient.list).toHaveBeenCalledTimes(1);
-  fireEvent.focus(window);
-  await act(async () => {});
-  expect(currentTab().getByText('File access is unavailable.')).toBeVisible();
-  expect(currentTab().queryByText('We couldn’t check file availability.')).not.toBeInTheDocument();
-  expect(screen.queryByText('Private refusal detail')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument();
-  view.rerender(panel(client, 'activity'));
-  expect(currentTab().queryByText('capability-proof', { exact: true })).not.toBeInTheDocument();
-  expect(fileClient.list).toHaveBeenCalledTimes(1);
-  expect(fileClient.read).not.toHaveBeenCalled();
-  expect(fileClient.write).not.toHaveBeenCalled();
-});
-
-it('waits while hidden and ignores a timed-out old incarnation after recovery', async () => {
-  vi.useFakeTimers();
-  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  let resolve!: (value: AgentEnvironment) => void;
-  const fileClient = files(
-    vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<AgentEnvironment>((done) => {
-            resolve = done;
-          }),
-      )
-      .mockResolvedValue({ ...environment, runtime_incarnation: 'boot-new', files: available }),
-  );
-  render(panel(agentClient({ files: fileClient })));
-  await act(() => vi.advanceTimersByTimeAsync(15_000));
-  expect(currentTab().getByText('We couldn’t check file availability.')).toBeVisible();
-  visibility.mockReturnValue('hidden');
-  fireEvent(document, new Event('visibilitychange'));
-  await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(fileClient.environment).toHaveBeenCalledTimes(1);
-  expect(fileClient.list).not.toHaveBeenCalled();
-  visibility.mockReturnValue('visible');
-  fireEvent(document, new Event('visibilitychange'));
-  fireEvent.focus(window);
-  await act(async () => {});
-  expect(fileClient.environment).toHaveBeenCalledTimes(2);
-  expect(fileClient.list).toHaveBeenCalledTimes(1);
-  await act(async () => resolve({ ...environment, runtime_incarnation: 'boot-old' }));
-  expect(
-    currentTab().queryByText('Files is not supported by this environment.'),
-  ).not.toBeInTheDocument();
-  expect(fileClient.list).toHaveBeenCalledTimes(1);
-  expect(fileClient.write).not.toHaveBeenCalled();
-});

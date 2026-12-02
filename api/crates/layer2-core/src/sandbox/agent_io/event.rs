@@ -88,6 +88,10 @@ pub enum AgentEventKind {
         call_id: String,
         output: super::super::RecordedToolOutput,
     },
+    ToolExitCodeReported {
+        call_id: String,
+        exit_code: i32,
+    },
     ApprovalRequested {
         approval_id: String,
         action: Option<String>,
@@ -169,8 +173,10 @@ pub enum AgentEventKind {
     Deleted,
 }
 
-impl From<AgentLogEntry> for AgentEvent {
-    fn from(entry: AgentLogEntry) -> Self {
+impl TryFrom<AgentLogEntry> for AgentEvent {
+    type Error = ();
+
+    fn try_from(entry: AgentLogEntry) -> Result<Self, Self::Error> {
         let kind = match entry.kind {
             AgentLogKind::Created {
                 workspace_id,
@@ -206,6 +212,7 @@ impl From<AgentLogEntry> for AgentEvent {
                 role: AgentMessageRole::Assistant,
                 content,
             },
+            AgentLogKind::AgentMessageDelta { .. } => return Err(()),
             AgentLogKind::TurnCompleted { turn_sequence } => {
                 AgentEventKind::TurnCompleted { turn_sequence }
             }
@@ -243,6 +250,9 @@ impl From<AgentLogEntry> for AgentEvent {
             },
             AgentLogKind::ToolOutputReported { call_id, output } => {
                 AgentEventKind::ToolOutputReported { call_id, output }
+            }
+            AgentLogKind::ToolExitCodeReported { call_id, exit_code } => {
+                AgentEventKind::ToolExitCodeReported { call_id, exit_code }
             }
             AgentLogKind::ApprovalRequested {
                 approval_id,
@@ -348,13 +358,13 @@ impl From<AgentLogEntry> for AgentEvent {
             AgentLogKind::Stopped { reason } => AgentEventKind::Stopped { reason },
             AgentLogKind::Deleted => AgentEventKind::Deleted,
         };
-        Self {
+        Ok(Self {
             schema_version: AGENT_IO_SCHEMA_VERSION,
             agent_id: entry.agent_id,
             cursor: entry.seq,
             appended_at: entry.appended_at,
             kind,
-        }
+        })
     }
 }
 

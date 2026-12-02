@@ -7,7 +7,9 @@ import { recoverQueuedCancellation } from './queuedCancellation';
 import { observeRead } from './readObserver';
 import { QueuedCommandTracker } from './queuedCommandTracker';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
-import type { ConversationMessage } from '../model';
+import { useActiveCommandReview } from './activeCommandReview';
+import { useCommandReviews } from './commandReviews';
+import type { ConversationMessage, ConversationState } from '../model';
 
 export interface QueuedInputRow {
   readonly responseId: string;
@@ -40,7 +42,18 @@ export function useQueuedInputs(
   onIdentityChange: (error: unknown) => boolean,
   requestRevision = 0,
   messages?: readonly ConversationMessage[],
+  binding?: ConversationState['responseBinding'],
 ): QueuedInputsControl {
+  const { current: discovery, setRevision: setReviewRevision } = useCommandReviews(
+    enabled ? session : undefined,
+    binding,
+    onIdentityChange,
+  );
+  const review = useActiveCommandReview(
+    discovery?.absent ? session : undefined,
+    binding,
+    onIdentityChange,
+  );
   const tracker = useMemo(
     () => (session && enabled ? new QueuedCommandTracker(session) : undefined),
     [session, enabled],
@@ -66,7 +79,8 @@ export function useQueuedInputs(
   const refresh = useCallback(() => {
     tracker?.refresh();
     schedule.current?.refresh();
-  }, [tracker]);
+    setReviewRevision((revision) => revision + 1);
+  }, [tracker, setReviewRevision]);
   const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
   const current = stored?.tracker === tracker ? stored?.view : undefined;
   const bump = useCallback(
@@ -152,10 +166,11 @@ export function useQueuedInputs(
     const previous = observed.current;
     observed.current = { session, eventRevision, activeTurn, requestRevision };
     if (previous.session !== session) return;
-    if (previous.requestRevision !== requestRevision || previous.activeTurn !== activeTurn)
+    if (previous.requestRevision !== requestRevision || previous.activeTurn !== activeTurn) {
+      tracker?.refresh(false);
       schedule.current?.refresh();
-    else if (previous.eventRevision !== eventRevision) schedule.current?.hint();
-  }, [session, eventRevision, activeTurn, requestRevision]);
+    } else if (previous.eventRevision !== eventRevision) schedule.current?.hint();
+  }, [session, eventRevision, activeTurn, requestRevision, tracker]);
 
   let intents: readonly QueuedInputIntent[] = [];
   let unappliedEdits: readonly QueuedInputIntent[] = [];
@@ -261,9 +276,23 @@ export function useQueuedInputs(
       }
     }
   };
+  const outcomes = current?.outcomes ?? [];
+  const reviews = review ? [review] : (discovery?.reviews ?? []);
+  const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
-    outcomes: enabled ? (current?.outcomes ?? []) : [],
+    outcomes: reviews.length
+      ? [
+          ...outcomes.filter((outcome) => !reviewedIds.has(outcome.commandId)),
+          ...reviews.map((item) => ({
+            ...item,
+            input: outcomes.find(
+              (outcome) =>
+                outcome.commandId === item.commandId && outcome.responseId === item.responseId,
+            )?.input,
+          })),
+        ]
+      : outcomes,
     items: enabled
       ? items.map((item) => {
           const stale = unappliedByResponse.get(item.responseId);

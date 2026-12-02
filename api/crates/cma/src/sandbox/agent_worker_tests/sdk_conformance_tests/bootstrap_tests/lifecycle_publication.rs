@@ -35,7 +35,9 @@ struct RecoveryRead {
 struct Trace {
     workspace_advance: Mutex<Option<WorkspaceAdvance>>,
     publish_ready_workspace: Mutex<Option<Workspace>>,
+    deliver_initial_credential: Mutex<Option<layer2_core::SandboxId>>,
     recovery_read: Mutex<Option<RecoveryRead>>,
+    expire_recovery_publication: Mutex<Option<SystemTime>>,
     repair_after_abort: Mutex<Option<AgentId>>,
     intervention: Mutex<Option<Intervention>>,
     replace_before_failure: Mutex<Option<(AgentId, layer3_adapter::hosted::InMemoryHostedBackend)>>,
@@ -55,6 +57,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_workspace_retry(false).await
+    }
+
+    async fn with_workspace_retry(enabled: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("a disposable replica set is required");
         let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -119,38 +125,7 @@ impl Fixture {
                     }
                 }
                 if event.command.get_bool("startTransaction").ok() == Some(true) {
-                    let transaction = callback.bodies.fetch_add(1, Ordering::SeqCst) + 1;
-                    let ready = callback.publish_ready_workspace.lock().unwrap().take();
-                    if let Some(mut ready) = ready {
-                        tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(async {
-                                let current =
-                                    observer.get_workspace(&ready.id).await.unwrap().unwrap();
-                                ready.revision = current.revision + 1;
-                                ready.next_worktree_number = current.next_worktree_number;
-                                observer
-                                    .save_workspace(current.revision, ready)
-                                    .await
-                                    .unwrap();
-                            });
-                        });
-                    }
-                    let advance = {
-                        let mut pending = callback.workspace_advance.lock().unwrap();
-                        pending.take_if(|advance| advance.transaction == transaction)
-                    };
-                    if let Some(advance) = advance {
-                        tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(async {
-                                let mut workspace =
-                                    observer.get_workspace(&advance.id).await.unwrap().unwrap();
-                                let revision = workspace.revision;
-                                workspace.revision += 1;
-                                workspace.next_worktree_number += 1;
-                                observer.save_workspace(revision, workspace).await.unwrap();
-                            });
-                        });
-                    }
+                    parent_interleaving::advance(&callback, &observer);
                 }
                 if event.command_name == "commitTransaction" {
                     callback.commits.fetch_add(1, Ordering::SeqCst);
@@ -197,7 +172,12 @@ impl Fixture {
             _ => {}
         }));
         let client = Client::with_options(options).unwrap();
-        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let store = Arc::new(
+            MongoSandboxStore::open(&client, &database)
+                .await
+                .unwrap()
+                .with_workspace_authority_retry(enabled),
+        );
         let bootstrap = BootstrapHarness::with_store(store, None).await;
         Self {
             admin,
@@ -492,6 +472,9 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
 
 #[path = "lifecycle_publication/native_failure_tests.rs"]
 mod native_failure;
+
+#[path = "lifecycle_publication/parent_interleaving.rs"]
+mod parent_interleaving;
 
 #[path = "lifecycle_publication/workspace_binding.rs"]
 mod workspace_binding;

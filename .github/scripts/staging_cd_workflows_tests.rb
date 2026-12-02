@@ -4,6 +4,8 @@ require 'minitest/autorun'
 require_relative 'workflow-yaml'
 require 'json'
 require 'open3'
+require 'fileutils'
+require 'tmpdir'
 
 class StagingWorkflowTest < Minitest::Test
   ROOT = File.expand_path('..', __dir__)
@@ -113,7 +115,10 @@ class StagingWorkflowTest < Minitest::Test
         const cancelled = () => false;
         const cases = JSON.parse(process.argv[1]);
         for (const [name, needs, expected] of cases) {
-          if (Boolean(#{expression}) !== expected) throw new Error(name);
+          for (const hold of ['', 'false', 'true']) {
+            const vars = {CMA_STAGING_AM_PROMOTION_HOLD: hold};
+            if (Boolean(#{expression}) !== (hold !== 'true' && expected)) throw new Error(name + ' hold=' + hold);
+          }
         }
       JS
       inputs = cases.map do |name, am, result, outputs, expected|
@@ -129,6 +134,16 @@ class StagingWorkflowTest < Minitest::Test
       assert status.success?, output
     end
     refute_includes jobs.fetch('promote_contract').fetch('needs'), 'promote_am'
+  end
+
+  def test_am_promotion_hold_covers_only_the_jobs_that_roll_am
+    jobs = workflow('staging-cd').fetch('jobs')
+    guard = "vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' &&"
+    guarded = jobs.select { |_, job| job.fetch('if', '').include?(guard) }.keys
+    assert_equal %w[promote_am promote_contract promote_runtime promote_runtime_omarchy], guarded.sort
+    flag = '${{ vars.CMA_STAGING_AM_PROMOTION_HOLD }}'
+    assert_equal flag, jobs.fetch('recheck').fetch('steps').last.dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
+    assert_equal flag, workflow('staging-cd-catch-up').dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
   end
 
   def test_omarchy_releases_check_pinned_signing_keys_before_any_build_work
@@ -175,10 +190,54 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal 2, steps[index.call('Retain complete layer detector evidence')]['timeout-minutes']
   end
 
+  def test_native_image_handoff_precedes_publisher_with_read_only_authority
+    release = workflow('staging-release').fetch('jobs')
+    producer = release.fetch('native')
+    assert_equal './.github/workflows/staging-native-image.yml', producer.fetch('uses')
+    condition = producer.fetch('if')
+    output, status = Open3.capture2e('node', '-e', <<~JS)
+      for (const component of ['am', 'runtime', 'runtime-omarchy', 'web', 'eg']) {
+        for (const bounded of ['true', 'false']) {
+          for (const writer of ['true', 'false']) {
+            const vars = { CMA_STAGING_RELEASE_ARCHIVE_HANDOFF: 'true',
+              CMA_BOUNDED_LAYER_CACHE: bounded, CMA_LAYER_CACHE_WRITER_FLOOR: writer };
+            const inputs = { component, protected_web: false };
+            const runtime = component.startsWith('runtime');
+            const expected = component === 'am' || (runtime && (bounded === 'false' || writer === 'false'));
+            if (Boolean(#{condition}) !== expected) throw new Error([component, bounded, writer]);
+          }
+        }
+      }
+    JS
+    assert status.success?, output
+    assert_equal({ 'contents' => 'read', 'actions' => 'read' }, producer.fetch('permissions'))
+    publish = release.fetch('publish')
+    assert_equal 'native', publish.fetch('needs')
+    assert_includes publish.fetch('if'), "needs.native.result == 'success'"
+    local = publish.fetch('steps').find { |step| step['id'] == 'producer' }
+    assert_includes local.fetch('if'), "needs.native.outputs.artifact == ''"
+    publication = publish.fetch('steps').find { |step| step['id'] == 'publication' }
+    assert_equal '${{ needs.native.outputs.artifact }}', publication.dig('env', 'CD_NATIVE_IMAGE_ARTIFACT')
+
+    workflow_job = workflow('staging-native-image').fetch('jobs').fetch('build')
+    assert_includes workflow_job.fetch('if'), '.github/workflows/staging-cd.yml@refs/heads/develop'
+    assert_equal '${{ github.sha }}', workflow_job.fetch('steps').first.dig('with', 'ref')
+    steps = workflow_job.fetch('steps')
+    tested = steps.index { |step| step['id'] == 'producer' }
+    upload = steps.index { |step| step['id'] == 'upload' }
+    assert_operator tested, :<, upload
+    assert_equal "steps.producer.outputs.native_path != ''", steps[upload]['if']
+    assert_equal '${{ steps.producer.outputs.native_name }}', steps[upload].dig('with', 'name')
+    assert_equal '${{ steps.producer.outputs.native_path }}', steps[upload].dig('with', 'path')
+    refute steps[upload].dig('with', 'overwrite')
+  end
+
   # A setup step with no bound once held the staging queue for five hours: the
   # publish job allows 300 minutes for builds, and a stalled apt mirror used it all.
   def test_every_release_step_is_bounded_well_inside_its_job
     workflow('staging-release')['jobs'].each do |name, job|
+      next if job.key?('uses')
+
       limit = job.fetch('timeout-minutes').to_i
       job.fetch('steps').each do |step|
         label = step['name'] || step['uses']
@@ -200,6 +259,10 @@ class StagingWorkflowTest < Minitest::Test
       assert_equal "${{ (inputs.protected_web && inputs.web_archive != '' && 'true') || steps.producer.outputs.prepared }}",
                    publication.fetch('env').fetch('CD_PREPARED_ARCHIVE')
       assert_equal "${{ inputs.protected_web && 'required' || '' }}", publication.dig('env', 'CD_WEB_CONTINUITY')
+      [producer, publication].each do |step|
+        assert_equal "${{ vars.CMA_LEGACY_BUILDKIT_DRAIN == 'true' && 'enabled' || '' }}",
+                     step.fetch('env').fetch('CD_LEGACY_BUILDKIT_DRAIN')
+      end
     end
     transport = File.read(File.join(ROOT, 'scripts/staging_cd_transport.sh'))
     %w[Acquire::http::Timeout DPkg::Lock::Timeout].each { |option| assert_includes transport, option }
@@ -233,11 +296,12 @@ class StagingWorkflowTest < Minitest::Test
     lock = {'group' => 'cma-staging-deploy-set', 'queue' => 'max', 'cancel-in-progress' => false}
     promote = './.github/workflows/staging-promote.yml'
     writer = './.github/workflows/staging-deploy.yml'
+    plan = './.github/workflows/staging-publication-plan.yml'
     calls = []
     Dir.glob(File.join(ROOT, 'workflows', '*.{yml,yaml}')).each do |file|
       name = File.basename(file, File.extname(file))
       WorkflowYAML.load_file(file)['jobs'].each do |id, job|
-        next unless [promote, writer].include?(job['uses'])
+        next unless [promote, writer, plan].include?(job['uses'])
         if (name == 'staging-promote' && %w[deploy redeploy].include?(id)) ||
            (name == 'staging-web-continuity-epoch' && id == 'promote')
           # Jobs inside one reusable call share the caller's slot; a nested
@@ -249,7 +313,7 @@ class StagingWorkflowTest < Minitest::Test
         end
       end
     end
-    assert_equal 7, calls.size # six automatic scopes and manual redeploy
+    assert_equal 8, calls.size # six automatic scopes and two manual operations
     automatic = workflow('staging-cd')['jobs']
     # Both components finished at t=0. A 90s writer exceeds the original 45s
     # admission window. With the lock around the reusable call, the second
@@ -276,10 +340,14 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal 'cma-staging-web-release', raw.dig('concurrency', 'group')
     refute raw.key?('secrets')
     refute raw.key?('environment')
-    assert_equal 'raw', protected_job['needs']
+    assert_equal %w[raw verify_controller], protected_job['needs']
     assert_equal 'cma-staging-deploy-set', protected_job.dig('concurrency', 'group')
     assert_equal '${{ needs.raw.outputs.artifact }}', protected_job.dig('with', 'archive')
     assert epoch.fetch('jobs').values.none? { |job| job.key?('concurrency') }
+    setup_step = observer.fetch('steps').find { |step| step['run']&.include?('staging_cd_tools.py install') }
+    setup = setup_step.fetch('run')
+    assert_match(/CD_STARTED_AT="\$\(.*from staging_cd_clock import timestamp.*\)"\nexport CD_STARTED_AT\n.*staging_cd_tools\.py install\n.*staging_cd_tools\.py requirements\n/, setup)
+    refute_includes setup, 'GITHUB_ENV'
     scope_step = observer.fetch('steps').find { |step| step['id'] == 'preimage' }
     assert_includes scope_step.fetch('run'), 'staging_cd_web_preimage.py'
     credential_steps = observer.fetch('steps').select { |step| step.dig('env', 'CD_NYXID_CLIENT_ID') }
@@ -298,6 +366,32 @@ class StagingWorkflowTest < Minitest::Test
     %w[release_web promote_web].each do |job|
       assert_match(/\Avars\.CMA_STAGING_WEB_CONTINUITY != 'true' && /, staging.fetch(job)['if'])
     end
+  end
+
+  def test_prepared_web_retry_uses_the_checked_controller
+    staging = workflow('staging-cd').fetch('jobs')
+    web = workflow('staging-web-continuity').fetch('jobs')
+    check = web.fetch('verify_controller')
+    assert_equal 'verify_controller', web.dig('raw', 'needs')
+    assert_includes web.fetch('protected').fetch('needs'), 'verify_controller'
+    assert_equal '${{ needs.verify_controller.outputs.revision }}', web.dig('protected', 'with', 'infra_ref')
+    assert_equal ['CMA_INFRA_APP_PRIVATE_KEY'], check.fetch('secrets').keys
+    %w[am eg].each do |component|
+      assert_equal '${{ needs.infrastructure.outputs.revision }}',
+                   staging.fetch("promote_#{component}").dig('with', 'infra_ref')
+    end
+    verifier = workflow('staging-web-retry-controller')
+    events = verifier.fetch('on', verifier[true])
+    assert_equal ['develop'], events.dig('push', 'branches')
+    assert_equal %w[push workflow_call], events.keys
+    assert_equal '${{ jobs.verify.outputs.revision }}', events.dig('workflow_call', 'outputs', 'revision', 'value')
+    job = verifier.dig('jobs', 'verify')
+    assert_equal 'chrono-ai-staging', job['environment']
+    assert_equal '${{ steps.controller.outputs.revision }}', job.dig('outputs', 'revision')
+    assert_equal({ 'contents' => 'read' }, verifier.fetch('permissions'))
+    refute_includes job.to_s, 'CD_NYXID_CLIENT'
+    step = job.fetch('steps').find { |entry| entry['id'] == 'controller' }
+    assert_match(/\A[0-9a-f]{40}\z/, step.dig('env', 'CD_INFRA_REF'))
   end
 
   def test_protected_web_callers_forward_oidc_to_deployment_only
@@ -356,7 +450,7 @@ class StagingWorkflowTest < Minitest::Test
     %w[staging-cd staging-release staging-promote redeploy-staging].each do |name|
       workflow(name)['jobs'].each_value do |job|
         if %w[./.github/workflows/staging-promote.yml ./.github/workflows/staging-deploy.yml
-              ./.github/workflows/staging-web-continuity.yml].include?(job['uses'])
+              ./.github/workflows/staging-web-continuity.yml ./.github/workflows/staging-publication-plan.yml].include?(job['uses'])
           job = job.reject { |field, _| field == 'secrets' }
         end
         %w[NYXID_CHRONO_CD_KEY CD_NYXID_CLIENT_ID CD_NYXID_CLIENT_SECRET].each { |field| refute_includes job.to_s, field }
@@ -377,7 +471,7 @@ class StagingWorkflowTest < Minitest::Test
     end
     %w[staging-cd staging-promote redeploy-staging].each do |name|
       workflow(name)['jobs'].each_value do |job|
-        next unless %w[./.github/workflows/staging-promote.yml ./.github/workflows/staging-deploy.yml].include?(job['uses'])
+        next unless %w[./.github/workflows/staging-promote.yml ./.github/workflows/staging-deploy.yml ./.github/workflows/staging-publication-plan.yml].include?(job['uses'])
         assert_equal expected, job['secrets']
       end
     end
@@ -452,7 +546,7 @@ class StagingWorkflowTest < Minitest::Test
     deploy = workflow('staging-deploy')
     job = deploy['jobs']['deploy']
     # Verification or, after it, the coordinator under the set lock may find the set overtaken.
-    assert_equal '${{ steps.release.outputs.disposition || steps.coordinate.outputs.disposition }}',
+    assert_equal '${{ steps.release.outputs.disposition || steps.admission.outputs.disposition || steps.coordinate.outputs.disposition }}',
                  job.dig('outputs', 'disposition')
     trigger = deploy['on'] || deploy.fetch(true)
     assert_equal '${{ jobs.deploy.outputs.disposition }}', trigger.dig('workflow_call', 'outputs', 'disposition', 'value')
@@ -481,6 +575,26 @@ class StagingWorkflowTest < Minitest::Test
     admit = promote['jobs']['admit']
     assert_equal '${{ steps.set.outputs.disposition }}', admit.dig('outputs', 'disposition')
     assert_equal 'automatic', admit['steps'].find { |step| step['id'] == 'set' }.dig('env', 'CD_RESOLVE_MODE')
+  end
+
+  def test_automatic_admission_runs_after_private_setup_for_both_attempts
+    deploy = workflow('staging-deploy').dig('jobs', 'deploy', 'steps')
+    verify = deploy.index { |step| step['id'] == 'admission' }
+    coordinate = deploy.index { |step| step['id'] == 'coordinate' }
+    assert_operator deploy.index { |step| step['name'] == 'Install reviewed private controller requirements' }, :<, verify
+    assert_equal verify + 1, coordinate
+    assert_equal 'verify-automatic-at-deploy', deploy[verify].dig('env', 'CD_RESOLVE_MODE')
+    assert_equal '${{ inputs.automatic_lane }}', deploy[verify].dig('env', 'CD_PROMOTION_LANE')
+    assert_includes deploy[coordinate]['if'], "steps.admission.outputs.disposition == ''"
+    assert_includes deploy[coordinate]['if'], "steps.admission.outcome == 'success'"
+    assert_includes deploy[coordinate].dig('env', 'CD_STARTED_AT'), 'steps.admission.outputs.started_at'
+    %w[deploy redeploy].each do |name|
+      assert_equal '${{ inputs.lane }}',
+                   workflow('staging-promote').dig('jobs', name, 'with', 'automatic_lane')
+    end
+    early_clock = deploy.find { |step| step['name'] == 'Refuse an expired deployment before setup' }
+    assert_equal "inputs.automatic_lane == ''", early_clock['if']
+    assert_equal "inputs.automatic_lane == ''", deploy.find { |step| step['id'] == 'release' }['if']
   end
 
   def test_only_the_locked_staging_promotion_admission_reads_prior_proofs
@@ -612,6 +726,78 @@ class StagingWorkflowTest < Minitest::Test
     end
   end
 
+  def test_journey_publication_is_independent_of_cma_promotion
+    jobs = workflow('staging-cd').fetch('jobs')
+    job = jobs.fetch('release_journey_probe')
+    refute job.key?('needs')
+    refute job.key?('environment')
+    jobs.each_value { |row| refute_includes Array(row['needs']), 'release_journey_probe' }
+    steps = job.fetch('steps')
+    select = steps.find { |row| row['id'] == 'select' }
+    assert_includes select.fetch('run'), 'api/crates/cma-journey-probe'
+    build = steps.find { |row| row['run'].to_s.end_with?('staging_cd_journey_probe.py build') }
+    publish = steps.find { |row| row['id'] == 'publish' }
+    assert_operator steps.index(build), :<, steps.index(publish)
+    refute build.key?('env')
+    assert_equal "steps.select.outputs.changed == 'true'", build['if']
+    receipt = steps.find { |row| row['name'] == 'Retain journey publication evidence' }
+    assert_includes receipt.dig('with', 'path'), '/journey-image/publication.json'
+  end
+
+  def test_journey_publication_authority_stays_with_the_scanned_publisher
+    require_relative 'ci-contract'
+    inputs = CIContract.load_inputs
+    job = inputs['staging-cd']['jobs']['release_journey_probe']
+    publish = job['steps'].find { |row| row['id'] == 'publish' }
+    run = publish['run']
+    publish['run'] = 'docker push image'
+    assert_raises(CIContract::Refusal) { CIContract.staging_package_authority(inputs) }
+    publish['run'] = run
+    job['permissions']['id-token'] = 'write'
+    assert_raises(CIContract::Refusal) { CIContract.staging_package_authority(inputs) }
+  end
+
+  def test_journey_selector_rebuilds_for_recipe_and_shared_identity_changes
+    steps = workflow('staging-cd').dig('jobs', 'release_journey_probe', 'steps')
+    selector = steps.find { |row| row['id'] == 'select' }.fetch('run')
+    Dir.mktmpdir('journey-selector-') do |root|
+      git = lambda do |*args|
+        output, status = Open3.capture2e('git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                        '-c', 'commit.gpgsign=false', *args, chdir: root)
+        assert status.success?, output
+        output.strip
+      end
+      checkout = File.join(root, '.github', 'scripts')
+      FileUtils.mkdir_p(checkout)
+      receipt = File.join(checkout, 'staging_cd_receipts.py')
+      File.write(receipt, "IDENTITY_LABEL = 'fixture.before'\n")
+      recipe = File.join(root, 'api', 'crates', 'cma-journey-probe', 'Dockerfile')
+      FileUtils.mkdir_p(File.dirname(recipe))
+      File.write(recipe, "FROM scratch AS journey-probe\n")
+      git.call('init', '-q')
+      git.call('add', '.')
+      git.call('commit', '-qm', 'Baseline')
+
+      changes = {
+        File.join(root, 'README.md') => ['unrelated change', false],
+        receipt => ["IDENTITY_LABEL = 'fixture.after'\n", true],
+        recipe => ["FROM scratch AS journey-probe\nUSER 10001:10001\n", true]
+      }
+      changes.each do |path, (content, selected)|
+        before = git.call('rev-parse', 'HEAD')
+        File.write(path, content)
+        git.call('add', '.')
+        git.call('commit', '-qm', 'Isolated change')
+        github_output = File.join(root, 'selector-output')
+        env = { 'PREVIOUS_SHA' => before, 'GITHUB_SHA' => git.call('rev-parse', 'HEAD'), 'GITHUB_OUTPUT' => github_output }
+        output, status = Open3.capture2e(env, 'bash', '-ec', selector, chdir: root)
+        assert status.success?, output
+        assert_equal "changed=#{selected}\n", File.read(github_output)
+        File.delete(github_output)
+      end
+    end
+  end
+
   def test_package_bundle_writes_only_on_a_develop_dispatch_with_pinned_actions
     require_relative 'ci-contract'
     inputs = CIContract.load_inputs
@@ -713,7 +899,7 @@ class StagingWorkflowTest < Minitest::Test
     publishers = %w[am eg runtime runtime_omarchy]
     assert_equal ['allocate', 'release_web', 'protected_web', *publishers.map { |name| "release_#{name}" }], signal['needs']
     assert_includes signal['if'], "vars.CMA_PUBLICATION_SIGNAL_ENABLED == 'true'"
-    assert_equal({ 'contents' => 'read', 'actions' => 'read' }, signal['permissions'])
+    assert_equal({ 'contents' => 'read', 'actions' => 'read', 'pull-requests' => 'read' }, signal['permissions'])
     refute signal.key?('environment')
     checkout, verify, retain, notify = signal['steps']
     assert_equal 0, checkout['with']['fetch-depth']
@@ -773,12 +959,37 @@ class StagingWorkflowTest < Minitest::Test
     inputs = manual.fetch('on', manual[true])['workflow_dispatch']['inputs']
     refute inputs.key?('started_at')
     assert_equal 'release', inputs['mode']['default']
-    assert_equal %w[release bootstrap], inputs['mode']['options']
+    assert_equal %w[release bootstrap publication-plan], inputs['mode']['options']
     assert inputs.key?('versions')
     refute manual.to_s.match?(/staging_cd_(allocate|publish|finalize)|staging-release/)
     assert_equal '${{ inputs.started_at }}', workflow('staging-deploy')['jobs']['deploy']['env']['CD_STARTED_AT']
     assert_equal '${{ inputs.mode }}', workflow('staging-deploy')['jobs']['deploy']['env']['CD_DEPLOY_MODE']
     assert manual['jobs']['report']['if'].include?('always()')
+  end
+
+  def test_publication_plan_has_read_only_permissions_and_an_isolated_credential_step
+    manual = workflow('redeploy-staging')['jobs']
+    assert_includes manual['resolve']['if'], "inputs.mode != 'publication-plan'"
+    caller = manual.fetch('publication_plan')
+    assert_equal({'contents' => 'read', 'actions' => 'read', 'pull-requests' => 'read'}, caller['permissions'])
+    assert_equal './.github/workflows/staging-publication-plan.yml', caller['uses']
+    deploy = workflow('staging-deploy')['jobs']
+    plan = workflow('staging-publication-plan')['jobs'].fetch('publication_plan')
+    assert_equal deploy['deploy']['environment'], plan['environment']
+    assert_equal caller['permissions'], plan['permissions']
+    assert_includes plan['if'], "github.event_name == 'workflow_dispatch'"
+    commands = plan['steps'].map { |step| step['run'].to_s }
+    admission = commands.index('python3 -B .github/scripts/staging_cd_publication_plan.py admit')
+    assert_operator admission, :<, commands.index('python3 -B .github/scripts/staging_cd_tools.py install')
+    assert_operator admission, :<, commands.index('python3 -B .github/scripts/staging_cd_tools.py requirements')
+    keyed = plan['steps'].select { |step| step.fetch('env', {}).key?('CD_NYXID_CLIENT_SECRET') }
+    assert_equal ['Observe the staging release plan'], keyed.map { |step| step['name'] }
+    refute keyed.first['env'].key?('GH_TOKEN')
+    refute keyed.first['env'].key?('CD_INFRA_TOKEN')
+    signal = workflow('staging-cd')['jobs']['publication_signal']
+    assert_includes signal['if'], "github.run_attempt == '1'"
+    assert_equal 'read', signal['permissions']['pull-requests']
+    assert_equal "vars.CMA_PUBLICATION_SIGNAL_ENABLED == 'true'", signal['steps'].last['if']
   end
 
   def test_final_ruleset_pattern_excludes_deletable_pending_tags
@@ -876,8 +1087,10 @@ class StagingWorkflowTest < Minitest::Test
     'redeploy-staging' => { 'resolve' => %w[infra-token] },
     'staging-cd' => { 'infrastructure' => %w[infra-token] },
     'staging-deploy' => { 'deploy' => %w[infra-token infra-checkout], 'report' => %w[evidence] },
+    'staging-publication-plan' => { 'publication_plan' => %w[infra-token infra-checkout] },
     'staging-release' => { 'publish' => %w[web-archive receipts], 'finalize' => %w[receipts-download] },
-    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] }
+    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] },
+    'staging-web-retry-controller' => { 'verify' => %w[infra-token] }
   }.freeze
   # Optional steps whose failure only costs time; publication decides the outcome later.
   OPTIONAL = ['Expose cache runtime to the Buildx client', 'Check release ownership',
@@ -914,7 +1127,7 @@ class StagingWorkflowTest < Minitest::Test
         end
       end
     end
-    assert_equal 10, optional.size
+    assert_equal 13, optional.size
     # A job is never repeated or made optional, and no other step may hide its failure.
     REPEATED.each_key do |name|
       workflow(name)['jobs'].each do |job_id, job|

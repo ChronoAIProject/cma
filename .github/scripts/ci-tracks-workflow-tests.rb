@@ -108,6 +108,7 @@ actions = Dir.glob(File.join(root, '.github/actions/**/action.{yml,yaml}')).to_h
 end
 validate(documents, actions)
 check_repo_secret_gate(root)
+check_verification_archive_scan_paths(documents)
 workflows = Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).to_h do |file|
   [File.basename(file, File.extname(file)), WorkflowYAML.load_file(file)]
 end
@@ -218,21 +219,17 @@ report_steps.call(copy) << {'run' => 'gh run download "$GITHUB_RUN_ID" -n eviden
 check_artifact_downloads(copy, actions)
 before_queue = "success() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)"
 mutations = [
+ ->(d) { d['ci-two-am']['jobs']['startup-controls']['steps'][2]['continue-on-error'] = true },
+ ->(d) { d['ci-two-am']['jobs']['startup-controls']['steps'][2]['run'] = 'true' },
+ ->(d) { d['ci-pr-am']['jobs']['two-am-features']['needs'].delete('rust-test-build') },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Vulnerability scan' }['if'] = 'true' },
   ->(d) { d['ci-images']['jobs']['images']['steps'].reject! { |s| s['name'] == 'Runtime vulnerability gate' } },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Runtime vulnerability gate' }['continue-on-error'] = true },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Runtime vulnerability gate' }['run'] += ' || true' },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].reject! { |s| s['name'] == 'Omarchy vulnerability gate' } },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Omarchy vulnerability gate' }['env']['BASE_SHA'] = '' },
-  ->(d) { d['ci-images']['jobs']['images']['steps'].reject! { |s| s['name'] == 'Scan tested image as staging publication does' } },
-  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Scan tested image as staging publication does' }['continue-on-error'] = true },
-  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Scan tested image as staging publication does' }['if'] = "github.event_name == 'merge_group'" },
-  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Scan tested image as staging publication does' }['run'] += ' || true' },
-  ->(d) { steps = d['ci-images']['jobs']['images']['steps']; scan = steps.index { |s| s['name'] == 'Scan tested image as staging publication does' }; steps.insert(steps.index { |s| s['name'] == 'Retain tested native image' } + 1, steps.delete_at(scan)) },
-  ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].reject! { |s| s['name'] == 'Install pinned image secret scanner' } },
-  ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Scan tested Omarchy image as staging publication does' }['timeout-minutes'] = 120 },
-  ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'omarchy-scan-input' }['if'] = 'success()' },
-  ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Export tested Omarchy image' }['run'].sub!('test "$OMARCHY_SCAN_STARTED" = true', 'true') },
+  *image_scan_workflow_mutations,
+  *MongoHarnessCI.mutations,
   ->(d) { d['ci-rust']['jobs']['timing']['steps'].reject! { |s| s['name'] == 'API allocator qualification' } },
   ->(d) { d['ci-rust']['jobs']['timing']['steps'] << d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }.dup },
   ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['continue-on-error'] = true },
@@ -250,6 +247,7 @@ mutations = [
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Retain tested native image' }['if'] = 'success()' },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Export tested Omarchy image' }['if'] = 'success()' },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Retain tested Omarchy image' }['if'] = before_queue },
+  ->(d) { d['ci-two-am']['jobs']['features']['steps'].find { |s| s['working-directory'] == 'web' }['if'] = "matrix.fixture == 'prepared'" },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Prepare API Cargo cache identity' }['if'] = "matrix.component == 'api'" },
   ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == 'Synthetic authority and observer regressions' } },
   ->(d) { d['ci-repo']['jobs']['structure']['if'] = 'false' },
@@ -294,8 +292,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['web-images']['if'] = 'false' },
   ->(d) { d['ci']['jobs']['eg']['with']['packages'] = '["cmaeg"]' },
   ->(d) { d['ci']['permissions']['contents'] = 'write' },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = false },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = true },
+  *[false, true].map { |value| ->(d) { d['ci']['concurrency']['cancel-in-progress'] = value } },
+  ->(d) { d['ci']['concurrency']['queue'] = 'max' },
   ->(d) { d['ci']['jobs']['gate-eg']['needs'].delete('runtime-images') },
   ->(d) { d['ci']['jobs']['gate-am']['if'] = 'success()' },
   ->(d) { d['ci']['jobs']['gate-repo']['if'] = 'always()' },
@@ -305,11 +303,7 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['if'] = 'success()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'always()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'success()' },
-  ->(d) { d['ci-pr-am'][true]['pull_request']['types'].delete('labeled') },
-  ->(d) { d['ci-pr-eg'][true]['pull_request']['types'].delete('unlabeled') },
-  ->(d) { d['ci-pr-web'][true]['pull_request']['paths-ignore'] = ['README.md'] },
-  ->(d) { d['ci-pr-am']['jobs']['runtime-images']['if'] = "needs.changes.outputs.am == 'true'" },
-  ->(d) { d['ci-pr-eg']['jobs']['gate-eg']['needs'] << 'runtime-images' },
+  *pr_workflow_mutations,
   ->(d) { d['ci-track-selection']['jobs']['changes']['steps'].last['run'] = 'true' },
   ->(d) { d['ci']['jobs']['gate-repo']['needs'].delete('version-label') },
   ->(d) { d['ci']['jobs']['version-label']['if'] = "needs.changes.outputs.deployables != '[]'" },
@@ -351,7 +345,10 @@ mutations = [
 flaky_steps = ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'] }
 flaky_step = ->(d, id) { flaky_steps.call(d).find { |s| s['id'] == id || s['name'] == id } }
 retain_step = 'Retain the flaky test record for the tracking issue'
+sdk_dependencies = "Install the Web SDK's locked dependencies"
 [->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name != 'push'" },
+ ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, sdk_dependencies)) },
+ ->(d) { flaky_step.call(d, sdk_dependencies)['if'] = "matrix.shard != 'isolated'" },
  ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group'" },
  ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group' || github.event_name == 'pull_request'" },
  ->(d) { flaky_step.call(d, 'flaky-retry').delete('if') },
@@ -378,6 +375,8 @@ retain_step = 'Retain the flaky test record for the tracking issue'
  ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
  ->(d) { d['ci']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
 restore_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic home restore evidence regressions' }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].delete_at(restore_index) }

@@ -11,7 +11,14 @@
  * a single line in main.tsx, which is what the seam was for.
  */
 
-import type { AuthProvider, AuthState, Capability, LegalTerms, SignInOptions } from './types';
+import {
+  SignOutConfirmationRequired,
+  type AuthProvider,
+  type AuthState,
+  type Capability,
+  type LegalTerms,
+  type SignInOptions,
+} from './types';
 import { isCapability } from './types';
 import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
@@ -56,6 +63,7 @@ interface IdentityResponse {
   privacy_export?: unknown;
   legal_terms?: unknown;
   binding_diagnostics?: unknown;
+  model_credits_management_url?: unknown;
 }
 
 /** Published terms, or none when the field is absent or not exactly usable. */
@@ -157,7 +165,6 @@ export function silentReturnTarget(location: {
     case 'home':
     case 'agent_manager':
     case 'event_gateway':
-    case 'image_manager':
     case 'agent':
     case 'sandbox':
     case 'bots':
@@ -285,6 +292,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       });
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
+      const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
       return {
         status: 'authenticated',
         user: {
@@ -298,6 +306,7 @@ export function createNyxidAuthProvider(): AuthProvider {
           ...(body.service_authorization === true ? { serviceAuthorization: true } : {}),
           ...(body.privacy_export === true ? { privacyExport: true } : {}),
           ...(body.binding_diagnostics === true ? { bindingDiagnostics: true } : {}),
+          ...(modelCreditsManagementUrl ? { modelCreditsManagementUrl } : {}),
           ...withLegalTerms(legalTermsFrom(body.legal_terms)),
         },
       };
@@ -311,28 +320,54 @@ export function createNyxidAuthProvider(): AuthProvider {
       window.location.assign(target);
     },
 
-    async signOut(): Promise<void> {
-      const request: RequestInit = {
+    async signOut(): Promise<() => void> {
+      const request = (): RequestInit => ({
         credentials: 'same-origin',
         mode: 'same-origin',
         cache: 'no-store',
         redirect: 'manual',
         signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
-      };
-      const failed = new Error('Sign-out did not complete. Please try again.');
-      const response = await fetch(LOGOUT_ENDPOINT, request);
-      if (response.type !== 'opaqueredirect') throw failed;
-      // Fetch hides the redirect status. Confirm the cleared session before requesting the landing page.
-      const identity = await fetch(IDENTITY_ENDPOINT, request);
-      if (identity.status !== 401) throw failed;
-      const body: IdentityResponse | null = await identity.json().catch(() => null);
-      if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
-      remember(() => {
-        sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-        return true;
       });
-      publishSignOutNotice();
-      window.location.assign('/');
+      const failed = new Error('Sign-out did not complete. Please try again.');
+      const confirmRemoval = async (response: Response) => {
+        if (response.type !== 'opaqueredirect') throw failed;
+        // Fetch hides the redirect status. Verify the current session separately.
+        const identity = await fetch(IDENTITY_ENDPOINT, {
+          ...request(),
+          method: 'GET',
+          redirect: 'error',
+        });
+        if (identity.status !== 401) throw failed;
+        const body: IdentityResponse | null = await identity.json().catch(() => null);
+        if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
+        return () => {
+          remember(() => {
+            sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
+            return true;
+          });
+          publishSignOutNotice();
+          window.location.assign('/');
+        };
+      };
+      const response = await fetch(LOGOUT_ENDPOINT, {
+        ...request(),
+        method: 'POST',
+        headers: { 'X-CMA-Logout': '1' },
+      });
+      if (
+        response.status === 405 &&
+        response.headers
+          .get('allow')
+          ?.split(',')
+          .map((method) => method.trim())
+          .sort()
+          .join(',') === 'GET,HEAD'
+      ) {
+        throw new SignOutConfirmationRequired(async () =>
+          confirmRemoval(await fetch(LOGOUT_ENDPOINT, { ...request(), method: 'GET' })),
+        );
+      }
+      return confirmRemoval(response);
     },
 
     signInSilently(): boolean {

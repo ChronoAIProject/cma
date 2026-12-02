@@ -3,7 +3,7 @@ import type { Channel } from './ChannelEditor';
 export type ChannelSelection =
   | { kind: 'channel' }
   | { kind: 'toolsets' }
-  | { kind: 'producer'; index: number }
+  | { kind: 'producer'; index: number; scope?: string }
   | { kind: 'consumer'; id: string };
 export interface ChannelNode {
   key: string;
@@ -52,16 +52,64 @@ export function consumerConfig(channel: Channel, id: string): Record<string, unk
       }
     : object(list(routing(channel).consumers).find((value) => object(value).id === id));
 }
+export function producerScope(channel: Channel, index: number): string | undefined {
+  const value = channel.definition.sources[index];
+  if (value === undefined) return undefined;
+  const source = object(value);
+  const identity = object(source.identity);
+  const routes = list(source.route_ids).filter((route) => typeof route === 'string');
+  return JSON.stringify([
+    channel.definition.connection_ref,
+    source.source_id,
+    source.type,
+    source.platform,
+    source.bot_id,
+    source.issuer,
+    routes.sort(),
+    identity.region,
+    identity.app_id,
+    identity.tenant_key,
+    identity.bot_open_id,
+    source.app_id,
+    source.waba_id,
+    source.phone_number_id,
+    source.type === 'custom' ? object(source.auth).key_id : undefined,
+  ]);
+}
+
+export function currentSelection<T extends ChannelSelection>(
+  channel: Channel,
+  selection: T,
+): T | { kind: 'channel' } {
+  if (selection.kind !== 'producer' || selection.scope === undefined) return selection;
+  const matches = channel.definition.sources.flatMap((_, index) =>
+    producerScope(channel, index) === selection.scope ? [index] : [],
+  );
+  if (matches.length === 1 && matches[0] !== undefined) return { ...selection, index: matches[0] };
+  return { kind: 'channel' };
+}
+
+export function producerLayoutChanged(previous: Channel, current: Channel): boolean {
+  return previous.definition.sources.some(
+    (_, index) => producerScope(previous, index) !== producerScope(current, index),
+  );
+}
+
 export function channelNodes(channel: Channel) {
   const producers: ChannelNode[] = channel.definition.sources.map((value, index) => {
     const source = object(value);
     const relay = source.type === 'nyxid_relay';
+    const selection: ChannelSelection = {
+      kind: 'producer',
+      index,
+      scope: producerScope(channel, index),
+    };
     if (source.type === 'native_lark') {
       const identity = object(source.identity);
       const platform = platformName(identity.region);
       return {
         key: `producer-${index}`,
-        selection: { kind: 'producer', index },
+        selection,
         identity: text(identity.region, ''),
         title: platform,
         subtitle: `Direct ${platform} app`,
@@ -70,7 +118,7 @@ export function channelNodes(channel: Channel) {
     }
     return {
       key: `producer-${index}`,
-      selection: { kind: 'producer', index },
+      selection,
       identity: relay ? text(source.platform, '') : text(source.type, ''),
       title:
         source.type === 'custom'
@@ -142,14 +190,6 @@ export function channelNodes(channel: Channel) {
   };
   return { producers, consumers, toolsets };
 }
-export function admissionSummary(value: unknown): string {
-  const policy = object(value);
-  if (policy.type === 'all') return 'All senders';
-  if (policy.type === 'allowlist') return `${list(policy.sender_ids).length} allowed senders`;
-  if (policy.type === 'scoped') return 'Restricted by sender, chat and group rules';
-  return 'Not recorded';
-}
-
 function providerIdentity(slug: string): string | undefined {
   if (['cma', 'cma_codex', 'cma_agent', 'chronoai-managed-agent'].includes(slug)) return 'cma';
   if (slug === 'nyxbot' || slug.startsWith('nyxbot_') || slug.startsWith('nyxbot-'))

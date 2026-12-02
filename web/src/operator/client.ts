@@ -27,6 +27,7 @@ export interface OperatorClient {
     | 'listProfiles'
     | 'retireProfile'
     | 'readSettings'
+    | 'readEffectiveConfig'
     | 'replaceSettings'
     | 'readSpend'
     | 'recordSpendObservation'
@@ -39,6 +40,7 @@ export interface OperatorClient {
     | 'listWarmPools'
     | 'configureWarmPool'
     | 'resizeWarmPool'
+    | 'reconcileWarmPool'
   >;
   listPublicProfiles(
     kind: ProfileKind,

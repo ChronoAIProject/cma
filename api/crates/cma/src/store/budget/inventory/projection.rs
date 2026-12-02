@@ -3,28 +3,6 @@ use crate::store::{agent_log_integrity::QUARANTINE_FIELD, agents::read_agent};
 use mongodb::bson::Document;
 use serde_json::json;
 
-pub(super) fn turn(document: &Document) -> Result<super::super::TurnRecord> {
-    let saved: super::super::TurnRecord =
-        crate::store::sandbox_mongo::read_record(document).map_err(|_| INVALID)?;
-    let sequence = saved
-        .turn_sequence
-        .filter(|value| *value > 0)
-        .ok_or(INVALID)?;
-    let valid_id = |id: &str| {
-        !id.is_empty() && id.len() <= 256 && id.trim() == id && !id.chars().any(char::is_control)
-    };
-    if !valid_id(saved.owner.as_str())
-        || !valid_id(saved.agent_id.as_str())
-        || document.get_str("_id").ok()
-            != Some(format!("turn:{}:{sequence}", saved.agent_id).as_str())
-        || saved.reservation.policy.validate().is_err()
-        || saved.period_shard.is_some() && saved.period_start.is_none()
-    {
-        return Err(INVALID);
-    }
-    Ok(saved)
-}
-
 pub(super) fn exact_saved(saved: &super::super::TurnRecord) -> Result<Value> {
     fn decimal(value: &mut Value) -> Result<()> {
         match value {

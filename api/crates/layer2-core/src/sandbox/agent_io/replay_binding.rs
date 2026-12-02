@@ -1,8 +1,8 @@
 use super::{AgentCommand, AgentCommandService, AgentEventKind};
 use crate::resource_access::ResourceTarget;
 use crate::sandbox::{
-    AgentEventStreamAuthorization, AgentReadError, AgentReadService, AgentReplayWindow,
-    AgentResponseBinding,
+    agent_event_read_diagnostics as diagnostics, AgentEventStreamAuthorization, AgentReadError,
+    AgentReadService, AgentReplayWindow, AgentResponseBinding,
 };
 
 impl AgentCommandService {
@@ -14,9 +14,11 @@ impl AgentCommandService {
         authorization: &AgentEventStreamAuthorization,
         window: AgentReplayWindow,
     ) -> Result<AgentReplayWindow, AgentReadError> {
+        diagnostics::phase("replay_command_binding");
         let result = authorization
             .bounded(self.bind_replay_window_unfenced(authorization, window))
-            .await;
+            .await
+            .inspect_err(diagnostics::failed);
         // Dependency failures cannot extend revoked or expired authority.
         reads.validate_event_stream(authorization).await?;
         result

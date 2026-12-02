@@ -4,6 +4,7 @@ pub(crate) mod agent_output;
 pub(crate) mod browser;
 pub(crate) mod command_reconcile;
 pub(crate) mod http;
+mod process_memory;
 pub(crate) mod request;
 pub(crate) mod runtime;
 pub(crate) mod server;
@@ -49,6 +50,10 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
     command_reconcile::initialize();
     runtime::initialize();
     metrics::describe_histogram!(
+        "cma_agent_ownership_renewal_headroom_seconds",
+        "Seconds left on the previous Agent ownership lease when an individual renewal returns or times out"
+    );
+    metrics::describe_histogram!(
         "cma_agent_log_scan_longest_section_seconds",
         "Longest uninterrupted execution section per complete scan attempt"
     );
@@ -70,6 +75,16 @@ fn configure_histograms(builder: PrometheusBuilder) -> Result<PrometheusBuilder,
         .set_buckets_for_metric(
             metrics_exporter_prometheus::Matcher::Full("cma_agent_output_mongo_commands".into()),
             &[0., 1., 2., 4., 6., 8., 16., 32., 64., 128., 256.],
+        )
+        .map_err(|error| error.to_string())?;
+    builder = builder
+        .set_buckets_for_metric(
+            metrics_exporter_prometheus::Matcher::Full(
+                "cma_agent_ownership_renewal_headroom_seconds".into(),
+            ),
+            &[
+                0., 0.05, 0.1, 0.25, 0.5, 1., 2., 3., 5., 8., 10., 11., 12., 13., 14., 15.,
+            ],
         )
         .map_err(|error| error.to_string())?;
     // These thresholds distinguish #1787's sub-2 ms, 5 ms driver and 10 ms

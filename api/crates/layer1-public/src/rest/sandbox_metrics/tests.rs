@@ -212,6 +212,32 @@ pub(super) async fn call(
     response
 }
 #[tokio::test]
+async fn usage_receipts_require_capability_and_are_disabled_by_default() {
+    let store = Arc::new(Store::default());
+    let owner = format!("/api/v1/usage/metrics/receipts/sandboxes/{SANDBOX}?at_ms=500");
+    let admin = format!("/api/v1/admin/usage/metrics/receipts/sandboxes/{SANDBOX}?at_ms=500");
+    let account = Some(("owner-a", [Capability::UseOwnSandboxes].as_slice()));
+    assert_eq!(
+        call(&store, "GET", &owner, None, "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&store, "GET", &admin, account, "").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = call(&store, "GET", &owner, account, "").await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "usage_receipts_disabled");
+    let invalid = format!("{owner}&revision=0");
+    assert_eq!(
+        call(&store, "GET", &invalid, account, "").await.status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn all_routes_recheck_capabilities_and_cached_owner_authority() {
     let store = Arc::new(Store::default());
     let owner = Some(("owner-a", &[Capability::UseOwnSandboxes][..]));
@@ -343,5 +369,111 @@ async fn expired_report_returns_gone_before_any_cached_projection() {
             .await
             .status(),
         StatusCode::GONE
+    );
+}
+
+#[test]
+fn usage_metric_row_lifecycle_schema_and_wire_contract_match() {
+    let doc = serde_json::to_value(openapi::document()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    let row = &schemas["UsageMetricRow"];
+    assert_eq!(row["additionalProperties"], false);
+    assert_eq!(
+        row["properties"]["lifecycle"],
+        serde_json::json!({"$ref": "#/components/schemas/UsageMetricLifecycle"})
+    );
+    assert!(
+        !row["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "lifecycle"),
+        "lifecycle must stay optional on UsageMetricRow"
+    );
+    assert_eq!(
+        row["properties"]["status"]["enum"],
+        serde_json::json!([
+            "provisioning",
+            "installing",
+            "active",
+            "pausing",
+            "paused",
+            "reviving",
+            "credential_rotating",
+            "rotating",
+            "failed",
+            "retiring",
+            "retired"
+        ])
+    );
+
+    let lifecycle = &schemas["UsageMetricLifecycle"];
+    assert_eq!(lifecycle["additionalProperties"], false);
+    assert_eq!(lifecycle["required"], serde_json::json!(["availability"]));
+    assert_eq!(
+        lifecycle["properties"]["availability"]["enum"],
+        serde_json::json!(["authoritative", "unavailable"])
+    );
+    assert_eq!(
+        lifecycle["properties"]["status"],
+        row["properties"]["status"]
+    );
+    assert_eq!(
+        lifecycle["properties"]["operation_purpose"]["enum"],
+        serde_json::json!(["pause", "revive", "image_rotation"])
+    );
+    assert_eq!(
+        lifecycle["properties"]["parked_runtime_update"]["type"],
+        "boolean"
+    );
+    assert!(lifecycle["properties"].get("result").is_none());
+
+    let measurement = |metric| Measurement::project(&Aggregate::default(), metric, 1000, true, 0.0);
+    let mut sample = Row {
+        sandbox_id: SANDBOX.into(),
+        name: "Sandbox".into(),
+        owner: Owner {
+            subject: "owner-a".into(),
+            display_name: None,
+        },
+        status: "rotating".into(),
+        lifecycle: None,
+        runtime_version: Some("v2".into()),
+        agent_count: 1,
+        last_activity_at: Some(900),
+        allocation: Capacity::default(),
+        allocated_period: AllocatedPeriod::default(),
+        measured: Measured {
+            cpu: measurement(Metric::Cpu),
+            memory: measurement(Metric::Memory),
+            disk: measurement(Metric::Disk),
+        },
+        billing: Billing::default(),
+        shared_sandbox_usage: false,
+    };
+    assert!(wire::value(&sample).get("lifecycle").is_none());
+
+    sample.lifecycle = Some(UsageMetricLifecycle {
+        availability: UsageLifecycleAvailability::Authoritative,
+        status: Some("rotating".into()),
+        operation_purpose: Some("image_rotation".into()),
+        parked_runtime_update: Some(true),
+    });
+    let parked_wire = wire::value(&sample);
+    assert!(parked_wire.pointer("/lifecycle/result").is_none());
+    assert_eq!(
+        parked_wire["lifecycle"],
+        serde_json::json!({
+            "availability": "authoritative",
+            "status": "rotating",
+            "operation_purpose": "image_rotation",
+            "parked_runtime_update": true
+        })
+    );
+
+    sample.lifecycle = Some(UsageMetricLifecycle::unavailable());
+    assert_eq!(
+        wire::value(&sample)["lifecycle"],
+        serde_json::json!({"availability": "unavailable"})
     );
 }

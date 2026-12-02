@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { Agent, SandboxDetail, Workspace, WorkspaceDetail } from '../src/api-client/index';
 
 export function recorded<T>(file: string, id: string): T {
@@ -29,21 +29,48 @@ export class LocalStartup {
   sandbox = { ...recorded<SandboxDetail>('instances.json', 'sandbox-read'), owner: 'local-owner' };
   workspace = recorded<WorkspaceDetail>('instances.json', 'workspace-read');
   agent = recorded<Agent>('agents.json', 'agent-read');
+  otherAgents: readonly Agent[] = [];
   events: LocalEvent[] = [];
   writes: { path: string; key?: string; body: unknown }[] = [];
   unexpected: string[] = [];
   errors: string[] = [];
   loseCreationResponse = false;
+  fileRename = false;
   private creation?: unknown;
   private createdWorkspace?: WorkspaceDetail;
+  private readBodies?: WeakMap<Request, string>;
+
+  async waitForReadBody(page: Page, url: URL): Promise<unknown> {
+    const bodies = (this.readBodies ??= new WeakMap());
+    const response = await page.waitForResponse((response) => {
+      const received = new URL(response.url());
+      return (
+        received.origin === url.origin &&
+        received.pathname === url.pathname &&
+        response.request().method() === 'GET' &&
+        response.ok() &&
+        // A background read may have been fulfilled before capture started.
+        bodies.has(response.request())
+      );
+    });
+    const body = bodies.get(response.request());
+    if (body === undefined) throw new Error(`Missing fixture response body for ${url.pathname}`);
+    const error = await response.finished();
+    if (error) throw error;
+    return JSON.parse(body);
+  }
 
   async route(page: Page, baseURL: string) {
     page.on('pageerror', (error) => this.errors.push(error.message));
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      const reply = (body: unknown, status = 200) =>
-        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      const reply = (value: unknown, status = 200) => {
+        const body = JSON.stringify(value);
+        // Preserve the exact bytes sent to the browser before navigation can discard them.
+        if (request.method() === 'GET') this.readBodies?.set(request, body);
+        return route.fulfill({ status, contentType: 'application/json', body });
+      };
       if (url.origin !== baseURL) {
         this.unexpected.push('external_request');
         return route.abort();
@@ -72,9 +99,11 @@ export class LocalStartup {
           },
         });
       if (!url.pathname.startsWith('/api/')) return route.continue();
-      if (url.pathname === `/api/v1/agents/${this.agent.id}/channel-usage`)
+      const segments = url.pathname.split('/');
+      const agent = this.otherAgents.find(({ id }) => segments.includes(id)) ?? this.agent;
+      if (url.pathname === `/api/v1/agents/${agent.id}/channel-usage`)
         return reply({
-          agent_id: this.agent.id,
+          agent_id: agent.id,
           channel_usage: {
             active: false,
             has_history: false,
@@ -165,11 +194,11 @@ export class LocalStartup {
               },
         );
       }
-      switch (url.pathname.replace(this.agent.id, 'agt_contract')) {
+      switch (url.pathname.replace(agent.id, 'agt_contract')) {
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
-        case '/api/v1/ui/image-manager-retirement':
-          return reply(false);
+        case '/api/v1/documents/quota':
+          return reply(recorded('document-quota.json', 'document-quota-ready'));
         case '/api/v1/agents/agt_contract/preferences':
           return reply({
             revision: 0,
@@ -192,10 +221,11 @@ export class LocalStartup {
             writable: false,
           };
           return reply({
-            agent_id: this.agent.id,
+            agent_id: agent.id,
             policy_revision: 1,
             runtime_incarnation: null,
             revalidate_at: null,
+            ...(this.fileRename ? { file_rename: true } : {}),
             files: {
               state: 'available',
               reason: 'authorized_mounted_home',
@@ -297,15 +327,15 @@ export class LocalStartup {
         case '/api/v1/agents':
           return reply({ items: this.workspace.agents });
         case '/api/v1/agents/agt_contract':
-          return reply(this.agent);
+          return reply(agent);
         case '/api/v1/agents/agt_contract/provenance':
           return reply({
-            agent_id: this.agent.id,
-            created_at: this.agent.created_at,
+            agent_id: agent.id,
+            created_at: agent.created_at,
             creation_origin: 'legacy_unknown',
           });
         case '/api/v1/agents/agt_contract/source':
-          return reply({ agent_id: this.agent.id, origin: { type: 'manual' } });
+          return reply({ agent_id: agent.id, origin: { type: 'manual' } });
         case '/api/v1/agents/agt_contract/resources':
           return reply(
             {
@@ -317,13 +347,13 @@ export class LocalStartup {
           );
         case '/api/v1/agents/agt_contract/transcript':
           return reply({
-            agent_id: this.agent.id,
+            agent_id: agent.id,
             through_seq: this.events.at(-1)?.seq ?? 0,
             turns: [],
           });
         case '/api/v1/agents/agt_contract/usage':
           return reply({
-            agent_id: this.agent.id,
+            agent_id: agent.id,
             through_seq: this.events.at(-1)?.seq ?? 0,
             input_tokens: 0,
             output_tokens: 0,

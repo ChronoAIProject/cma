@@ -86,3 +86,54 @@ it('waits for both dimensions and restores the chart when its dialog reopens', (
     getHeight.mockRestore();
   }
 });
+
+it('resets the Recharts tooltip wrapper when resizing from desktop to mobile width', () => {
+  let width = 900;
+  const height = 240;
+  let notify: () => void = () => {};
+  const getWidth = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => width);
+  const getHeight = vi
+    .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+    .mockImplementation(() => height);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains('usage-metric-chart__plot')) {
+          notify = () => this.callback([], this);
+        }
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const { container } = render(<MetricChart series={seriesFixture('cpu')} />);
+    const plot = container.querySelector('.usage-metric-chart__plot')!;
+    const desktopWrapper = plot.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(desktopWrapper).not.toBeNull();
+    expect(plot.querySelector('svg')).toHaveAttribute('width', '900');
+
+    // Simulate a desktop-width tooltip transform retained before resize.
+    desktopWrapper!.style.transform = 'translate(810px, 126px)';
+
+    width = 315;
+    act(notify);
+    const mobileWrapper = plot.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(mobileWrapper).not.toBeNull();
+    expect(mobileWrapper).not.toBe(desktopWrapper);
+    expect(mobileWrapper!.style.transform).toBe('');
+    expect(plot.querySelector('svg')).toHaveAttribute('width', '315');
+
+    width = 900;
+    act(notify);
+    expect(plot.querySelector('svg')).toHaveAttribute('width', '900');
+  } finally {
+    vi.unstubAllGlobals();
+    getWidth.mockRestore();
+    getHeight.mockRestore();
+  }
+});

@@ -32,7 +32,7 @@ pub(super) async fn apply(
         .as_ref()
         .map(|document| request.replay(records::read(document)?, binding(document)?))
         .transpose()?;
-    let (agent, parent) = fences::current(store, request, session)
+    let (agent, parent, output_floor) = fences::current(store, request, session)
         .await
         .map_err(|error| trace_rejection(request, "current", error))?;
     if let Some(existing) = existing {
@@ -52,10 +52,17 @@ pub(super) async fn apply(
         fences::resources(store, request, &agent, &parent, session).await?;
         return Ok(TargetedControlInspection::Existing(Box::new(existing)));
     }
-    let stale = request.command.expected_agent_revision < agent.revision;
-    if mode == Mode::Lookup || (mode == Mode::Inspect && !stale) {
+    let expected = request.command.expected_agent_revision;
+    let output_advanced =
+        output_floor.is_some_and(|floor| (floor..agent.revision).contains(&expected));
+    let permanently_stale = expected < agent.revision && !output_advanced;
+    if mode == Mode::Lookup || (mode == Mode::Inspect && !permanently_stale) {
         fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(TargetedControlInspection::Missing);
+        return Ok(if mode == Mode::Inspect && output_advanced {
+            TargetedControlInspection::MissingAfterOutputAdvance
+        } else {
+            TargetedControlInspection::Missing
+        });
     }
     let response = store
         .agent_commands
@@ -76,7 +83,7 @@ pub(super) async fn apply(
         return Ok(TargetedControlInspection::NotAdmitted);
     }
     request
-        .validate_target(&agent, &response)
+        .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;
     if let AgentCommand::AnswerApproval { approval_id, .. } = &request.command.envelope.command {
         let projected = crate::store::agent_log_segments::ordinary::approval(
@@ -119,10 +126,13 @@ pub(super) async fn apply(
         .map_err(|error| trace_rejection(request, "response_fence", error))?;
     // The generic helper supplies current policy/resource writes, queue order,
     // bounded capacity, admission audit and ordinary v1 insertion in this session.
-    let CommandReservationResult::Created(record) =
-        reserve::apply(store, &request.command, session)
-            .await
-            .map_err(|error| trace_rejection(request, "command_reservation", error))?
+    // The live target and its output advance were proved in this snapshot.
+    // Keep the original revision in the targeted intent and its receipt.
+    let mut command = request.command.clone();
+    command.expected_agent_revision = agent.revision;
+    let CommandReservationResult::Created(record) = reserve::apply(store, &command, session)
+        .await
+        .map_err(|error| trace_rejection(request, "command_reservation", error))?
     else {
         return Err(CommandLedgerError::IdempotencyConflict.into());
     };
@@ -145,7 +155,9 @@ pub(super) async fn apply(
     Ok(TargetedControlInspection::Existing(Box::new(result)))
 }
 
-fn binding(document: &Document) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
+pub(super) fn binding(
+    document: &Document,
+) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
     document
         .get("explicit_control")
         .map(|value| {

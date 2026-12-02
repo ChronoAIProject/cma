@@ -1,3 +1,4 @@
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
@@ -25,7 +26,10 @@ export function usePresentedRetainedInputs(
   legacy: AgentV2Session | undefined,
   pending: AgentCommand | undefined,
   onIdentityChange: (error: unknown) => boolean,
-  recoverInputError?: (session: AgentV2Session, key: string) => () => void,
+  recoverInputError?: (
+    session: AgentV2Session,
+    key: string,
+  ) => (outcome?: 'accepted' | 'refused') => void,
 ) {
   const [checked, setChecked] = useState<{ session: AgentV2Session; key: string }>();
   const legacyInput = legacy?.journal.legacySuggestion.read();
@@ -53,6 +57,9 @@ export function usePresentedRetainedInputs(
             if (!controller.signal.aborted) recovered?.();
           }, controller.signal);
     void receipt
+      .then((result) => {
+        if (v2 && result === 'refused' && !controller.signal.aborted) recovered?.('refused');
+      })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) onIdentityChange(error);
       })
@@ -63,6 +70,7 @@ export function usePresentedRetainedInputs(
   }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, session, v2]);
 
   const retained = v2?.pending();
+  const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);
   return {
     readSuggestionRequest: () => v2?.journal.read() ?? legacy?.journal.legacySuggestion.read(),
     pendingMessage:
@@ -73,6 +81,7 @@ export function usePresentedRetainedInputs(
     acceptedInterruptionMessage: retained?.acceptedInterruption,
     pendingControl: retained?.control,
     checkingInputReceipt,
+    inputCoolingDown,
   };
 }
 

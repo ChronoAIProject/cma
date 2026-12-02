@@ -4,7 +4,7 @@ set -euo pipefail
 script_directory=$(dirname -- "${BASH_SOURCE[0]}")
 repo_root=$(CDPATH='' cd -- "${script_directory}/../.." && pwd -P)
 readonly repo_root
-unset CHRONO_TEST_MONGODB_URI CHRONO_TEST_MONGODB_FAILPOINT_URI CMA_IM_TEST_MONGODB_URI
+unset CHRONO_TEST_MONGODB_URI CHRONO_TEST_MONGODB_FAILPOINT_URI CMA_AUTHENTICATED_TEST_MONGODB_URI
 # Retries come only from the explicit merge-queue flag below, never the environment.
 unset NEXTEST_RETRIES NEXTEST_FLAKY_RESULT
 # Owner-approved merge-queue flaky retry: only the workflow's policy step
@@ -36,11 +36,15 @@ readonly bson_ceiling_test='store::sandbox_mongo_integration_tests::resource_acc
 readonly observation_budget_test='store::sandbox_mongo_integration_tests::resource_access_tests::history_measurement::observation_budget::observation_one_hundred_observers_on_two_replicas_for_thirty_minutes'
 readonly first_response_test='store::usage_reports::tests::submission::default_day_report_serves_four_hundred_sandboxes_without_polling'
 readonly history_test='store::usage_reports::tests::history_batch::seven_day_history_generates_and_reuses_complete_421_member_report'
+readonly ranked_projection_test='store::usage_reports::tests::projection_scale::aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources'
+readonly tc070_control_test='store::sandbox_mongo_integration_tests::command_ledger_tests::targeted_control_tests::capacity_control_qualification::tc070_admitted_controls_remain_bounded_at_retained_home_capacity'
+readonly response_replay_test='store::sandbox_mongo_integration_tests::resource_access_tests::history_measurement::observation_budget::response_shared::shared_adopted_response_complete_routes_meet_unchanged_budgets_and_exact_replay'
+readonly sdk_replay_test='store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::capacity_public::capture_advance::live_replay::sdk::web_sdk_reconnects_after_cursor_one_during_live_mongo_writes'
 selection='all'
 suite_filter=$(python3 "$script_directory/mongo-contract-registry.py" --filter)
 readonly suite_filter
-# Ordinary PR partitions run under this nextest profile's per-test budget
-# (api/.config/nextest.toml). Dedicated modes keep the unbounded default.
+# Keep this nextest budget for ordinary partitions and the isolated ranked
+# projection and response replay measurements. Other modes use the default.
 readonly ordinary_profile='mongo-ordinary'
 # Nextest prints no custom text when it terminates a test at the budget.
 contract_failure() {
@@ -56,6 +60,10 @@ contract_failure() {
   return "$status"
 }
 nextest_contracts() {
+  local CMA_NEXTEST_KNOWN_FAILURE_REPORT=''
+  if [[ "$selection" != ordinary ]]; then
+    local CMA_NEXTEST_KNOWN_FAILURE_PROFILE=''
+  fi
   local selection_filter="not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))"
   case "$selection" in
     scale) selection_filter="package(=cma) and test(=$scale_test)" ;;
@@ -64,6 +72,10 @@ nextest_contracts() {
     diagnostics) selection_filter="package(=cma) and test(=$diagnostics_test)" ;;
     scan-cooperation) selection_filter="package(=cma) and test(=$scan_cooperation_test)" ;;
     history) selection_filter="package(=cma) and test(=$history_test)" ;;
+    ranked-projection) selection_filter="package(=cma) and test(=$ranked_projection_test)" ;;
+    tc070-control) selection_filter="package(=cma) and test(=$tc070_control_test)" ;;
+    response-replay) selection_filter="package(=cma) and test(=$response_replay_test)" ;;
+    sdk-replay) selection_filter="package(=cma) and test(=$sdk_replay_test)" ;;
     first-response) selection_filter="package(=cma) and test(=$first_response_test)" ;;
     bson-ceiling) selection_filter="package(=cma) and test(=$bson_ceiling_test)" ;;
     agent-list-contracts) selection_filter='package(=cma) and test(::resource_access_tests::personal_inventory::contracts::)' ;;
@@ -74,20 +86,27 @@ nextest_contracts() {
     request-limits) selection_filter='package(=cma) and (test(store::request_limits::tests::) or test(rate_limit::lease::mongo_tests::) or test(rate_limit::anonymous_mongo_tests::) or test(rate_limit::control_tests::mongo::) or test(rate_limit::input_tests::mongo::))' ;;
     cpu-profile) selection_filter="package(=cma) and test(::cpu_profile::)" ;;
     observation-budget) selection_filter="package(=cma) and test(=$observation_budget_test)" ;;
-    ordinary) selection_filter="not (test(=$scale_test) or test(=$owner_allocation_test) or test(=$audit_bounds_test) or test(=$diagnostics_test) or test(=$scan_cooperation_test) or test(=$bson_ceiling_test) or test(=$first_response_test) or test(=$history_test)) & not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))" ;;
+    ordinary) selection_filter="not (test(=$scale_test) or test(=$owner_allocation_test) or test(=$audit_bounds_test) or test(=$diagnostics_test) or test(=$scan_cooperation_test) or test(=$bson_ceiling_test) or test(=$first_response_test) or test(=$history_test) or test(=$ranked_projection_test) or test(=$tc070_control_test) or test(=$response_replay_test) or test(=$sdk_replay_test)) & not (test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_phase_profile) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_list_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::concurrency::personal_agent_provenance_one_hundred_concurrent_public_readers_meet_budgets) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::availability::personal_inventory_constrained_availability_comparison) or test(=store::sandbox_mongo_integration_tests::resource_access_tests::personal_inventory::organization::organization_one_hundred_concurrent_public_readers_meet_budgets) or test(=$observation_budget_test))" ;;
   esac
-  [[ "$selection" != ordinary ]] || set -- "$@" --profile "$ordinary_profile"
+  # The two-Manager job repeats these tests without removing them from the ordinary corpus.
+  if [[ "$selection" == prepared-startup ]]; then
+    selection_filter=$prepared_startup_filter
+  fi
+  if [[ "$selection" == ordinary || "$selection" == ranked-projection || "$selection" == response-replay ]]; then
+    set -- "$@" --profile "$ordinary_profile"
+  fi
   # One retry, for ordinary partitions only and never for a dedicated mode.
   # The partition's JUnit report records each pass on retry as flakyFailure,
   # which the workflow flags; the tool config sets only that report's path.
   if [[ "$selection" == ordinary && "$1" == run && "${CMA_MONGO_FLAKY_RETRIES:-}" == 1 ]]; then
     local flaky_stem=${partition//[:\/]/-}
     local flaky_config="$CMA_MONGO_FLAKY_REPORT_DIR/nextest-$flaky_stem.toml"
+    CMA_NEXTEST_KNOWN_FAILURE_REPORT="$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml"
     printf '[profile.%s.junit]\npath = "%s"\n' "$ordinary_profile" \
-      "$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml" > "$flaky_config"
+      "$CMA_NEXTEST_KNOWN_FAILURE_REPORT" > "$flaky_config"
     set -- "$@" --retries 1 --flaky-result pass --tool-config-file "cma-flaky-retry:$flaky_config"
   fi
-  # Isolated role proof belongs to image-manager-mongo-contract.sh, which owns
+  # Isolated role proof belongs to authenticated-mongo-contract.sh, which owns
   # an authenticated fixture. Never run it against this unauthenticated set.
   # Process children need their parent's request/database; their parents invoke
   # them explicitly. Desktop latency is a separate matched-measurement fixture.
@@ -112,6 +131,14 @@ elif [[ $# == 1 && "$1" == '--diagnostics' ]]; then
   selection='diagnostics'
 elif [[ $# == 1 && "$1" == '--scan-cooperation' ]]; then
   selection='scan-cooperation'
+elif [[ $# == 1 && "$1" == '--ranked-projection' ]]; then
+  selection='ranked-projection'
+elif [[ $# == 1 && "$1" == '--tc070-control' ]]; then
+  selection='tc070-control'
+elif [[ $# == 1 && "$1" == '--response-replay' ]]; then
+  selection='response-replay'
+elif [[ $# == 1 && "$1" == '--sdk-replay' ]]; then
+  selection='sdk-replay'
 elif [[ $# == 1 && "$1" == '--history' ]]; then
   selection='history'
 elif [[ $# == 1 && "$1" == '--first-response' ]]; then
@@ -134,6 +161,8 @@ elif [[ $# == 1 && "$1" == '--cpu-profile' ]]; then
   selection='cpu-profile'
 elif [[ $# == 1 && "$1" == '--observation-budget' ]]; then
   selection='observation-budget'
+elif [[ $# == 1 && "$1" == '--prepared-startup' ]]; then
+  selection='prepared-startup'
 else
   [[ $# == 1 && "$1" =~ ^count:([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$ ]] || exit 2
   [[ ${BASH_REMATCH[1]} -le ${BASH_REMATCH[2]} ]] || exit 2
@@ -141,8 +170,13 @@ else
   partition=$1
 fi
 
-if [[ "${CMA_NEXTEST_REUSE:-}" != 1 && ( "$selection" == organization-inventory || "$selection" == agent-list-contracts || "$selection" == availability || "$selection" == agent-lists || "$selection" == agent-list-profile ) ]]; then
+if [[ "${CMA_NEXTEST_REUSE:-}" != 1 && ( "$selection" == organization-inventory || "$selection" == agent-list-contracts || "$selection" == availability || "$selection" == agent-lists || "$selection" == agent-list-profile || "$selection" == prepared-startup || "$selection" == response-replay || "$selection" == sdk-replay ) ]]; then
   nextest_build_args=(--locked -p cma)
+fi
+if [[ "$selection" == 'prepared-startup' ]]; then
+  prepared_startup_filter=$(python3 "$script_directory/multi-am-features/startup_controls.py" --filter)
+  nextest_contracts list --message-format json |
+    python3 "$script_directory/multi-am-features/startup_controls.py" --check-listing
 fi
 
 # This entry point always creates its own disposable replica set. It does not
@@ -161,6 +195,14 @@ if [[ "$selection" == 'bson-ceiling' ]]; then
   readonly wired_tiger_cache='0.50'
 else
   readonly wired_tiger_cache='0.25'
+fi
+
+# TC-070 opens and drops hundreds of indexed databases. Give this isolated
+# fixture enough memory to finish while ordinary fixtures keep their 2 GiB cap.
+if [[ "$selection" == 'tc070-control' ]]; then
+  readonly mongo_memory='4g'
+else
+  readonly mongo_memory='2g'
 fi
 
 # Refuse an existing name before establishing a cleanup scope or creating data.
@@ -203,7 +245,7 @@ volume_owner=$(docker volume inspect --format '{{index .Labels "dev.chrono.cma.m
 [[ "$volume_owner" == "$contract_name" ]] || exit 1
 bash "$repo_root/.github/scripts/pull-pinned-image.sh" "$mongo_image"
 docker run --detach --name "$contract_name" --label "$contract_label" \
-  --publish 127.0.0.1::27017 --memory 2g --memory-swap 2g --cpus "$mongo_cpus" --pids-limit 256 \
+  --publish 127.0.0.1::27017 --memory "$mongo_memory" --memory-swap "$mongo_memory" --cpus "$mongo_cpus" --pids-limit 256 \
   --ulimit nofile=64000:64000 \
   --mount "type=volume,source=${contract_volume},target=/data/db" \
   --tmpfs /data/configdb:rw,size=16777216 \
@@ -274,10 +316,10 @@ test_status=0
 cd "$repo_root/api"
 if [[ "$selection" == 'availability' ]]; then
   nextest_contracts run --test-threads 1 --no-fail-fast --no-capture || test_status=$?
-elif [[ "$selection" == 'scale' || "$selection" == 'owner-allocation' || "$selection" == 'audit-bounds' || "$selection" == 'diagnostics' || "$selection" == 'organization-inventory' || "$selection" == 'agent-list-contracts' || "$selection" == 'agent-lists' || "$selection" == 'agent-list-profile' || "$selection" == 'request-limits' || "$selection" == 'cpu-profile' || "$selection" == 'scan-cooperation' || "$selection" == 'bson-ceiling' || "$selection" == 'first-response' || "$selection" == 'history' || "$selection" == 'observation-budget' ]]; then
-  nextest_contracts run --test-threads 1 --no-fail-fast --success-output final || test_status=$?
-else
+elif [[ "$selection" == 'ordinary' ]]; then
   nextest_contracts run --test-threads 1 --no-fail-fast --partition "$partition" || test_status=$?
+else
+  nextest_contracts run --test-threads 1 --no-fail-fast --success-output final || test_status=$?
 fi
 printf 'Mongo fixture {"event":"finished","fixture":"%s","partition":"%s","status":%d,"elapsed_seconds":%d}\n' \
   "$contract_suffix" "$partition_name" "$test_status" "$((SECONDS - test_started))"

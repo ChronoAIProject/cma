@@ -22,26 +22,7 @@ pub(super) async fn active_siblings() -> (Fixture, Sandbox, Vec<Agent>, SystemTi
     .unwrap();
     let mut children = Vec::new();
     for number in 1..=2 {
-        let mut agent =
-            lifecycle_recovery_tests::prepare_agent(&f.harness, &active, now, number).await;
-        let snapshot = f.backend.snapshot().await;
-        let launch = snapshot
-            .agents
-            .get(&layer3_adapter::AgentSlot::new(agent.id.to_string()))
-            .unwrap();
-        agent.work.receipts.push(AgentWorkReceipt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: launch.operation_id.clone(),
-            request_sha256: launch.request_sha256.clone(),
-            completed_at: rfc3339_at(now),
-        });
-        let revision = agent.revision;
-        agent.revision += 1;
-        f.harness
-            .store
-            .save_agent(revision, agent.clone())
-            .await
-            .unwrap();
+        let agent = lifecycle_recovery_tests::prepare_agent(&f.harness, &active, now, number).await;
         let mut workspace = lifecycle_recovery_tests::workspace_for(&agent, now);
         workspace.name = format!("project-{number}");
         workspace.path = format!("/home/cma/project-{number}");
@@ -103,6 +84,21 @@ pub(super) fn parent_worker_with_capture(
     if let Some(capture) = capture {
         service = service.with_capture(capture, None);
     }
+    parent_worker_inner(f, Some(Arc::new(service)))
+}
+pub(super) fn parent_worker_with_unreachable_probe(
+    f: &Fixture,
+    clock: Arc<Mutex<SystemTime>>,
+) -> Arc<SandboxWorker> {
+    let service = crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
+        f.harness.store.clone(),
+        f.harness.adapter.clone(),
+        "test".into(),
+        f.backend.retirement_records.clone(),
+        true,
+    )
+    .with_clock(Arc::new(move || *clock.lock().unwrap()))
+    .with_unreachable_probe(true);
     parent_worker_inner(f, Some(Arc::new(service)))
 }
 fn parent_worker_inner(
@@ -287,6 +283,10 @@ impl Receiver {
         let recover_after = Arc::new(AtomicUsize::new(usize::MAX));
         let recovery = recover_after.clone();
         let router = axum::Router::new()
+            .route(
+                "/runtime/control",
+                axum::routing::post(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
+            )
             .route(
                 "/v1/sandboxes/{runtime}/endpoints/{port}",
                 axum::routing::get(move || {

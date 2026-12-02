@@ -21,6 +21,9 @@ pub struct ActivityPage {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ChannelActivity {
     pub event_id: String,
+    /// A source refusal before any Consumer was selected or launched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_refusal: Option<String>,
     /// Availability only: this metadata feed never copies quoted text or IDs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quoted_context: Option<QuotedContextSummary>,
@@ -41,6 +44,32 @@ pub struct ChannelActivity {
     /// Gateway receive timestamp, persisted before provider launch.
     pub received_at: String,
     pub consumers: Vec<ActivityConsumer>,
+}
+
+impl ChannelActivity {
+    pub(crate) fn metadata(
+        event_id: String,
+        source: SourceKind,
+        actor: Actor,
+        conversation: ActivityConversation,
+        occurred_at: String,
+        received_at: String,
+    ) -> Self {
+        Self {
+            event_id,
+            source,
+            actor,
+            conversation,
+            occurred_at,
+            received_at,
+            source_refusal: None,
+            quoted_context: None,
+            kind: None,
+            event_type: None,
+            source_occurred_at: None,
+            consumers: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -172,6 +201,12 @@ impl ActivityConsumer {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ActivityDelivery {
     pub step: String,
+    /// Stable identity for one logical side message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_id: Option<String>,
+    /// Confirmed platform message IDs of accepted parts when reported separately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_part_ids: Vec<String>,
     pub destination: String,
     pub outcome: String,
     /// When the gateway observed the actual transport outcome.
@@ -198,7 +233,11 @@ impl ActivityDelivery {
         self.step == other.step
             && self.destination == other.destination
             && self.recipients == other.recipients
-            && (self.step == "heartbeat" || self.platform_message_id == other.platform_message_id)
+            && (self.step == "heartbeat"
+                || match (&self.effect_id, &other.effect_id) {
+                    (None, None) => self.platform_message_id == other.platform_message_id,
+                    (left, right) => left == right,
+                })
     }
 }
 

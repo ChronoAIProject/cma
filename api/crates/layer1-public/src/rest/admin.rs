@@ -25,7 +25,7 @@ mod activity;
 pub(super) mod binding_holds;
 pub(crate) use activity::{
     __path_activity, __path_activity_actors, activity, activity_actors, ActivityActorView,
-    ActivityPageView, ActivityView,
+    ActivityCoverageView, ActivityPageView, ActivityView,
 };
 
 pub(super) mod admission;
@@ -34,6 +34,7 @@ pub(super) mod ceilings;
 mod pending_homes;
 pub(super) mod profiles;
 pub(super) mod runtime_migration;
+pub mod runtime_switches;
 pub(super) mod runtime_update;
 pub(super) mod sandboxes;
 pub(super) mod settings;
@@ -160,7 +161,10 @@ pub fn router(state: AdminState) -> Router {
     };
     Router::new()
         .merge(diagnostics)
-        .merge(settings::routes(state.settings.clone()))
+        .merge(settings::routes(
+            state.settings.clone(),
+            state.users.clone(),
+        ))
         .merge(spend::routes())
         .merge(admission::routes())
         .merge(auto_pause::routes())
@@ -178,7 +182,7 @@ pub fn router(state: AdminState) -> Router {
 
 /// Platform settings with their usual caller, revision and write checks.
 pub fn platform_settings_router(settings: Arc<layer2_core::PlatformSettingsService>) -> Router {
-    settings::routes(settings)
+    settings::routes(settings, None)
 }
 
 pub(super) struct NotAnOperator;

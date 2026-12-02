@@ -2,6 +2,10 @@ use super::home;
 include!("../config_tests.rs");
 #[path = "erasure_tests.rs"]
 mod erasure;
+#[path = "feature_bundle_tests.rs"]
+mod feature_bundle;
+#[path = "feature_bundle_extension_tests.rs"]
+mod feature_bundle_extension;
 #[path = "machine_pool_tests.rs"]
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
@@ -9,6 +13,8 @@ mod native;
 #[path = "runtime_canary_tests.rs"]
 mod runtime_canaries;
 pub(crate) use runtime_canaries::{desktop_canary_config, retained_runtime_config};
+#[path = "repository_runtime_images_tests.rs"]
+mod repository_runtime_images;
 mod home_tests {
     include!("home_tests.rs");
 }
@@ -21,7 +27,13 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
             "CHRONO_GITHUB_CONNECTION_APPROVAL_ENABLED=true, ",
             "CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED=true, ",
             "CHRONO_V2_UI_TRANSPORT_ENABLED=false, ",
+            "CHRONO_AGENT_FILE_WRITE_HANDOFF_ENABLED=true, ",
+            "CHRONO_AGENT_FILE_RENAME_ENABLED=true, ",
             "CHRONO_AGENT_MODEL_CREDIT_REQUIRED=true, ",
+            "CHRONO_AGENT_MODEL_DISCOVERY_CACHE_ENABLED=true, ",
+            "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED=true, ",
+            "CHRONO_AGENT_SETTINGS_OWNER_RELAY_ENABLED=true, ",
+            "CHRONO_OWNER_AGENT_RESTART_ENABLED=true, ",
             "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL=true",
         ),
     )])
@@ -29,7 +41,13 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
     assert!(config.features.github_connection_approval);
     assert!(config.rate_limits.response_input_tier_enabled);
     assert!(!config.features.v2_ui_transport);
+    assert!(config.features.agent_file_write_handoff);
+    assert!(config.features.agent_file_rename);
     assert!(config.features.model_credit_required);
+    assert!(config.features.agent_model_discovery_cache);
+    assert!(config.features.session_guidance_v8);
+    assert!(config.features.agent_settings_owner_relay);
+    assert!(config.features.owner_agent_restart_enabled);
     assert!(config.features.batch_ownership_renewal);
 }
 
@@ -194,6 +212,19 @@ fn proxy_replay_principal_writer_requires_explicit_activation() {
             .then(|| value.to_owned())))
         .is_err());
     }
+}
+
+#[test]
+fn proxy_request_proof_enforcement_requires_explicit_activation() {
+    const KEY: &str = "CHRONO_NYXID_PROXY_REQUIRE_REQUEST_PROOF";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value.filter(|_| key == KEY).map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.nyxid_proxy_require_request_proof, expected);
+    }
+    assert!(FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".into()))).is_err());
 }
 
 #[cfg(test)]
@@ -396,4 +427,20 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
     let error = configured(&[(key, "true")]).unwrap_err();
     assert!(error.contains(key));
     assert!(error.contains("qualified deletion provider"));
+}
+
+#[test]
+fn create_refusal_evidence_requires_explicit_activation() {
+    const KEY: &str = "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value.filter(|_| key == KEY).map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.create_refusal_evidence, expected);
+    }
+    for value in ["", "1", "TRUE", " true "] {
+        let flags = FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.into())));
+        assert!(flags.is_err(), "accepted invalid switch value {value:?}");
+    }
 }

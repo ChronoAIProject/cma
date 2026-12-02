@@ -213,6 +213,7 @@ export function NodeFields({
                   !draft.connection_ref &&
                   !['whatsapp', 'native_lark'].includes(String(source.type)) ? (
                     <CredentialsFields
+                      title="Producer credentials"
                       value={credentials}
                       onChange={onCredentials}
                       keys={
@@ -246,6 +247,11 @@ export function NodeFields({
         ) : null}
         {create && (draft.connection_ref === undefined || usesHmacCredentials(draft)) ? (
           <CredentialsFields
+            title={
+              draft.connection_ref !== undefined
+                ? 'Channel HMAC credentials'
+                : 'Producer credentials'
+            }
             value={credentials}
             onChange={onCredentials}
             create
@@ -285,6 +291,7 @@ export function NodeFields({
               onChange={(v) => set('profile', v)}
             />
             <CredentialsFields
+              title="Agent provider credentials"
               value={credentials}
               onChange={onCredentials}
               keys={['agent_key']}
@@ -300,7 +307,13 @@ export function NodeFields({
         </>
       ) : null}
       {!create && section.kind === 'channel' ? (
-        <CredentialsFields value={credentials} onChange={onCredentials} keys={[]} hmac />
+        <CredentialsFields
+          title="Channel HMAC credentials"
+          value={credentials}
+          onChange={onCredentials}
+          keys={[]}
+          hmac
+        />
       ) : null}
       {!create && section.kind === 'producer' && !sources[section.index] ? (
         <p>This producer is no longer attached. Select another node.</p>

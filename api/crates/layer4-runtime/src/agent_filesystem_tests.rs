@@ -1,5 +1,7 @@
 use super::*;
+use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
 use std::os::unix::fs::{symlink, PermissionsExt as _};
+use std::{sync::mpsc, thread, time::Duration};
 
 #[cfg(target_os = "linux")]
 #[path = "agent_filesystem/file_mode_tests.rs"]
@@ -59,6 +61,7 @@ impl Fixture {
                 sandbox_id: self.0.sandbox_id.clone(),
                 runtime_generation: self.0.generation,
                 boot_id: "a".repeat(32),
+                home_identity: None,
                 path: path.into(),
                 max_bytes,
             },
@@ -91,11 +94,98 @@ impl Fixture {
             },
         )
     }
+    fn rename(&self, path: &str, new_path: &str) -> Result<AgentFileRenameReceipt> {
+        crate::agent_filesystem::rename_file(
+            &self.0,
+            AgentFileRenameRequest {
+                owner_access: true,
+                protected_paths: Vec::new(),
+                sandbox_id: self.0.sandbox_id.clone(),
+                runtime_generation: self.0.generation,
+                boot_id: "a".repeat(32),
+                path: path.into(),
+                new_path: new_path.into(),
+            },
+        )
+    }
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0.home);
     }
+}
+
+#[test]
+fn concurrent_creates_keep_the_winner_and_report_name_taken() {
+    let fixture = Fixture::new();
+    let path = "notes.txt";
+    let first = b"first complete file";
+    let second = b"second candidate with different bytes";
+    let (first_ready, wait_for_first) = mpsc::channel();
+    let (second_ready, wait_for_second) = mpsc::channel();
+    let rendezvous_timeout = Duration::from_secs(10);
+    let (first_result, second_result) = thread::scope(|scope| {
+        let create = |bytes: &[u8], ready: mpsc::Sender<()>, peer_ready: mpsc::Receiver<()>| {
+            write_with_hooks(
+                &fixture.0,
+                fixture.request(path, bytes, None),
+                existing_file::set_mode,
+                |_, _| {
+                    ready.send(()).expect("other writer still running");
+                    peer_ready
+                        .recv_timeout(rendezvous_timeout)
+                        .expect("both writers must stage their bytes before either publishes");
+                },
+            )
+        };
+        let a = scope.spawn(move || create(first, first_ready, wait_for_second));
+        let b = scope.spawn(move || create(second, second_ready, wait_for_first));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (winner, loser, receipt, refusal) = match (first_result, second_result) {
+        (Ok(receipt), Err(refusal)) => (first.as_slice(), second.as_slice(), receipt, refusal),
+        (Err(refusal), Ok(receipt)) => (second.as_slice(), first.as_slice(), receipt, refusal),
+        results => panic!("expected one successful create: {results:?}"),
+    };
+    assert_eq!(refusal.code, "file_name_taken");
+    assert_eq!(receipt.sha256, digest(winner));
+    assert_eq!(std::fs::read(fixture.0.home.join(path)).unwrap(), winner);
+    let entries: Vec<_> = std::fs::read_dir(&fixture.0.home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, [path]);
+
+    let retry = fixture.write("other.txt", loser, None).unwrap();
+    assert_eq!(retry.sha256, digest(loser));
+    let replay = fixture.write(path, winner, None).unwrap();
+    assert_eq!(replay.sha256, receipt.sha256);
+    let edited = fixture
+        .write(path, loser, Some(receipt.sha256.clone()))
+        .unwrap();
+    assert_eq!(edited.sha256, digest(loser));
+    assert_eq!(
+        fixture
+            .write(path, winner, Some(receipt.sha256))
+            .unwrap_err()
+            .code,
+        "file_conflict"
+    );
+    assert_eq!(std::fs::read(fixture.0.home.join(path)).unwrap(), loser);
+}
+
+#[test]
+fn exclusive_publication_io_failure_is_not_a_name_collision() {
+    let fixture = Fixture::new();
+    let error = write_with_hooks(
+        &fixture.0,
+        fixture.request("notes.txt", b"unpublished", None),
+        existing_file::set_mode,
+        |parent, stage_name| unlink(parent, stage_name, false).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "file_not_found");
+    assert!(std::fs::read_dir(&fixture.0.home).unwrap().next().is_none());
 }
 
 #[test]
@@ -111,10 +201,18 @@ fn hidden_binary_files_round_trip_and_save_requires_current_version() {
     assert_eq!(read.sha256, original.sha256);
     assert_eq!(
         fixture
-            .write(".codex/session.dat", b"overwrite", None)
+            .write(".codex/session.dat", b"", None)
             .unwrap_err()
             .code,
-        "file_conflict"
+        "file_name_taken"
+    );
+    assert_eq!(
+        fixture
+            .read(".codex/session.dat", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        [0, 255, 37]
     );
     let changed = fixture
         .write(".codex/session.dat", b"new", Some(original.sha256.clone()))
@@ -201,6 +299,44 @@ fn large_files_are_bounded_and_directory_lists_do_not_read_content() {
         "file_too_large"
     );
     assert!(fixture.read("large.bin", MAX_AGENT_FILE_BYTES + 1).is_err());
+}
+
+#[test]
+fn rename_preserves_contents_and_refuses_an_existing_destination() {
+    let fixture = Fixture::new();
+    fixture.write("notes.txt", b"keep this", None).unwrap();
+    fixture.write("already.txt", b"leave this", None).unwrap();
+
+    let receipt = fixture.rename("notes.txt", "notes-old.txt").unwrap();
+    assert_eq!(receipt.path, "notes.txt");
+    assert_eq!(receipt.new_path, "notes-old.txt");
+    assert_eq!(
+        fixture
+            .read("notes-old.txt", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        b"keep this"
+    );
+    assert_eq!(
+        fixture.read("notes.txt", 1024).unwrap_err().code,
+        "file_not_found"
+    );
+    assert_eq!(
+        fixture
+            .rename("notes-old.txt", "already.txt")
+            .unwrap_err()
+            .code,
+        "file_name_taken"
+    );
+    assert_eq!(
+        fixture
+            .read("notes-old.txt", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        b"keep this"
+    );
 }
 
 #[test]
@@ -309,6 +445,7 @@ fn shared_files_hide_control_credentials_and_refuse_ancestor_deletion() {
                 sandbox_id: fixture.0.sandbox_id.clone(),
                 runtime_generation: fixture.0.generation,
                 boot_id: "a".repeat(32),
+                home_identity: None,
                 path: path.into(),
                 max_bytes: 1024,
             }

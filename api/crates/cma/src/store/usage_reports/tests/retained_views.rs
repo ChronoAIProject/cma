@@ -125,6 +125,7 @@ async fn retained_view_reads_reject_partial_children_live_revocation_and_expiry(
     let selection = ViewInput::default().validate(now()).unwrap();
     let report = build(&store, &principal, &selection).await;
     store.reauthorize(&report).await.unwrap();
+    assert_snapshot_count_bounds(&store, &report).await;
     store
         .collection("sandbox_usage")
         .update_one(
@@ -191,6 +192,80 @@ async fn retained_view_reads_reject_partial_children_live_revocation_and_expiry(
         .unwrap());
     store.db.drop().await.unwrap();
 }
+
+async fn assert_snapshot_count_bounds(store: &ReportingStore, report: &Report) {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::Mutex;
+
+    let job = store
+        .collection(JOBS)
+        .find_one(doc! {"_id":&report.report_id})
+        .await
+        .unwrap()
+        .unwrap();
+    let expected_limits = [
+        (ROWS, job.get_i64("row_count").unwrap() + 1),
+        (CHARTS, job.get_i64("chart_count").unwrap() + 1),
+    ];
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let capture = commands.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let CommandEvent::Started(event) = event else {
+            return;
+        };
+        if let Ok(name @ (ROWS | CHARTS)) = event.command.get_str("aggregate") {
+            let limit = event
+                .command
+                .get_array("pipeline")
+                .unwrap()
+                .iter()
+                .find_map(|stage| stage.as_document()?.get_i64("$limit").ok());
+            capture.lock().unwrap().push((name.to_owned(), limit));
+        }
+    }));
+    let mut observed = store.clone();
+    observed.persistence = store
+        .persistence
+        .with_client(Client::with_options(options).unwrap());
+    for (collection, limit) in expected_limits {
+        let children = store.collection(collection);
+        let extra = children
+            .insert_many((0..2).map(|chunk| {
+                doc! {
+                    "report_id": &report.report_id,
+                    "sandbox_id": format!("extra-{chunk}"),
+                    "chunk": chunk,
+                }
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            observed.verify_snapshot(report).await,
+            Err(MetricsError::Unavailable)
+        ));
+        let rejected = std::mem::take(&mut *commands.lock().unwrap());
+        assert_eq!(rejected.last(), Some(&(collection.to_owned(), Some(limit))));
+        assert_eq!(
+            children
+                .delete_many(
+                    doc! {"_id":{"$in":extra.inserted_ids.into_values().collect::<Vec<_>>()}}
+                )
+                .await
+                .unwrap()
+                .deleted_count,
+            2
+        );
+        observed.verify_snapshot(report).await.unwrap();
+        assert_eq!(
+            std::mem::take(&mut *commands.lock().unwrap()),
+            expected_limits.map(|(name, limit)| (name.to_owned(), Some(limit))),
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_view_empty_reports_disabled_writer_and_foreign_pointer_fail_closed() {
@@ -223,6 +298,7 @@ async fn retained_view_empty_reports_disabled_writer_and_foreign_pointer_fail_cl
     let report = build(&store, &principal, &selection).await;
     assert_eq!(report.summary.as_ref().unwrap().sandbox_count, 0);
     store.reauthorize(&report).await.unwrap();
+    assert_snapshot_count_bounds(&store, &report).await;
     let foreign = scope("foreign", true);
     let foreign_report = build(&store, &foreign, &selection).await;
     store
@@ -400,7 +476,7 @@ async fn retained_warmer_is_off_by_default_and_enforces_explicit_owned_canary_sc
         .unwrap()
         .unwrap();
     assert!(!ordinary.contains_key("kind"));
-    assert!(ordinary.get_datetime("expires_at").is_ok());
+    assert_eq!(ordinary.get("expires_at"), Some(&mongodb::bson::Bson::Null));
     assert_eq!(
         store
             .collection(JOBS)

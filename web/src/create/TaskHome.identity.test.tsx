@@ -81,20 +81,20 @@ it('keeps a managed repository wait on the same request until an explicit rechec
   fireEvent.click(screen.getByRole('button', { name: 'Add repo' }));
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
   const weakLink = await screen.findByRole('link', {
-    name: 'GitHub profile access (profile-only)',
+    name: /Manage permissions in NyxID.*GitHub profile access/,
   });
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(readInventory).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Continue original task' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Recheck repository access' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck and continue original task' }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
   await waitFor(() => expect(weakLink).not.toBeInTheDocument());
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(readInventory).toHaveBeenCalledTimes(2);
 });
@@ -274,7 +274,7 @@ it('resumes shared desktop and repository only on explicit connection action wit
   expect(screen.getByText('Shared desktop')).toBeInTheDocument();
   expect(writes).toHaveLength(1);
   expect(checks).toBe(checksBeforeRefresh);
-  fireEvent.change(screen.getByLabelText('Follow-up draft'), {
+  fireEvent.change(screen.getByLabelText('Follow-up message'), {
     target: { value: 'Next task draft' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Continue original task' }));
@@ -286,7 +286,7 @@ it('resumes shared desktop and repository only on explicit connection action wit
     machine_included: true,
   });
   expect(checks).toBe(checksBeforeRefresh + 1);
-  expect(screen.getByLabelText('Follow-up draft')).toHaveValue('Next task draft');
+  expect(screen.getByLabelText('Follow-up message')).toHaveValue('Next task draft');
 });
 
 it.each(['client', 'account', 'context', 'unmount'] as const)(

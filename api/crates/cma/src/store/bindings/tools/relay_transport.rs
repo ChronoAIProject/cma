@@ -5,21 +5,39 @@ use layer2_core::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep, SandboxStatus,
 };
 
+pub(super) struct RelayLineage {
+    pub snapshot: AgentProvenanceSnapshot,
+    pub binding: ProviderBinding,
+    pub conversation: BindingConversation,
+}
+
 impl MongoProviderToolSource {
     pub(super) async fn current_relay_lineage(
         &self,
         scope: &Scope,
         session: &mut ClientSession,
-    ) -> transaction::Result<(AgentProvenanceSnapshot, ProviderBinding)> {
+    ) -> transaction::Result<RelayLineage> {
         self.store
             .bindings
             .safety
             .require_associations()
             .map_err(unavailable)?;
-        let conversation=self.store.bindings.conversations.find_one(doc! {
-            "record.agent_id":scope.agent_id.as_str(), "record.binding_id":&scope.binding_id,
-            "record.generation":integer(scope.binding_generation).map_err(unavailable)?, "record.borrowed":{"$ne":true},
-        }).session(&mut *session).await?.map(read_conversation).transpose().map_err(unavailable)?.ok_or_else(refused)?;
+        let query = binding_generation_agent_query(
+            &scope.binding_id,
+            scope.binding_generation,
+            scope.agent_id.as_str(),
+        )?;
+        let conversation = self
+            .store
+            .bindings
+            .conversations
+            .find_one(query)
+            .session(&mut *session)
+            .await?
+            .map(read_conversation)
+            .transpose()
+            .map_err(unavailable)?
+            .ok_or_else(refused)?;
         let binding = self
             .store
             .bindings
@@ -47,7 +65,11 @@ impl MongoProviderToolSource {
         if current != *scope {
             return Err(refused().into());
         }
-        Ok((snapshot, binding))
+        Ok(RelayLineage {
+            snapshot,
+            binding,
+            conversation,
+        })
     }
 
     pub(super) async fn fence_relay_lineage(
@@ -86,7 +108,9 @@ impl MongoProviderToolSource {
         let original = read(&document, &original.scope)?;
         let scope = &original.scope;
         let authority = self.relay_authority(scope)?;
-        let (snapshot, binding) = self.current_relay_lineage(scope, session).await?;
+        let RelayLineage {
+            snapshot, binding, ..
+        } = self.current_relay_lineage(scope, session).await?;
         let agent = snapshot
             .resource
             .lineage

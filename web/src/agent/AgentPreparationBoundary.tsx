@@ -21,12 +21,23 @@ import { agentProgress } from '../sandbox/progress';
 export function AgentPreparationBoundary(props: AgentSurfaceProps) {
   const { lifecycleClient, viewerId, agentId } = props;
   if (!lifecycleClient || !viewerId) return <ActiveAgentSurface {...props} />;
+  const { authEpoch } = props.firstSendContext ?? {};
+  const authority = props.controller.setupAuthority;
+  const validAuthority =
+    props.accessAuthorized === true &&
+    !props.accessUncertain &&
+    authority?.scope.client === lifecycleClient &&
+    authority.scope.viewerId === viewerId &&
+    authority.scope.agentId === agentId &&
+    authority.scope.authEpoch === authEpoch;
   return (
     <AgentLifecycleFollowup
+      key={authEpoch}
       client={lifecycleClient}
       viewerId={viewerId}
       agentId={agentId}
       enabled={!props.accessUncertain}
+      authorizedReadStartedAt={validAuthority ? authority.startedAt : undefined}
       render={(followup) => (
         <PreparationHost
           {...props}
@@ -108,6 +119,40 @@ function PreparationHost(
       lifecycle.clear();
     }
   }, [authorized, detail, matched, operation, lifecycle, pendingDraft, preparing, agentId]);
+  const failure = lifecycleFailureMessage(lifecycle?.failure, {
+    label: 'Retry setup status',
+    kind: 'status',
+  });
+  const opening = props.openingSetupOperation;
+  if (opening && !props.accessUncertain) {
+    const observed = matched && operation?.id === opening.id ? operation : undefined;
+    return (
+      <section className="agent-surface agent-preparation">
+        <PreparationView
+          model={derivePreparationView({
+            receipt: { id: opening.id },
+            operation: observed ?? (failure ? undefined : opening),
+            agentId,
+            readError: failure,
+          })}
+          motion={{
+            client,
+            viewerId,
+            ...props.firstSendContext,
+            requestKey: intent?.key ?? opening.id,
+            agentId,
+          }}
+          actions={
+            failure && lifecycle ? (
+              <Button variant="outline" onClick={lifecycle.retryStatus}>
+                Retry setup status
+              </Button>
+            ) : undefined
+          }
+        />
+      </section>
+    );
+  }
   if (!preparing || !detail)
     return (
       <ActiveAgentSurface
@@ -146,10 +191,6 @@ function PreparationHost(
     props.permissions?.deleteSandbox === true,
     controller.progressObservation,
   );
-  const failure = lifecycleFailureMessage(lifecycle?.failure, {
-    label: 'Retry setup status',
-    kind: 'status',
-  });
   const observation = controller.progressObservation;
   const confirmedSandbox =
     observation?.sandbox.id === detail.sandbox.id && !observation.stale
@@ -161,6 +202,7 @@ function PreparationHost(
   const model = derivePreparationView({
     receipt: intent?.receipt,
     operation: matched ? operation : undefined,
+    agentId,
     readError: failure,
     requestAccepted: first?.purpose === 'task',
     setupFailure: setupFailure
@@ -177,15 +219,23 @@ function PreparationHost(
     <section className="agent-surface agent-preparation">
       <PreparationView
         model={model}
+        motion={{
+          client,
+          viewerId,
+          ...props.firstSendContext,
+          requestKey: intent?.key ?? detail.bootstrap?.operationId,
+          agentId,
+          incarnation: ready?.conversation.agentIncarnation,
+        }}
         message={intent?.body.initial_message}
-        details={
-          followup.details ?? (
+        recordedProgress={
+          !matched ? (
             <ProvisioningProgress
               title="Recorded setup progress"
               steps={agentProgress(detail, ready?.sandboxEvents ?? [])}
               failure={setupFailure ? undefined : detail.failure}
             />
-          )
+          ) : undefined
         }
         notices={
           <>
@@ -210,10 +260,12 @@ function PreparationHost(
         }
         actions={
           review ? (
-            <>
+            <section className="setup-cancel" aria-label="Cancel Agent setup">
               <p>{SETUP_ENVIRONMENT_NOTICE}</p>
-              <Button onClick={() => props.onNavigate(review)}>Review environment</Button>
-            </>
+              <Button variant="outline" onClick={() => props.onNavigate(review)}>
+                Cancel setup…
+              </Button>
+            </section>
           ) : undefined
         }
         draft={

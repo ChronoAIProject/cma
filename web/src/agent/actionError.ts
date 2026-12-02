@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import type { AgentV2Session } from './transport/client';
+import type { AgentActionOptions } from './actionOptions';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 
@@ -52,10 +53,15 @@ export function useAgentActionError() {
   }, []);
   const recoverInputError = useCallback((session: AgentV2Session, key: string) => {
     const expected = latest.current;
-    return () => {
+    return (outcome: 'accepted' | 'refused' = 'accepted') => {
       try {
-        const accepted = session.journal.read();
-        if (accepted?.state !== 'accepted' || accepted.key !== key) return;
+        const retained = session.journal.read();
+        if (
+          outcome === 'refused'
+            ? retained !== null
+            : retained?.state !== 'accepted' || retained.key !== key
+        )
+          return;
       } catch {
         return;
       }
@@ -91,5 +97,20 @@ export function useAgentIdentityChange(
       return true;
     },
     [actionAbort, replayAbort, setPending, setActionError, setStreamError, setState],
+  );
+}
+
+export function useActionFailureReporter({
+  v2,
+  onIdentityChange,
+  errorMessage,
+  setActionError,
+}: Pick<AgentActionOptions, 'v2' | 'onIdentityChange' | 'errorMessage' | 'setActionError'>) {
+  return useCallback(
+    (error: unknown, signal: AbortSignal) => {
+      if (signal.aborted || onIdentityChange(error) || v2?.stopRetry.ownsFailure(error)) return;
+      setActionError(errorMessage(error));
+    },
+    [v2, onIdentityChange, errorMessage, setActionError],
   );
 }

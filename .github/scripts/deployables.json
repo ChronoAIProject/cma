@@ -10,7 +10,7 @@
     "cargo_root": "cma",
     "broad_copy": "cargo-production",
     "component": "api",
-    "dockerfile_sha256": "6b623e34d3052c6063599a1a69cea34801a896ac6badbcc0c1cca313859107f0",
+    "dockerfile_sha256": "0cbdf9cfbea529985a4e1627c014633cb0b13b25487782ad8c34013258de5c58",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -62,7 +62,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime",
-    "dockerfile_sha256": "da777d88dfbb54c5a2feb58b671f34c8f6c9fdf9378882608d0ccfbe1b7cf6f6",
+    "dockerfile_sha256": "822f0cc54be50e34349a2b0cb89adcb340cb36043bbef18e9996775635a61cf1",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -79,7 +79,7 @@
   "cma-runtime-omarchy": {
     "dockerfile": "api/crates/layer4-runtime/Dockerfile",
     "context": ".",
-    "target": "omarchy",
+    "target": "supervised-omarchy",
     "platforms": [
       "linux/amd64"
     ],
@@ -90,7 +90,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime-omarchy",
-    "dockerfile_sha256": "da777d88dfbb54c5a2feb58b671f34c8f6c9fdf9378882608d0ccfbe1b7cf6f6",
+    "dockerfile_sha256": "822f0cc54be50e34349a2b0cb89adcb340cb36043bbef18e9996775635a61cf1",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -116,7 +116,7 @@
     "cargo_root": null,
     "broad_copy": "vite-production",
     "component": "web",
-    "dockerfile_sha256": "2156db5b2ca81011548685e3319e1e8bfed0498534f56710223684ca308d410a",
+    "dockerfile_sha256": "951f65127e719ad19d4829d9da69c4e8420fc86c5c7b249ca68b925d5e83559d",
     "broad_copy_exclusions": [
       "e2e/**",
       "**/tests/**",

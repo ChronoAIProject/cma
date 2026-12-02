@@ -153,7 +153,7 @@ async fn output_frame_replay_measurement() {
                 let command_start = commands.load(Ordering::Relaxed);
                 let started = Instant::now();
                 let result = recorder
-                    .record_output(&agent.id, 1, &mut assembly, update, NOW.into())
+                    .record_output(&agent.id, 1, &mut assembly, &update, NOW.into())
                     .await
                     .unwrap();
                 let elapsed = started.elapsed().as_secs_f64();

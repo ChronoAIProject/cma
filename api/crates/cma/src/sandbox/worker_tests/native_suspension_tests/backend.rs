@@ -40,10 +40,13 @@ pub(super) struct NativeBackend {
     pub reopen_release: Arc<Notify>,
     pub hold_delete: Arc<AtomicBool>,
     pub reject_credential: Arc<AtomicBool>,
+    pub fail_credential_transiently: Arc<AtomicBool>,
     pub recovery_plan: Arc<Mutex<serde_json::Value>>,
     pub recovery_code: Arc<Mutex<Option<&'static str>>>,
     pub recovery_response: Arc<Mutex<Option<Vec<u8>>>>,
     pub replace_after_history: Arc<AtomicBool>,
+    pub fail_close_transiently: Arc<AtomicBool>,
+    pub fail_retirement_status_preflight: Arc<AtomicBool>,
     pub status_override: Arc<Mutex<Option<layer3_adapter::RuntimeStatus>>>,
     pub close_transport:
         Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
@@ -84,19 +87,6 @@ impl NativeBackend {
     }
     pub async fn request(&self) -> ProviderSandboxRequest {
         self.row.lock().await.as_ref().unwrap().request.clone()
-    }
-    pub async fn lose_object(&self) {
-        self.row.lock().await.take();
-    }
-    pub async fn set_lifecycle(&self, state: &str) {
-        self.row
-            .lock()
-            .await
-            .as_mut()
-            .unwrap()
-            .observation
-            .lifecycle
-            .state = state.into();
     }
     async fn pod(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<RuntimeHandle> {
         let rows = self.row.lock().await;
@@ -368,9 +358,17 @@ impl HostedBackend for NativeBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
+        self.retirement_preflight(&request)?;
         if let Some((transport, target)) = self.retirement_exchange(handle, &request) {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
+        }
+        if matches!(request, RequestFrame::CloseAgent(_))
+            && self.fail_close_transiently.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture close was interrupted".into(),
+            ));
         }
         if matches!(request, RequestFrame::PrepareWorkspace(_))
             && self.interrupted_workspace.load(Ordering::SeqCst)
@@ -383,12 +381,8 @@ impl HostedBackend for NativeBackend {
                 retryable: false,
             }));
         }
-        if matches!(request, RequestFrame::Credential(_))
-            && self.reject_credential.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "fixture credential delivery rejected".into(),
-            ));
+        if matches!(request, RequestFrame::Credential(_)) {
+            self.credential_delivery_fault()?;
         }
         let mut response = self
             .inner
@@ -424,6 +418,15 @@ impl HostedBackend for NativeBackend {
             async move { original.send(input).await }
         });
         Ok((channel, receipt))
+    }
+    async fn probe_retirement_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        _: &layer3_adapter::HomeVolumeAttachment,
+        owner: &layer3_adapter::owner_protocol::TransportOwner,
+    ) -> layer3_adapter::Result<layer3_adapter::RetirementReceiverProbe> {
+        self.probe_retirement_fixture(handle, request, owner).await
     }
     async fn challenge_retirement_receiver(
         &self,

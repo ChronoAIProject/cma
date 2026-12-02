@@ -41,6 +41,15 @@
 .sandbox-page > [data-sandbox-alerts] {
   margin-top: 16px;
 }
+.sandbox-page__status-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+}
+.sandbox-page__status-text {
+  margin: 0;
+}
 /* Why a header action is unavailable, under the header it belongs to (§17). */
 .sandbox-page__reasons {
   margin-top: 8px;
@@ -51,6 +60,7 @@
   line-height: 1.25rem;
 }
 .sandbox-page__band {
+  min-width: 0;
   margin-top: 24px;
   padding-top: 24px;
   border-top: 1px solid var(--dsw-alias-border-l2);
@@ -151,6 +161,9 @@
   margin: 0;
 }
 /* The scope editor's save sits under the list, sized to its label. */
+.sandbox-page [data-scope-editor] {
+  min-width: 0;
+}
 .sandbox-page [data-scope-editor] > div > button {
   justify-self: start;
 }

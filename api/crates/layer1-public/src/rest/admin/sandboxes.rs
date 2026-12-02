@@ -287,10 +287,9 @@ pub(crate) async fn read(
     )
     .await;
     let mut view = SandboxDetailView::from(value);
-    view.runtime_update = state
-        .runtime_updates
-        .as_ref()
-        .map(|service| SandboxRuntimeUpdateView::new(&view.sandbox, service));
+    if let Some(service) = &state.runtime_updates {
+        view.runtime_update = Some(SandboxRuntimeUpdateView::new(&view.sandbox, service).await);
+    }
     view.owner_name = names.get(&view.sandbox.owner.0).cloned();
     Ok(Json(view))
 }

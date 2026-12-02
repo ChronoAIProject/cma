@@ -14,6 +14,8 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::warm_pools::NativeWarmPools;
 
 mod boot;
+#[cfg(test)]
+mod tests;
 
 const CANDIDATE_DEADLINE_SECS: u64 = 15 * 60;
 
@@ -23,6 +25,7 @@ pub(crate) struct RuntimePointerController {
     pools: Arc<NativeWarmPools>,
     pointer: Option<Arc<dyn RuntimePointerSource>>,
     writer: BootWriter,
+    cutover_epoch: Option<uuid::Uuid>,
 }
 
 impl RuntimePointerController {
@@ -30,6 +33,7 @@ impl RuntimePointerController {
         config: &crate::config::Config,
         stores: &crate::store::MongoStores,
         pools: Arc<NativeWarmPools>,
+        targets: Arc<MongoNativeWarmPools>,
     ) -> Result<Option<Arc<Self>>, String> {
         let Some(release) = &stores.runtime_pointer else {
             return Ok(None);
@@ -57,9 +61,14 @@ impl RuntimePointerController {
             .ok()
             .filter(|digest| super::registry::valid_digest(digest))
             .ok_or("runtime pointer requires a sha256 CHRONO_AM_BUILD_DIGEST")?;
+        let cutover_epoch = config
+            .runtime
+            .runtime_pointer
+            .as_ref()
+            .and_then(|config| config.cutover_epoch());
         Ok(Some(Arc::new(Self::new(
             release.clone(),
-            stores.native_warm_pools.clone(),
+            targets,
             pools,
             pointer,
             BootWriter {
@@ -67,6 +76,7 @@ impl RuntimePointerController {
                 pod_uid,
                 build_digest,
             },
+            cutover_epoch,
         ))))
     }
 
@@ -80,6 +90,7 @@ impl RuntimePointerController {
         pools: Arc<NativeWarmPools>,
         pointer: Option<Arc<dyn RuntimePointerSource>>,
         writer: BootWriter,
+        cutover_epoch: Option<uuid::Uuid>,
     ) -> Self {
         Self {
             release,
@@ -87,6 +98,7 @@ impl RuntimePointerController {
             pools,
             pointer,
             writer,
+            cutover_epoch,
         }
     }
 
@@ -224,18 +236,15 @@ impl RuntimePointerController {
             }
             return session.commit_guarded().await.map_err(unavailable);
         }
-        if active.target_replicas == 0 {
-            return Ok(());
-        }
         let now = layer2_core::now_rfc3339();
-        let elapsed = layer2_core::seconds_from_rfc3339(&now)
-            .zip(layer2_core::seconds_from_rfc3339(&observed.since))
-            .map(|(now, since)| now.saturating_sub(since))
-            .ok_or(SandboxStoreError::Conflict)?;
-        if elapsed >= CANDIDATE_DEADLINE_SECS {
-            return self
-                .record_observation(&current, &lease, image, Some("not_ready"))
-                .await;
+        match prepared_action(active.target_replicas, &observed.since, &now)? {
+            PreparedAction::Timeout => {
+                return self
+                    .record_observation(&current, &lease, image, Some("not_ready"))
+                    .await;
+            }
+            PreparedAction::WaitZeroTarget => return Ok(()),
+            PreparedAction::CheckReady => (),
         }
         let Some(ready) = self
             .pools
@@ -430,6 +439,31 @@ impl RuntimePointerController {
             "released runtime pointer observed"
         );
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreparedAction {
+    CheckReady,
+    WaitZeroTarget,
+    Timeout,
+}
+
+fn prepared_action(
+    active_target_replicas: u32,
+    since: &str,
+    now: &str,
+) -> Result<PreparedAction, SandboxStoreError> {
+    let elapsed = layer2_core::seconds_from_rfc3339(now)
+        .zip(layer2_core::seconds_from_rfc3339(since))
+        .map(|(now, since)| now.saturating_sub(since))
+        .ok_or(SandboxStoreError::Conflict)?;
+    if elapsed >= CANDIDATE_DEADLINE_SECS {
+        Ok(PreparedAction::Timeout)
+    } else if active_target_replicas == 0 {
+        Ok(PreparedAction::WaitZeroTarget)
+    } else {
+        Ok(PreparedAction::CheckReady)
     }
 }
 

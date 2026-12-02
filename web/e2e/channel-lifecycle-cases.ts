@@ -74,6 +74,144 @@ async function setup(
   return { state, writes, boundary };
 }
 
+type ChannelLayoutWindow = Window & { channelLifecycleLayoutEvents?: string[] };
+
+export function registerChannelUpdateRecoveryCases() {
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL channel save recovery at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        const initial = record(true);
+        const webhook = {
+          type: 'result_webhook',
+          url: 'https://example.test/result',
+          hmac_key_id: ' legacy',
+        };
+        const initialReply = {
+          auto_final: true,
+          ack_after_ms: 0,
+          sinks: [{ type: 'sync' }, webhook],
+        };
+        initial.definition.reply = initialReply;
+        const { state } = await setup(page, baseURL!, initial);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        const attempts: { body: string | null; key?: string }[] = [];
+        let commits = 0;
+        await page.route('**/api/event-gateway/v1/channels/channel-local', (route) => {
+          if (route.request().method() !== 'PUT') return route.fallback();
+          const request = route.request();
+          const attempt = { body: request.postData(), key: request.headers()['idempotency-key'] };
+          attempts.push(attempt);
+          if (attempts.length === 1) {
+            commits++;
+            state.row = {
+              ...state.row,
+              version: state.row.version + 1,
+              definition: {
+                ...state.row.definition,
+                name: 'Confirmed edit',
+                reply: { ...initialReply, sinks: [webhook] },
+              },
+            };
+            return route.abort();
+          }
+          if (
+            attempts.length === 2 &&
+            attempt.key === attempts[0]?.key &&
+            attempt.body === attempts[0]?.body
+          )
+            return route.fulfill({ json: state.row });
+          return route.fulfill({
+            status: 409,
+            json: { code: 'conflict', detail: 'The channel version has changed' },
+          });
+        });
+        await page.getByRole('button', { name: /^Channel: Team workspace/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+        const name = dialog.getByLabel('Channel name', { exact: true });
+        await dialog.getByRole('button', { name: 'Remove destination 1', exact: true }).click();
+        const legacyId = dialog.getByLabel('Destination 1 HMAC key ID', { exact: true });
+        await expect(legacyId).toHaveValue(' legacy');
+        await expect(legacyId).not.toHaveAttribute('aria-invalid', 'true');
+        await name.fill('Confirmed edit');
+        await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+        const retry = dialog.getByRole('button', { name: 'Retry same request', exact: true });
+        await retry.click();
+        await expect(
+          dialog.getByRole('status').filter({ hasText: 'Changes saved.' }),
+        ).toBeVisible();
+        expect(attempts[0]?.key).toBeTruthy();
+        expect(attempts[1]).toEqual(attempts[0]);
+        expect(JSON.parse(attempts[0]!.body!).reply.sinks).toEqual([webhook]);
+        expect(commits).toBe(1);
+        await name.fill('Draft after conflict');
+        await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+        await expect(dialog.getByRole('alert')).toContainText('The channel version has changed');
+        await expect(name).toHaveValue('Draft after conflict');
+        expect(attempts[2]?.key).not.toBe(attempts[0]?.key);
+        expect(commits).toBe(1);
+        await page.screenshot({
+          path: info.outputPath('retained-channel-draft.png'),
+          animations: 'disabled',
+        });
+      });
+    }
+  }
+}
+
+async function observeChannelLayout(page: Page, baseURL: string) {
+  await page.addInitScript(() => {
+    const layoutEvents: string[] = [];
+    (window as ChannelLayoutWindow).channelLifecycleLayoutEvents = layoutEvents;
+    window.addEventListener('error', (event) => {
+      if (
+        event.isTrusted &&
+        event.message === 'ResizeObserver loop completed with undelivered notifications.' &&
+        event.error == null &&
+        event.lineno === 0 &&
+        event.colno === 0
+      ) {
+        layoutEvents.push(event.filename);
+      }
+    });
+  });
+
+  const events = () =>
+    page.evaluate(() => (window as ChannelLayoutWindow).channelLifecycleLayoutEvents ?? []);
+  const documentURL = new URL('/event-gateway', baseURL).href;
+  const telemetry = new URL('/api/v1/telemetry/browser', baseURL).href;
+  return async () => {
+    const previous = (await events()).length;
+    let acknowledged = false;
+    const receive: Parameters<Page['route']>[1] = async (route) => {
+      const request = route.request();
+      if (
+        !acknowledged &&
+        request.method() === 'POST' &&
+        request.postData() === '{"kind":"uncaught_error"}'
+      ) {
+        const observed = await events();
+        if (
+          !acknowledged &&
+          observed.length === previous + 1 &&
+          observed[previous] === documentURL
+        ) {
+          acknowledged = true;
+          return route.fulfill({ status: 204 });
+        }
+      }
+      return route.fallback();
+    };
+    await page.route(telemetry, receive);
+    return () => page.unroute(telemetry, receive);
+  };
+}
+
 export function channelLifecycleCases() {
   test('LOCAL paginated channel refresh retains the exact uncertain request and requires fresh record evidence', async ({
     page,
@@ -148,6 +286,7 @@ export function channelLifecycleCases() {
     }, info) => {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.setViewportSize({ width: 390, height: 1000 });
+      const allowLayoutDuringRecovery = await observeChannelLayout(page, baseURL!);
       const { state, writes, boundary } = await setup(page, baseURL!);
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
@@ -191,9 +330,7 @@ export function channelLifecycleCases() {
         );
       expect(writes).toEqual([]);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await page
-        .getByRole('button', { name: 'Producer: Telegram (NyxID relay)', exact: true })
-        .click();
+      await page.getByRole('button', { name: /^Producer: Telegram, NyxID relay/ }).click();
       const producer = page.getByRole('dialog');
       await expect(
         producer.getByRole('button', { name: 'Save producer', exact: true }),
@@ -229,6 +366,7 @@ export function channelLifecycleCases() {
         dialog.getByRole('button', { name: 'Save channel', exact: true }),
       ).toBeDisabled();
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      const endLayoutRecovery = await allowLayoutDuringRecovery();
       state.readStatus = 200;
       state.row = record(true, 5);
       await page.getByRole('button', { name: 'Refresh channel status', exact: true }).click();
@@ -237,6 +375,7 @@ export function channelLifecycleCases() {
       await expect(dialog.getByLabel('Channel name', { exact: true })).toHaveValue(
         'Retained lifecycle draft',
       );
+      await endLayoutRecovery();
       await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
       await expect(
         dialog.getByRole('button', { name: 'Retry same request', exact: true }),

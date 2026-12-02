@@ -149,6 +149,7 @@ async fn receiver_with_status(response: &'static str) -> ReceiverFixture {
             template_network_policy: None,
             template_fs_group_change_policy: None,
             native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
             runtime_startup_breaker_enabled: false,
         },
         "fixture",
@@ -201,4 +202,4 @@ async fn refuse_challenge(
     while socket.recv().await.is_some_and(|frame| frame.is_ok()) {}
 }
 
-mod mongo;
+pub(in crate::sandbox::worker_tests) mod mongo;

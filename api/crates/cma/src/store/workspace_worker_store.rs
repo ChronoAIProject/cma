@@ -3,12 +3,15 @@
 use futures_util::TryStreamExt as _;
 use layer2_core::ids::WorkspaceId;
 use layer2_core::sandbox::store::{
-    SandboxStoreError, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
+    SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
 use mongodb::bson::{doc, Bson};
 
 use super::child_writer_claims::{persist, ChildWriterClaim};
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS};
+
+pub(super) mod orphan;
+use orphan::OrphanDeferral;
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
@@ -112,6 +115,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Workspace>, SandboxStoreError> {
+        let mut retried_parent = false;
         for _ in 0..TRANSACTION_ATTEMPTS {
             let Some(mut workspace) = self.get_workspace(id).await? else {
                 return Ok(None);
@@ -119,6 +123,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             if !workspace.work.is_due(&now) {
                 return Ok(None);
             }
+            let original = workspace.clone();
             if self.renewable_work {
                 workspace.work.authority_protocol =
                     Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
@@ -163,6 +168,15 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
                 }
                 Ok(false) => return Ok(None),
                 Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
+                Err(SandboxStoreError::NotFound) if !WorkAuthority::active() => {
+                    match self.defer_orphaned_workspace(&original).await? {
+                        OrphanDeferral::Skipped => return Ok(None),
+                        OrphanDeferral::ParentPresent if retried_parent => {
+                            return Err(SandboxStoreError::NotFound);
+                        }
+                        OrphanDeferral::ParentPresent => retried_parent = true,
+                    }
+                }
                 Err(error) => return Err(error),
             }
         }

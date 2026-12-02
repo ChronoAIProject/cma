@@ -1,4 +1,3 @@
-use super::attachments::runtime::UnusedRuntime;
 use super::*;
 use crate::{Authorization, Caller, Capability};
 
@@ -60,6 +59,7 @@ async fn desktop_service(
     agent_status: AgentStatus,
 ) -> DesktopService {
     let store = Arc::new(store::InMemorySandboxStore::default());
+    let adapter = open_fencing::fixture_adapter(root.id.clone());
     store.create_sandbox(root).await.unwrap();
     store.create_workspace(workspace()).await.unwrap();
     store.create_worktree(worktree()).await.unwrap();
@@ -72,10 +72,7 @@ async fn desktop_service(
     store.create_agent(a).await.unwrap();
     DesktopService::new(
         AgentReadService::new(store.clone(), Arc::new(Resources)).with_sessions(store),
-        Arc::new(UnusedRuntime {
-            status: None,
-            file_root: None,
-        }),
+        adapter,
     )
 }
 
@@ -172,3 +169,6 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
 
 #[path = "desktop/admission_tests.rs"]
 mod admission;
+
+#[path = "desktop/open_fencing_tests.rs"]
+mod open_fencing;

@@ -24,6 +24,7 @@ pub(in crate::store) async fn require_legacy_compatible(
     let mut cursor = database
         .collection::<Document>(super::settings::SETTINGS)
         .find(doc! {"_id":{"$in":[format_v1::STATE_ID,format_v1::FLOOR_ID]}})
+        .hint(mongodb::options::Hint::Name("_id_".into()))
         .limit(3)
         .max_time(Duration::from_secs(2))
         .session(&mut session)
@@ -49,7 +50,8 @@ fn malformed() -> StoreError {
     StoreError::Malformed("billing authority records are incomplete or unsupported".into())
 }
 
-fn unavailable(_: impl std::fmt::Display) -> StoreError {
+fn unavailable(error: mongodb::error::Error) -> StoreError {
+    crate::startup::observe_mongo_startup_error(&error);
     StoreError::Unavailable("billing authority compatibility read unavailable".into())
 }
 

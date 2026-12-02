@@ -131,7 +131,7 @@ impl AgentSandboxClient {
         before.data["spec"]["operatingMode"] = json!("Suspended");
         self.matches(&member, &before)?;
         let proof = RuntimeUpgradeProof::create(origin, previous, next, prior.as_ref(), policy)?;
-        let desired =
+        let mut desired =
             self.pools
                 .runtime_desired_with_upgrade(origin, home, next, name, Some(&proof))?;
         self.verify_explicit_runtime_policy(&member).await?;
@@ -158,11 +158,7 @@ impl AgentSandboxClient {
                 "retained startup policy predecessor changed after admission",
             ));
         }
-        let patch = json!({
-            "metadata": {"uid": actual.uid(), "resourceVersion": version,
-                "annotations": desired.annotations()},
-            "spec": desired.data["spec"],
-        });
+        let patch = super::resume_placement::generation_patch(&actual, &mut desired, &version)?;
         let updated = self
             .sandboxes
             .patch(name, &PatchParams::default(), &Patch::Merge(patch))

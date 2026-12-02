@@ -21,7 +21,8 @@ pub(super) fn compose(
                 service.clone(),
                 Some(sink),
                 config.activity_operational_read_sampling_enabled,
-            ),
+            )
+            .with_runtime_policy(config.runtime_policy()),
             Some(worker),
         )
     } else {
@@ -30,7 +31,8 @@ pub(super) fn compose(
                 service.clone(),
                 None,
                 config.activity_operational_read_sampling_enabled,
-            ),
+            )
+            .with_runtime_policy(config.runtime_policy()),
             None,
         )
     }
@@ -38,6 +40,6 @@ pub(super) fn compose(
 
 pub(crate) fn spawn(worker: Option<ActivityWorker>, shutdown: &mut ShutdownCoordinator) {
     if let Some(worker) = worker {
-        shutdown.push(worker.spawn(shutdown.subscribe()));
+        shutdown.push("activity", worker.spawn(shutdown.subscribe()));
     }
 }

@@ -14,6 +14,8 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
     admin: true,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -86,6 +88,8 @@ it.each([
     admin: false,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -96,7 +100,7 @@ it.each([
   await within(table).findByRole('button', { name: 'Subtotal 0' });
   expect(
     within(table)
-      .getAllByRole('button', { name: /Subtotal/ })
+      .getAllByRole('button', { name: /^Subtotal/ })
       .map((b) => b.textContent),
   ).toEqual(supplied.map((row) => row.name));
   expect(within(table).getAllByText('Missing intervals confirmed')).toHaveLength(2);

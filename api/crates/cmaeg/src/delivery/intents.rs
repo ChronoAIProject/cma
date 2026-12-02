@@ -12,6 +12,8 @@ use tokio::sync::oneshot;
 pub enum ReplySource {
     Tool,
     Stream,
+    Failure,
+    Acknowledgement,
 }
 #[derive(Debug)]
 pub enum DeliveryCommand {

@@ -22,12 +22,16 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
     let _metrics_server =
         telemetry::server::Server::start(config.server.metrics_bind, recorder, Default::default())
             .await?;
-    let (router, standing) = compose(&config).await?;
+    let (router, standing, refresh) = compose(&config).await?;
     let app = crate::with_request_context(crate::with_cors(router, config.server.cors_origins));
     let listener = tokio::net::TcpListener::bind(config.server.bind)
         .await
         .map_err(|error| format!("cannot bind {}: {error}", config.server.bind))?;
     tracing::info!(bind = %config.server.bind, "CMA account control plane listening");
+    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
+    if let Some(refresh) = refresh {
+        refresh.spawn(&mut shutdown, &crate::worker_supervision::Workers::new());
+    }
     let result = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -37,12 +41,20 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
     .map_err(|error| format!("HTTP server failed: {error}"));
     standing.abort();
     let _ = standing.await;
+    shutdown.drain().await;
     result
 }
 
 pub(crate) async fn compose(
     config: &BackendFreeConfig,
-) -> Result<(Router, tokio::task::JoinHandle<()>), String> {
+) -> Result<
+    (
+        Router,
+        tokio::task::JoinHandle<()>,
+        Option<crate::runtime_policy::Refresh>,
+    ),
+    String,
+> {
     let stores = MongoAccountStores::connect(config)
         .await
         .map_err(|error| format!("durable account stores are not usable: {error}"))?;
@@ -54,11 +66,19 @@ pub(crate) async fn compose(
             .with_model_request_budget_writes_enabled(config.model_request_budget_writes)
             .with_platform_spend_writes_enabled(config.platform_spend_writes),
     );
-    settings
-        .current()
+    stores
+        .settings
+        .read_for_startup()
         .await
         .map_err(|error| error.to_string())?;
     let standing = Arc::new(ErasingSnapshot::new(stores.accounts.clone()));
+    let policy = config.runtime_policy();
+    let (runtime_switch_routes, refresh) = crate::runtime_policy::Refresh::compose(
+        stores.database.clone(),
+        policy.clone(),
+        config.runtime_switch_writes,
+    )
+    .await?;
     let auth = super::credentials::account_authentication(
         config,
         &stores,
@@ -66,13 +86,20 @@ pub(crate) async fn compose(
         &activity,
         settings.clone(),
     )?
+    .with_runtime_policy(policy)
     .with_account_standing(standing.clone());
+    let auth = super::credentials::runtime_switch_reader(
+        auth,
+        config.activity_gateway_audit_subject.as_ref(),
+        config.nyxid_oauth_api_resource.as_ref(),
+    );
     let limits = RateLimiters::from_config(
         config.rate_limits,
         config.trusted_proxies.clone(),
         stores.request_limits.clone(),
     );
     let resources = layer1_public::rest::admin::platform_settings_router(settings)
+        .merge(runtime_switch_routes)
         .merge(layer1_public::rest::personal_agent_inventory_router(
             stores.clone(),
         ))
@@ -97,5 +124,5 @@ pub(crate) async fn compose(
             crate::rate_limit::admit,
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES));
-    Ok((app, standing.start().await))
+    Ok((app, standing.start().await, refresh))
 }

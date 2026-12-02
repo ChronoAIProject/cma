@@ -16,7 +16,11 @@ import {
   TransportError,
   ValidationError,
 } from './errors.js';
-import { MAX_REVOCATION_LINK_LENGTH } from './resource-revocation-links.js';
+import { retryAfterMilliseconds } from './retryAfter.js';
+import { errorFromBody } from './http-problem.js';
+
+export { errorFromBody } from './http-problem.js';
+export { retryAfterMilliseconds } from './retryAfter.js';
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
@@ -37,6 +41,7 @@ export interface RequestOptions extends OperationOptions {
   /** Binary body for upload endpoints; mutually exclusive with JSON body. */
   readonly rawBody?: Blob;
   readonly headers?: HeadersInit;
+  readonly requireJson?: boolean;
   readonly expectedStatus?: number | readonly number[];
 }
 
@@ -70,14 +75,24 @@ export async function request(
     if (response.status === 204) {
       return null;
     }
-    return readJsonBody(response, signal);
+    return readJsonBody(response, signal, !options.requireJson);
   });
 }
 
 /** Bounded JSON decoding shared with non-problem browser authentication responses. */
-export async function readJsonBody(response: Response, signal?: AbortSignal): Promise<unknown> {
+export async function readJsonBody(
+  response: Response,
+  signal?: AbortSignal,
+  allowEmpty = true,
+): Promise<unknown> {
   const body = await readText(response, signal);
-  if (body.trim() === '') return null;
+  if (allowEmpty && body.trim() === '') return null;
+  if (
+    !allowEmpty &&
+    response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !==
+      'application/json'
+  )
+    throw new ProtocolError('operation expected a JSON response');
   try {
     return JSON.parse(body) as unknown;
   } catch (cause) {
@@ -128,11 +143,11 @@ export async function withDeadline<T>(
   });
 }
 
-/** Execute callback and transport work under one caller-visible deadline. */
+/** Execute work under a deadline that the operation may renew after progress. */
 export async function withOperationDeadline<T>(
   config: ResolvedConfig,
   options: OperationOptions,
-  operation: (signal: AbortSignal) => Promise<T>,
+  operation: (signal: AbortSignal, renewDeadline: () => void) => Promise<T>,
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? config.requestTimeoutMs;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
@@ -146,13 +161,20 @@ export async function withOperationDeadline<T>(
   let timedOut = false;
   const onAbort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => {
+  const expire = () => {
     timedOut = true;
     controller.abort();
-  }, timeoutMs);
+  };
+  let timer = setTimeout(expire, timeoutMs);
+  const renewDeadline = () => {
+    clearTimeout(timer);
+    timer = setTimeout(expire, timeoutMs);
+  };
 
   try {
-    const value = await raceWithAbortSignal(controller.signal, () => operation(controller.signal));
+    const value = await raceWithAbortSignal(controller.signal, () =>
+      operation(controller.signal, renewDeadline),
+    );
     throwIfSignalAborted(controller.signal);
     return value;
   } catch (cause) {
@@ -278,124 +300,19 @@ export async function errorFromResponse(
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch (cause) {
-    return new ProtocolError(
-      `HTTP ${String(response.status)} did not carry a machine-readable problem document`,
-      { cause },
-    );
+  } catch {
+    const { status } = response;
+    const message = `HTTP ${String(status)} did not carry a machine-readable problem document`;
+    // Proxy error bodies and parse diagnostics can contain private upstream data.
+    if ([429, 502, 503, 504].includes(status)) {
+      return new ApiError(status, message, undefined, requestId, retryAfterMilliseconds(response));
+    }
+    return new ProtocolError(message);
   }
   return errorFromBody(response, raw, requestId);
 }
 
-/** Decode an already bounded JSON body while retaining HTTP correlation and retry metadata. */
-export function errorFromBody(
-  response: Response,
-  raw: unknown,
-  requestId = responseRequestId(response),
-): ApiError | ProtocolError {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return new ProtocolError(`HTTP ${String(response.status)} problem document was not an object`);
-  }
-
-  const body = raw as Record<string, unknown>;
-  if (typeof body.status === 'number' && body.status !== response.status) {
-    return new ProtocolError(
-      `problem status ${String(body.status)} did not match HTTP ${String(response.status)}`,
-    );
-  }
-  if (
-    'error' in body &&
-    nonEmptyText(body.detail) === undefined &&
-    nonEmptyText(body.title) === undefined
-  ) {
-    const error = body.error;
-    if (
-      typeof error === 'string' &&
-      Object.keys(body).length === 1 &&
-      [
-        'invalid_media_continuation',
-        'media_continuation_refused',
-        'media_continuation_conflict',
-        'media_attachment_not_found',
-        'media_agent_not_ready',
-        'media_too_large',
-        'media_continuation_unavailable',
-        'media_upload_capacity',
-      ].includes(error)
-    )
-      return new ApiError(
-        response.status,
-        error,
-        error,
-        requestId,
-        retryAfterMilliseconds(response),
-      );
-    if (typeof error !== 'object' || error === null || Array.isArray(error))
-      return new ProtocolError('Responses error envelope is invalid');
-    const value = error as Record<string, unknown>;
-    const message = nonEmptyText(value.message);
-    const code = nonEmptyText(value.code);
-    if (
-      message === undefined ||
-      code === undefined ||
-      nonEmptyText(value.type) === undefined ||
-      (value.param !== null && typeof value.param !== 'string')
-    )
-      return new ProtocolError('Responses error fields are invalid');
-    return new ApiError(
-      response.status,
-      message,
-      code,
-      requestId,
-      retryAfterMilliseconds(response),
-      Object.freeze({ type: value.type, param: value.param }),
-    );
-  }
-  const code = nonEmptyText(body.code);
-  const detail = nonEmptyText(body.detail) ?? nonEmptyText(body.title);
-  if (detail === undefined) {
-    return new ProtocolError(`HTTP ${String(response.status)} problem document carried no detail`);
-  }
-  const standard = new Set(['type', 'title', 'status', 'detail', 'instance', 'code']);
-  const extensions = Object.freeze(
-    Object.fromEntries(Object.entries(body).filter(([key]) => !standard.has(key))),
-  );
-  const statusLink =
-    code === 'resource_revocation_pending' && response.status === 409
-      ? response.headers.get('link')
-      : null;
-  return new ApiError(
-    response.status,
-    detail,
-    code,
-    requestId,
-    retryAfterMilliseconds(response),
-    extensions,
-    statusLink !== null && statusLink.length <= MAX_REVOCATION_LINK_LENGTH ? statusLink : undefined,
-    nonEmptyText(body.type),
-  );
-}
-
-const MAX_RETRY_AFTER_MS = 2_147_483_647;
-
-export function retryAfterMilliseconds(response: Response): number | undefined {
-  const value = response.headers.get('retry-after')?.trim();
-  if (value === undefined || value === '') return undefined;
-  if (/^[0-9]+$/.test(value)) {
-    const milliseconds = Number(value) * 1_000;
-    return Number.isSafeInteger(milliseconds) &&
-      milliseconds > 0 &&
-      milliseconds <= MAX_RETRY_AFTER_MS
-      ? milliseconds
-      : undefined;
-  }
-  const milliseconds = Math.ceil(Date.parse(value) - Date.now());
-  return Number.isFinite(milliseconds) && milliseconds > 0 && milliseconds <= MAX_RETRY_AFTER_MS
-    ? milliseconds
-    : undefined;
-}
-
-async function readText(response: Response, signal?: AbortSignal): Promise<string> {
+export async function readText(response: Response, signal?: AbortSignal): Promise<string> {
   const bytes = await readBytes(response, signal);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -488,10 +405,6 @@ function contentLength(response: Response): number | undefined {
   if (raw === null) return undefined;
   const value = Number(raw);
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
-function nonEmptyText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function messageOf(cause: unknown): string {

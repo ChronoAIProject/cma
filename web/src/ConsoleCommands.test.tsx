@@ -4,7 +4,9 @@ import { expect, it, vi } from 'vitest';
 import type { User } from './auth/types';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import type { AppRoute } from './routing/routes';
 import { agentClient } from './test/agent';
+import { publisherFixture } from './trigger-publisher/fixtures';
 
 const OWNER: User = {
   id: 'owner',
@@ -51,6 +53,37 @@ it('opens the same menu from the Search button', async () => {
   expect(screen.getByRole('dialog', { name: 'Command menu' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'Go to' })).toBeInTheDocument();
 });
+
+it.each(['environment', 'environments'])(
+  'opens the sidebar Environments view from %s search',
+  async (query) => {
+    const actor = userEvent.setup();
+    render(
+      <CmaClientProvider client={agentClient()}>
+        <Console
+          user={OWNER}
+          route={{ kind: 'agent_manager' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+      </CmaClientProvider>,
+    );
+    await screen.findByRole('tree', { name: 'Personal Agents' });
+    expect(screen.getByRole('button', { name: 'Environments', pressed: false })).toBeVisible();
+    await actor.click(screen.getByRole('button', { name: 'Search' }));
+    await actor.type(screen.getByRole('combobox', { name: 'Search commands' }), query);
+    expect(
+      within(screen.getByRole('group', { name: 'Go to' })).getByRole('option', {
+        name: 'Environments',
+        selected: true,
+      }),
+    ).toBeVisible();
+    await actor.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog', { name: 'Command menu' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Environments', pressed: true })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Options for Atlas' })).toBeVisible();
+  },
+);
 
 it('gives visitors no search and no shortcut', async () => {
   render(
@@ -140,4 +173,105 @@ it('keeps global New agent unscoped and existing-Sandbox creation in its row men
     ),
   );
   expect(onCreate).toHaveBeenLastCalledWith({ kind: 'new_agent' });
+});
+
+it('clears Tasks and Environments selection on the ordinary-user Trigger publishing-unavailable route', async () => {
+  const onNavigate = vi.fn();
+  const actor = userEvent.setup();
+  render(
+    <CmaClientProvider client={agentClient()}>
+      <Console
+        user={OWNER}
+        route={{ kind: 'triggers' }}
+        onNavigate={onNavigate}
+        onSignOut={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  expect(
+    await screen.findByRole('heading', { level: 1, name: 'Publishing unavailable' }),
+  ).toBeVisible();
+  const nav = screen.getByRole('complementary', { name: 'Application navigation' });
+  const tasks = within(nav).getByRole('button', { name: 'Tasks' });
+  const environments = within(nav).getByRole('button', { name: 'Environments' });
+  expect(tasks).toHaveAttribute('aria-pressed', 'false');
+  expect(environments).toHaveAttribute('aria-pressed', 'false');
+  expect(within(nav).queryByRole('link', { name: 'Triggers' })).toBeNull();
+  expect(within(nav).getByRole('button', { name: 'New agent' })).not.toHaveAttribute(
+    'aria-current',
+  );
+  await actor.click(tasks);
+  expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent_manager' });
+});
+
+it('marks only Triggers current for publishers on /triggers/manage and clears Tasks on non-resource routes', async () => {
+  const fixture = publisherFixture();
+  const nonResourceRoutes: readonly AppRoute[] = [
+    { kind: 'triggers' },
+    { kind: 'trigger', triggerId: 'trg_1' },
+    { kind: 'trigger_embed', triggerId: 'trg_1' },
+    { kind: 'artifacts' },
+    { kind: 'operations' },
+    { kind: 'docs' },
+    { kind: 'not_found', pathname: '/missing' },
+  ];
+  const { rerender } = render(
+    <CmaClientProvider client={agentClient()} publisher={fixture.client}>
+      <Console
+        user={{ ...OWNER, capabilities: ['use_own_sandboxes', 'publish_triggers'] }}
+        route={{ kind: 'triggers' }}
+        onNavigate={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  await screen.findByRole('heading', { level: 1, name: 'Triggers' });
+  const nav = screen.getByRole('complementary', { name: 'Application navigation' });
+  expect(within(nav).getByRole('link', { name: 'Triggers' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  for (const route of nonResourceRoutes) {
+    rerender(
+      <CmaClientProvider client={agentClient()} publisher={fixture.client}>
+        <Console
+          user={{ ...OWNER, capabilities: ['use_own_sandboxes', 'publish_triggers'] }}
+          route={route}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+      </CmaClientProvider>,
+    );
+    expect(within(nav).getByRole('button', { name: 'Tasks' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(within(nav).getByRole('button', { name: 'Environments' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+  }
+  rerender(
+    <CmaClientProvider client={agentClient()} publisher={fixture.client}>
+      <Console
+        user={{ ...OWNER, capabilities: ['use_own_sandboxes', 'publish_triggers'] }}
+        route={{ kind: 'agent_manager' }}
+        onNavigate={vi.fn()}
+        onSignOut={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  expect(within(nav).getByRole('button', { name: 'Tasks' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(within(nav).getByRole('button', { name: 'Environments' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  const newAgent = within(nav).getByRole('button', { name: 'New agent' });
+  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).not.toHaveAttribute('aria-current');
 });

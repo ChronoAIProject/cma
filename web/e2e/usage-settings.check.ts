@@ -54,7 +54,9 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
   for (const enabled of [true, false]) {
     await page.goto('/operations?tab=settings');
     await page.getByRole('tab', { name: 'Platform settings' }).click();
-    const toggle = page.getByRole('checkbox', { name: 'Show measured usage' });
+    const card = page.getByRole('region', { name: 'Measured usage', exact: true });
+    await card.getByRole('button', { name: 'Edit Measured usage' }).click();
+    const toggle = card.getByRole('checkbox', { name: 'Show measured usage' });
     await expect(toggle).toBeChecked({ checked: !enabled });
     await toggle.click();
     const savedRevision = revision + 1;
@@ -132,7 +134,7 @@ for (const admin of [false, true]) {
     await page.getByLabel('Usage range to').fill('2020-01-01T00:00');
     await apply.click();
     await expect(form.getByRole('alert')).toHaveText(
-      'Choose a valid range of up to 30 days, ending no later than now.',
+      'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
     );
     await range.click();
     await page.getByRole('menuitemradio', { name: 'Last hour', exact: true }).click();

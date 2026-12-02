@@ -1,6 +1,9 @@
 use super::*;
-use fixture::{context, generation, Fixture};
-use layer2_core::resource_access::{ResourceCapability, ResourceShareStore, ShareChange};
+use fixture::{context, generation, read_row, Fixture};
+use layer2_core::resource_access::{
+    OrganizationOwnershipEvidence, ResourceAccessStore, ResourceCapability, ResourceOwner,
+    ResourceShareStore, ShareChange,
+};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -50,6 +53,7 @@ async fn ambiguous_commits_preserve_frozen_members_and_replay_the_exact_final_re
     let reopened = MongoResourceExecutionStore {
         sandbox: fixture.sandbox.clone(),
         collections: Collections::new(&fixture.sandbox),
+        write_erasure_keys: false,
     };
     let resumed = reopened
         .revocation(&operation.key.operation_id)
@@ -167,7 +171,11 @@ async fn missing_activated_latch_fails_closed_instead_of_selecting_legacy() {
         fixture.store.activation().await,
         Err(ExecutionError::Corrupt)
     ));
-    assert!(fixture.sandbox.open_resource_execution().await.is_err());
+    assert!(fixture
+        .sandbox
+        .open_resource_execution(false)
+        .await
+        .is_err());
     assert!(matches!(
         fixture
             .sandbox
@@ -373,14 +381,10 @@ async fn request_bound_read_authority_keeps_its_original_expiry_and_read_only_sc
         .is_err());
     fixture.cleanup().await;
 }
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owning_organization_uses_current_membership_without_becoming_personal_owner() {
-    use layer2_core::resource_access::{
-        OrganizationOwnershipEvidence, ResourceAccessStore, ResourceOwner,
-    };
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with_opener(true).await;
     let snapshot = fixture
         .sandbox
         .resource_access_snapshot(&fixture.target)
@@ -394,7 +398,7 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
     policy.organization_evidence = Some(OrganizationOwnershipEvidence {
         issuer: "synthetic".into(),
         organization,
-        admitted_by: context("org-admin").actor,
+        admitted_by: context("org-admitter").actor,
         verified_at: "2026-01-01T00:00:00Z".into(),
     });
     policy.revision += 1;
@@ -442,7 +446,8 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
         )
         .await
         .is_err());
-    let policy = ResourceExecutionPolicy::enforce(fixture.store.clone(), false)
+    let opened = fixture.sandbox.open_resource_execution(true).await.unwrap();
+    let policy = ResourceExecutionPolicy::enforce(opened, false)
         .await
         .unwrap();
     let draining = ResourceExecutionCoordinator::new(fixture.access.clone(), policy);
@@ -456,5 +461,26 @@ async fn owning_organization_uses_current_membership_without_becoming_personal_o
         )
         .await
         .unwrap();
+    let row = fixture
+        .coordinator
+        .register_execution(&authority, &fixture.execution("org-owned"))
+        .await
+        .unwrap();
+    let members = &fixture.store.collections.members;
+    let stored = read_row(members, row.registration.as_str()).await;
+    let keys = stored.get_document(records::ERASURE_KEYS).unwrap();
+    assert_eq!(keys.get_str("actor_subject").unwrap(), "org-admin");
+    assert!(!keys.contains_key("owner_subject"));
+    let db = fixture.erasure_database().await;
+    let mut inventory = layer2_core::account_deletion::ErasureInventory::default();
+    let result = crate::store::account_erasure::test_try_drain_execution(
+        &db,
+        "org-admin",
+        &mut inventory,
+        true,
+    )
+    .await;
+    super::direct_erasure::assert_retained(result.unwrap_err());
+    assert_eq!(read_row(members, row.registration.as_str()).await, stored);
     fixture.cleanup().await;
 }

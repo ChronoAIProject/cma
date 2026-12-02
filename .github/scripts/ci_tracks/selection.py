@@ -10,9 +10,9 @@ import subprocess
 import sys
 import tempfile
 
-from image_inputs import NAMES, changed_input_maps, image_inputs, recipes, validate_recipe_sources
+from image_inputs import NAMES, changed_input_maps, historical_recipe_model, image_inputs, recipes, validate_recipe_sources
 from git_comparison import check_sha, comparison_details, git
-from policy import Workspace, select
+from policy import TRACKS, Workspace, select
 from publication_inputs import RECIPE
 from uncertainty import SelectionIntegrityError, conservative, unknown_paths
 
@@ -25,6 +25,13 @@ APPROVAL_CONTRACT_DIRECTORIES = (
     'web/src/api-client/', 'web/src/api/', 'web/src/agent/', 'web/src/test/', 'web/build/',
     '.github/actions/rust-archive/',
 )
+MONGO_VALIDATION_PATHS = frozenset({
+    '.github/workflows/ci-rust.yml',
+    '.github/scripts/ci-track-mongo-harness.rb',
+    '.github/scripts/ci-track-validation.rb',
+    '.github/scripts/ci-tracks-workflow-tests.rb',
+    '.github/scripts/mongo-contract-gate.py',
+})
 
 
 def comparison(root, event, event_name):
@@ -69,16 +76,16 @@ def workspace(root):
     return Workspace(json.loads(run.stdout), root)
 
 
-def summarize(root, fallback):
+def summarize(root, fallback, *, historical=False):
     graph = workspace(root)
-    return summarize_graph(root, graph, fallback)
+    return summarize_graph(root, graph, fallback, historical=historical)
 
 
-def summarize_graph(root, graph, fallback):
+def summarize_graph(root, graph, fallback, *, historical=False):
     manifest = recipes(root, fallback)
-    validate_recipe_sources(root, manifest)
+    validate_recipe_sources(root, historical_recipe_model(root, manifest) if historical else manifest)
     try:
-        inputs = image_inputs(root, graph, manifest)
+        inputs = image_inputs(root, graph, manifest, historical=historical)
     except SelectionIntegrityError:
         raise
     except (ValueError, KeyError, OSError):
@@ -134,7 +141,7 @@ def determine(root, event, event_name, *, release=False):
     if not reason:
         try:
             with snapshot(root, base) as old:
-                previous = summarize(old, fallback)
+                previous = summarize(old, fallback, historical=True)
         except (ValueError, KeyError, OSError, subprocess.SubprocessError):
             # A develop-to-main release compares against the previous release,
             # which can predate the current ownership policy and recipes. That
@@ -152,6 +159,44 @@ def determine(root, event, event_name, *, release=False):
     return result
 
 
+def validate_ci_checkout(root, event, event_name):
+    checkout = check_sha(os.environ['GITHUB_SHA'])
+    if checkout == '0' * 40 or git(root, 'rev-parse', 'HEAD').decode().strip() != checkout:
+        raise SelectionIntegrityError('CI checkout differs from event SHA')
+    if event_name == 'merge_group' and checkout != event['merge_group']['head_sha']:
+        raise SelectionIntegrityError('merge queue checkout differs from event head')
+
+
+def apply_pr_rust_coverage(root, paths, result, full):
+    graph = workspace(root)
+    # Removed paths retain their original tracks. Only current paths can add owners.
+    current_paths = [path for path in paths if not unknown_paths([path], [graph])]
+    coverage = select(current_paths, graph, force_all=full or all(result[track] for track in TRACKS))
+    for track in ('am', 'eg'):
+        if coverage[track] or result[track]:
+            result[track] = True
+            result[track + '_packages'] = coverage[track + '_packages'] or sorted(graph.owned[track])
+
+
+def pr_image_candidate(root, pull, repository, paths, result):
+    # The publishing model covers build inputs. Start with a closed list of
+    # Mongo CI inputs outside image builds, scans, and the Two AM fixture.
+    if (pull['head']['repo']['full_name'] != repository or result['deployables']
+            or result['two_am_features'] or not any(result[track] for track in TRACKS)
+            or not paths or not MONGO_VALIDATION_PATHS.issuperset(paths)):
+        return 'none'
+    checkout = check_sha(os.environ['GITHUB_SHA'])
+    base, head = pull['base']['sha'], pull['head']['sha']
+    parents = git(root, 'rev-list', '--parents', '-n', '1', checkout).decode().split()
+    if parents != [checkout, base, head]:
+        return 'none'
+    # GitHub builds the synthetic merge. Its diff must fit the same proof.
+    merged_paths = changed_paths(root, base, checkout)
+    if merged_paths and MONGO_VALIDATION_PATHS.issuperset(merged_paths):
+        return 'mongo-validation-only'
+    return 'none'
+
+
 def determine_ci(root, event, event_name, repository):
     from ci_events import VERIFICATION_EVENTS, full_ci_required, verification_head
 
@@ -160,19 +205,37 @@ def determine_ci(root, event, event_name, repository):
         result = determine(root, {'after': verification_head()}, 'push')
     else:
         result = determine(root, event, event_name, release=full and event_name == 'pull_request')
-    if full:
+    paths = [] if full else changed_paths(root, result['base'], result['head'])
+    if event_name == 'pull_request' and (full or result['am'] or result['eg']):
+        apply_pr_rust_coverage(root, paths, result, full)
+    elif full:
         with snapshot(root, result['head']) as tree:
             coverage = select([], workspace(tree), force_all=True)
-        for key in ('repo', 'am', 'eg', 'web', 'am_packages', 'eg_packages'):
+        for key in ('am_packages', 'eg_packages'):
             result[key] = coverage[key]
-        result['test_tracks'] = {key: result[key] for key in ('repo', 'am', 'eg', 'web')}
+    if full:
+        for track in TRACKS:
+            result[track] = True
         result['reasons'] = sorted(set(result['reasons']) | {'full-ci-event'})
+    result['test_tracks'] = {key: result[key] for key in ('repo', 'am', 'eg', 'web')}
     # A Web consumer change can require the shared Rust test archive without
     # changing Agent Manager's product test or image scope.
+    paths = changed_paths(root, result['base'], result['head'])
     result['approval_contract'] = result['am'] or any(
         path in APPROVAL_CONTRACT_INPUTS or path.startswith(APPROVAL_CONTRACT_DIRECTORIES)
-        for path in changed_paths(root, result['base'], result['head'])
+        for path in paths
     )
+    pull = event.get('pull_request', {})
+    fixture_pr = event_name == 'pull_request' and not full and pull['head']['repo']['full_name'] == repository
+    verification = event_name in VERIFICATION_EVENTS and repository == 'ChronoAIProject/cma'
+    result['two_am_features'] = verification or (fixture_pr and any(
+        path.startswith('.github/scripts/multi-am-features/')
+        or path in {'.github/workflows/ci-two-am.yml', '.github/workflows/ci-pr-am.yml'}
+        for path in paths
+    ))
+    result['pr_image_candidate'] = 'none'
+    if fixture_pr:
+        result['pr_image_candidate'] = pr_image_candidate(root, pull, repository, paths, result)
     return result
 
 
@@ -186,7 +249,9 @@ def main():
     try:
         event = json.loads(args.event.read_text()) if args.event else {}
         if args.ci:
-            result = determine_ci(args.root.resolve(), event, args.event_name, os.environ['GITHUB_REPOSITORY'])
+            root = args.root.resolve()
+            validate_ci_checkout(root, event, args.event_name)
+            result = determine_ci(root, event, args.event_name, os.environ['GITHUB_REPOSITORY'])
         else:
             result = determine(args.root.resolve(), event, args.event_name)
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError, OSError):
@@ -200,7 +265,7 @@ def main():
             keys = ('repo', 'am', 'eg', 'web', 'am_packages', 'eg_packages', 'test_tracks',
                     'deployables', 'base', 'head', 'reasons')
             if args.ci:
-                keys += ('approval_contract',)
+                keys += ('approval_contract', 'two_am_features', 'pr_image_candidate')
             for key in keys:
                 value = result[key] if isinstance(result[key], str) else json.dumps(result[key], separators=(',', ':'))
                 output.write(f"{key}={value}\n")

@@ -203,7 +203,7 @@ async fn task_titles_authorized_reads_restore_task_source_and_manual_name_after_
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             layer2_core::now_rfc3339(),
         )
         .await

@@ -7,7 +7,7 @@ pub(in crate::rest) async fn fixture() -> (
     ProviderBinding,
     BindingConversation,
 ) {
-    let (app, store) = app();
+    let (app, store) = app_with_tools(Some("https://gateway.example/mcp"));
     let path = "/api/v1/cmaeg/bindings/binding-reset";
     let response = app
         .clone()
@@ -65,13 +65,17 @@ pub(in crate::rest) async fn fixture() -> (
 
 #[tokio::test]
 async fn partition_reset_http_requires_management_authority_and_replays_receipt() {
-    let (app, _store, binding, mapping) = fixture().await;
+    let (app, store, binding, mapping) = fixture().await;
     let path = "/api/v1/cmaeg/bindings/binding-reset";
     let url = format!("{path}/conversations/oracle-partition/resets");
     let body = json!({"expected_agent_id":mapping.agent_id,"owner":binding.owner,"organization":false,"idempotency_binding_id":binding.binding_id,"request_digest":"a".repeat(64)});
     let key = "b".repeat(64);
-    let make = |authority| {
-        let mut req = request("POST", &url, Some(body.clone()), authority);
+    let make = |authority, receipt_only| {
+        let mut input = body.clone();
+        if receipt_only {
+            input["receipt_only"] = json!(true);
+        }
+        let mut req = request("POST", &url, Some(input), authority);
         req.headers_mut()
             .insert("idempotency-key", key.parse().unwrap());
         req
@@ -80,32 +84,69 @@ async fn partition_reset_http_requires_management_authority_and_replays_receipt(
         (None, StatusCode::UNAUTHORIZED),
         (Some(Authorization::none()), StatusCode::FORBIDDEN),
     ] {
-        assert_eq!(
-            app.clone().oneshot(make(auth)).await.unwrap().status(),
-            status
-        );
+        for receipt_only in [false, true] {
+            assert_eq!(
+                app.clone()
+                    .oneshot(make(auth.clone(), receipt_only))
+                    .await
+                    .unwrap()
+                    .status(),
+                status
+            );
+        }
     }
-    let first = app.clone().oneshot(make(Some(authority()))).await.unwrap();
+    let missing = app
+        .clone()
+        .oneshot(make(Some(authority()), true))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NO_CONTENT);
+    assert!(store
+        .conversation_reset_state(&binding.binding_id)
+        .await
+        .unwrap()
+        .receipts
+        .is_empty());
+    let inspection = |app: Router| async move {
+        let response = app
+            .oneshot(request(
+                "GET",
+                "/api/v1/cmaeg/bindings/binding-reset/conversations/oracle-partition",
+                None,
+                Some(authority()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        json_body(response).await
+    };
+    assert_eq!(
+        inspection(app.clone()).await["reset_advice"],
+        json!({"eligible":true,"reason":null})
+    );
+    let first = app
+        .clone()
+        .oneshot(make(Some(authority()), false))
+        .await
+        .unwrap();
     let status = first.status();
     let first = json_body(first).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["incarnation"], 1);
     assert_eq!(first["conversation_id"], "oracle-partition");
-    let second = app.clone().oneshot(make(Some(authority()))).await.unwrap();
-    assert_eq!(json_body(second).await, first);
-    let inspection = app
+    let second = app
         .clone()
-        .oneshot(request(
-            "GET",
-            &format!("{path}/conversations/oracle-partition"),
-            None,
-            Some(authority()),
-        ))
+        .oneshot(make(Some(authority()), true))
         .await
         .unwrap();
-    let inspection = json_body(inspection).await;
+    assert_eq!(json_body(second).await, first);
+    let inspection = inspection(app).await;
     assert_eq!(inspection["incarnation"], 1);
     assert_eq!(inspection["agent_id"], first["successor_agent_id"]);
+    assert_eq!(
+        inspection["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_mapping_missing"})
+    );
 }
 
 #[tokio::test]

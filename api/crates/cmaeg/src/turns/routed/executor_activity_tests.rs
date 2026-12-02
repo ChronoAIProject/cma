@@ -16,6 +16,105 @@ use serde_json::json;
 use std::sync::Arc;
 
 #[tokio::test]
+async fn historical_recovery_does_not_reclaim_terminal_or_expired_uncertain_targets() {
+    use std::sync::atomic::Ordering;
+
+    for phase in [Phase::Prepared, Phase::Starting, Phase::Unknown] {
+        let setup = Setup::new(supported()).await;
+        let mut lease = setup.prepared().await;
+        setup
+            .journal()
+            .transition(&mut lease, phase.clone())
+            .await
+            .unwrap();
+        setup.journal().release(&mut lease).await.unwrap();
+        setup
+            .server
+            .memory
+            .clock
+            .store(fixture::NOW + 900, Ordering::SeqCst);
+
+        // Settle the proven pre-start expiry once, leaving the uncertain
+        // starts untouched. Both records are still discoverable after restart.
+        if phase == Phase::Prepared {
+            assert!(matches!(
+                setup.dispatch().await.unwrap(),
+                DispatchOutcome::Terminal(Phase::Refused { .. })
+            ));
+        }
+        let original = stored(&setup).await;
+        let http = HttpServer::start().await;
+        let recovered = setup
+            .server
+            .store()
+            .recover_all_page(None, 32)
+            .await
+            .unwrap();
+        assert!(recovered
+            .plans
+            .iter()
+            .any(|plan| plan.identity == setup.plan.identity));
+        for _ in 0..2 {
+            let (runner, mut sends, work) = executor(&setup, &http);
+            let runner = runner.with_legacy_recovery_pacing();
+            assert!(matches!(runner.execute(&work).await, Disposition::Settled));
+            assert!(sends.try_recv().is_err());
+        }
+        let retained = stored(&setup).await;
+        assert_eq!(retained.phase, original.phase);
+        assert_eq!(retained.ownership, original.ownership, "{phase:?}");
+        assert!(http.seen().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn historical_authority_denial_is_paced_and_accepted_response_remains_replayable() {
+    use std::sync::atomic::Ordering;
+
+    let setup = Setup::new(supported()).await;
+    let DispatchOutcome::Replay {
+        mut lease,
+        response_id,
+        ..
+    } = setup.dispatch().await.unwrap()
+    else {
+        panic!("accepted response");
+    };
+    setup.journal().release(&mut lease).await.unwrap();
+    setup
+        .server
+        .memory
+        .clock
+        .store(fixture::NOW + 900, Ordering::SeqCst);
+    setup.current.revoke_at.store(0, Ordering::SeqCst);
+    let original = stored(&setup).await;
+    let http = HttpServer::start().await;
+    let (runner, mut sends, work) = executor(&setup, &http);
+    let runner = runner.with_legacy_recovery_pacing();
+    let calls = setup.current.calls.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        assert!(matches!(runner.execute(&work).await, Disposition::Settled));
+    }
+    assert_eq!(setup.current.calls.load(Ordering::SeqCst), calls + 1);
+    assert_eq!(stored(&setup).await.ownership, original.ownership);
+    assert!(http.seen().is_empty());
+    assert!(sends.try_recv().is_err());
+
+    setup.current.revoke_at.store(usize::MAX, Ordering::SeqCst);
+    let DispatchOutcome::Replay {
+        lease: mut recovered_lease,
+        response_id: recovered,
+        ..
+    } = setup.dispatch().await.unwrap()
+    else {
+        panic!("accepted response remains available");
+    };
+    assert_eq!(recovered, response_id);
+    setup.journal().release(&mut recovered_lease).await.unwrap();
+    assert_eq!(setup.port.starts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn expired_terminal_repairs_failed_activity_after_restart_and_queued_replay() {
     use std::sync::atomic::Ordering;
     let record = uuid::Uuid::new_v4().to_string();
@@ -92,6 +191,30 @@ async fn expired_terminal_repairs_failed_activity_after_restart_and_queued_repla
     );
     let http = HttpServer::start().await;
     let (runner, mut rx, work) = executor(&setup, &http);
+    let runner = runner.with_legacy_recovery_pacing();
+    let bucket_id = activity_records
+        .memory
+        .rows
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    activity_records.fault(bucket_id, false, false);
+    let ownership = stored(&setup).await.ownership;
+    assert!(matches!(runner.execute(&work).await, Disposition::Settled));
+    let before_retry = restored.latest(&owner, &record).await.unwrap();
+    let consumer = before_retry.items[0]
+        .consumers
+        .iter()
+        .find(|consumer| consumer.consumer_id == consumer_id)
+        .unwrap();
+    assert_eq!(consumer.state, ConsumerState::Queued);
+    assert_eq!(stored(&setup).await.ownership, ownership);
+    assert!(rx.try_recv().is_err());
+    let (runner, mut rx, work) = executor(&setup, &http);
+    let runner = runner.with_legacy_recovery_pacing();
     for _ in 0..2 {
         assert!(matches!(runner.execute(&work).await, Disposition::Settled));
         restored

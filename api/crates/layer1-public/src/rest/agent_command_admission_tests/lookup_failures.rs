@@ -101,6 +101,9 @@ async fn lookup_failure_preserves_recovery_of_an_ambiguous_committed_command() {
     let test = fixture().await;
     let body = Some(json!({"text":"one"}));
     test.commands.unknown.store(true, Ordering::SeqCst);
+    test.commands
+        .lose_recovery_read
+        .store(true, Ordering::SeqCst);
     assert_eq!(
         agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
             .await
@@ -109,17 +112,15 @@ async fn lookup_failure_preserves_recovery_of_an_ambiguous_committed_command() {
     );
     let original = records(&test).await;
     assert_eq!(original.len(), 1);
-    test.authority
-        .custody_unavailable
-        .store(true, Ordering::SeqCst);
     assert_eq!(
         agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
             .await
             .0,
         StatusCode::SERVICE_UNAVAILABLE
     );
-    test.authority
-        .custody_unavailable
+    assert_eq!(test.commands.reserves.load(Ordering::SeqCst), 1);
+    test.commands
+        .lookup_unavailable
         .store(false, Ordering::SeqCst);
     assert_eq!(
         agents_tests::json_response(&test.router, request("admin", "input", "one", body)).await,

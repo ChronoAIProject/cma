@@ -1,44 +1,22 @@
 import { Picker } from '../ui/Picker';
-import { useCallback, useEffect, useState } from 'react';
-import type { ActivityAction, ActivitySummary } from '@cma/client';
-import { Badge } from '../ui/Badge';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
+  type ActivitySummary,
+} from '@cma/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
-import { Table, TableCell } from '../ui/Table';
 import { IconSearchOutline16 } from '../ui/icons';
-import type { StatusTone } from '../vocabulary/status';
+import { ActivityRecords, CHANNELS, actorLabel } from './ActivityRecords';
+import { activityDateRangeError, type ActivityFilters } from './activityFilters';
+import { OUTCOMES } from './activityResult';
 import type { OperatorClient } from './client';
-import { FailureNotice, RecordControls, Timestamp, stateWord, useRecords } from './records';
+import { stateWord } from './records';
 
-const COLUMNS = [
-  { header: 'Time (SGT)' },
-  { header: 'Actor' },
-  { header: 'Action' },
-  { header: 'Target' },
-  { header: 'Outcome' },
-  { header: 'Code' },
-];
-
-// A refusal is the platform declining as designed; a failure is something broken.
-const OUTCOMES = {
-  succeeded: { label: 'Succeeded', tone: 'neutral' },
-  refused: { label: 'Refused', tone: 'warning' },
-  failed: { label: 'Failed', tone: 'error' },
-} as const satisfies Record<
-  ActivitySummary['outcome']['status'],
-  { readonly label: string; readonly tone: StatusTone }
->;
-
-function actionWord(action: ActivityAction): string {
-  return action.charAt(0).toUpperCase() + action.slice(1);
-}
-
-function actorLabel(row: ActivitySummary): string {
-  if (row.actor === null) return 'No actor recorded';
-  const name = row.actor_name?.trim();
-  if (name) return name;
-  return row.actor_reference ? `Unresolved actor · ${row.actor_reference}` : 'Unresolved actor';
-}
+const ENTRY_CHANNEL_LABEL = 'Entry channel';
+const REQUEST_RESULT_LABEL = 'Request result';
 
 const actions: readonly ActivityAction[] = [
   'authenticate',
@@ -64,11 +42,36 @@ export function Activity({
 }) {
   const [actor, setActor] = useState('');
   const [action, setAction] = useState<ActivityAction | 'audit' | ''>('audit');
-  const [filters, setFilters] = useState({ actor, action });
+  const [channel, setChannel] = useState<ActivityChannel | ''>('');
+  const [outcome, setOutcome] = useState<ActivityResult | ''>('');
+  const [from, setFrom] = useState('');
+  const [before, setBefore] = useState('');
+  const [filters, setFilters] = useState<ActivityFilters>({
+    actor,
+    action,
+    channel,
+    result: outcome,
+    from,
+    before,
+  });
+  const [resultStatus, setResultStatus] = useState('');
   const [search, setSearch] = useState('');
   const [reply, setReply] = useState<{ text: string; options?: readonly ActorOption[] }>();
   const [selection, setSelection] = useState<ActorOption>();
   const [recent, setRecent] = useState<readonly ActorOption[]>([]);
+  const clearActorData = useCallback(() => {
+    setActor('');
+    setSearch('');
+    setReply(undefined);
+    setSelection(undefined);
+    setRecent([]);
+  }, []);
+  const rangeErrorId = useId();
+  const fromInput = useRef<HTMLInputElement>(null);
+  const rangeError = activityDateRangeError(from, before);
+  const rangeInvalid = rangeError !== undefined;
+  const rangeDescribedBy = rangeInvalid ? rangeErrorId : undefined;
+  const filterKey = JSON.stringify(filters);
   const text = search.trim();
   const bytes = new TextEncoder().encode(text).length;
   const searching = canSearchActors && bytes >= 2 && bytes <= 128;
@@ -120,11 +123,29 @@ export function Activity({
     <section aria-label="Operator activity">
       <h2>Activity</h2>
       <p>Newest recorded first.</p>
+      <p>
+        Actor identifies who made the request. The target may belong to a different owner. The entry
+        channel shows how the request reached CMA.
+      </p>
       <form
         className="operator-filters"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          setFilters({ actor, action });
+          if (rangeError !== undefined) {
+            fromInput.current?.focus();
+            return;
+          }
+          const nextFilters: ActivityFilters = {
+            actor,
+            action,
+            channel,
+            result: outcome,
+            from,
+            before,
+          };
+          if (JSON.stringify(nextFilters) !== filterKey) setResultStatus('');
+          setFilters(nextFilters);
         }}
       >
         <label className="operator-field">
@@ -167,97 +188,74 @@ export function Activity({
             ]}
           />
         </label>
+        <label className="operator-field">
+          <span>{ENTRY_CHANNEL_LABEL}</span>
+          <Picker
+            label={ENTRY_CHANNEL_LABEL}
+            value={channel}
+            onChange={(choice) => setChannel(choice as ActivityChannel | '')}
+            options={[
+              { value: '', label: 'All channels' },
+              ...Object.entries(CHANNELS).map(([value, label]) => ({ value, label })),
+            ]}
+          />
+        </label>
+        <label className="operator-field">
+          <span>{REQUEST_RESULT_LABEL}</span>
+          <Picker
+            label={REQUEST_RESULT_LABEL}
+            value={outcome}
+            onChange={(choice) => setOutcome(choice as ActivityResult | '')}
+            options={[
+              { value: '', label: 'All results' },
+              ...Object.entries(OUTCOMES).map(([value, { label }]) => ({ value, label })),
+            ]}
+          />
+        </label>
+        <label className="operator-field">
+          <span>Recorded from (SGT)</span>
+          <Input
+            ref={fromInput}
+            type="datetime-local"
+            value={from}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
+            onChange={(event) => setFrom(event.target.value)}
+          />
+        </label>
+        <label className="operator-field">
+          <span>Recorded before (SGT)</span>
+          <Input
+            type="datetime-local"
+            value={before}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
+            onChange={(event) => setBefore(event.target.value)}
+          />
+        </label>
         <Button type="submit" icon={<IconSearchOutline16 />}>
           Apply filters
         </Button>
+        {rangeError === undefined ? null : (
+          <p id={rangeErrorId} className="operator-failure" role="alert">
+            {rangeError}
+          </p>
+        )}
       </form>
-      <ActivitySummarys
-        key={JSON.stringify(filters)}
+      {filters.action === 'audit' ? (
+        <p>Audit events hides successful reads. Choose All actions to include them.</p>
+      ) : null}
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {resultStatus}
+      </p>
+      <ActivityRecords
+        key={filterKey}
         client={client}
         filters={filters}
         onItemsLoaded={rememberActors}
+        onAccessDenied={clearActorData}
+        onStatusChange={setResultStatus}
       />
     </section>
-  );
-}
-
-function ActivitySummarys({
-  client,
-  filters,
-  onItemsLoaded,
-}: {
-  readonly client: OperatorClient;
-  readonly filters: { readonly actor: string; readonly action: ActivityAction | 'audit' | '' };
-  readonly onItemsLoaded: (items: readonly ActivitySummary[]) => void;
-}) {
-  const load = useCallback(
-    (cursor: string | undefined, signal: AbortSignal) =>
-      client.admin.listActivitySummary({
-        cursor,
-        signal,
-        limit: 50,
-        actor: filters.actor || undefined,
-        action: filters.action === 'audit' ? undefined : filters.action || undefined,
-        excludeSuccessfulReads: filters.action === 'audit' || undefined,
-      }),
-    [client, filters],
-  );
-  const records = useRecords(load, { retainOnError: false });
-  useEffect(() => {
-    if (records.page !== undefined) onItemsLoaded(records.page.items);
-  }, [records.page, onItemsLoaded]);
-  const count = records.page?.items.length ?? 0;
-  return (
-    <>
-      <RecordControls
-        {...records}
-        position={
-          records.page && !records.loading ? (
-            <span role="status">
-              Page {records.pageNumber} ·{' '}
-              {count === 0
-                ? '0 records'
-                : `Records ${records.offset + 1}–${records.offset + count}`}{' '}
-              · {records.next ? 'More records available' : 'Last page'}
-            </span>
-          ) : undefined
-        }
-      />
-      <FailureNotice failure={records.error} />
-      <Table
-        label="Activity"
-        placement="operator-table"
-        columns={COLUMNS}
-        loading={records.loading}
-        loadingLabel={records.page === undefined ? 'Loading records' : 'Refreshing records'}
-        empty={records.page === undefined ? undefined : 'No records match these filters.'}
-      >
-        {/* The API cursor orders each page by recorded time, then record ID. */}
-        {records.page?.items.map((row) => (
-          <tr key={row.id}>
-            <TableCell>
-              <Timestamp value={row.at} />
-            </TableCell>
-            <TableCell>{actorLabel(row)}</TableCell>
-            <TableCell>{actionWord(row.action)}</TableCell>
-            <TableCell>
-              {row.target === null ? null : row.target.kind === 'subject' ? (
-                <>User {row.target_name?.trim() || 'Name unavailable'}</>
-              ) : (
-                <>
-                  {row.target.kind} <code className="operator-id">{row.target.id}</code>
-                </>
-              )}
-            </TableCell>
-            <TableCell>
-              <Badge tone={OUTCOMES[row.outcome.status].tone}>
-                {OUTCOMES[row.outcome.status].label}
-              </Badge>
-            </TableCell>
-            <TableCell mono>{'code' in row.outcome ? row.outcome.code : null}</TableCell>
-          </tr>
-        ))}
-      </Table>
-    </>
   );
 }

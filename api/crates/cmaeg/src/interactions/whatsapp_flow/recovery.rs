@@ -1,11 +1,44 @@
 //! Consumed cards are the encrypted outbox: no second write is needed for discoverability.
 use super::super::{Error, InteractionStore};
-use cmaeg_core::seal::{open_consumer_interaction, open_interaction};
+use serde::Deserialize;
+use std::borrow::Cow;
+
 #[derive(Default)]
 pub(crate) struct RecoveryPage {
     pub cards: Vec<(String, String)>,
     pub next: Option<String>,
 }
+
+#[derive(Deserialize)]
+struct PhaseProbe<'a> {
+    #[serde(default, borrow)]
+    phase: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct PendingProbe {
+    #[serde(default)]
+    admitted: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct WhatsappFlowProbe<'a> {
+    #[serde(default, borrow)]
+    phase: Option<PhaseProbe<'a>>,
+    #[serde(default)]
+    pending: Option<PendingProbe>,
+}
+
+#[derive(Deserialize)]
+struct RecoveryProbe<'a> {
+    #[serde(default)]
+    expires_at: Option<i64>,
+    #[serde(default)]
+    superseded: bool,
+    #[serde(default, borrow)]
+    native_whatsapp_flow: Option<WhatsappFlowProbe<'a>>,
+}
+
 impl InteractionStore {
     pub(crate) async fn whatsapp_flow_recovery_page(
         &self,
@@ -13,22 +46,27 @@ impl InteractionStore {
     ) -> Result<RecoveryPage, Error> {
         let records = self.channels.clone().whatsapp_flows();
         let rows = records
-            .list(None, after, 32)
+            .list_discovery(None, after, 32)
             .await
             .map_err(|_| Error::Unavailable)?;
         let mut result = RecoveryPage {
             cards: vec![],
-            next: (rows.len() == 32).then(|| rows.last().unwrap().record_id.clone()),
+            next: (rows.len() == 32).then(|| rows.last().unwrap().head.record_id.clone()),
         };
         let mut previous = after.map(str::to_owned);
         if rows.len() > 32 {
             return Err(Error::Unavailable);
         }
-        for head in rows {
+        for entry in rows {
+            let head = entry.head;
             if previous.as_ref().is_some_and(|p| head.record_id <= *p) {
                 return Err(Error::Unavailable);
             }
             previous = Some(head.record_id.clone());
+            // Prepared cards start at v1 with pending=None; ConfirmedUnbound/pending require v>=2.
+            if entry.is_replica || head.version < 2 {
+                continue;
+            }
             let url = records
                 .record_url(&head.record_id)
                 .map_err(|_| Error::Unavailable)?;
@@ -37,32 +75,32 @@ impl InteractionStore {
                 Err(crate::records::RecordError::NotFound) => continue,
                 Err(_) => return Err(Error::Unavailable),
             };
-            let Ok(opened) = open_interaction(&self.keys, &head.record_id, &row.blob)
-                .or_else(|_| open_consumer_interaction(&self.keys, &head.record_id, &row.blob))
-            else {
+            let Ok((bytes, named)) = self.open_card_blob(&head.record_id, &row.blob) else {
                 continue;
             };
-            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&opened.payload) else {
+            let Ok(probe) = serde_json::from_slice::<RecoveryProbe<'_>>(&bytes) else {
                 continue;
             };
-            if value
-                .get("native_whatsapp_flow")
-                .is_none_or(serde_json::Value::is_null)
+            let Some(flow) = probe.native_whatsapp_flow else {
+                continue;
+            };
+            let confirmed_unbound = flow.phase.as_ref().and_then(|phase| phase.phase.as_deref())
+                == Some("confirmed_unbound");
+            let pending_unadmitted = flow.pending.and_then(|p| p.admitted) == Some(false);
+            if probe.superseded
+                || probe
+                    .expires_at
+                    .is_none_or(|expires| expires <= super::super::now())
+                || (!confirmed_unbound && !pending_unadmitted)
             {
                 continue;
             }
-            if value
-                .get("expires_at")
-                .and_then(serde_json::Value::as_i64)
-                .is_some_and(|expires| expires <= super::super::now())
-            {
-                continue;
-            }
-            let (card, _) = match self.load_whatsapp_flow(&head.record_id).await {
-                Ok(card) => card,
-                Err(Error::Denied) => continue,
-                Err(e) => return Err(e),
-            };
+            let (card, _) =
+                match self.decode_whatsapp_flow_card(&head.record_id, &bytes, named, row.version) {
+                    Ok(card) => card,
+                    Err(Error::Denied) => continue,
+                    Err(e) => return Err(e),
+                };
             if card.owner != head.owner {
                 continue;
             }

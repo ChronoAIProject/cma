@@ -116,29 +116,43 @@ impl MetricsWorkers {
         if self.store.view_policy.allocation_rollups_enabled {
             let worker = self.clone();
             let signal = shutdown.subscribe();
-            shutdown.push(tokio::spawn(async move {
-                tokio::select! { _ = crate::shutdown::signalled(signal) => {},
-                _ = worker.maintain_allocation_history() => {} }
-            }));
+            shutdown.push(
+                "allocation_history",
+                tokio::spawn(async move {
+                    tokio::select! { _ = crate::shutdown::signalled(signal) => {},
+                    _ = worker.maintain_allocation_history() => {} }
+                }),
+            );
         }
         for slot in 0..self.store.budgets.workers {
             let worker = self.clone();
             let signal = shutdown.subscribe();
-            shutdown.push(tokio::spawn(async move {
+            shutdown.push("sandbox_metrics_reports", tokio::spawn(async move {
                 tokio::select!{_ = crate::shutdown::signalled(signal)=>{},_ = layer2_core::diagnostic_context::DiagnosticContext::background("metrics").scope(worker.reports(slot))=>{}}
             }));
         }
+        let worker = self.clone();
+        let signal = shutdown.subscribe();
+        shutdown.push(
+            "sandbox_metrics_retire_reports",
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = crate::shutdown::signalled(signal) => {},
+                    _ = worker.retire_reports() => {},
+                }
+            }),
+        );
         if self.store.view_policy.enabled && self.store.view_policy.warm_enabled {
             let worker = self.clone();
             let signal = shutdown.subscribe();
-            shutdown.push(tokio::spawn(async move {
+            shutdown.push("sandbox_metrics_warm_views", tokio::spawn(async move {
                 tokio::select! { _ = crate::shutdown::signalled(signal) => {}, _ = worker.warm_views() => {} }
             }));
         }
         if self.measured.is_some() {
             let worker = self.clone();
             let signal = shutdown.subscribe();
-            shutdown.push(tokio::spawn(async move {
+            shutdown.push("sandbox_metrics_measured_evidence", tokio::spawn(async move {
                 tokio::select! { _ = crate::shutdown::signalled(signal) => {}, _ = worker.measured_evidence() => {} }
             }));
         }
@@ -146,7 +160,7 @@ impl MetricsWorkers {
             for task in ["observer", "rollups", "replay", "diagnostics"] {
                 let worker = self.clone();
                 let signal = shutdown.subscribe();
-                shutdown.push(tokio::spawn(async move {
+                shutdown.push(task, tokio::spawn(async move {
                     tokio::select!{_ = crate::shutdown::signalled(signal)=>{},_ = layer2_core::diagnostic_context::DiagnosticContext::background("metrics").with_phase(task).scope(worker.background(task))=>{}}
                 }));
             }
@@ -236,7 +250,7 @@ pub(crate) async fn generate_fixture_with_collection(
 }
 
 #[cfg(test)]
-pub(crate) use source::collect_fixture;
+pub(crate) use source::{collect_fixture, replay_fixture};
 #[cfg(test)]
 pub(crate) use warmer::warm_fixture;
 

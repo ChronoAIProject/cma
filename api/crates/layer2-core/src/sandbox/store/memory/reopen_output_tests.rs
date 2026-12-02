@@ -60,7 +60,7 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
             &original.id,
             &guard,
             &mut assembly,
-            output(&guard, 1, Some(historical)),
+            &output(&guard, 1, Some(historical)),
             NOW.into(),
         )
         .await
@@ -95,7 +95,7 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
                 &original.id,
                 4,
                 &mut AgentMessageAssembly::default(),
-                output(&guard, 2, None),
+                &output(&guard, 2, None),
                 NOW.into()
             )
             .await,
@@ -110,7 +110,7 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
             &original.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 1, None),
+            &output(&guard, 1, None),
             NOW.into(),
         )
         .await
@@ -128,7 +128,7 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
             &original.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 2, None),
+            &output(&guard, 2, None),
             NOW.into(),
         )
         .await
@@ -159,7 +159,7 @@ async fn reopen_receipts_survive_failed_handshake_retry_and_final_publication() 
             &original.id,
             5,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 3, None),
+            &output(&guard, 3, None),
             NOW.into(),
         )
         .await
@@ -197,7 +197,7 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
             &agent.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 1, None),
+            &output(&guard, 1, None),
             NOW.into(),
         )
         .await
@@ -220,7 +220,7 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
                 &agent.id,
                 &stale,
                 &mut AgentMessageAssembly::default(),
-                output(&guard, 1, None),
+                &output(&guard, 1, None),
                 NOW.into()
             )
             .await
@@ -252,7 +252,7 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
             &agent.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 1, None),
+            &output(&guard, 1, None),
             NOW.into()
         )
         .await
@@ -282,7 +282,7 @@ async fn reopen_metadata_commits_in_order_without_publishing_the_generation() {
             &original.id,
             &guard,
             &mut assembly,
-            output(&guard, 1, Some(metadata.clone())),
+            &output(&guard, 1, Some(metadata.clone())),
             NOW.into(),
         )
         .await
@@ -302,7 +302,7 @@ async fn reopen_metadata_commits_in_order_without_publishing_the_generation() {
             &original.id,
             &guard,
             &mut assembly,
-            output(&guard, 1, Some(metadata)),
+            &output(&guard, 1, Some(metadata)),
             NOW.into(),
         )
         .await
@@ -368,7 +368,7 @@ async fn source_less_reopen_metadata_drops_the_prior_generation_receipt() {
             &original.id,
             &guard,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::SignInRequired {
+            &ConversationUpdate::SignInRequired {
                 url: "https://example.invalid/sign-in".into(),
                 code: None,
                 message: None,
@@ -408,7 +408,7 @@ async fn source_less_reopen_metadata_drops_the_prior_generation_receipt() {
             &original.id,
             5,
             &mut AgentMessageAssembly::default(),
-            output(&guard, 1, None),
+            &output(&guard, 1, None),
             NOW.into(),
         )
         .await
@@ -425,4 +425,47 @@ async fn source_less_reopen_metadata_drops_the_prior_generation_receipt() {
             .cursor,
         1
     );
+}
+
+#[tokio::test]
+async fn reopen_borrowed_retry_records_admitted_retained_effect_without_cloning() {
+    use layer3_adapter::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+
+    let (fixture, guard) = fixture().await;
+    let original = &fixture.agents[0];
+    let recorder = DurableAgentUpdateRecorder::new(Arc::new(fixture.store.clone()));
+    let root = IngressBudget::new(64 * 1024);
+    let plan = |n| AllocationPlan::new("reopen retained effect", &[n]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root,
+        ClassBounds::new(64 * 1024, plan(8192), plan(8192)).unwrap(),
+    )
+    .unwrap();
+    let update =
+        ConversationUpdate::RetainedEffect(layer3_adapter::RuntimeOutputUpdate::from_admitted(
+            policy
+                .reserve(IngressClass::Data, plan(4096))
+                .unwrap()
+                .initialize(|| output(&guard, 1, None)),
+        ));
+    let mut assembly = AgentMessageAssembly::default();
+    recorder
+        .record_reopen_update(&original.id, &guard, &mut assembly, &update, NOW.into())
+        .await
+        .unwrap();
+    recorder
+        .record_reopen_update(&original.id, &guard, &mut assembly, &update, NOW.into())
+        .await
+        .unwrap();
+    let checkpoint = fixture
+        .store
+        .agent_message_checkpoint(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint.version, 1);
+    assert_eq!(checkpoint.runtime_generation, guard.runtime_generation);
+    assert_eq!(checkpoint.output.as_ref().unwrap().cursor, 1);
 }

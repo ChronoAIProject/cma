@@ -17,6 +17,9 @@ on:
 
 permissions: {}
 
+env:
+  CMA_STAGING_AM_PROMOTION_HOLD: ${{ vars.CMA_STAGING_AM_PROMOTION_HOLD }}
+
 jobs:
   catch_up:
     if: >-

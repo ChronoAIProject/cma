@@ -125,11 +125,12 @@ export function AgentDetails({
         <AgentFiles
           key={`files:${detail.id}`}
           agentId={detail.id}
+          viewerId={viewerId}
           active={open}
           workingDirectory={agentWorkingDirectory(workingDirectory, detail)}
         />
         <AgentShareLinks key={`sharing:${detail.id}`} agentId={detail.id} active={open} />
-        <DetailsServiceAccess detail={detail} onOpenSandbox={onOpenSandbox} />
+        <DetailsServiceAccess detail={detail} owner={viewerId} onOpenSandbox={onOpenSandbox} />
         <SkillsSettings
           key={`skills:${detail.id}`}
           viewerId={viewerId}

@@ -13,12 +13,87 @@ import { displayQuantity, type Metric } from './model';
 import { sandboxCount } from './sandboxCount';
 import { combineAllocationCoverage, type AllocationCoverageEvidence } from './allocationCoverage';
 import { AllocationCoverageNote, AllocationCoverageStatus } from './AllocationCoverageStatus';
+import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdentity';
 
 const resources = {
   cpu: { label: 'CPU', unit: 'core-hours', field: 'cpu_core_hours' },
   memory: { label: 'Memory', unit: 'GiB-hours', field: 'memory_gib_hours' },
   disk: { label: 'Disk', unit: 'GiB-hours', field: 'disk_gib_hours' },
 } as const;
+
+/** Responsive y-axis label column width that stays readable on desktop and compact on mobile. */
+export function allocationYAxisWidth(chartWidth?: number): number {
+  if (!chartWidth || chartWidth <= 0) return 136;
+  return Math.max(96, Math.min(168, Math.floor(chartWidth * 0.38)));
+}
+
+function AllocationBarChart({
+  width,
+  height,
+  plotted,
+  resource,
+}: {
+  readonly width?: number;
+  readonly height?: number;
+  readonly plotted: ReturnType<typeof allocationComparisons>;
+  readonly resource: (typeof resources)[Metric];
+}) {
+  return (
+    <BarChart
+      width={width}
+      height={height}
+      data={plotted}
+      layout="vertical"
+      margin={{ top: 8, right: 24, bottom: 8, left: 0 }}
+      accessibilityLayer={false}
+    >
+      <CartesianGrid horizontal={false} stroke="var(--dsw-alias-border-l2)" strokeDasharray="3 3" />
+      <XAxis
+        type="number"
+        tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
+        tickLine={false}
+        axisLine={false}
+        tickFormatter={(value: number) =>
+          Intl.NumberFormat('en-SG', { notation: 'compact' }).format(value)
+        }
+      />
+      <YAxis
+        dataKey="id"
+        type="category"
+        width={allocationYAxisWidth(width)}
+        tickLine={false}
+        axisLine={false}
+        interval={0}
+        tick={({ x, y, payload }) => (
+          <AllocationLabel
+            x={Number(x)}
+            y={Number(y)}
+            name={plotted.find((row) => row.id === payload.value)?.name ?? String(payload.value)}
+          />
+        )}
+      />
+      <Tooltip
+        cursor={{ fill: 'var(--dsw-alias-interactive-bg-hover)' }}
+        labelFormatter={(value) => plotted.find((row) => row.id === value)?.name ?? value}
+        formatter={(value) => [displayQuantity(Number(value)), resource.unit]}
+        contentStyle={{
+          background: 'var(--dsw-alias-bg-layer-2)',
+          color: 'var(--dsw-alias-label-primary)',
+          borderColor: 'var(--dsw-alias-border-l2)',
+          borderRadius: 8,
+        }}
+      />
+      <Bar
+        dataKey="value"
+        name={resource.label}
+        fill="var(--dsw-alias-brand-primary)"
+        barSize={16}
+        radius={[0, 4, 4, 0]}
+        isAnimationActive={false}
+      />
+    </BarChart>
+  );
+}
 
 export function allocationComparisons(rows: readonly UsageMetricRow[], metric: Metric) {
   const groups = new Map<
@@ -52,6 +127,8 @@ export function AllocationChart({
   reportId,
   reportCoverage,
   active,
+  metric,
+  onMetricChange,
   onFailure,
 }: {
   readonly page?: UsageMetricPage;
@@ -60,9 +137,10 @@ export function AllocationChart({
   readonly reportId: string;
   readonly reportCoverage?: AllocationCoverageEvidence;
   readonly active: boolean;
+  readonly metric: Metric;
+  readonly onMetricChange: (metric: Metric) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
 }) {
-  const [metric, setMetric] = useState<Metric>('cpu');
   const [group, setGroup] = useState<'sandbox' | 'owner'>('sandbox');
   const id = useId();
   const [tableOpen, setTableOpen] = useState(false);
@@ -72,6 +150,12 @@ export function AllocationChart({
     [page?.items, metric],
   );
   const plotted = rows.slice(0, 8);
+  const coverageDetail =
+    rows.length > plotted.length
+      ? `Chart coverage includes only the ${plotted.length} Sandboxes with the largest allocation on this page. The data table includes every Sandbox on this page.`
+      : page && BigInt(page.total_count) > BigInt(rows.length)
+        ? 'Chart coverage includes only the Sandboxes on this page.'
+        : undefined;
   const byOwner = admin && group === 'owner';
   if (!rows.length && !admin) return null;
   return (
@@ -81,7 +165,6 @@ export function AllocationChart({
           <h3>Allocation by {group === 'owner' && admin ? 'owner' : 'Sandbox'}</h3>
           <p id={id} hidden={byOwner || !page}>
             {page?.items.length ?? 0} of {sandboxCount(page?.total_count)} on this page.
-            {rows.length > 8 ? ' Largest 8 shown; all page values are in the data table.' : ''}
           </p>
         </div>
         <div className="usage-metric-actions">
@@ -92,7 +175,7 @@ export function AllocationChart({
               value: value as Metric,
               label: item.label,
             }))}
-            onChange={setMetric}
+            onChange={onMetricChange}
           />
           {admin && (
             <Picker
@@ -134,69 +217,13 @@ export function AllocationChart({
             style={{ height: Math.max(240, plotted.length * 40 + 40) }}
           >
             <MeasuredChart className="usage-allocation-chart__canvas">
-              <BarChart
-                data={plotted}
-                layout="vertical"
-                margin={{ top: 8, right: 24, bottom: 8, left: 0 }}
-                accessibilityLayer={false}
-              >
-                <CartesianGrid
-                  horizontal={false}
-                  stroke="var(--dsw-alias-border-l2)"
-                  strokeDasharray="3 3"
-                />
-                <XAxis
-                  type="number"
-                  tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(value: number) =>
-                    Intl.NumberFormat('en-SG', { notation: 'compact' }).format(value)
-                  }
-                />
-                <YAxis
-                  dataKey="id"
-                  type="category"
-                  width={136}
-                  tickLine={false}
-                  axisLine={false}
-                  interval={0}
-                  tick={({ x, y, payload }) => (
-                    <AllocationLabel
-                      x={Number(x)}
-                      y={Number(y)}
-                      name={
-                        plotted.find((row) => row.id === payload.value)?.name ??
-                        String(payload.value)
-                      }
-                    />
-                  )}
-                />
-                <Tooltip
-                  cursor={{ fill: 'var(--dsw-alias-interactive-bg-hover)' }}
-                  labelFormatter={(value) => plotted.find((row) => row.id === value)?.name ?? value}
-                  formatter={(value) => [displayQuantity(Number(value)), resource.unit]}
-                  contentStyle={{
-                    background: 'var(--dsw-alias-bg-layer-2)',
-                    color: 'var(--dsw-alias-label-primary)',
-                    borderColor: 'var(--dsw-alias-border-l2)',
-                    borderRadius: 8,
-                  }}
-                />
-                <Bar
-                  dataKey="value"
-                  name={resource.label}
-                  fill="var(--dsw-alias-brand-primary)"
-                  barSize={16}
-                  radius={[0, 4, 4, 0]}
-                  isAnimationActive={false}
-                />
-              </BarChart>
+              <AllocationBarChart plotted={plotted} resource={resource} />
             </MeasuredChart>
           </div>
           <AllocationCoverageNote
             scope="Plotted Sandboxes"
             value={combineAllocationCoverage(plotted.map((row) => row.history))}
+            detail={coverageDetail}
           />
           <details
             className="usage-chart-data"
@@ -213,17 +240,32 @@ export function AllocationChart({
                   { header: 'Coverage' },
                 ]}
               >
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <TableCell>
-                      <span title={row.id}>{row.name}</span>
-                    </TableCell>
-                    <TableCell align="end">{displayQuantity(row.value)}</TableCell>
-                    <TableCell>
-                      <AllocationCoverageStatus value={row.history} />
-                    </TableCell>
-                  </tr>
-                ))}
+                {(() => {
+                  const chartDisambiguators = sandboxRowDisambiguators(
+                    rows.map((row) => ({ sandbox_id: row.id, name: row.name })),
+                  );
+                  return rows.map((row) => {
+                    const rowIdentity = sandboxRowIdentity(
+                      { sandbox_id: row.id, name: row.name },
+                      chartDisambiguators.get(row.id),
+                    );
+                    return (
+                      <tr key={row.id}>
+                        <TableCell>
+                          <span title={row.id}>{row.name}</span>
+                        </TableCell>
+                        <TableCell align="end">{displayQuantity(row.value)}</TableCell>
+                        <TableCell>
+                          <AllocationCoverageStatus
+                            value={row.history}
+                            scope="sandbox"
+                            context={`${rowIdentity} (allocation chart)`}
+                          />
+                        </TableCell>
+                      </tr>
+                    );
+                  });
+                })()}
               </Table>
             )}
           </details>

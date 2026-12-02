@@ -17,11 +17,15 @@ pub(in crate::store) async fn read(
 ) -> Result<AgentReplyPreview, SandboxStoreError> {
     let mut budget = PreviewBudget::new();
     match tokio::time::timeout(READ_DEADLINE, bounded(store, agent, &mut budget)).await {
-        Err(_) | Ok(Err(SandboxStoreError::AgentLogCapacityExceeded)) => {
-            Ok(AgentReplyPreview::Unavailable)
-        }
+        Err(_) => unavailable("deadline"),
+        Ok(Err(SandboxStoreError::AgentLogCapacityExceeded)) => unavailable("source_budget"),
         Ok(result) => result,
     }
+}
+
+fn unavailable(reason: &'static str) -> Result<AgentReplyPreview, SandboxStoreError> {
+    tracing::debug!(reason, "Agent reply preview unavailable");
+    Ok(AgentReplyPreview::Unavailable)
 }
 
 async fn bounded(
@@ -35,11 +39,12 @@ async fn bounded(
         .snapshot(true)
         .await
         .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-    let Some(source) = capture::preview(store, agent, &mut session, budget)
+    let source = match capture::preview(store, agent, &mut session, budget)
         .await
         .map_err(segment_error)?
-    else {
-        return Ok(AgentReplyPreview::Unavailable);
+    {
+        capture::PreviewSource::Legacy(result) => return Ok(result),
+        capture::PreviewSource::Segmented(source) => source,
     };
     let mut through = source.through();
     for _ in 0..4 {
@@ -76,13 +81,13 @@ async fn bounded(
         }
         through = first - 1;
     }
-    Ok(if through == 0 {
-        AgentReplyPreview::None {
+    if through == 0 {
+        Ok(AgentReplyPreview::None {
             source_through_seq: source.through(),
-        }
+        })
     } else {
-        AgentReplyPreview::Unavailable
-    })
+        unavailable("segmented_tail_limit")
+    }
 }
 
 async fn verify_message(

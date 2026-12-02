@@ -24,12 +24,14 @@ use self::support::{
 
 mod execution;
 mod failure_settlement;
+mod observations;
 mod prepare_recovery;
 mod prepared;
 mod profile;
 mod removal;
 mod setup;
 mod support;
+use self::observations::{INSPECTION_FAILURE, INVALID_RECEIPT};
 pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
 const WORK_BATCH_SIZE: u16 = 50;
@@ -144,16 +146,20 @@ impl WorkspaceWorker {
         }
         let (sandbox, runtime) = match self.runtime(&workspace).await {
             Ok(value) => value,
-            Err(failure) => return self.handle_failure(workspace, failure, now).await,
+            Err(failure) => {
+                return self
+                    .handle_failure(workspace, failure.observed(INSPECTION_FAILURE), now)
+                    .await;
+            }
         };
         let request = workspace.original_prepare_request()?;
         layer2_core::sandbox::store::WorkAuthority::current()?;
-        match self
+        let call = self
             .dependencies
             .adapter
-            .prepare_workspace(&runtime, &request)
-            .await
-        {
+            .prepare_workspace(&runtime, &request);
+        let (reply, observation) = self.observe_prepare_rpc(call).await;
+        match reply {
             Ok(receipt) if valid_prepare_receipt(&request, &receipt, &workspace.path) => {
                 let mut next = workspace;
                 if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
@@ -167,23 +173,37 @@ impl WorkspaceWorker {
                     .is_err()
                 {
                     return self
-                        .handle_failure(next, WorkerFailure::invalid_receipt(), now)
+                        .handle_failure(next, WorkerFailure::invalid_prepare_receipt(), now)
                         .await;
                 }
                 self.advance(next, WorkspaceWorkStep::Setup, now).await
             }
             Ok(_) => {
-                self.handle_failure(workspace, WorkerFailure::invalid_receipt(), now)
+                self.handle_failure(workspace, WorkerFailure::invalid_prepare_receipt(), now)
                     .await
             }
             Err(error) => {
-                self.handle_prepare_failure(workspace, failure(error), now, &sandbox)
-                    .await
+                self.handle_prepare_failure(
+                    workspace,
+                    failure(error).observed_rpc(observation, observations::Stage::PrepareRpc),
+                    now,
+                    &sandbox,
+                )
+                .await
             }
         }
     }
 
     async fn remove(&self, workspace: Workspace, now: SystemTime) -> Result<(), SandboxStoreError> {
+        let parent = self
+            .dependencies
+            .store
+            .get_sandbox(&workspace.sandbox_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
+            return self.handle_failure(workspace, failure, now).await;
+        }
         match self.remove_child_agents(&workspace, now).await {
             Ok(true) => {}
             Ok(false) => {
@@ -203,6 +223,9 @@ impl WorkspaceWorker {
             .get_sandbox(&workspace.sandbox_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
+        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
+            return self.handle_failure(workspace, failure, now).await;
+        }
         // Retirement already removed the entire home. Never revive it merely to delete a directory.
         if parent.owner == workspace.owner
             && parent.status == SandboxStatus::Retired
@@ -264,15 +287,6 @@ impl WorkspaceWorker {
             .get_sandbox(&workspace.sandbox_id)
             .await
             .map_err(|_| WorkerFailure::retryable("sandbox store unavailable"))?
-            .filter(|sandbox| {
-                sandbox.owner == workspace.owner
-                    && sandbox.lifecycle.checkpoint_capture.is_none()
-                    && matches!(
-                        sandbox.status,
-                        SandboxStatus::Installing | SandboxStatus::Active
-                    )
-                    && sandbox.credential.delivered
-            })
             .ok_or_else(|| WorkerFailure::retryable("sandbox runtime is not ready"))?;
         let authorities = layer2_core::sandbox::store::WorkAuthority::current()
             .map_err(|_| WorkerFailure::retryable("Workspace work authority expired"))?;
@@ -293,6 +307,41 @@ impl WorkspaceWorker {
             return Err(WorkerFailure::retryable(
                 "Workspace parent runtime authority changed",
             ));
+        }
+        if sandbox.owner == workspace.owner
+            && workspace.status == WorkspaceStatus::Preparing
+            && sandbox.lifecycle.checkpoint_capture.is_none()
+            && !sandbox.retirement_archive_pending()
+            && matches!(
+                sandbox.status,
+                SandboxStatus::Retiring | SandboxStatus::Retired
+            )
+        {
+            return Err(WorkerFailure::terminal(
+                "workspace_parent_retired",
+                "parent sandbox is retiring or retired",
+            ));
+        }
+        if sandbox.owner == workspace.owner
+            && workspace.status == WorkspaceStatus::Removing
+            && sandbox.lifecycle.checkpoint_capture.is_none()
+            && !sandbox.retirement_archive_pending()
+            && sandbox.status == SandboxStatus::Paused
+        {
+            return Err(WorkerFailure::terminal(
+                Workspace::REMOVAL_SANDBOX_PAUSED_CLASS,
+                Workspace::PAUSED_REMOVAL_RECOVERY,
+            ));
+        }
+        if sandbox.owner != workspace.owner
+            || sandbox.lifecycle.checkpoint_capture.is_some()
+            || !matches!(
+                sandbox.status,
+                SandboxStatus::Installing | SandboxStatus::Active
+            )
+            || !sandbox.credential.delivered
+        {
+            return Err(WorkerFailure::retryable("sandbox runtime is not ready"));
         }
         let inspection_started = std::time::Instant::now();
         let attached = super::runtime_attachment::adopt_bound_runtime(
@@ -321,15 +370,27 @@ impl WorkspaceWorker {
     ) -> Result<(), SandboxStoreError> {
         let expected = workspace.revision;
         let fence = claimed_fence(&workspace, &self.config.holder)?;
+        let from = workspace.work.step;
         workspace
             .work
             .advance(&self.config.holder, fence, step, rfc3339_at(now))
             .map_err(|_| SandboxStoreError::Conflict)?;
         workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        self.dependencies
+        let id = workspace.id.clone();
+        let result = self
+            .dependencies
             .store
             .save_workspace(expected, workspace)
-            .await
+            .await;
+        tracing::debug!(
+            workspace_id = %id,
+            step = ?from,
+            next_step = ?step,
+            claim_fence = fence,
+            store_result = authority::workspace_store_result(result.as_ref().err()),
+            "Workspace step publication ended"
+        );
+        result
     }
 
     async fn mark_ready(
@@ -357,16 +418,24 @@ impl WorkspaceWorker {
             .transition(WorkspaceStatus::Ready, stamp.clone(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let id = workspace.id.clone();
-        self.commit(
-            expected,
-            workspace,
-            stamp,
-            SandboxEventKind::WorkspaceReady {
-                workspace_id: id,
-                resolved_commit: commit,
-            },
-        )
-        .await
+        let result = self
+            .commit(
+                expected,
+                workspace,
+                stamp,
+                SandboxEventKind::WorkspaceReady {
+                    workspace_id: id.clone(),
+                    resolved_commit: commit,
+                },
+            )
+            .await;
+        tracing::debug!(
+            workspace_id = %id,
+            claim_fence = fence,
+            store_result = authority::workspace_store_result(result.as_ref().err()),
+            "Workspace Ready publication ended"
+        );
+        result
     }
 
     async fn mark_removed(

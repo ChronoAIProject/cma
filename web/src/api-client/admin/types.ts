@@ -121,9 +121,14 @@ const activityOutcome = tagged(
   },
   'status',
 );
+export const activityChannel = enumeration('web', 'api', 'cli', 'sdk', 'service', 'unknown');
+export type ActivityChannel = Output<typeof activityChannel>;
+export type ActivityResult = 'succeeded' | 'refused' | 'failed';
 const activityFields = {
   id: text,
   at: text,
+  /** Stored timestamp used for filtering and ordering. Older servers omit it. */
+  recorded_at: optional(text),
   actor: nullable(text),
   actor_name: optional(nullable(text)),
   actor_reference: optional(text),
@@ -131,8 +136,33 @@ const activityFields = {
   action: activityAction,
   target: nullable(activityTarget),
   outcome: activityOutcome,
+  channel: optional(activityChannel),
+  request_id: optional(text),
+  route: optional(text),
+  method: optional(text),
+  credential_kind: optional(text),
+  actor_scope: optional(text),
+  http_status: optional(integer),
 };
 export const activitySummary = object(activityFields);
 export type ActivitySummary = Output<typeof activitySummary>;
 export const activityRecord = object({ ...activityFields, detail: dictionary(text) });
 export type ActivityRecord = Output<typeof activityRecord>;
+
+const activityCoverage = object({
+  status: enumeration('unknown', 'partial'),
+  scope: enumeration('request_audit'),
+  retention_days: positiveInteger,
+  policy_retained_from: text,
+  effective_retention_verified: boolean,
+  gaps: array(text),
+});
+export type ActivityCoverage = Output<typeof activityCoverage>;
+
+export function activityPage<T>(parse: Parser<T>) {
+  return object({
+    items: array(parse),
+    next: nullable(text),
+    coverage: optional(activityCoverage),
+  });
+}

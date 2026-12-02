@@ -141,6 +141,10 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
             "CUSTOM",
             json!({"name": "cma.tool_output_reported", "value": {"toolCallId": call_id, "output": output}}),
         )],
+        AgentLogKind::ToolExitCodeReported { call_id, exit_code } => vec![make(
+            "CUSTOM",
+            json!({"name": "cma.tool_exit_code_reported", "value": {"toolCallId": call_id, "exit_code": exit_code}}),
+        )],
         AgentLogKind::ApprovalRequested {
             approval_id,
             action,
@@ -300,7 +304,7 @@ mod observation_tests {
                 "descriptionSource": "prompt_preview", "descriptionIsSetupPreview": true
             })
         );
-        let replay = serde_json::to_value(AgentEvent::from(entry)).unwrap();
+        let replay = serde_json::to_value(AgentEvent::try_from(entry).unwrap()).unwrap();
         assert_eq!(
             replay["kind"]["metadata"],
             json!({

@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
 import { Button } from '../ui/Button';
+import { focusLostToDocument } from '../ui/focus';
 import type { OperatorClient } from './client';
 import './BindingHolds.css';
 
 type ReadState = {
   readonly client: OperatorClient;
   readonly busy: boolean;
+  readonly explicit?: boolean;
   readonly data?: BindingHoldOverview;
   readonly error?: string;
   readonly denied?: boolean;
@@ -19,40 +21,48 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
   const active = useRef<AbortController | undefined>(undefined);
   const retryAt = useRef(0);
   const denied = useRef(false);
-  const refresh = useCallback(() => {
-    if (active.current || denied.current || Date.now() < retryAt.current) return;
-    const request = new AbortController();
-    active.current = request;
-    setState({ client, busy: true });
-    void client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }).then(
-      (data) => {
-        if (request.signal.aborted || active.current !== request) return;
-        active.current = undefined;
-        retryAt.current = 0;
-        setState({ client, busy: false, data });
-      },
-      (error: unknown) => {
-        if (request.signal.aborted || active.current !== request) return;
-        active.current = undefined;
-        denied.current = error instanceof ApiError && [401, 403].includes(error.status);
-        retryAt.current = Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
-        setState({
-          client,
-          busy: false,
-          denied: denied.current,
-          retryAt: retryAt.current,
-          error: denied.current
-            ? 'Current permission could not be confirmed. Check your account access to continue.'
-            : 'Runtime binding observations are unavailable. Refresh to check again.',
-        });
-      },
-    );
-  }, [client]);
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const refresh = useCallback(
+    (explicit = false) => {
+      if (active.current || denied.current || Date.now() < retryAt.current) return;
+      const request = new AbortController();
+      active.current = request;
+      setState({ client, busy: true, explicit });
+      void client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }).then(
+        (data) => {
+          if (request.signal.aborted || active.current !== request) return;
+          active.current = undefined;
+          retryAt.current = 0;
+          setState({ client, busy: false, explicit, data });
+        },
+        (error: unknown) => {
+          if (request.signal.aborted || active.current !== request) return;
+          active.current = undefined;
+          denied.current = error instanceof ApiError && [401, 403].includes(error.status);
+          retryAt.current =
+            Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
+          setState({
+            client,
+            busy: false,
+            explicit,
+            denied: denied.current,
+            retryAt: retryAt.current,
+            error: denied.current
+              ? 'Current permission could not be confirmed. Check your account access to continue.'
+              : 'Runtime binding observations are unavailable. Refresh to check again.',
+          });
+        },
+      );
+    },
+    [client],
+  );
 
   useEffect(() => {
     retryAt.current = 0;
     denied.current = false;
-    refresh();
+    restoreFocus.current = false;
+    refresh(false);
     return () => {
       active.current?.abort();
       active.current = undefined;
@@ -72,24 +82,64 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
 
   const current = state.client === client ? state : undefined;
   const data = current?.data;
+  const refreshDisabled = !current || current.busy || current.denied || waiting;
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    if (current?.denied) {
+      restoreFocus.current = false;
+      return;
+    }
+    if (refreshDisabled) return;
+    restoreFocus.current = false;
+    if (focusLostToDocument()) {
+      refreshButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [current?.denied, refreshDisabled]);
+
+  const showVisibleBusy = !current || current.busy;
+  const statusAnnouncement = showVisibleBusy
+    ? current?.explicit
+      ? 'Refreshing binding observations…'
+      : 'Reading binding observations…'
+    : !current.explicit
+      ? ''
+      : current.error
+        ? 'Binding observations refresh failed.'
+        : data
+          ? `Binding observations updated: ${data.observed_sandboxes} held (${data.reports.length} of ${data.registered_reporters} reporters, read at ${formatObservationTime(data.observed_at)}).${data.unavailable_reporters > 0 || data.truncated ? ' Some reporters unavailable.' : ''}`
+          : '';
   return (
     <section className="binding-holds" aria-label="Deferred runtime bindings">
       <header className="binding-holds__header">
         <h2>Deferred runtime bindings</h2>
         <div className="operator-actions">
           <Button
-            onClick={refresh}
-            disabled={!current || current.busy || current.denied || waiting}
+            ref={refreshButtonRef}
+            onClick={() => {
+              if (document.activeElement === refreshButtonRef.current) {
+                restoreFocus.current = true;
+              }
+              refresh(true);
+            }}
+            disabled={refreshDisabled}
           >
             Refresh binding observations
           </Button>
         </div>
       </header>
       <p className="operator-notice">
-        Observations from registered reporters may omit starting or unreachable processes. This view
-        does not establish deployment-wide health. Reading it does not retry a binding.
+        This diagnostic counts only Sandboxes whose runtime binding has been deferred. Registered
+        reporters may omit starting or unreachable processes. Reading this panel does not retry a
+        binding.
       </p>
-      {!current || current.busy ? <p role="status">Reading binding observations…</p> : null}
+      <p
+        className={showVisibleBusy ? undefined : 'sr-only'}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {statusAnnouncement}
+      </p>
       {current?.error && (
         <div className="operator-failure" role="alert">
           <p>{current.error}</p>
@@ -98,15 +148,18 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       )}
       {data && (
         <>
-          <p role="status">
-            <strong>{data.observed_sandboxes} observed Sandboxes</strong> · {data.reports.length} of{' '}
-            {data.registered_reporters} sampled reporters answered.
+          <p>
+            <strong>
+              {data.observed_sandboxes} {data.observed_sandboxes === 1 ? 'Sandbox' : 'Sandboxes'}{' '}
+              with deferred bindings
+            </strong>{' '}
+            · {data.reports.length} of {data.registered_reporters} sampled reporters answered.
           </p>
           <p className="operator-notice">
             Read at <ObservationTime value={data.observed_at} />. Refresh for a new observation.
           </p>
           {(data.unavailable_reporters > 0 || data.truncated) && (
-            <p className="binding-holds__incomplete" role="status">
+            <p className="binding-holds__incomplete">
               Incomplete observation. {data.unavailable_reporters} sampled reporters were
               unavailable.
               {data.truncated
@@ -180,8 +233,12 @@ const reasons: Record<BindingHold['reason'], string> = {
   refused: 'Refused',
 };
 
+function formatObservationTime(value: string): string {
+  return new Date(value).toLocaleString();
+}
+
 function ObservationTime({ value }: { readonly value: string }) {
-  return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
+  return <time dateTime={value}>{formatObservationTime(value)}</time>;
 }
 
 function groupHolds(data: BindingHoldOverview) {

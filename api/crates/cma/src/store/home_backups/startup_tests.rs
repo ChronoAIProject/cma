@@ -188,6 +188,7 @@ async fn production_connection_accepts_existing_credentials_without_backup_grant
             initial_settings: Default::default(),
             released: None,
             runtime_pointer_required: false,
+            startup_document_containment: false,
         },
     )
     .await;

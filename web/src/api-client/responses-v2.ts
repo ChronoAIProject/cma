@@ -10,14 +10,21 @@ import { eventStream } from './streaming.js';
 import { commandStreamInput } from './command-stream-input.js';
 import { conversationId, v2Request } from './responses-v2/requests.js';
 import { v2ResponseFrames } from './responses-v2/stream.js';
+import { submitResponseStream, type V2RecoveryNotice } from './responses-v2/recovery.js';
+export type { V2RecoveryNotice } from './responses-v2/recovery.js';
 import * as controls from './responses-v2/controls.js';
+import { readCommandReviews } from './responses-v2/command-review.js';
 import * as interruption from './responses-v2/interruption.js';
 import type { V2ResponseInterruptionRequest } from './responses-v2/interruption.js';
 import * as queuedCancellation from './responses-v2/queued-cancellation.js';
 import * as queuedInput from './responses-v2/queued-input.js';
 import type { V2QueuedInputRequest } from './responses-v2/queued-input-types.js';
 import type { V2QueuedCancellationRequest } from './responses-v2/queued-cancellation-types.js';
-import { v2CommandStatus, type V2ResponseControlRequest } from './responses-v2/controls-types.js';
+import {
+  v2CommandStatus,
+  type V2ControlReceiptRequest,
+  type V2ResponseControlRequest,
+} from './responses-v2/controls-types.js';
 import type { CommandOptions } from './resources.js';
 import {
   v2Capabilities,
@@ -44,6 +51,8 @@ export interface V2ResponseStreamOptions extends OperationOptions {
   /** Persist this key before sending. Retry explicitly with the same body/key after a lost reply. */
   readonly idempotencyKey?: string;
   readonly onReceipt?: (receipt: V2ResponseReceipt) => void | Promise<void>;
+  /** Observe the correlation and cursor of a bounded read-only recovery attempt. */
+  readonly onRecovery?: (notice: V2RecoveryNotice) => void | Promise<void>;
   readonly onEvent: (event: V2ResponseEvent) => void | Promise<void>;
 }
 export interface V2ReplayOptions extends Omit<V2ResponseStreamOptions, 'idempotencyKey'> {
@@ -80,6 +89,15 @@ export class ResponsesV2 {
   ) {
     return controls.submitControl(this.config, agentId, responseId, body, options);
   }
+  /** Observe the receipt for the original cancellation. A miss is indeterminate. */
+  lookupControlReceipt(
+    agentId: string,
+    responseId: string,
+    body: V2ControlReceiptRequest,
+    options: CommandOptions,
+  ) {
+    return controls.lookupControlReceipt(this.config, agentId, responseId, body, options);
+  }
   /** Cancel the exact active turn and admit a distinct next response atomically. */
   interruptWithInput(
     agentId: string,
@@ -88,6 +106,13 @@ export class ResponsesV2 {
     options: CommandOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
+  }
+  /** Owner-only parked Responses discovery, independent of turn history. */
+  listCommandReviews(
+    agentId: string,
+    options: OperationOptions & { readonly after?: string } = {},
+  ) {
+    return readCommandReviews(this.config, agentId, options);
   }
   /** One safe command-status poll. Completed control means delivery; inspect the target outcome separately. */
   readCommand(commandId: string, options: OperationOptions = {}) {
@@ -201,7 +226,11 @@ export class ResponsesV2 {
     return this.submit(`/api/v2/agents/${segment(id)}/responses`, body, options, id);
   }
   /** Look up the exact admitted input without submitting it. A miss is indeterminate. */
-  findAgentInputReceipt(id: string, body: CreateV2AgentResponseRequest, options: CommandOptions) {
+  findAgentInputReceipt(
+    id: string,
+    body: CreateV2AgentResponseRequest,
+    options: CommandOptions & { readonly requireJson?: boolean },
+  ) {
     input((value) => v2Request(value, id), body);
     const headers = responseKeyHeaders(options.idempotencyKey);
     if (headers === undefined) throw new ValidationError('Supply the original idempotency key');
@@ -253,31 +282,14 @@ export class ResponsesV2 {
     const { body: snapshot, headers } = commandStreamInput(body, options.idempotencyKey);
     input((value) => v2Request(value, agent), snapshot);
     const conversation = agent ?? conversationId(snapshot.conversation);
-    const stream = eventStream(
+    return submitResponseStream(
       this.config,
       path,
-      options,
-      (response, signal) =>
-        v2ResponseFrames(response, signal, {
-          conversation: conversation?.startsWith('agt_') ? conversation : undefined,
-          onReceipt: options.onReceipt,
-        }),
-      'Responses v2',
       snapshot,
       headers,
+      options,
+      conversation?.startsWith('agt_') ? conversation : undefined,
     );
-    let outcome: V2ResponseObject | undefined;
-    for await (const event of stream) {
-      await acknowledge(options, event);
-      if (
-        'response' in event &&
-        ['completed', 'failed', 'incomplete'].includes(event.response.status)
-      )
-        outcome = event.response;
-    }
-    if (outcome === undefined)
-      throw new ProtocolError('Responses stream returned no terminal resource');
-    return outcome;
   }
 }
 

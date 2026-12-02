@@ -258,10 +258,18 @@ async fn unrelated_unix_listeners_never_receive_a_desktop_credential() {
     let held = path.with_extension("held");
     let token = child.websocket_token().to_owned();
     let mut backend = None;
+    let mut stage = "rfb_listener_identity";
     let listener = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            if let Ok(listener) =
-                authenticate(&token, &files.path, leader, &files.token_map, &mut backend).await
+            if let Ok(listener) = authenticate(
+                &token,
+                &files.path,
+                leader,
+                &files.token_map,
+                &mut backend,
+                &mut stage,
+            )
+            .await
             {
                 return listener;
             }
@@ -278,11 +286,16 @@ async fn unrelated_unix_listeners_never_receive_a_desktop_credential() {
     );
     std::fs::rename(&path, &held).unwrap();
     let foreign = UnixListener::bind(&path).unwrap();
-    assert!(
-        authenticate(&token, &files.path, leader, &files.token_map, &mut backend)
-            .await
-            .is_err()
-    );
+    assert!(authenticate(
+        &token,
+        &files.path,
+        leader,
+        &files.token_map,
+        &mut backend,
+        &mut stage,
+    )
+    .await
+    .is_err());
     let (mut socket, _) = foreign.accept().await.unwrap();
     assert_eq!(socket.read(&mut [0; 1]).await.unwrap(), 0);
     assert!(connect(&generation, DISPLAY_URL).await.is_err());
@@ -314,11 +327,17 @@ async fn the_owned_proxy_cannot_publish_or_relay_a_foreign_backend() {
     .unwrap();
     let token = isolated_proxy.websocket_token();
     let mut backend = None;
-    assert!(
-        authenticate(token, &files.path, leader, &files.token_map, &mut backend)
-            .await
-            .is_err()
-    );
+    let mut stage = "rfb_listener_identity";
+    assert!(authenticate(
+        token,
+        &files.path,
+        leader,
+        &files.token_map,
+        &mut backend,
+        &mut stage,
+    )
+    .await
+    .is_err());
     assert!(backend.is_none());
     assert!(!files.path.join("token-ready").exists());
     assert_eq!(files.token_map.metadata().unwrap().len(), 0);
@@ -331,8 +350,15 @@ async fn the_owned_proxy_cannot_publish_or_relay_a_foreign_backend() {
     let token = child.websocket_token().to_owned();
     let binding = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            if let Ok(binding) =
-                authenticate(&token, &files.path, leader, &files.token_map, &mut backend).await
+            if let Ok(binding) = authenticate(
+                &token,
+                &files.path,
+                leader,
+                &files.token_map,
+                &mut backend,
+                &mut stage,
+            )
+            .await
             {
                 return binding;
             }

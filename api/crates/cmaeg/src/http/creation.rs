@@ -53,6 +53,7 @@ pub async fn recover_channel(
 }
 
 const CANCEL_CREATE_VERSION: u16 = 1;
+const CANCEL_CREATE_UNAVAILABLE: &str = "channel_create_cancellation_unavailable";
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct CancelCreateCapability {
@@ -136,15 +137,29 @@ pub(crate) async fn cancel_create(
         Ok(record_id) => record_id,
         Err(error) => return management_error(ManagementError::Invalid(error)),
     };
-    match state
+    let result = state
         .records
         .cancel_channel_create(&record_id, &owner, &state.master_keys)
-        .await
-    {
+        .await;
+    let outcome = match &result {
+        Ok(CancelCreate::FencedAbsent) => "creation_fenced_absent",
+        Ok(CancelCreate::RecordPresent) => "record_present",
+        Ok(CancelCreate::CreatePending) => "create_pending",
+        Err(_) => CANCEL_CREATE_UNAVAILABLE,
+    };
+    // Log after the storage decision. The release UUID correlates retries
+    // without adding the authenticated identity or storage error to the audit.
+    tracing::info!(
+        record_id = %record_id,
+        contract_version = CANCEL_CREATE_VERSION,
+        outcome,
+        "Channel create cancellation decided"
+    );
+    match result {
         Ok(CancelCreate::FencedAbsent) => no_store(
             Json(CancelCreateReceipt {
                 contract_version: CANCEL_CREATE_VERSION,
-                status: "creation_fenced_absent",
+                status: outcome,
                 record_id: record_id.to_string(),
                 owner: CancelCreateReceiptOwner {
                     issuer: owner.issuer,
@@ -158,17 +173,12 @@ pub(crate) async fn cancel_create(
             })
             .into_response(),
         ),
-        Ok(CancelCreate::RecordPresent) => no_store(problem(
+        Ok(CancelCreate::RecordPresent | CancelCreate::CreatePending) => no_store(problem(
             StatusCode::CONFLICT,
             ProblemCode::Conflict,
-            "record_present",
+            outcome,
         )),
-        Ok(CancelCreate::CreatePending) => no_store(problem(
-            StatusCode::CONFLICT,
-            ProblemCode::Conflict,
-            "create_pending",
-        )),
-        Err(error) => management_error(ManagementError::Record(error)),
+        Err(_) => cancellation_unavailable(),
     }
 }
 
@@ -176,6 +186,6 @@ fn cancellation_unavailable() -> Response {
     no_store(problem(
         StatusCode::SERVICE_UNAVAILABLE,
         ProblemCode::ProviderUnavailable,
-        "channel_create_cancellation_unavailable",
+        CANCEL_CREATE_UNAVAILABLE,
     ))
 }

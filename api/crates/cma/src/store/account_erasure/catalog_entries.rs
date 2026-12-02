@@ -1,5 +1,8 @@
 //! Explicit account record erasure policies.
 use super::{Entry, Erasure::*, InventorySet::*, KeyRule::*, ReferenceRule, Rule};
+use crate::store::resource_access::execution::erasure::{
+    ACTOR, EFFECTS, GRANTS, MEMBERS, OPERATIONS, OWNER, SANDBOX,
+};
 
 const LEGACY_OWNER_PATHS: &[&str] = &[
     "owner",
@@ -49,7 +52,7 @@ const LEGACY_HISTORY_PATHS: &[&str] = &[
 ];
 
 macro_rules! entry {
-    ($collection:literal, $($erasure:expr => $indexed:expr),+ $(,)?) => {
+    ($collection:expr, $($erasure:expr => $indexed:expr),+ $(,)?) => {
         Entry {
             collection: $collection,
             rules: &[$(Rule { erasure: $erasure, indexed: $indexed }),+],
@@ -82,6 +85,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("cma_document_artifacts", Owner(&["owner_subject", "audit_owner_subject"]) => true, Reference(ReferenceRule::Documents) => false),
     entry!("cma_document_quotas", ObjectAccounting => false),
     entry!("native_warm_pool_targets", Global => true),
+    entry!(crate::store::native_cold_pool_retirements::COLLECTION, Global => true),
     entry!("released_runtimes", Global => true),
     entry!("released_runtime_transitions", Global => true),
     entry!("cma_agent_manager_members", Global => true),
@@ -99,6 +103,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("agent_access_tools", Linked(Agents, &["agent_id"]) => true),
     entry!("agent_access_requests", Linked(Sandboxes, &["record.requester.sandbox_id"]) => true),
     entry!("agent_log", Linked(Agents, &["agent_id"]) => true),
+    entry!(crate::store::legacy_answer::COLLECTION, Owner(&["owner"]) => true),
     entry!("agent_log_heads", Linked(Agents, &["_id"]) => true),
     entry!("agent_log_segments", Linked(Agents, &["agent_id"]) => true),
     entry!("agent_log_publications", Linked(Agents, &["agent_id"]) => true),
@@ -206,14 +211,14 @@ pub(crate) const ERASURE: &[Entry] = &[
     // and the resource-derived `origin`, `target_ancestry` and `registration`
     // digests; whether those may be retained as pseudonymous evidence is the
     // owner's decision on #3296.
-    entry!("resource_execution_effects_v1", ProvenAbsentJson(&["record"]) => false),
-    entry!("resource_execution_grants_v1", ProvenAbsentJson(&["record"]) => false, ProvenAbsent(&["share_id"]) => false),
-    entry!("resource_execution_records_v1", ProvenAbsentJson(&["record"]) => false),
+    entry!(EFFECTS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
+    entry!(GRANTS, Owner(&[OWNER]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false, ProvenAbsent(&["share_id"]) => false),
+    entry!(MEMBERS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
     entry!("resource_policies", Linked(Sandboxes, &["_id"]) => true, Reference(ReferenceRule::Identities) => false),
-    entry!("resource_revocation_operations_v1", ProvenAbsentJson(&["record"]) => false),
+    entry!(OPERATIONS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
     entry!("resource_share_commands", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::ShareReceipts) => false, Reference(ReferenceRule::Identities) => false),
     entry!("resource_shares", Linked(Sandboxes, &["sandbox_id"]) => true, Reference(ReferenceRule::Shares) => true, Reference(ReferenceRule::Shares) => false, Reference(ReferenceRule::Identities) => false),
-    entry!("sandbox_admissions", OwnerKey(Subject) => true),
+    entry!("sandbox_admissions", OwnerKey(Subject) => true, Owner(&["_id.retirement_wake_owner"]) => true),
     entry!("sandbox_billing_state", Linked(Sandboxes, &["_id"]) => true, Owner(&["owner_id"]) => false),
     entry!("sandbox_colors", OwnerKey(Subject) => true),
     entry!("sandbox_controls", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::Identities) => false),

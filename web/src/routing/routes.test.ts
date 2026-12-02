@@ -36,6 +36,7 @@ const ROUTES: readonly AppRoute[] = [
   { kind: 'launch', launchId: 'lch_123' },
   { kind: 'operations' },
   { kind: 'usage' },
+  { kind: 'account_deletion' },
 ];
 
 describe('application routes', () => {
@@ -121,15 +122,12 @@ describe('application routes', () => {
   });
 });
 
-it('refuses direct Image Manager URLs while the portal is unavailable', () => {
+it('refuses direct Image Manager URLs after retirement', () => {
   expect(parseRoute('/image-manager')).toEqual({ kind: 'not_found', pathname: '/image-manager' });
   expect(parseRoute('/image-manager/images')).toEqual({
     kind: 'not_found',
     pathname: '/image-manager/images',
   });
-  const { result } = renderHook(() => useAppRouter());
-  act(() => result.current.navigate({ kind: 'image_manager' }));
-  expect(result.current.route).toEqual({ kind: 'not_found', pathname: '/image-manager' });
 });
 
 it.each(['/settings', '/settings/general', '/settings/usage'])(

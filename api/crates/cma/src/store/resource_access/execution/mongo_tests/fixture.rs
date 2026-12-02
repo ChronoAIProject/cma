@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::resource_access::*;
 use layer2_core::{Authorization, Caller, Capability, SubjectId};
-use mongodb::Client;
+use mongodb::{Client, Collection};
 use std::time::{Duration, SystemTime};
 
 pub(super) fn id(value: &str) -> wire::OpaqueId {
@@ -12,6 +12,10 @@ pub(super) fn digest(value: char) -> wire::Digest {
 }
 pub(super) fn generation(value: u64) -> wire::Generation {
     wire::Generation::new(value).unwrap()
+}
+
+pub(super) async fn read_row(collection: &Collection<Document>, id: &str) -> Document {
+    collection.find_one(doc! {"_id":id}).await.unwrap().unwrap()
 }
 
 pub(super) fn context(subject: &str) -> CallerContext {
@@ -75,6 +79,18 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub async fn new() -> Self {
+        Self::with_erasure_keys(false).await
+    }
+
+    pub(super) async fn with_erasure_keys(write_erasure_keys: bool) -> Self {
+        Self::build(write_erasure_keys, false).await
+    }
+
+    pub(super) async fn with_opener(write_erasure_keys: bool) -> Self {
+        Self::build(write_erasure_keys, true).await
+    }
+
+    async fn build(write_erasure_keys: bool, through_opener: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("Mongo replica-set URI required");
         let name = format!("cma_execution_{}", uuid::Uuid::new_v4().simple());
         let app_name = name.clone();
@@ -110,7 +126,19 @@ impl Fixture {
             at: "2026-01-01T00:00:00Z".into(),
         };
         let share = sandbox.mutate_share(request).await.unwrap().share;
+        if through_opener {
+            assert!(matches!(
+                sandbox.open_resource_execution(write_erasure_keys).await,
+                Err(ExecutionError::Corrupt)
+            ));
+        }
         sandbox.initialize_resource_execution_once().await.unwrap();
+        if through_opener {
+            assert!(matches!(
+                sandbox.open_resource_execution(write_erasure_keys).await,
+                Err(ExecutionError::Disabled)
+            ));
+        }
         sandbox
             .activate_resource_execution_after_drain(generation(1), &digest('d'))
             .await
@@ -124,13 +152,17 @@ impl Fixture {
         let store = Arc::new(MongoResourceExecutionStore {
             sandbox: sandbox.clone(),
             collections: Collections::new(&sandbox),
+            write_erasure_keys,
         });
-        let policy = ResourceExecutionPolicy::enforce(store.clone(), true)
-            .await
-            .unwrap();
-        let access = ResourceAccessService::new(Arc::new(sandbox.clone()), Arc::new(Organizations))
-            .with_execution_policy(policy.clone());
-        let coordinator = ResourceExecutionCoordinator::new(access.clone(), policy);
+        let writer = if through_opener {
+            sandbox
+                .open_resource_execution(write_erasure_keys)
+                .await
+                .unwrap()
+        } else {
+            store.clone()
+        };
+        let (access, coordinator) = Self::services(&sandbox, writer).await;
         Self {
             client,
             name,
@@ -143,6 +175,30 @@ impl Fixture {
             selector,
             share,
         }
+    }
+
+    async fn services(
+        sandbox: &MongoSandboxStore,
+        store: Arc<dyn ResourceExecutionStore>,
+    ) -> (ResourceAccessService, ResourceExecutionCoordinator) {
+        let policy = ResourceExecutionPolicy::enforce(store, true).await.unwrap();
+        let access = ResourceAccessService::new(Arc::new(sandbox.clone()), Arc::new(Organizations))
+            .with_execution_policy(policy.clone());
+        let coordinator = ResourceExecutionCoordinator::new(access.clone(), policy);
+        (access, coordinator)
+    }
+
+    pub(super) async fn reopen_without_key_writes(&mut self) -> Arc<dyn ResourceExecutionStore> {
+        let store = self.sandbox.open_resource_execution(false).await.unwrap();
+        (self.access, self.coordinator) = Self::services(&self.sandbox, store.clone()).await;
+        store
+    }
+
+    pub(super) async fn erasure_database(&self) -> mongodb::Database {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+        options.app_name = Some(format!("{}-eraser", self.app_name));
+        Client::with_options(options).unwrap().database(&self.name)
     }
 
     pub async fn authority(&self, subject: &str) -> ExecutionAuthority {
@@ -265,11 +321,19 @@ impl Fixture {
     }
 
     pub async fn started_ticket(&self, suffix: &str) -> wire::ExecutionTicketV1 {
-        let authority = self.authority("recipient").await;
+        self.started_ticket_for(&self.authority("recipient").await, suffix)
+            .await
+    }
+
+    pub async fn started_ticket_for(
+        &self,
+        authority: &ExecutionAuthority,
+        suffix: &str,
+    ) -> wire::ExecutionTicketV1 {
         let execution = self.execution(suffix);
         let record = self
             .coordinator
-            .register_execution(&authority, &execution)
+            .register_execution(authority, &execution)
             .await
             .unwrap();
         let ticket = wire::ExecutionTicketV1 {
@@ -294,7 +358,7 @@ impl Fixture {
             registration: record.registration,
         };
         self.coordinator
-            .issue_ticket(&authority, &ticket)
+            .issue_ticket(authority, &ticket)
             .await
             .unwrap();
         self.coordinator

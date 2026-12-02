@@ -77,6 +77,27 @@ pub fn has_reported_initial_output(call: &ToolCall) -> bool {
         )
 }
 
+/// Read the process result reported by the provider independently of its text.
+pub fn reported_tool_exit_code(update: &SessionUpdate) -> Option<(&ToolCallId, i32)> {
+    let (id, output) = match update {
+        SessionUpdate::ToolCall(call) if call.kind == ToolKind::Execute => {
+            (&call.tool_call_id, call.raw_output.as_ref())
+        }
+        SessionUpdate::ToolCallUpdate(update)
+            if update
+                .fields
+                .kind
+                .as_ref()
+                .is_none_or(|kind| *kind == ToolKind::Execute) =>
+        {
+            (&update.tool_call_id, update.fields.raw_output.as_ref())
+        }
+        _ => return None,
+    };
+    let code = i32::try_from(output?.get("exit_code")?.as_i64()?).ok()?;
+    Some((id, code))
+}
+
 /// Opaque adapter-owned route used to answer a durable permission request.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -233,6 +254,11 @@ impl ConversationUpdate {
                 effect: Some(update),
             },
         }
+    }
+
+    /// Borrow the delivery receipt even through an immutable outer envelope.
+    pub fn delivery_receipt(&self) -> Option<&crate::RuntimeOutputReceipt> {
+        self.delivery().receipt
     }
 
     /// Borrow a domain effect without separating it from its storage owner.

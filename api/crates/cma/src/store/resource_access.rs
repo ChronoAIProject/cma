@@ -89,6 +89,23 @@ impl ResourceAccessStore for MongoSandboxStore {
         personal_inventory::fence(self, agents).await.map(Some)
     }
 
+    async fn personal_agent_orphan_fence(
+        &self,
+        agents: &[layer2_core::sandbox::Agent],
+    ) -> Result<
+        Option<layer2_core::resource_access::PersonalAgentOrphanFence>,
+        ResourceAccessStoreError,
+    > {
+        personal_inventory::orphan_fence(
+            &self.client,
+            self.into(),
+            self.resource_shares.name(),
+            agents,
+        )
+        .await
+        .map(Some)
+    }
+
     async fn organization_agent_page_fence(
         &self,
         agents: &[layer2_core::sandbox::Agent],
@@ -214,7 +231,28 @@ impl ResourceAccessStore for MongoSandboxStore {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        snapshot_session::read(self, target).await
+        snapshot_session::read(self, target, false).await
+    }
+
+    async fn agent_projection_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        snapshot_session::read(self, target, true).await
+    }
+
+    async fn confirm_agent_projection_orphan(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        personal_inventory::confirm_agent_projection_orphan(self, agent).await
+    }
+
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        snapshot_session::read_with_snapshot_session(self, target, true, false).await
     }
 
     async fn resource_access_snapshots(

@@ -1,3 +1,4 @@
+use super::super::parent_view;
 use super::*;
 use crate::store::agents::agent_document;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
@@ -22,6 +23,7 @@ pub(super) fn saved(agent: &Agent) -> super::super::TurnRecord {
         runtime_generation: Some(1),
         period_start: Some(123),
         period_shard: Some(2),
+        certification: None,
         reservation: TurnReservation::new(
             BudgetPolicy {
                 owner_day_limit: 1000,
@@ -49,23 +51,23 @@ fn decoding_refuses_key_schema_and_policy_conflicts_even_for_settled_turns() {
     let mut saved = saved(&agent("fixture"));
     saved.reservation.settled = true;
     let valid = document(&saved);
-    assert!(projection::turn(&valid).is_ok());
+    assert!(parent_view::read(&valid).is_ok());
     for (key, value) in [
         ("_id", mongodb::bson::Bson::from("turn:another:2")),
         ("document_schema_version", 999_i64.into()),
     ] {
         let mut invalid = valid.clone();
         invalid.insert(key, value);
-        assert!(projection::turn(&invalid).is_err());
+        assert!(parent_view::read(&invalid).is_err());
     }
     let mut invalid = valid;
     invalid
         .get_document_mut("record")
         .unwrap()
         .insert("future_field", true);
-    assert!(projection::turn(&invalid).is_err());
+    assert!(parent_view::read(&invalid).is_err());
     saved.reservation.policy.turn_limit = 0;
-    assert!(projection::turn(&document(&saved)).is_err());
+    assert!(parent_view::read(&document(&saved)).is_err());
 }
 
 #[test]
@@ -77,7 +79,7 @@ fn saved_amounts_and_identity_remain_exact_without_policy_aggregation() {
     saved.runtime_generation = None;
     saved.period_start = None;
     saved.period_shard = None;
-    let saved = projection::turn(&document(&saved)).unwrap();
+    let saved = parent_view::read(&document(&saved)).unwrap();
     let value = projection::exact_saved(&saved).unwrap();
     assert_eq!(value["reservation"]["reserved_units"], "9007199254740993");
     assert_eq!(value["reservation"]["observed"], i64::MAX.to_string());

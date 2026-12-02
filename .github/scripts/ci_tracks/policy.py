@@ -3,20 +3,31 @@
 from pathlib import Path, PurePosixPath
 import re
 
-# cma-journey-probe is a standalone public-journey runner. It is in no image, and
-# its tests reuse Agent Manager wire fixtures, so the AM track owns it.
-AM = frozenset({"cma", "cma-image-manager", "cma-allocator-qualification"})
-AM_OPTIONAL = frozenset({"cma-journey-probe"})
+# The standalone public-journey runner uses Agent Manager wire fixtures in tests,
+# so the AM test track owns it.
+AM = frozenset({"cma", "cma-allocator-qualification"})
+# The retiree can appear in the comparison base, but never enters a current test suite.
+AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager"})
 EG = frozenset({"cmaeg"})
 SHARED = frozenset({"layer1-public", "layer2-core", "layer3-adapter",
                     "layer4-runtime", "cma-service-auth", "cmaeg-core"})
 TRACKS = frozenset({"am", "eg", "web"})
 BUILD_OWNERS = {
     "api/crates/cma/Dockerfile": {"am"},
-    "api/crates/cma-image-manager/Dockerfile": {"am"},
     "api/crates/layer4-runtime/Dockerfile": {"am"},
     "api/crates/cmaeg/Dockerfile": {"eg"},
 }
+RESPONSES_REPLAY_INPUTS = frozenset({
+    "web/scripts/responses-mongo-replay.mjs",
+    "web/src/api-client/command-stream-input.ts",
+    "web/src/api-client/config.ts",
+    "web/src/api-client/errors.ts",
+    "web/src/api-client/http-problem.ts",
+    "web/src/api-client/http.ts",
+    "web/src/api-client/resources.ts",
+    "web/src/api-client/responses-v2.ts",
+    "web/src/api-client/streaming.ts",
+})
 
 
 def closure(seeds, edges):
@@ -110,6 +121,9 @@ def select(paths, workspace=None, force_all=False):
         elif path.startswith("web/"):
             selected.add("web")
             reasons.append("web-source")
+            if path.startswith("web/src/api-client/responses-v2/") or path in RESPONSES_REPLAY_INPUTS:
+                selected.add("am")
+                reasons.append("web-sdk-mongo-contract")
         elif path in {"api/Cargo.toml", "api/Cargo.lock", "api/rust-toolchain.toml"} or path.startswith("api/.cargo/"):
             selected.update({"am", "eg"})
             affected.update(SHARED)

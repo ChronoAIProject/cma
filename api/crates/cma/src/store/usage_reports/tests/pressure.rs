@@ -23,6 +23,43 @@ async fn admin_filter_change_and_cached_pages_survive_one_slow_successful_checko
         })
         .collect();
     seed(&store, &states).await;
+    let sandboxes: Vec<_> = states
+        .iter()
+        .map(|s| {
+            let mut sb =
+                crate::store::sandbox_mongo_integration_tests::sandbox(s.sandbox_id.as_str());
+            sb.owner = s.owner.clone();
+            sb.name = s.name.clone();
+            if s.status == "paused" {
+                sb.status = layer2_core::sandbox::SandboxStatus::Paused;
+                sb.credential.delivered = false;
+                sb.credential.current = None;
+                sb.work.schedule(
+                    layer2_core::sandbox::SandboxWorkStep::None,
+                    sb.updated_at.clone(),
+                );
+                sb.lifecycle.checkpoints.latest = Some(
+                    layer2_core::sandbox::SandboxCheckpointRef::seal(
+                        &layer3_adapter::CheckpointReceipt {
+                            epoch: 1,
+                            object_reference: format!("checkpoints/{}/1", s.sandbox_id),
+                            sha256: "a".repeat(64),
+                            writers: layer3_adapter::WriterState::Resumed,
+                        },
+                        &[],
+                        sb.updated_at.clone(),
+                    )
+                    .unwrap(),
+                );
+            }
+            crate::store::sandboxes::sandbox_document(&sb, 1).unwrap()
+        })
+        .collect();
+    store
+        .collection("sandboxes")
+        .insert_many(sandboxes)
+        .await
+        .unwrap();
     let input = serde_json::json!({"from":from,"to":at});
     let (status, full) = request(&store, "POST", BASE, ADMIN, true, input.clone()).await;
     assert_eq!(status, 202);

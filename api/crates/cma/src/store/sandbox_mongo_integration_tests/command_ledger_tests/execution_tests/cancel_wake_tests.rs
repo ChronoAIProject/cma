@@ -4,9 +4,64 @@ use layer2_core::agent_ownership::{
 };
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
-async fn replica(
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn idle_command_discovery_wake_reaches_mongo_and_remote_commits_use_fallback() {
+    for (paced, local) in [(false, true), (true, true), (true, false)] {
+        let (client, name) = database("command_discovery_wake").await;
+        let (mut store, agent, parent, execution, _, _) = composed_with_history(
+            &client,
+            &name,
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            active_sandbox("sbx_commands"),
+            Some((200, false)),
+        )
+        .await;
+        let wake = paced.then(|| Arc::new(Notify::new()));
+        Arc::make_mut(&mut store).agent_command_admitted = wake.clone();
+        let mut writer = (*store).clone();
+        if !local {
+            writer.agent_command_admitted = None;
+        }
+        let worker = AgentCommandWorker::new(store, execution, "discovery-wake".into()).unwrap();
+        let (observed, mut scans) = mpsc::channel(16);
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = crate::commands::CommandScheduler::new(worker)
+            .with_idle_discovery_pacing(wake)
+            .observe_discovery(observed, None)
+            .spawn(signal);
+        let first = tokio::time::timeout(Duration::from_secs(2), scans.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first.is_empty());
+        let request = live_request(&agent, &parent, "command-discovery-wake");
+        let id = request.envelope.command_id.clone();
+        assert!(matches!(
+            writer.reserve_command(request).await.unwrap(),
+            CommandReservationResult::Created(_)
+        ));
+        let committed = tokio::time::Instant::now();
+        let bound = Duration::from_secs(if local { 2 } else { 7 });
+        tokio::time::timeout(bound, async {
+            while !scans.recv().await.unwrap().contains(&id) {}
+        })
+        .await
+        .expect("command appears in discovery");
+        println!(
+            "COMMAND_DISCOVERY paced={paced} local={local} wake_ms={:.3}",
+            committed.elapsed().as_secs_f64() * 1e3
+        );
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+pub(super) async fn replica(
     store: &MongoSandboxStore,
     instance: &str,
+    capacity: u32,
 ) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
     let store = Arc::new(
         store
@@ -24,7 +79,7 @@ async fn replica(
             expires_at_ms: 0,
             draining: false,
             owned_agents: 0,
-            max_owned_agents: 1,
+            max_owned_agents: capacity,
         },
     )
     .await
@@ -78,9 +133,9 @@ async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff(
         .await
         .unwrap();
 
-    let (old_store, first) = replica(&store, "first-cancel-manager").await;
+    let (old_store, first) = replica(&store, "first-cancel-manager", 1).await;
     let first_authority = first.acquire(&agent.id).await.unwrap().unwrap();
-    let (store, second) = replica(&store, "successor-cancel-manager").await;
+    let (store, second) = replica(&store, "successor-cancel-manager", 1).await;
     let execution = Arc::new(ScopedControl::default());
     let old_worker = AgentCommandWorker::new(
         old_store.clone(),

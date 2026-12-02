@@ -48,8 +48,9 @@ export function registerRedesignHomeCases() {
         const input = page.getByLabel('Your task', { exact: true });
         if (state === 'empty') {
           await expect(page.getByRole('heading', { name: 'Give it a job.' })).toBeVisible();
-          await expect(page.getByText('Your next agent starts here')).toBeVisible();
-          await expect(page.getByText('Your first agent starts here')).toHaveCount(0);
+          await expect(
+            page.locator('.task-home__first-mascot .agent-mascot__poster'),
+          ).toBeVisible();
         } else
           await expect(
             page.getByRole('region', { name: 'Your crew' }).getByRole('button'),
@@ -251,7 +252,7 @@ export function registerRedesignHomeCases() {
       const recovery = page.getByRole('region', { name: 'Task preparation', exact: true });
       await expect(recovery.getByRole('alert')).toContainText('resend the same request');
       await expect(recovery.getByRole('alert')).toHaveCount(1);
-      const followup = page.getByRole('textbox', { name: 'Follow-up draft', exact: true });
+      const followup = page.getByRole('textbox', { name: 'Follow-up message', exact: true });
       await followup.fill('Separate newer draft');
       await capture(page, info, theme, 'receipt-unconfirmed');
       for (const width of [320, 360, 390, 720]) {
@@ -304,7 +305,7 @@ export function registerRedesignHomeCases() {
     const fixture = await redesignHomeFixture(page, baseURL!, 'navigation-error');
     await page.goto('/agent-manager');
     await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
-    await expect(page.getByText('Your next agent starts here')).toHaveCount(0);
+    await expect(page.locator('.task-home__first-mascot')).toHaveCount(0);
     expect(fixture.writes).toEqual([]);
   });
 }

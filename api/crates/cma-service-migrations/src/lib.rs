@@ -27,6 +27,11 @@ const IO: Duration = Duration::from_secs(5);
 const LEASE_MS: i64 = 30_000;
 const SCHEMA: i32 = 1;
 
+/// Whether the caller holds the runner's execution scope for schema effects.
+pub fn applying() -> bool {
+    effects::active()
+}
+
 #[derive(Clone, Copy)]
 pub struct Manifest {
     pub id: &'static str,

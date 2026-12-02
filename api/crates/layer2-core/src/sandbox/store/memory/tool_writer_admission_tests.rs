@@ -62,12 +62,12 @@ async fn tool_writer_admission_selects_owner_and_capability_and_preserves_old_sh
             DurableAgentUpdateRecorder::with_writer_policy(Arc::new(store.clone()), policy);
         let mut assembly = AgentMessageAssembly::default();
         let output = recorder
-            .record_update(&working.id, 1, &mut assembly, tool(false), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &tool(false), NOW.into())
             .await
             .unwrap();
         assert_eq!(output.appended.len(), usize::from(admitted));
         let status = recorder
-            .record_update(&working.id, 1, &mut assembly, tool(true), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &tool(true), NOW.into())
             .await
             .unwrap();
         let kind = serde_json::to_value(&status.appended[0].kind).unwrap();
@@ -122,7 +122,7 @@ async fn disabled_tool_output_still_checkpoints_source_receipts_and_rejects_stal
         update: Some(Box::new(tool(false)).into()),
     };
     let outcome = recorder
-        .record_update(&working.id, 1, &mut assembly, update.clone(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &update, NOW.into())
         .await
         .unwrap();
     assert!(outcome.appended.is_empty());
@@ -138,7 +138,7 @@ async fn disabled_tool_output_still_checkpoints_source_receipts_and_rejects_stal
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             NOW.into()
         )
         .await
@@ -147,7 +147,7 @@ async fn disabled_tool_output_still_checkpoints_source_receipts_and_rejects_stal
         .is_empty());
     assert_eq!(
         reopened
-            .record_update(&working.id, 2, &mut assembly, tool(true), NOW.into())
+            .record_update(&working.id, 2, &mut assembly, &tool(true), NOW.into())
             .await,
         Err(AgentConversationError::StaleGeneration)
     );
@@ -178,7 +178,7 @@ async fn closed_tool_writer_replays_retained_new_output_receipt_without_rewritin
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update.clone(),
+            &update,
             NOW.into(),
         )
         .await
@@ -194,7 +194,7 @@ async fn closed_tool_writer_replays_retained_new_output_receipt_without_rewritin
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             NOW.into()
         )
         .await

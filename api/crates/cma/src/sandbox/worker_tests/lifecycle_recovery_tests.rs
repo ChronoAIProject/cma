@@ -2,7 +2,8 @@ use super::*;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageRecord, Worktree, WorktreeStatus,
+    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageRecord,
+    Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorkspaceRequest, WorktreeRequest};
 
@@ -321,16 +322,20 @@ pub(super) async fn prepare_agent_with_conversation(
         .await
         .unwrap();
     let (updates, _receiver) = tokio::sync::mpsc::channel(8);
+    let open = AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, conversation);
     let channel = harness
         .adapter
-        .open_agent(
-            &runtime,
-            2,
-            &AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, conversation),
-            updates,
-        )
+        .open_agent(&runtime, 2, &open, updates)
         .await
         .unwrap();
+    // Match the durable process identity published by the startup worker so
+    // retirement can close the same process after a pause or reopen.
+    agent.work.receipts.push(AgentWorkReceipt {
+        step: AgentWorkStep::OpenConversation,
+        operation_id: open.operation_id,
+        request_sha256: open.request_sha256,
+        completed_at: rfc3339_at(now),
+    });
     agent.conversation.conversation_id = channel.conversation_id;
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;

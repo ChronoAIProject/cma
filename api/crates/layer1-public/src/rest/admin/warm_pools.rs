@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, put},
+    routing::{get, post, put},
     Json, Router,
 };
 use layer2_core::{Caller, Capability};
@@ -31,6 +31,23 @@ pub struct ResizeWarmPoolBody {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileWarmPoolBody {
+    pub expected_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct WarmPoolFailure {
+    pub phase: String,
+    pub reason: String,
+    /// Optional bounded diagnostic subreason for deferrals such as `sandbox_unsettled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subreason: Option<String>,
+    pub observed_at_ms: i64,
+    pub retry_after_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolView {
     pub id: String,
     pub revision: u64,
@@ -40,14 +57,25 @@ pub struct WarmPoolView {
     pub cpu_millis: u32,
     pub memory_mib: u32,
     pub target_replicas: u32,
+    /// Target read from the provider for the exact original pool binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_target_replicas: Option<u32>,
     pub ready_replicas: Option<u32>,
     pub observed: bool,
     pub status: String,
+    /// Status of a retiring pool's spare drain, either `pending` or `drained`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retirement_status: Option<String>,
     pub resource_name: Option<String>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation_failure: Option<WarmPoolFailure>,
     /// The deployment-seeded shared desktop pool, resized against `machine_image`.
     #[serde(default)]
     pub machine: bool,
+    /// The retained pool still matches its lane's released plan and policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_runtime: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -62,6 +90,28 @@ pub struct WarmPoolList {
     /// Configured shared desktop image; null when this deployment seeds no desktop pool.
     #[serde(default)]
     pub machine_image: Option<String>,
+    /// Exact default Desktop configuration, null when it cannot be planned.
+    #[serde(default)]
+    pub machine_config_sha256: Option<String>,
+    /// Inventory-confirmed target IDs for new default-size requests by runtime.
+    #[serde(default)]
+    pub default_claim_pool_id: Option<String>,
+    #[serde(default)]
+    pub machine_claim_pool_id: Option<String>,
+    /// Inventory-confirmed default pools whose capacity can be reported even when a claim is ineligible.
+    #[serde(default)]
+    pub default_capacity_pool_id: Option<String>,
+    #[serde(default)]
+    pub machine_capacity_pool_id: Option<String>,
+    /// Registry-verified release labels keyed by the full immutable image.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_versions: Vec<WarmPoolRuntimeVersion>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct WarmPoolRuntimeVersion {
+    pub image: String,
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,12 +154,22 @@ pub trait WarmPoolAdministration: Send + Sync {
         id: &str,
         body: ResizeWarmPoolBody,
     ) -> Result<WarmPoolView, WarmPoolError>;
+    async fn reconcile(
+        &self,
+        caller: &Caller,
+        id: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        let _ = (caller, id, body);
+        Err(WarmPoolError::Unavailable)
+    }
 }
 
 pub(super) fn routes() -> Router<Arc<AdminState>> {
     Router::new()
         .route("/api/v1/admin/warm-pools", get(list).post(configure))
         .route("/api/v1/admin/warm-pools/{id}", put(resize))
+        .route("/api/v1/admin/warm-pools/{id}/reconcile", post(reconcile))
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/warm-pools", tag = "administration",
@@ -170,5 +230,26 @@ pub(crate) async fn resize(
     Ok((
         StatusCode::ACCEPTED,
         Json(service.resize(&caller, &id, body).await?),
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v1/admin/warm-pools/{id}/reconcile", tag = "administration",
+    params(("id" = String, Path)), request_body = ReconcileWarmPoolBody,
+    responses((status = 202, body = WarmPoolView), (status = 409, body = crate::rest::ProblemDocument)))]
+pub(crate) async fn reconcile(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    body: Result<Json<ReconcileWarmPoolBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
+    caller.require(Capability::ConfigurePlatform)?;
+    let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
+    let service = state
+        .warm_pools
+        .as_ref()
+        .ok_or(CollectionProblem::Unavailable)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(service.reconcile(&caller, &id, body).await?),
     ))
 }

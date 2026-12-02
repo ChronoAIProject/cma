@@ -9,7 +9,10 @@ use std::sync::Arc;
 use axum::extract::{ws::WebSocket, State, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::desktop_ownership::wire::{DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER};
+use layer3_adapter::desktop_ownership::{
+    diagnostics,
+    wire::{DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER},
+};
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 use super::{protocol_failure, runtime_failure};
@@ -23,7 +26,16 @@ pub(super) async fn websocket(
     State(supervisor): State<Arc<Supervisor>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let attempt_id = diagnostics::from_headers(&headers);
+    let started = tokio::time::Instant::now();
     let Some(generation) = supervisor.desktop_generation() else {
+        rejected(
+            attempt_id,
+            started,
+            "desktop_generation",
+            "not_provisioned",
+            None,
+        );
         return protocol_failure(
             axum::http::StatusCode::NOT_FOUND,
             "desktop_unavailable",
@@ -33,7 +45,18 @@ pub(super) async fn websocket(
     };
     let generation = match generation {
         Ok(generation) => generation,
-        Err(error) => return unavailable(error.retryable),
+        Err(error) => {
+            rejected(
+                attempt_id,
+                started,
+                "desktop_generation",
+                "generation_unavailable",
+                supervisor
+                    .desktop_state()
+                    .map(crate::desktop_process::DesktopState::as_str),
+            );
+            return unavailable(error.retryable);
+        }
     };
     upgrade(
         ws,
@@ -54,8 +77,19 @@ async fn upgrade(
 ) -> Response {
     let owner = match ownership(&headers) {
         Ok(owner) => owner,
-        Err(error) => return runtime_failure(error),
+        Err(error) => {
+            rejected(
+                diagnostics::from_headers(&headers),
+                tokio::time::Instant::now(),
+                "desktop_ownership",
+                "invalid_owner_header",
+                Some("ready"),
+            );
+            return runtime_failure(error);
+        }
     };
+    let attempt_id = diagnostics::from_headers(&headers);
+    let started = tokio::time::Instant::now();
     let (socket_tx, socket_rx) = tokio::sync::oneshot::channel();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let registered_generation = generation.clone();
@@ -63,10 +97,33 @@ async fn upgrade(
     // the entire task, including a pending upgrade, until it has been joined.
     if let Err(error) = receiver
         .register(owner, move |session| async move {
+            let mut upgraded = false;
             let transfer = async {
                 let upstream = session.run(connect(&registered_generation, &display)).await;
-                let Ok(Ok(upstream)) = upstream else {
-                    return;
+                let upstream = match upstream {
+                    Ok(Ok(upstream)) => upstream,
+                    Ok(Err(error)) => {
+                        let reason = if matches!(
+                            error,
+                            crate::desktop_process::transport::DisplayOpenFailure::Deadline
+                        ) {
+                            "deadline"
+                        } else {
+                            "display_connect_failed"
+                        };
+                        rejected(attempt_id, started, error.stage(), reason, Some("ready"));
+                        return;
+                    }
+                    Err(_) => {
+                        rejected(
+                            attempt_id,
+                            started,
+                            "display_connect",
+                            "ownership_cancelled",
+                            Some("ready"),
+                        );
+                        return;
+                    }
                 };
                 if ready_tx.send(()).is_err() {
                     return;
@@ -74,16 +131,33 @@ async fn upgrade(
                 let Ok(Ok(socket)) = session.run(socket_rx).await else {
                     return;
                 };
+                upgraded = true;
                 relay(socket, upstream, session).await;
             };
-            tokio::select! {
+            let invalidated = tokio::select! {
                 biased;
-                () = registered_generation.invalidated() => {}
-                () = transfer => {}
+                () = registered_generation.invalidated() => true,
+                () = transfer => false,
+            };
+            if invalidated && !upgraded {
+                rejected(
+                    attempt_id,
+                    started,
+                    "desktop_generation",
+                    "generation_invalidated",
+                    None,
+                );
             }
         })
         .await
     {
+        rejected(
+            attempt_id,
+            started,
+            "desktop_ownership",
+            "receiver_rejected",
+            Some("ready"),
+        );
         return runtime_failure(error);
     }
     let ready = tokio::select! {
@@ -102,14 +176,40 @@ async fn upgrade(
         .into_response()
 }
 
-fn unavailable(retryable: bool) -> Response {
+fn rejected(
+    attempt_id: Option<uuid::Uuid>,
+    started: tokio::time::Instant,
+    stage: &'static str,
+    reason: &'static str,
+    desktop_state: Option<&'static str>,
+) {
+    if let Some(attempt_id) = attempt_id {
+        tracing::info!(
+            target: "cma::desktop::connect",
+            parent: None,
+            %attempt_id,
+            failure_stage = stage,
+            failure_reason = reason,
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            desktop_state,
+            "runtime desktop open failed"
+        );
+    }
+}
+
+pub(super) fn unavailable(retryable: bool) -> Response {
     let mut response = protocol_failure(
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         "desktop_unavailable",
         "the desktop display service is unavailable",
         retryable,
     );
-    if !retryable {
+    if retryable {
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("1"),
+        );
+    } else {
         response.headers_mut().insert(
             DESKTOP_STATE_HEADER,
             axum::http::HeaderValue::from_static(DESKTOP_STATE_FAILED),

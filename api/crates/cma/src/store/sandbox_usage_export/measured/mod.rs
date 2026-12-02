@@ -1,5 +1,7 @@
 mod bridge;
 mod cli;
+mod completeness;
+mod completeness_rebuild;
 mod delivery;
 mod discovery;
 mod freeze;
@@ -35,4 +37,4 @@ fn unavailable(_: impl std::fmt::Display) -> SandboxStoreError {
 }
 
 #[cfg(test)]
-mod mongo_tests;
+pub(super) mod mongo_tests;

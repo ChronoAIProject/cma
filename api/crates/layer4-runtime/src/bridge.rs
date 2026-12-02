@@ -16,6 +16,9 @@ use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_observation.rs"]
 mod observation;
+#[path = "bridge_open_diagnostics.rs"]
+mod open_diagnostics;
+use open_diagnostics::OpenDiagnostics;
 #[path = "bridge_recovery.rs"]
 mod recovery;
 #[path = "bridge_output.rs"]
@@ -23,7 +26,7 @@ mod retained_output;
 pub(crate) use retained_output::OutputRetention;
 #[path = "bridge_input.rs"]
 mod input;
-use input::{spawn_writer, BridgeInput};
+use input::BridgeInput;
 #[path = "bridge_stale_turn.rs"]
 mod stale_turn;
 pub(crate) use stale_turn::FLAG as STALE_TURN_SEAL_FLAG;
@@ -138,8 +141,12 @@ impl Bridge {
             });
         }
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
+        let spawn_started = Instant::now();
         let mut child = process.spawn()?;
+        let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
+        let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
+        open_diagnostics.process_spawned(spawn_elapsed);
         let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
         let stdin = child
             .stdin
@@ -164,7 +171,7 @@ impl Bridge {
             .then(|| Arc::new(Mutex::new(None)));
         let observation = (recovery_enabled || stale_turn.is_some())
             .then(|| Arc::new(Mutex::new(observation::NativeObservation::default())));
-        spawn_writer(stdin, input_rx);
+        input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
         let reader = spawn_reader(
             stdout,
             output.clone(),
@@ -172,8 +179,9 @@ impl Bridge {
             Arc::clone(&retained_output),
             observation.clone(),
             stale_turn.clone(),
+            open_diagnostics.clone(),
         );
-        observation::spawn_diagnostics(stderr);
+        observation::spawn_diagnostics(stderr, open_diagnostics);
         observation::spawn_reaper(child, managed, ended.clone());
         tracing::info!(agent = %launch.agent_id.as_str(), program = %launch.program, "agent bridge started");
         Ok(Self {
@@ -310,6 +318,7 @@ fn spawn_reader(
     retained_output: Arc<OutputRetention>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
+    open_diagnostics: Arc<OpenDiagnostics>,
 ) -> tokio::task::AbortHandle {
     let reader = tokio::spawn(async move {
         let mut stdout = BufReader::new(stdout);
@@ -332,6 +341,7 @@ fn spawn_reader(
                         retained_output.gap().await;
                         pending.lock().await.gap();
                     } else {
+                        open_diagnostics.output(&frame);
                         publish(
                             std::mem::take(&mut frame),
                             &output,
@@ -362,6 +372,7 @@ fn spawn_reader(
                 // A partially delivered fence cannot establish the end of output.
                 retained_output.gap().await;
             } else {
+                open_diagnostics.output(&frame);
                 publish(
                     frame,
                     &output,

@@ -61,6 +61,16 @@ async fn drain(fixture: &Fixture, home: &HomeVolumeAttachment) -> Result<()> {
         .await
 }
 
+async fn request_drain(
+    fixture: &Fixture,
+    home: &HomeVolumeAttachment,
+) -> Result<NativePoolDrainStatus> {
+    fixture
+        .client
+        .request_spare_drain(binding(home), std::slice::from_ref(home), &[])
+        .await
+}
+
 fn no_writes(fixture: &Fixture) {
     assert!(fixture
         .state
@@ -307,9 +317,15 @@ async fn drain_rechecks_late_claim_and_marker_changes_before_any_target_patch() 
         let pools = effects.pools(&fixture);
         let owned = home.clone();
         let task = tokio::spawn(async move {
-            pools
-                .drain_pool(binding(&owned), std::slice::from_ref(&owned), &[])
-                .await
+            let homes = std::slice::from_ref(&owned);
+            if change == "positive-target" {
+                pools.drain_pool(binding(&owned), homes, &[]).await
+            } else {
+                pools
+                    .request_spare_drain(binding(&owned), homes, &[])
+                    .await
+                    .map(drop)
+            }
         });
         gate.wait().await;
         if change == "claim" {
@@ -342,7 +358,14 @@ async fn drain_requires_marker_complete_inventory_and_original_definitions() {
             "template_uid" => fixture.edit("sandboxtemplates", &binding(&home).template_name, |row| row["metadata"]["uid"] = json!("other-template")),
             _ => fixture.state.lock().unwrap().list_replies.push_back((200, json!({"apiVersion":API_VERSION,"kind":"SandboxClaimList","metadata":{},"items":[]}))),
         }
-        assert!(drain(&fixture, &home).await.is_err(), "{change}");
+        if change == "template_uid" {
+            assert_eq!(
+                drain(&fixture, &home).await.unwrap_err(),
+                crate::AdapterError::NativePoolBindingUidMismatch,
+            );
+        } else {
+            assert!(request_drain(&fixture, &home).await.is_err(), "{change}");
+        }
         no_writes(&fixture);
     }
 }
@@ -354,6 +377,10 @@ async fn drain_does_not_recreate_an_absent_pool() {
     fixture.state.lock().unwrap().rows.remove(&path);
     let before = fixture.state.lock().unwrap().rows.clone();
     drain(&fixture, &home).await.unwrap();
+    assert_eq!(
+        request_drain(&fixture, &home).await,
+        Ok(NativePoolDrainStatus::Confirmed)
+    );
     unchanged(&fixture, before);
 }
 
@@ -382,24 +409,59 @@ async fn positive_retirement_target_never_delegates_deletion_to_the_controller()
 }
 
 #[tokio::test]
-async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_lost_response() {
+async fn unmarked_zero_target_requires_current_generation_and_no_ready_spares() {
     let (fixture, home) = fixture(false).await;
     let pool = binding(&home);
-    let request = "cma/native-pool-spare-drain-v1";
+    for (generation, observed, ready) in [(Some(8), 7, 0), (None, 8, 0), (Some(8), 8, 1)] {
+        fixture.edit("sandboxwarmpools", &pool.name, |row| {
+            if let Some(generation) = generation {
+                row["metadata"]["generation"] = json!(generation);
+            } else {
+                row["metadata"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("generation");
+            }
+            row["status"] = json!({"observedGeneration":observed,"readyReplicas":ready});
+        });
+        assert_eq!(
+            request_drain(&fixture, &home).await.unwrap(),
+            NativePoolDrainStatus::Pending,
+            "generation={generation:?}, observed={observed}, ready={ready}"
+        );
+    }
+    fixture.edit("sandboxwarmpools", &pool.name, |row| {
+        row["metadata"]["generation"] = json!(8);
+        row["status"] = json!({"observedGeneration":8,"readyReplicas":0});
+    });
+    assert_eq!(
+        request_drain(&fixture, &home).await.unwrap(),
+        NativePoolDrainStatus::Confirmed
+    );
+    no_writes(&fixture);
+}
+
+#[tokio::test]
+async fn spare_drain_orphans_positive_pool_with_cas_and_replays_a_lost_response() {
+    let (fixture, home) = fixture(false).await;
+    let pool = binding(&home);
     fixture.edit("sandboxwarmpools", &pool.name, |row| {
         row["spec"]["replicas"] = json!(2);
     });
-    fixture.lost("PATCH", "sandboxwarmpools");
-    for _ in 0..2 {
-        assert!(fixture
-            .client
-            .request_spare_drain(pool, std::slice::from_ref(&home), &[])
-            .await
-            .is_err());
-    }
-    let row = fixture.row("sandboxwarmpools", &pool.name);
-    assert_eq!(row["spec"]["replicas"], 2);
-    assert_eq!(row["metadata"]["annotations"][request], pool.uid);
+    let expected_rv = fixture.row("sandboxwarmpools", &pool.name)["metadata"]["resourceVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fixture.lost("DELETE", "sandboxwarmpools");
+    assert_eq!(
+        request_drain(&fixture, &home).await.unwrap(),
+        NativePoolDrainStatus::Pending
+    );
+    assert!(!fixture.state.lock().unwrap().rows.contains_key(&format!(
+        "{}/sandboxwarmpools/{}",
+        prefix(),
+        pool.name
+    )));
     {
         let state = fixture.state.lock().unwrap();
         let writes = state
@@ -408,30 +470,19 @@ async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_los
             .filter(|(call, _)| !call.starts_with("GET "))
             .collect::<Vec<_>>();
         assert_eq!(writes.len(), 1);
-        let (call, patch) = writes[0];
-        assert!(call.starts_with("PATCH "));
-        assert_eq!(patch["metadata"]["uid"], pool.uid);
-        assert!(patch["metadata"]["resourceVersion"].as_str().is_some());
-        assert!(patch.get("spec").is_none());
+        let (call, body) = writes[0];
+        assert!(call.starts_with("DELETE "));
+        assert_eq!(body["propagationPolicy"], "Orphan");
+        assert_eq!(body["preconditions"]["uid"], pool.uid);
+        assert_eq!(body["preconditions"]["resourceVersion"], expected_rv);
     }
-
-    fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["spec"]["replicas"] = json!(0);
-        row["metadata"]["generation"] = json!(8);
-        row["status"]["observedGeneration"] = json!(7);
-    });
-    assert!(fixture
-        .client
-        .request_spare_drain(pool, std::slice::from_ref(&home), &[])
-        .await
-        .is_err());
-    fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["status"]["observedGeneration"] = json!(8);
-        row["status"]["readyReplicas"] = json!(0);
-    });
-    fixture
-        .client
-        .request_spare_drain(pool, std::slice::from_ref(&home), &[])
-        .await
-        .unwrap();
+    assert_eq!(
+        request_drain(&fixture, &home).await.unwrap(),
+        NativePoolDrainStatus::Confirmed
+    );
+    assert!(fixture.state.lock().unwrap().rows.contains_key(&format!(
+        "{}/sandboxtemplates/{}",
+        prefix(),
+        pool.template_name
+    )));
 }

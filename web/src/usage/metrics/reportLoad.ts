@@ -10,7 +10,7 @@ import {
   type UsageMetricViewQuery,
 } from '@cma/client';
 import { metricQuery, type MetricsClient, type Selection } from './model';
-import { metricsFailure } from './failure';
+import { invalidatesUsageReport, metricsFailure } from './failure';
 import {
   latestQuery,
   unsupportedLatestRoute,
@@ -447,7 +447,7 @@ export function startReportLoad(
       entry.retrying = false;
       entry.retryAt = Math.max(failure.retryAt ?? 0, entry.retry.retryAt);
       entry.refreshing = false;
-      if (failure.denied || failure.expired) {
+      if (invalidatesUsageReport(failure)) {
         clearReportOwner(api, owner, failure);
         entry.report = undefined;
       }
@@ -465,6 +465,7 @@ export function startReportLoad(
       entry.controller = undefined;
       liveEntries.delete(entry);
       entry.refreshing = false;
+      entry.settledCount += 1;
       release();
       notify(entry);
     });

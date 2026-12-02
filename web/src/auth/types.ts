@@ -55,6 +55,7 @@ export interface User {
   readonly serviceAuthorization?: boolean;
   readonly privacyExport?: boolean;
   readonly bindingDiagnostics?: boolean;
+  readonly modelCreditsManagementUrl?: string;
   readonly legalTerms?: LegalTerms;
 }
 
@@ -74,20 +75,28 @@ export type AuthState =
   | {
       readonly status: 'error';
       readonly message: string;
-      readonly reason?: 'identity_unavailable' | 'service_unavailable';
+      readonly reason?: 'identity_unavailable' | 'service_unavailable' | 'sign_out_failed';
+      readonly canContinueSignOut?: boolean;
       readonly retry?: AuthRetryMetadata;
     };
 
 export interface AuthProvider {
   current(signal?: AbortSignal): Promise<AuthState>;
   signIn(returnTo?: string, options?: SignInOptions): Promise<void>;
-  signOut(): Promise<void>;
+  /** Confirm sign-out before returning any navigation that completes the signed-out flow. */
+  signOut(): Promise<void | (() => void)>;
   /**
    * Leave to ask the identity provider whether this browser is already signed
    * in, without letting it show anything. Returns false when no attempt was
    * started, and the caller keeps the anonymous state it already has.
    */
   signInSilently?(): boolean;
+}
+
+export class SignOutConfirmationRequired extends Error {
+  constructor(readonly continueSignOut: () => Promise<() => void>) {
+    super('Continue sign-out to confirm on the current server.');
+  }
 }
 
 export interface SignInOptions {

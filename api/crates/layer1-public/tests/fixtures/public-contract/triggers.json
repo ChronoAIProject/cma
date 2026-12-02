@@ -777,11 +777,11 @@
           "cache-control": "public, max-age=300, stale-while-revalidate=3600",
           "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
           "content-type": "image/svg+xml; charset=utf-8",
-          "etag": "\"ed097d63afc20a0e4c0c8cb5ddd054e6a29d434f1e84c8e2941fd53a870102a4\"",
+          "etag": "\"595dacab1bd6316c4d7d76dea4483d86d0e4f9dff44847c39a7f8c8974ce3af2\"",
           "referrer-policy": "no-referrer",
           "x-content-type-options": "nosniff"
         },
-        "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"79\" height=\"32\" viewBox=\"0 0 79 32\" role=\"img\" aria-labelledby=\"cma-title\">\n<title id=\"cma-title\">Try it</title>\n<style>:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#4fd1a1}</style>\n<rect x=\"0.5\" y=\"0.5\" width=\"78\" height=\"31\" rx=\"6\" fill=\"var(--badge-bg)\" stroke=\"var(--badge-border)\"/>\n<g color=\"var(--badge-mark)\" transform=\"translate(2 4) scale(0.24)\">\n<path d=\"M71 71 A30 30 0 1 0 29 71\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\"/>\n<path d=\"M71 71 L61 59 L50 71 L39 59 L29 71\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"10\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n<rect x=\"30\" y=\"38\" width=\"17\" height=\"12\" rx=\"4\" fill=\"currentColor\"/>\n<rect x=\"53\" y=\"38\" width=\"17\" height=\"12\" rx=\"4\" fill=\"currentColor\"/>\n<path d=\"M46 44 L54 44\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4\"/>\n</g>\n<text x=\"38\" y=\"21\" fill=\"var(--badge-text)\" font-family=\"-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif\" font-size=\"13\" font-weight=\"600\" textLength=\"31\" lengthAdjust=\"spacingAndGlyphs\">Try it</text>\n</svg>\n",
+        "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"79\" height=\"32\" viewBox=\"0 0 79 32\" role=\"img\" aria-labelledby=\"cma-title\">\n<title id=\"cma-title\">Try it</title>\n<style>:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f964}</style>\n<rect x=\"0.5\" y=\"0.5\" width=\"78\" height=\"31\" rx=\"6\" fill=\"var(--badge-bg)\" stroke=\"var(--badge-border)\"/>\n<g shape-rendering=\"crispEdges\" transform=\"translate(4 4) scale(0.75)\">\n<path fill=\"var(--badge-mark-edge, var(--badge-mark))\" d=\"M9 4h14v3h4v4h3v14h-3v3h-6v-3h-2v3h-6v-3h-2v3H5v-3H2V11h3V7h4z\"/>\n<path fill=\"var(--badge-mark)\" d=\"M10 7h12v3h4v3h2v10h-3v3h-2v-3h-6v3h-2v-3H9v3H7v-3H4V13h2v-3h4z\"/>\n<path fill=\"var(--badge-mark-eyes, #18181b)\" d=\"M10 13h3v6h-3zm9 0h3v6h-3z\"/>\n</g>\n<text x=\"38\" y=\"21\" fill=\"var(--badge-text)\" font-family=\"-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif\" font-size=\"13\" font-weight=\"600\" textLength=\"31\" lengthAdjust=\"spacingAndGlyphs\">Try it</text>\n</svg>\n",
         "bodyKind": "text"
       },
       "captures": {}
@@ -803,7 +803,7 @@
           "cache-control": "public, max-age=300, stale-while-revalidate=3600",
           "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
           "content-type": "image/svg+xml; charset=utf-8",
-          "etag": "\"ed097d63afc20a0e4c0c8cb5ddd054e6a29d434f1e84c8e2941fd53a870102a4\"",
+          "etag": "\"595dacab1bd6316c4d7d76dea4483d86d0e4f9dff44847c39a7f8c8974ce3af2\"",
           "referrer-policy": "no-referrer",
           "x-content-type-options": "nosniff"
         },

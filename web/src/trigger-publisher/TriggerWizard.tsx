@@ -1,5 +1,5 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent, TriggerDocument } from '@cma/client';
 import type { CommandOptions } from '../api/client';
 import { Button } from '../ui/Button';
@@ -11,18 +11,19 @@ import {
   IconRefreshOutline16,
 } from '../ui/icons';
 import type { PublisherProfileChoice, TriggerPublisherClient } from './client';
-import { PresentationStep, ReuseStep, TargetStep, TrustDisclosures } from './ContentSteps';
+import { PresentationStep, ReuseStep, TargetStep } from './ContentSteps';
 import { Placements } from './Placements';
-import { InlineTargetReview } from './InlineTargetReview';
+import { PublishReview } from './PublishReview';
 import {
-  blankContent,
-  inlineResultSentence,
-  resultSentence,
-  reuseExplanation,
-  STEP_NAMES,
-  validateStep,
-  type SelectedProfiles,
-} from './model';
+  activeSources,
+  appendSource,
+  emptySourceDraft,
+  hasSourceDraft,
+  validateSourceDraft,
+  type SourceDraft,
+  type SourceError,
+} from './sourceDraft';
+import { blankContent, STEP_NAMES, validateStep, type SelectedProfiles } from './model';
 import { usePublisherCommand } from './transaction';
 
 interface CommandResult {
@@ -51,11 +52,12 @@ export function TriggerWizard({
   const [step, setStep] = useState(initialStep);
   const [profiles, setProfiles] = useState<SelectedProfiles>({});
   const [reconciling, setReconciling] = useState(false);
-  const [imageResolving, setImageResolving] = useState(false);
   const [profilesKey, setProfilesKey] = useState('');
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState(emptySourceDraft);
+  const [sourceError, setSourceError] = useState<SourceError>();
   const [placementLocked, setPlacementLocked] = useState(false);
   const [placementConflict, setPlacementConflict] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
@@ -64,6 +66,7 @@ export function TriggerWizard({
   const [profileReload, setProfileReload] = useState(0);
   const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
+  const wizard = useRef<HTMLElement>(null);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
       onChange(result.document);
@@ -84,12 +87,22 @@ export function TriggerWizard({
       if (failure.field?.startsWith('target.')) setStep(0);
       if (failure.field?.startsWith('presentation.') || failure.field === 'first_message')
         setStep(2);
+      if (
+        !failure.uncertain &&
+        (failure.field === 'placements.label' || failure.field === 'placements.source_url')
+      ) {
+        setSourceError({
+          field: failure.field === 'placements.label' ? 'label' : 'source_url',
+          message: failure.message,
+        });
+        setStep(3);
+      }
     },
   );
   useEffect(() => {
-    onLock(command.locked || placementLocked || imageResolving);
+    onLock(command.locked || placementLocked);
     return () => onLock(false);
-  }, [command.locked, placementLocked, imageResolving, onLock]);
+  }, [command.locked, placementLocked, onLock]);
   const targetsKey = JSON.stringify(content.target);
   const profileRequestKey = `${targetsKey}:${String(profileReload)}`;
   const profileBusy =
@@ -139,14 +152,32 @@ export function TriggerWizard({
     });
     return () => request.abort();
   }, [client, targetsKey, profileRequestKey]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     heading.current?.focus();
   }, [step]);
+  useEffect(() => {
+    if (command.pending || placementLocked) heading.current?.focus();
+  }, [command.pending, placementLocked]);
+  const fieldFailure =
+    command.failure?.field && !command.failure.uncertain && !command.failure.conflict
+      ? command.failure
+      : undefined;
+  useEffect(() => {
+    if (Object.keys(errors).length > 0 || fieldFailure) {
+      wizard.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
+    }
+  }, [step, errors, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {
     setContent(next);
+    if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
     setErrors({});
+  };
+  const editSource = (source: SourceDraft) => {
+    setSourceDraft(source);
+    setSourceError(undefined);
+    setConfirmed(false);
   };
   const select = (kind: ProfileKind, choice: PublisherProfileChoice) =>
     update({
@@ -162,6 +193,14 @@ export function TriggerWizard({
   };
   const locked = command.locked || placementLocked || profileBusy;
   const unavailable = document?.availability === 'retired';
+  const sources = activeSources(document);
+  const checkSource = () => {
+    const error = hasSourceDraft(sourceDraft)
+      ? validateSourceDraft(sourceDraft, sources.length)
+      : undefined;
+    setSourceError(error);
+    return error === undefined;
+  };
   const saveDraft = async (options: CommandOptions): Promise<TriggerDocument> => {
     const body = structuredClone(content);
     if (document === undefined) {
@@ -179,16 +218,30 @@ export function TriggerWizard({
     return saved;
   };
   const save = (publish: boolean) => {
-    if (imageResolving) return;
     setErrors(allErrors);
     if (Object.keys(allErrors).length > 0) {
       setStep(Object.keys(validateStep(0, content, profiles)).length > 0 ? 0 : 2);
       return;
     }
     if (publish && !confirmed) return;
+    if (!checkSource()) {
+      setStep(3);
+      return;
+    }
     let saved: TriggerDocument | undefined;
+    const pendingSource = hasSourceDraft(sourceDraft) ? sourceDraft : undefined;
+    let sourceSaved = false;
     void command.submit(async (options) => {
       saved ??= await saveDraft({ ...options, idempotencyKey: `${options.idempotencyKey}:draft` });
+      // A failed publish can be retried after the source has already been registered.
+      if (pendingSource !== undefined && !sourceSaved) {
+        saved = await appendSource(client, saved, pendingSource, options);
+        sourceSaved = true;
+        if (!options.signal?.aborted) {
+          onChange(saved);
+          setSourceDraft(emptySourceDraft);
+        }
+      }
       if (!publish) return { document: saved, published: false };
       const revision = await client.triggers.publish(
         saved.id,
@@ -218,6 +271,8 @@ export function TriggerWizard({
       setConfirmed(false);
       setReloadConfirm(false);
       setPlacementConflict(false);
+      setSourceDraft(emptySourceDraft);
+      setSourceError(undefined);
       setNotice('');
       command.clearFailure();
       setProfileReload((value) => value + 1);
@@ -227,7 +282,7 @@ export function TriggerWizard({
       setReconciling(false);
     }
   };
-  const failureField = command.failure?.field;
+  const failureField = fieldFailure?.field;
   const normalizedField =
     (['sandbox', 'workspace', 'agent'] as const)
       .map((kind) => `target.${kind}_profile`)
@@ -235,19 +290,23 @@ export function TriggerWizard({
   const fieldErrors = {
     ...errors,
     ...profileErrors,
-    ...(normalizedField === undefined ? {} : { [normalizedField]: command.failure?.message ?? '' }),
+    ...(normalizedField === undefined ? {} : { [normalizedField]: fieldFailure?.message ?? '' }),
   };
   const revision = (document?.revision_count ?? 0) + 1;
   const conflict = command.failure?.conflict === true || placementConflict;
   return (
-    <section className="trigger-wizard" aria-labelledby="trigger-step-heading">
+    <section className="trigger-wizard" aria-labelledby="trigger-step-heading" ref={wizard}>
       <ol className="trigger-steps" aria-label="Publishing steps">
-        {STEP_NAMES.map((name, index) => (
-          <li key={name} aria-current={step === index ? 'step' : undefined}>
-            <span>{index + 1}</span>
-            {name}
-          </li>
-        ))}
+        {STEP_NAMES.map((name, index) => {
+          const current = step === index;
+          return (
+            <li key={name} aria-current={current ? 'step' : undefined}>
+              <span className="trigger-steps__number">{index + 1}</span>
+              {name}
+              {current ? <span className="sr-only"> (current step)</span> : null}
+            </li>
+          );
+        })}
       </ol>
       <h2 id="trigger-step-heading" ref={heading} tabIndex={-1}>
         {STEP_NAMES[step]}
@@ -267,7 +326,6 @@ export function TriggerWizard({
             disabled={locked || unavailable}
             onChange={update}
             onSelect={select}
-            onImageResolving={setImageResolving}
           />
           {Object.keys(profileErrors).length === 0 ? null : (
             <Button
@@ -289,6 +347,7 @@ export function TriggerWizard({
       ) : null}
       {step === 2 ? (
         <PresentationStep
+          key={profileReload}
           value={content}
           errors={fieldErrors}
           disabled={locked || unavailable}
@@ -300,6 +359,11 @@ export function TriggerWizard({
           key={profileReload}
           client={client}
           document={document}
+          sources={sources}
+          sourceDraft={sourceDraft}
+          sourceError={sourceError}
+          onEdit={editSource}
+          onValidation={setSourceError}
           disabled={
             command.locked ||
             conflict ||
@@ -314,50 +378,16 @@ export function TriggerWizard({
         />
       ) : null}
       {step === 4 ? (
-        <div className="trigger-review">
-          <h3>{content.presentation.title || 'Untitled Trigger'}</h3>
-          <p>
-            {content.target.inline
-              ? inlineResultSentence(content.target.inline)
-              : resultSentence(profiles)}
-          </p>
-          <p>{reuseExplanation(content.reuse)}</p>
-          {content.target.inline ? (
-            <InlineTargetReview target={content.target.inline} />
-          ) : (
-            <dl>
-              {(['sandbox', 'workspace', 'agent'] as const).map((kind) => (
-                <div key={kind}>
-                  <dt>{kind} profile</dt>
-                  <dd>
-                    <ReferenceLink
-                      kind={kind}
-                      id={content.target[`${kind}_profile`].id}
-                      name={profiles[kind]?.name}
-                    />
-                    , revision {content.target[`${kind}_profile`].revision}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {content.first_message === '' ? null : (
-            <div className="trigger-first-message">
-              <h3>First message</h3>
-              <pre>{content.first_message}</pre>
-            </div>
-          )}
-          <TrustDisclosures profiles={profiles} />
-          <label className="trigger-checkbox">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              disabled={locked || unavailable}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            Publish revision {revision} of {content.presentation.title || 'this Trigger'}
-          </label>
-        </div>
+        <PublishReview
+          content={content}
+          profiles={profiles}
+          sources={sources}
+          sourceDraft={sourceDraft}
+          revision={revision}
+          confirmed={confirmed}
+          disabled={locked || unavailable}
+          onConfirm={setConfirmed}
+        />
       ) : null}
       <Presence>
         {command.failure === undefined && !placementConflict ? null : (
@@ -399,29 +429,29 @@ export function TriggerWizard({
       <footer className="trigger-actions">
         <Button
           icon={<IconChevronLeftOutline14 />}
-          disabled={locked || imageResolving || step === 0}
+          disabled={locked || step === 0}
           onClick={() => {
             setStep((value) => value - 1);
             setErrors({});
+            setSourceError(undefined);
+            setConfirmed(false);
           }}
         >
           Back
         </Button>
-        <Button
-          disabled={locked || imageResolving || unavailable || conflict}
-          onClick={() => save(false)}
-        >
+        <Button disabled={locked || unavailable || conflict} onClick={() => save(false)}>
           Save draft
         </Button>
         {step < 4 ? (
           <Button
             variant="primary"
             icon={<IconChevronRightOutline14 />}
-            disabled={locked || imageResolving || unavailable}
+            disabled={locked || unavailable}
             onClick={() => {
               const validation = validateStep(step, content, profiles);
               setErrors(validation);
-              if (Object.keys(validation).length === 0) setStep((value) => value + 1);
+              if (Object.keys(validation).length > 0 || (step === 3 && !checkSource())) return;
+              setStep((value) => value + 1);
             }}
           >
             Next
@@ -463,4 +493,3 @@ export function TriggerWizard({
     </section>
   );
 }
-import { ReferenceLink } from '../profiles/ReferenceLink';

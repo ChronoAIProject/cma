@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
-import { sandboxFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxNavigation } from './navigationStatuses';
 
 const statuses = {
   active: 'live',
@@ -44,3 +45,44 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
     );
   });
 }
+
+it('excludes parked runtime updates from rotating and reviving filters while keeping them under failed', () => {
+  const parkedRotation = { ...parkedRuntimeResultFixture('image_rotation'), id: 'sbx-parked-rot' };
+  const parkedRevive = { ...parkedRuntimeResultFixture('revive'), id: 'sbx-parked-rev' };
+  const activeRotation = {
+    ...sandboxFixture('rotating'),
+    id: 'sbx-active-rot',
+    lifecycle: {
+      ...sandboxFixture('rotating').lifecycle!,
+      operation: {
+        purpose: 'image_rotation' as const,
+        phase: 'runtime_provisioning',
+        startedAt: '2026-09-05T00:00:00Z',
+      },
+      result: { state: 'in_progress' as const, continuing: true, actions: ['observe' as const] },
+    },
+  };
+  const activeRevive = { ...sandboxFixture('reviving'), id: 'sbx-active-rev' };
+  const terminalFailed = { ...sandboxFixture('failed'), id: 'sbx-failed' };
+  const inventory = [parkedRotation, parkedRevive, activeRotation, activeRevive, terminalFailed];
+
+  expect(sandboxNavigation(inventory, (item) => item, 'rotating').visible.map((s) => s.id)).toEqual(
+    ['sbx-active-rot'],
+  );
+  expect(sandboxNavigation(inventory, (item) => item, 'reviving').visible.map((s) => s.id)).toEqual(
+    ['sbx-active-rev'],
+  );
+  expect(sandboxNavigation(inventory, (item) => item, 'failed').visible.map((s) => s.id)).toEqual([
+    'sbx-parked-rot',
+    'sbx-parked-rev',
+    'sbx-failed',
+  ]);
+  const all = sandboxNavigation(inventory, (item) => item, 'all');
+  expect(
+    all.groups.find((group) => group.id === 'needs_attention')?.items.map((s) => s.id),
+  ).toEqual(['sbx-parked-rot', 'sbx-parked-rev', 'sbx-failed']);
+  expect(all.groups.find((group) => group.id === 'changing')?.items.map((s) => s.id)).toEqual([
+    'sbx-active-rot',
+    'sbx-active-rev',
+  ]);
+});

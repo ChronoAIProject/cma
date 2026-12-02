@@ -1,15 +1,19 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useId, useRef, useState } from 'react';
 import type { WarmPoolView } from '@cma/client';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { ValidatedNumberInput } from './ValidatedNumberInput';
 import { TableActions, TableCell, TableNote } from '../ui/Table';
 import type { StatusTone } from '../vocabulary/status';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
+import { ValidatedNumberInput } from './ValidatedNumberInput';
+import { isDrainedHistoricalPool, WarmPoolDiagnostics } from './WarmPoolDiagnostics';
 import { validPoolNumber } from './WarmPoolFields';
+import { WarmPoolImage } from './WarmPoolImage';
+import { warmPoolIdentity, warmPoolImageContext, warmPoolSizeLabel } from './warmPoolLabels';
+import { WarmPoolWatermarkModal } from './WarmPoolWatermarkModal';
 
 const STATUS = {
   pending: { label: 'Pending', tone: 'active' },
@@ -27,10 +31,47 @@ export function warmPoolColumns(previousRuntime: boolean) {
     { header: 'Status' },
     { header: 'Desired', align: 'end' as const },
     { header: 'Ready', align: 'end' as const },
+    { header: 'Provider target', align: 'end' as const },
     { header: 'Pending', align: 'end' as const },
     // A previous runtime is never prewarmed again, so it has no target to edit.
     ...(previousRuntime ? [] : [{ header: 'Target' }]),
   ];
+}
+
+function mergeReconcileView(previous: WarmPoolView, updated: WarmPoolView): WarmPoolView {
+  if (
+    !updated.observed &&
+    previous.observed &&
+    updated.revision === previous.revision &&
+    updated.target_replicas === previous.target_replicas
+  ) {
+    return {
+      ...previous,
+      ...updated,
+      observed: previous.observed,
+      ready_replicas: previous.ready_replicas,
+      provider_target_replicas:
+        updated.provider_target_replicas ?? previous.provider_target_replicas,
+      status: previous.status,
+      retirement_status: updated.retirement_status ?? previous.retirement_status,
+      error: updated.error ?? previous.error,
+      current_runtime: updated.current_runtime ?? previous.current_runtime,
+    };
+  }
+  return {
+    ...updated,
+    current_runtime: updated.current_runtime ?? previous.current_runtime,
+  };
+}
+
+function watermarkGuidance(liveProviderTarget: number | undefined): string {
+  if (liveProviderTarget === undefined) {
+    return 'Live provider target is unknown. Read the current target before adopting a non-zero count, or enter 0 to drain.';
+  }
+  if (liveProviderTarget === 0) {
+    return 'Watermark recovery requires entering 0 to match the live provider target.';
+  }
+  return `Watermark recovery requires the live provider target (${liveProviderTarget}) or 0.`;
 }
 
 /**
@@ -45,34 +86,63 @@ export function WarmPoolRow({
   pool,
   previousRuntime = false,
   currentDefault = false,
+  defaultConfiguration = false,
+  matchingSize = false,
+  runtimeVersion,
+  disambiguator,
   onChanged,
 }: {
   readonly client: OperatorClient;
   readonly pool: WarmPoolView;
   readonly previousRuntime?: boolean;
   readonly currentDefault?: boolean;
+  readonly defaultConfiguration?: boolean;
+  readonly matchingSize?: boolean;
+  readonly runtimeVersion?: string | undefined;
+  readonly disambiguator?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
+  const watermarkHintId = useId();
   const [target, setTarget] = useState(String(pool.target_replicas));
   const [revision, setRevision] = useState(pool.revision);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<'saving' | 'retrying' | 'reading'>();
   const [review, setReview] = useState(false);
   const [failure, setFailure] = useState<OperatorFailure>();
-  const [saved, setSaved] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string>();
   const [disableRequested, setDisableRequested] = useState(false);
+  const [watermarkModal, setWatermarkModal] = useState<{ readonly preferred?: number }>();
   const disableConfirmation = useRef(false);
+  const watermarkConfirmation = useRef(false);
   const submitting = useRef(false);
+
+  const busy = pendingAction !== undefined;
+  const saving = pendingAction === 'saving';
+  const retrying = pendingAction === 'retrying';
+  const watermarkDrift =
+    !previousRuntime && pool.reconciliation_failure?.reason === 'target_watermark_drift';
+  const watermarkOpen = watermarkDrift && watermarkModal !== undefined;
+  const modalOpen = disableRequested || watermarkOpen;
+  const needsReview = review || revision !== pool.revision;
+
   const cancelDisable = () => {
     disableConfirmation.current = false;
     setDisableRequested(false);
   };
-  const needsReview = review || revision !== pool.revision;
+  const openWatermarkModal = (preferred?: number) => {
+    watermarkConfirmation.current = true;
+    setWatermarkModal(preferred === undefined ? {} : { preferred });
+  };
+  const closeWatermarkModal = () => {
+    watermarkConfirmation.current = false;
+    setWatermarkModal(undefined);
+  };
+
   async function save(replicas: number) {
     if (submitting.current || needsReview || (previousRuntime && replicas !== 0)) return;
     submitting.current = true;
-    setBusy(true);
+    setPendingAction('saving');
     setFailure(undefined);
-    setSaved(false);
+    setStatusMessage(undefined);
     try {
       const updated = await client.admin.resizeWarmPool(pool.id, {
         expected_revision: revision,
@@ -80,7 +150,7 @@ export function WarmPoolRow({
       });
       setTarget(String(updated.target_replicas));
       setRevision(updated.revision);
-      setSaved(true);
+      setStatusMessage('Target saved.');
       onChanged(updated);
     } catch (error) {
       const problem = operatorFailure(error);
@@ -88,13 +158,38 @@ export function WarmPoolRow({
       setReview(problem.conflict || problem.uncertain);
     } finally {
       submitting.current = false;
-      setBusy(false);
+      setPendingAction(undefined);
     }
   }
+
+  async function retryNow() {
+    if (submitting.current || needsReview) return;
+    submitting.current = true;
+    setPendingAction('retrying');
+    setFailure(undefined);
+    setStatusMessage(undefined);
+    try {
+      const updated = await client.admin.reconcileWarmPool(pool.id, {
+        expected_revision: revision,
+      });
+      const merged = mergeReconcileView(pool, updated);
+      setRevision(merged.revision);
+      setStatusMessage('Retry queued.');
+      onChanged(merged);
+    } catch (error) {
+      const problem = operatorFailure(error);
+      setFailure(problem);
+      setReview(problem.conflict || problem.uncertain);
+    } finally {
+      submitting.current = false;
+      setPendingAction(undefined);
+    }
+  }
+
   async function reread() {
     if (submitting.current) return;
     submitting.current = true;
-    setBusy(true);
+    setPendingAction('reading');
     try {
       const result = await client.admin.listWarmPools();
       const current = result.items.find((item) => item.id === pool.id);
@@ -103,34 +198,76 @@ export function WarmPoolRow({
       setRevision(current.revision);
       setReview(false);
       setFailure(undefined);
+      setStatusMessage(undefined);
+      if (current.reconciliation_failure?.reason !== 'target_watermark_drift') {
+        closeWatermarkModal();
+      }
       onChanged(current);
     } catch (error) {
       setFailure(operatorFailure(error));
     } finally {
       submitting.current = false;
-      setBusy(false);
+      setPendingAction(undefined);
     }
   }
+
   const ready = pool.observed ? pool.ready_replicas : null;
   const pending = ready === null ? null : Math.max(0, pool.target_replicas - ready);
-  const label = `${String(pool.cpu_millis)} millicores / ${String(pool.memory_mib)} MiB`;
+  const label = warmPoolSizeLabel(pool);
+  const poolLabel = warmPoolIdentity(pool, runtimeVersion, disambiguator);
+  const imageContext = warmPoolImageContext(pool, disambiguator);
   const status = STATUS[pool.status];
+  const retiringAtZero = previousRuntime && pool.target_replicas === 0;
+  const drainedHistorical = retiringAtZero && isDrainedHistoricalPool(pool);
+  const liveProviderTarget =
+    typeof pool.provider_target_replicas === 'number' ? pool.provider_target_replicas : undefined;
+
+  const validTarget = validPoolNumber(target);
+  const enteredTarget = validTarget ? Number(target) : undefined;
+  const watermarkTargetAllowed =
+    enteredTarget !== undefined &&
+    (enteredTarget === 0 ||
+      (liveProviderTarget !== undefined && enteredTarget === liveProviderTarget));
+  const watermarkTargetDisallowed = watermarkDrift && validTarget && !watermarkTargetAllowed;
+  const canSubmitTarget = watermarkDrift
+    ? watermarkTargetAllowed
+    : validTarget && enteredTarget !== pool.target_replicas;
+  const canRetryActive =
+    !previousRuntime &&
+    !watermarkDrift &&
+    (pool.error !== null || pool.reconciliation_failure !== undefined);
+
   const note =
-    !pool.observed || pool.error !== null || failure !== undefined || needsReview || saved;
+    !pool.observed ||
+    pool.error !== null ||
+    pool.reconciliation_failure !== undefined ||
+    failure !== undefined ||
+    needsReview ||
+    statusMessage !== undefined;
+
   return (
     <Fragment>
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
           <span className="warm-pool-size">{label}</span>
-          {previousRuntime ? <code className="warm-pool-reference">{pool.image}</code> : null}
-          {currentDefault ? (
-            <span className="warm-pool-tag">Current default configuration</span>
+          {previousRuntime ? (
+            <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
           ) : null}
+          {currentDefault ? (
+            <span className="warm-pool-tag">Used for new default-size Agents</span>
+          ) : null}
+          {!currentDefault && defaultConfiguration ? (
+            <span className="warm-pool-tag">Default configuration</span>
+          ) : null}
+          {matchingSize ? <span className="warm-pool-tag">For matching size</span> : null}
           {pool.config_sha256 ? (
             <details className="warm-pool-config">
-              <summary>Pool configuration</summary>
+              <summary aria-label={`Pool configuration — ${poolLabel}`}>Pool configuration</summary>
               <code className="warm-pool-reference">{pool.config_sha256}</code>
             </details>
+          ) : null}
+          {pool.reconciliation_failure === undefined ? (
+            <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} />
           ) : null}
         </TableCell>
         <TableCell>
@@ -138,6 +275,7 @@ export function WarmPoolRow({
         </TableCell>
         <TableCell align="end">{pool.target_replicas}</TableCell>
         <TableCell align="end">{ready ?? 'Unknown'}</TableCell>
+        <TableCell align="end">{pool.provider_target_replicas ?? 'Unknown'}</TableCell>
         <TableCell align="end">{pending ?? 'Unknown'}</TableCell>
         {previousRuntime ? null : (
           <TableCell>
@@ -145,49 +283,76 @@ export function WarmPoolRow({
               className="warm-pool-target"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (validPoolNumber(target)) void save(Number(target));
+                if (!canSubmitTarget || enteredTarget === undefined) return;
+                if (watermarkDrift) {
+                  openWatermarkModal(enteredTarget);
+                } else {
+                  void save(enteredTarget);
+                }
               }}
             >
               <ValidatedNumberInput
-                aria-label="Ready Sandbox target"
+                aria-label={`Ready Sandbox target for ${poolLabel}`}
                 required
                 min={0}
                 max={1000}
                 step={1}
                 value={target}
-                disabled={busy || needsReview || disableRequested}
+                invalid={watermarkTargetDisallowed}
+                describedBy={watermarkDrift ? watermarkHintId : undefined}
+                disabled={busy || needsReview || modalOpen}
                 onChange={(event) => {
                   setTarget(event.target.value);
-                  setSaved(false);
+                  setStatusMessage(undefined);
                 }}
               />
               <Button
                 type="submit"
                 size="sm"
-                disabled={
-                  busy ||
-                  needsReview ||
-                  disableRequested ||
-                  !validPoolNumber(target) ||
-                  Number(target) === pool.target_replicas
-                }
+                aria-label={`Update target for ${poolLabel}`}
+                disabled={busy || needsReview || modalOpen || !canSubmitTarget}
               >
-                {busy ? 'Updating…' : 'Update target'}
+                {saving ? 'Updating…' : 'Update target'}
               </Button>
             </form>
           </TableCell>
         )}
         <TableActions>
-          <Button
-            size="sm"
-            disabled={busy || needsReview || disableRequested || pool.target_replicas === 0}
-            onClick={() => {
-              disableConfirmation.current = true;
-              setDisableRequested(true);
-            }}
-          >
-            Disable pool
-          </Button>
+          {retiringAtZero ? (
+            drainedHistorical ? (
+              <span className="warm-pool-action-status">Drained</span>
+            ) : (
+              <div className="warm-pool-row-actions">
+                <span className="warm-pool-action-status">
+                  {pool.retirement_status === 'drained' ? 'Drained' : 'Retiring'}
+                </span>
+                <Button
+                  size="sm"
+                  aria-label={`Retry now for ${poolLabel}`}
+                  disabled={busy || needsReview || modalOpen}
+                  onClick={() => void retryNow()}
+                >
+                  {retrying ? 'Retrying…' : 'Retry now'}
+                </Button>
+              </div>
+            )
+          ) : (
+            <Button
+              size="sm"
+              aria-label={`Disable pool for ${poolLabel}`}
+              // Keep the opener enabled while its dialog is mounted so the
+              // shared focus hook can return focus after Escape or Cancel.
+              disabled={busy || needsReview || pool.target_replicas === 0}
+              aria-disabled={modalOpen || undefined}
+              onClick={() => {
+                if (modalOpen) return;
+                disableConfirmation.current = true;
+                setDisableRequested(true);
+              }}
+            >
+              Disable pool
+            </Button>
+          )}
         </TableActions>
       </tr>
       {note ? (
@@ -199,18 +364,54 @@ export function WarmPoolRow({
                 {pool.error}
               </p>
             ) : null}
+            {pool.reconciliation_failure !== undefined ? (
+              <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} defaultOpen />
+            ) : null}
+            {watermarkDrift ? (
+              <div className="warm-pool-watermark-recovery">
+                <p id={watermarkHintId}>{watermarkGuidance(liveProviderTarget)}</p>
+                <div className="operator-actions">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    aria-label={`Reconcile watermark for ${poolLabel}`}
+                    disabled={busy || needsReview || modalOpen}
+                    onClick={() => openWatermarkModal()}
+                  >
+                    Reconcile watermark
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {canRetryActive ? (
+              <div className="operator-actions">
+                <Button
+                  size="sm"
+                  aria-label={`Retry now for ${poolLabel}`}
+                  disabled={busy || needsReview || modalOpen}
+                  onClick={() => void retryNow()}
+                >
+                  {retrying ? 'Retrying…' : 'Retry now'}
+                </Button>
+              </div>
+            ) : null}
             <FailureNotice failure={failure} />
             {needsReview ? (
               <div className="operator-actions">
                 <p role="status">
                   Your draft is retained. Read the current target before making another change.
                 </p>
-                <Button size="sm" disabled={busy} onClick={() => void reread()}>
+                <Button
+                  size="sm"
+                  aria-label={`Read current target for ${poolLabel}`}
+                  disabled={busy}
+                  onClick={() => void reread()}
+                >
                   Read current target
                 </Button>
               </div>
             ) : null}
-            {saved ? <p role="status">Target saved.</p> : null}
+            {statusMessage ? <p role="status">{statusMessage}</p> : null}
           </div>
         </TableNote>
       ) : null}
@@ -248,6 +449,22 @@ export function WarmPoolRow({
         </p>
         {needsReview ? <p>Read the current target before confirming this change.</p> : null}
       </Modal>
+      <WarmPoolWatermarkModal
+        open={watermarkOpen}
+        preferredTarget={watermarkModal?.preferred}
+        pool={pool}
+        label={label}
+        busy={busy}
+        needsReview={needsReview}
+        failure={failure}
+        onClose={closeWatermarkModal}
+        onConfirm={(replicas) => {
+          if (!watermarkConfirmation.current || busy || needsReview) return;
+          closeWatermarkModal();
+          void save(replicas);
+        }}
+        onReread={() => void reread()}
+      />
     </Fragment>
   );
 }

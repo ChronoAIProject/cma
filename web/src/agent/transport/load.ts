@@ -68,6 +68,7 @@ export async function loadV2Agent(
         externalApprovals: true,
         messageBindings: true,
         toolOutput: true,
+        toolExitCodes: true,
         retainedOutput: true,
       });
     } catch (error) {

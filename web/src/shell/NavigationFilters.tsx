@@ -1,5 +1,6 @@
-import { useId } from 'react';
-import type { ReactNode } from 'react';
+import { useId, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Picker } from '../ui/Picker';
 import { Button } from '../ui/Button';
 import { IconPersonalizationOutline16 } from '../ui/icons';
@@ -11,12 +12,15 @@ export function NavigationFilters({
   scopeSummary,
   scopeActive = false,
   view,
+  selectedView = view,
   onView,
   open,
   onOpenChange,
   status,
   onStatus,
   onClear,
+  statusButtonRef,
+  filterButtonRef,
 }: {
   readonly scope?: ReactNode;
   /** The chosen scope in words, for the summary line when it is not the default. */
@@ -24,16 +28,30 @@ export function NavigationFilters({
   /** Whether the scope differs from the default, Personal. */
   readonly scopeActive?: boolean;
   readonly view: NavigationView;
+  /** Which navigation view matches the active route, or null on non-resource routes. */
+  readonly selectedView?: NavigationView | null;
   readonly onView: (view: NavigationView) => void;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly status: string;
   readonly onStatus: (status: string) => void;
   readonly onClear?: () => void;
+  readonly statusButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly filterButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const panelId = useId();
   const summaryId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const localToggle = useRef<HTMLButtonElement>(null);
+  const localStatus = useRef<HTMLButtonElement>(null);
+  const toggleRef = filterButtonRef ?? localToggle;
+  const statusRef = statusButtonRef ?? localStatus;
   const filtered = scopeActive || status !== 'all';
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: ['clear'],
+    fallbackRef: open ? statusRef : toggleRef,
+  });
   const summary = [
     scopeActive ? scopeSummary : undefined,
     status === 'all'
@@ -44,15 +62,14 @@ export function NavigationFilters({
     .join(' · ');
   const described = filtered && summary !== '';
   return (
-    <div className="navigation-filters">
+    <div ref={rootRef} tabIndex={-1} className="navigation-filters">
       <div className="navigation-filters__bar">
         <div className="navigation-filters__views" role="group" aria-label="Navigation view">
           {(['agent', 'sandbox'] as const).map((option) => (
             <Button
               key={option}
               size="sm"
-              variant={view === option ? 'toolbar' : 'ghost'}
-              aria-pressed={view === option}
+              aria-pressed={selectedView === option}
               data-navigation-mode={option}
               onClick={() => onView(option)}
             >
@@ -61,6 +78,7 @@ export function NavigationFilters({
           ))}
         </div>
         <button
+          ref={toggleRef}
           type="button"
           className="navigation-filters__toggle"
           aria-label="Filter"
@@ -99,6 +117,7 @@ export function NavigationFilters({
             Status
           </span>
           <Picker
+            anchorRef={statusRef}
             label={view === 'agent' ? 'Agent status filter' : 'Sandbox status filter'}
             placement="navigation-filters__picker"
             value={status}
@@ -107,7 +126,12 @@ export function NavigationFilters({
           />
         </div>
         {!filtered || onClear === undefined ? null : (
-          <button type="button" className="navigation-filters__clear" onClick={onClear}>
+          <button
+            type="button"
+            className="navigation-filters__clear"
+            ref={itemRef('clear')}
+            onClick={onClear}
+          >
             Clear filters
           </button>
         )}

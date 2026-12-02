@@ -1,12 +1,14 @@
 //! Event-driven tailing with a fixed fallback and current release authority.
 use super::{cursor, error::Error, stream::Following};
 use crate::stream_telemetry::{self, AgentWake, Kind, Poll};
+use layer2_core::{sandbox::AgentLiveEvent, terminal_observation::WaitMode};
 use std::future::pending;
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 impl Following {
     pub(super) async fn wait_for_change(&mut self) -> Result<(), Error> {
         let mut observed = None;
+        self.wait_mode = WaitMode::Absent;
         // Buffered live data resumes immediately after its durable predecessor.
         if !self.initial_gap
             && self.discarded_fragments == 0
@@ -28,26 +30,33 @@ impl Following {
                     } => { stream_telemetry::agent_wake(AgentWake::Authorization); break; }
                     _ = tokio::time::sleep_until(self.fallback_due), if self.observation.is_none() => {
                         self.fallback_due = Instant::now() + self.state.fallback_poll;
+                        self.wait_mode = WaitMode::Fallback;
                         stream_telemetry::agent_wake(AgentWake::Fallback);
                         break;
                     }
                     received = async {
                         match &mut self.observation { Some(observation) => observation.changed().await, None => pending().await }
-                    } => { observed = Some(received?); break; }
+                    } => { observed = Some(received?); self.wait_mode = WaitMode::Shared; break; }
                     received = async {
                         if shared { return pending().await; }
                         match &mut self.heads { Some(heads) => heads.recv().await, None => pending().await }
                     } => {
                         if received.is_err() { self.heads = None; continue; }
+                        self.wait_mode = WaitMode::Head;
                         stream_telemetry::agent_wake(AgentWake::Head);
                         break;
                     }
                     received = async {
                         if !allow_live { return pending().await; }
-                        match &mut self.watching { Some(live) => live.recv().await, None => pending().await }
+                        match &mut self.watching { Some(live) => live.recv_event().await, None => pending().await }
                     } => {
                         match received {
-                            Ok(fragment) => self.held = Some(fragment),
+                            Ok(AgentLiveEvent::Fragment(fragment)) => self.held = Some(fragment),
+                            Ok(AgentLiveEvent::Interrupted(interruption)) => {
+                                self.interruption = Some(interruption);
+                                stream_telemetry::agent_wake(AgentWake::Live);
+                                return Ok(());
+                            }
                             Err(RecvError::Lagged(count)) => self.discarded_fragments += count,
                             Err(RecvError::Closed) => { self.watching = None; continue; }
                         }

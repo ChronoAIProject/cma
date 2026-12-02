@@ -5,10 +5,19 @@ import { ChannelMap } from './ChannelMap';
 import { NodeInspector } from './NodeInspector';
 import { ChannelNodeTests } from './ChannelNodeTests';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { channelNodes, selectionKey, type ChannelSelection } from './channelTopology';
+import {
+  channelNodes,
+  currentSelection,
+  producerLayoutChanged,
+  selectionKey,
+  type ChannelSelection,
+} from './channelTopology';
 import { ChannelActivityView } from './ChannelActivity';
 import { ChannelActivityPreview } from './ChannelActivityPreview';
 import { useChannelActivity } from './useChannelActivity';
+import { ProfileRevisionPanel } from './ProfileRevisionPanel';
+import { ChannelPartitionRecovery } from './ChannelPartitionRecovery';
+import { recoveryConsumers } from './partitionRecovery';
 export function AddressedChannel({
   channel,
   active,
@@ -36,18 +45,42 @@ export function AddressedChannel({
   const [editorSelection, setEditorSelection] = useState<
     Exclude<ChannelSelection, { kind: 'toolsets' }>
   >({ kind: 'channel' });
+  const [recovery, setRecovery] = useState<{ consumer: string; request: number }>();
+  const [editorLayout, setEditorLayout] = useState({ channel, generation: 0 });
+  if (editorLayout.channel !== channel) {
+    // Source drafts use array positions. Retire them if a saved slot moves or
+    // changes identity, while preserving an ordinary save or append.
+    const changed = producerLayoutChanged(editorLayout.channel, channel);
+    setEditorLayout({ channel, generation: editorLayout.generation + Number(changed) });
+  }
   const current = channel;
   const activity = useChannelActivity(current.channel_id, session.subject, active);
   const nodes = channelNodes(current);
-  const editable = can(session, 'event-gateway', 'channels:update');
+  const editable = can(session, 'channels:update');
+  const candidate = currentSelection(current, selection);
   const newProducer =
-    editable && selection.kind === 'producer' && selection.index === nodes.producers.length;
+    editable && candidate.kind === 'producer' && candidate.index === nodes.producers.length;
   const exists =
-    selection.kind === 'channel' ||
-    selection.kind === 'toolsets' ||
+    candidate.kind === 'channel' ||
+    candidate.kind === 'toolsets' ||
     newProducer ||
-    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(selection));
-  const selected: ChannelSelection = exists ? selection : { kind: 'channel' };
+    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(candidate));
+  const selected: ChannelSelection = exists ? candidate : { kind: 'channel' };
+  const retainedEditorSelection = currentSelection(current, editorSelection);
+  const canRead = can(session, 'channels:read');
+  const consumers = canRead ? recoveryConsumers(current) : [];
+  const openActivity = () => {
+    setSelection({ kind: 'channel' });
+    setEditorSelection({ kind: 'channel' });
+    setInspectorSection('activity');
+    setInspecting(true);
+  };
+  const inspectPartition = (consumer: string) => {
+    setRecovery((previous) => ({ consumer, request: (previous?.request ?? 0) + 1 }));
+    openActivity();
+  };
+  const recoveryFor = (consumer: string) =>
+    consumers.some((item) => item.id === consumer) ? () => inspectPartition(consumer) : undefined;
   return (
     <div className="channel-workspace">
       <ChannelMap
@@ -55,12 +88,7 @@ export function AddressedChannel({
         toolsets={nodes.toolsets}
         selection={selected}
         activityPreview={<ChannelActivityPreview feed={activity} />}
-        onActivity={() => {
-          setSelection({ kind: 'channel' });
-          setEditorSelection({ kind: 'channel' });
-          setInspectorSection('activity');
-          setInspecting(true);
-        }}
+        onActivity={openActivity}
         onSelect={(next) => {
           setInspectorSection('overview');
           setSelection(next);
@@ -78,7 +106,10 @@ export function AddressedChannel({
         initialSection={inspectorSection}
         sendAvailable={sendAvailable}
         testsAvailable={!newProducer}
-        onClose={() => setInspecting(false)}
+        onClose={() => {
+          setRecovery(undefined);
+          setInspecting(false);
+        }}
         send={
           editable ? (
             <ChannelOutboundMessage
@@ -92,7 +123,7 @@ export function AddressedChannel({
           ) : undefined
         }
         tests={
-          can(session, 'event-gateway', 'channels:test') ? (
+          can(session, 'channels:test') ? (
             <div hidden={newProducer}>
               <ChannelNodeTests
                 writable={writable}
@@ -104,9 +135,36 @@ export function AddressedChannel({
             </div>
           ) : undefined
         }
-        activity={selected.kind === 'channel' ? <ChannelActivityView feed={activity} /> : undefined}
+        activity={
+          selected.kind === 'channel' ? (
+            <ChannelActivityView
+              feed={activity}
+              inspectPartition={recoveryFor}
+              recovery={
+                consumers.length ? (
+                  <ChannelPartitionRecovery
+                    key={JSON.stringify([
+                      session.subject,
+                      current.record_id,
+                      current.channel_id,
+                      current.version,
+                      recovery?.request,
+                    ])}
+                    channel={current}
+                    session={session}
+                    active={active && inspecting}
+                    writable={writable}
+                    consumers={consumers}
+                    requested={recovery}
+                    denied={denied}
+                  />
+                ) : undefined
+              }
+            />
+          ) : undefined
+        }
         danger={
-          selected.kind === 'channel' && can(session, 'event-gateway', 'channels:delete') ? (
+          selected.kind === 'channel' && can(session, 'channels:delete') ? (
             <DeleteChannel
               allowed={deletable}
               channel={current}
@@ -118,9 +176,11 @@ export function AddressedChannel({
       >
         {editable ? (
           <ChannelEditor
+            key={editorLayout.generation}
+            active={active && inspecting}
             writable={writable}
             channel={current}
-            section={selected.kind === 'toolsets' ? editorSelection : selected}
+            section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}
             denied={denied}
             onDone={(updated) => {
               onChanged(updated);
@@ -130,6 +190,16 @@ export function AddressedChannel({
           <p className="channel-field-hint">You have read-only access to this configuration.</p>
         )}
       </NodeInspector>
+      {active ? (
+        <ProfileRevisionPanel
+          channel={current}
+          key={current.channel_id}
+          subject={session.subject}
+          writable={editable && writable}
+          denied={denied}
+          onChanged={onChanged}
+        />
+      ) : null}
     </div>
   );
 }

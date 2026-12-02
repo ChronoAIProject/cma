@@ -28,6 +28,21 @@
   min-width: 0;
 }
 
+[data-active-conversation] .agent-composer,
+[data-active-conversation] .agent-composer__form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+[data-active-conversation] .agent-composer__box {
+  min-block-size: 0;
+}
+
+[data-active-conversation] .agent-composer__controls {
+  flex-shrink: 0;
+}
+
 /*
  * The floating-card ground: white in light, layer 2 in dark — the composer
  * reads as a raised surface on both, as the menu card does.

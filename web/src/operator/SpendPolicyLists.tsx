@@ -1,32 +1,64 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
+import { useEditableList } from '../ui/focus/useEditableList';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusable } from '../ui/plate';
 import { OwnerPolicyFields } from './OwnerPolicyFields';
 import { SpendField } from './SpendField';
 import { blankOwner, exactAmount, type SpendBudget } from './spendBudget';
-import type { SpendErrors } from './spendValidation';
+import type { ChangeSpendBudget, SpendErrors } from './spendValidation';
 
-export function SpendPolicyLists({
-  budget,
-  disabled,
-  requestWritesAvailable,
-  errors,
-  onChange,
-}: {
+type Props = {
   readonly budget: SpendBudget;
   readonly disabled: boolean;
   readonly requestWritesAvailable: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
-}) {
-  const models = budget.request_models ?? [];
-  const requestDisabled = disabled || !requestWritesAvailable;
+  readonly onChange: ChangeSpendBudget;
+};
+
+function useListRowFocus(keys: readonly string[], canAdd: boolean) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingAdd = useRef(false);
+  const { itemRef } = useFocusRecovery({
+    rootRef: containerRef,
+    keys,
+    fallbackRef: canAdd ? addButtonRef : containerRef,
+  });
+
+  useLayoutEffect(() => {
+    if (!pendingAdd.current) return;
+    pendingAdd.current = false;
+    const row = addButtonRef.current?.previousElementSibling;
+    if (!(row instanceof HTMLElement)) return;
+    // Adding is an explicit entry into a new editor.
+    // eslint-disable-next-line ui-contracts/no-local-focus-recovery
+    focusable(row)[0]?.focus();
+  }, [keys.length]);
+
+  return {
+    containerRef,
+    addButtonRef,
+    itemRef,
+    focusAfterAdd: () => {
+      pendingAdd.current = true;
+    },
+  };
+}
+
+export function OwnerOverridesEditor({
+  budget,
+  disabled,
+  errors,
+  onChange,
+}: Omit<Props, 'requestWritesAvailable'>) {
+  const list = useEditableList(budget.owners, (owners, edit: Parameters<ChangeSpendBudget>[1]) =>
+    onChange({ ...budget, owners }, edit),
+  );
+  const canAdd = !disabled && budget.owners.length < 1024;
+  const { containerRef, addButtonRef, itemRef, focusAfterAdd } = useListRowFocus(list.keys, canAdd);
   return (
-    <>
-      <h4>Owner overrides</h4>
-      <p className="operator-notice">
-        Each override replaces the default policy for that owner. Removing an override returns the
-        owner to the default policy, or outside enforcement if no default is configured. Existing
-        reservations remain.
-      </p>
+    <div ref={containerRef} tabIndex={-1}>
       {errors.owners ? (
         <p role="alert" className="operator-failure">
           {errors.owners}
@@ -34,20 +66,16 @@ export function SpendPolicyLists({
       ) : null}
       {budget.owners.map((entry, index) => {
         const path = `owners.${index}`;
-        const replace = (updated: typeof entry) =>
-          onChange({
-            ...budget,
-            owners: budget.owners.map((row, i) => (i === index ? updated : row)),
-          });
+        const key = list.keys[index]!;
         return (
-          <div key={index} role="group" aria-label={`Owner override ${index + 1}`}>
+          <div key={key} ref={itemRef(key)} role="group" aria-label={`Owner override ${index + 1}`}>
             <h4>Owner override {index + 1}</h4>
             <SpendField
               label={`Owner override ${index + 1}: owner ID`}
               value={entry.owner}
               disabled={disabled}
               error={errors[`${path}.owner`]}
-              onChange={(owner) => replace({ ...entry, owner })}
+              onChange={(owner) => list.update(index, { ...entry, owner }, `${path}.owner`)}
             />
             <OwnerPolicyFields
               value={entry.policy}
@@ -55,13 +83,11 @@ export function SpendPolicyLists({
               labelPrefix={`Owner override ${index + 1}: `}
               disabled={disabled}
               errors={errors}
-              onChange={(policy) => replace({ ...entry, policy })}
+              onChange={(policy, field) => list.update(index, { ...entry, policy }, field)}
             />
             <Button
               disabled={disabled}
-              onClick={() =>
-                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) })
-              }
+              onClick={() => list.remove(index, { list: 'owners', removedIndex: index })}
             >
               Remove owner override {index + 1}
             </Button>
@@ -69,24 +95,35 @@ export function SpendPolicyLists({
         );
       })}
       <Button
-        disabled={disabled || budget.owners.length >= 1024}
-        onClick={() =>
-          onChange({ ...budget, owners: [...budget.owners, { owner: '', policy: blankOwner() }] })
-        }
+        ref={addButtonRef}
+        disabled={!canAdd}
+        onClick={() => {
+          focusAfterAdd();
+          list.add({ owner: '', policy: blankOwner() });
+        }}
       >
         Add owner override
       </Button>
-      <h4>Request models</h4>
-      <p className="operator-notice">
-        List approved model names and their input framing overhead. Owner token valuations must
-        cover every listed model. Unlisted models are refused for owners within the enabled scope;
-        adding a model does not establish provider usage finality.
-      </p>
-      {!requestWritesAvailable ? (
-        <p role="status" className="operator-notice">
-          Saving request models is not available yet. Current models remain readable.
-        </p>
-      ) : null}
+    </div>
+  );
+}
+
+export function RequestModelsEditor({
+  budget,
+  disabled,
+  requestWritesAvailable,
+  errors,
+  onChange,
+}: Props) {
+  const models = budget.request_models ?? emptyModels;
+  const requestDisabled = disabled || !requestWritesAvailable;
+  const list = useEditableList(models, (request_models, edit: Parameters<ChangeSpendBudget>[1]) =>
+    onChange({ ...budget, request_models }, edit),
+  );
+  const canAdd = !requestDisabled && models.length < 64;
+  const { containerRef, addButtonRef, itemRef, focusAfterAdd } = useListRowFocus(list.keys, canAdd);
+  return (
+    <div ref={containerRef} tabIndex={-1}>
       {errors.request_models ? (
         <p role="alert" className="operator-failure">
           {errors.request_models}
@@ -94,20 +131,18 @@ export function SpendPolicyLists({
       ) : null}
       {models.map((entry, index) => {
         const path = `request_models.${index}`;
-        const replace = (updated: typeof entry) =>
-          onChange({
-            ...budget,
-            request_models: models.map((row, i) => (i === index ? updated : row)),
-          });
+        const key = list.keys[index]!;
+        const replace = (updated: typeof entry, field: string) =>
+          list.update(index, updated, `${path}.${field}`);
         return (
-          <div key={index} role="group" aria-label={`Request model ${index + 1}`}>
+          <div key={key} ref={itemRef(key)} role="group" aria-label={`Request model ${index + 1}`}>
             <div className="operator-settings-grid">
               <SpendField
                 label={`Request model ${index + 1}: model name`}
                 value={entry.model}
                 disabled={requestDisabled}
                 error={errors[`${path}.model`]}
-                onChange={(model) => replace({ ...entry, model })}
+                onChange={(model) => replace({ ...entry, model }, 'model')}
               />
               <SpendField
                 label={`Request model ${index + 1}: input overhead (tokens)`}
@@ -115,14 +150,17 @@ export function SpendPolicyLists({
                 disabled={requestDisabled}
                 error={errors[`${path}.input_overhead_tokens`]}
                 numeric
-                onChange={(text) => replace({ ...entry, input_overhead_tokens: exactAmount(text) })}
+                onChange={(text) =>
+                  replace(
+                    { ...entry, input_overhead_tokens: exactAmount(text) },
+                    'input_overhead_tokens',
+                  )
+                }
               />
             </div>
             <Button
               disabled={requestDisabled}
-              onClick={() =>
-                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) })
-              }
+              onClick={() => list.remove(index, { list: 'request_models', removedIndex: index })}
             >
               Remove request model {index + 1}
             </Button>
@@ -130,16 +168,17 @@ export function SpendPolicyLists({
         );
       })}
       <Button
-        disabled={requestDisabled || models.length >= 64}
-        onClick={() =>
-          onChange({
-            ...budget,
-            request_models: [...models, { model: '', input_overhead_tokens: '' }],
-          })
-        }
+        ref={addButtonRef}
+        disabled={!canAdd}
+        onClick={() => {
+          focusAfterAdd();
+          list.add({ model: '', input_overhead_tokens: '' });
+        }}
       >
         Add request model
       </Button>
-    </>
+    </div>
   );
 }
+
+const emptyModels: NonNullable<SpendBudget['request_models']> = [];

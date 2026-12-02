@@ -8,21 +8,27 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 mod handles;
+mod open_reply_loss;
 mod records;
 pub(super) use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,
     string_field_matches, unsigned,
 };
 
+use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
-use super::{durability::majority_collection, schema::initialize_collections};
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
+pub(super) use transactions::commit_checkpoint;
+pub(super) use transactions::{
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    is_transaction_write_conflict, is_transient, start_transaction_with_phase,
+    transient_retry_delay, PrecommitRefusal, WorkFenceAbort,
+};
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
 };
-pub(super) use transactions::{commit_transaction_with_refusal, is_transient, PrecommitRefusal};
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
@@ -68,8 +74,13 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    pub(crate) retirement_stop_wake_enabled: bool,
+    pub(crate) missing_runtime_stop_enabled: bool,
+    pub(super) retirement_wake_subjects: Collection<Document>,
+    pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
+    pub(super) startup_document_containment: bool,
     pub(super) initial_settings: super::settings_defaults::InitialSettings,
     pub(super) agent_inspection_parking: bool,
     pub(super) ownership_retry_hints_enabled: bool,
@@ -89,6 +100,8 @@ pub struct MongoSandboxStore {
     pub(super) runtime_migration_authority:
         Option<std::sync::Arc<dyn layer2_core::sandbox::RuntimeMigrationAuthority>>,
     pub(super) renewable_work: bool,
+    pub(super) workspace_authority_retry: bool,
+    pub(super) workspace_renewal_fence_reuse: bool,
     pub(super) segment_adoption_enabled: bool,
     pub(super) bounded_approval_reads: bool,
     pub(super) runtime_loss_bounded_proof_enabled: bool,
@@ -107,10 +120,12 @@ pub struct MongoSandboxStore {
     pub(super) access_snapshot_session: bool,
     pub(super) resource_list_batch_reads: bool,
     pub(super) sandbox_agent_projection: bool,
+    pub(super) runtime_policy: Option<std::sync::Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) sandbox_snapshot_reads: bool,
     pub(super) sandbox_batched_reads: bool,
     pub(super) bounded_response_reads: bool,
     pub(super) active_log_proofs: bool,
+    pub(super) legacy_answer_proofs: bool,
     pub(crate) writer_policy:
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,
@@ -122,6 +137,7 @@ pub struct MongoSandboxStore {
     pub(super) strict_inactivity_session_evidence: bool,
     pub(super) workspaces: Collection<Document>,
     pub(super) bounded_inactivity_legacy_log: bool,
+    pub(super) inactivity_log_preparation: std::sync::Arc<tokio::sync::Semaphore>,
     pub(super) worktrees: Collection<Document>,
     pub(super) agents: Collection<Document>,
     pub(super) agent_writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
@@ -134,6 +150,7 @@ pub struct MongoSandboxStore {
     pub(super) agent_reuse_bindings: Collection<Document>,
     pub(super) agent_log: Collection<Document>,
     pub(super) suggestions: Collection<Document>,
+    pub(crate) suggestion_control: Option<crate::store::suggestion_control::SuggestionControl>,
     pub(super) agent_creation_provenance: Collection<Document>,
     pub(super) agent_channel_usage: Collection<Document>,
     pub(super) channel_usage_events: Collection<Document>,
@@ -167,8 +184,10 @@ pub struct MongoSandboxStore {
     pub(super) managed_runtime_version: Option<String>,
     pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
+    pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
     pub(crate) desktop_verified_runtime_image: Option<String>,
+    pub(crate) prepared_guidance: &'static str,
     pub(super) managed_machine_runtime_version: Option<String>,
     /// The process's released-default authority. When set it supersedes the
     /// two fixed pins above, which remain only for store fixtures.
@@ -181,8 +200,10 @@ pub struct MongoSandboxStore {
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_admitted: std::sync::Arc<tokio::sync::Notify>,
+    pub(crate) agent_command_admitted: Option<std::sync::Arc<tokio::sync::Notify>>,
     // Broadcast to already leased parent waiters without consuming scheduler hints.
     pub(crate) agent_parent_ready: std::sync::Arc<tokio::sync::Notify>,
+    pub(crate) agent_turn_terminal: tokio::sync::broadcast::Sender<layer2_core::AgentId>,
 }
 
 impl MongoSandboxStore {
@@ -281,6 +302,7 @@ impl MongoSandboxStore {
             objects,
             &mut super::schema::StartupObserver::new(Default::default()),
             Default::default(),
+            false,
         )
         .await
     }
@@ -291,16 +313,24 @@ impl MongoSandboxStore {
         objects: std::sync::Arc<dyn super::CheckpointBlobStore>,
         observer: &mut super::schema::StartupObserver,
         initial_settings: super::settings_defaults::InitialSettings,
+        startup_document_containment: bool,
     ) -> Result<Self, StoreError> {
         let database = client.database(name);
         require_transaction_topology(&database).await?;
-        initialize_collections(&database, SANDBOX_COLLECTIONS).await?;
+        super::schema::ensure_collections(&database, SANDBOX_COLLECTIONS).await?;
+        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
         let checkpoint_objects =
             MongoCheckpointObjectStore::open_with_storage(client, name, objects).await?;
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
-        let store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
+        let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
+        store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
+        store
+            .sandbox_admissions
+            .create_index(super::retirement_wake::due_index())
+            .await
+            .map_err(|error| unavailable("retirement wake index", error))?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
         super::sandbox_usage::ensure_indexes(&store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;

@@ -10,7 +10,6 @@ export type AppRoute =
   | { readonly kind: 'artifacts' }
   | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'event_gateway' }
-  | { readonly kind: 'image_manager' }
   | { readonly kind: 'docs'; readonly view?: DocsView }
   | { readonly kind: 'sandbox'; readonly sandboxId: string }
   | { readonly kind: 'workspace'; readonly workspaceId: string }
@@ -37,6 +36,7 @@ export type AppRoute =
   | { readonly kind: 'launch'; readonly launchId: string }
   | { readonly kind: 'operations' }
   | { readonly kind: 'usage' }
+  | { readonly kind: 'account_deletion' }
   | { readonly kind: 'not_found'; readonly pathname: string };
 
 const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
@@ -74,8 +74,6 @@ export function parseRoute(pathname: string): AppRoute {
     switch (path[0]) {
       case 'event-gateway':
         return { kind: 'event_gateway' };
-      case 'image-manager':
-        return { kind: 'not_found', pathname };
       case 'artifacts':
         return { kind: 'artifacts' };
       case 'docs':
@@ -106,6 +104,7 @@ export function parseRoute(pathname: string): AppRoute {
 
   if (path.length === 2) {
     const [resource = '', id = ''] = path;
+    if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
     if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
     if (resource === 'docs') {
       const view = docsView(`/docs/${id}`);
@@ -166,8 +165,6 @@ export function routePath(route: AppRoute): string {
       return '/agent-manager';
     case 'event_gateway':
       return '/event-gateway';
-    case 'image_manager':
-      return '/image-manager';
     case 'artifacts':
       return '/artifacts';
     case 'document':
@@ -221,6 +218,8 @@ export function routePath(route: AppRoute): string {
       return '/operations';
     case 'usage':
       return '/usage';
+    case 'account_deletion':
+      return '/account/deletion';
     case 'not_found':
       return route.pathname;
   }

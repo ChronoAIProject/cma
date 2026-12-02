@@ -38,6 +38,7 @@ export const agentFileWrite = object({
   expected_sha256: optional(text),
   directory: optional(boolean),
 });
+export const agentFileRename = object({ path: text, new_path: text });
 export const agentFileMutation = object({
   path: text,
   size_bytes: nullable(integer),
@@ -48,15 +49,18 @@ export type AgentFileEntry = Output<typeof agentFileEntry>;
 export type AgentFileList = Output<typeof agentFileList>;
 export type AgentFileContent = Output<typeof agentFileContent>;
 export type AgentFileWrite = Output<typeof agentFileWrite>;
+export type AgentFileRename = Output<typeof agentFileRename>;
 export type AgentFileMutation = Output<typeof agentFileMutation>;
 
 /** Persistent /home files. Paths are relative; every request rechecks current access. */
 export class AgentFiles {
   constructor(private readonly config: ResolvedConfig) {}
-  async environment(agentId: string, options: OperationOptions = {}) {
+  async environment(agentId: string, options: OperationOptions = {}, recovery = false) {
     const value = await read(
       this.config,
-      `/api/v1/agents/${segment(agentId)}/environment`,
+      query(`/api/v1/agents/${segment(agentId)}/environment`, {
+        computer_recovery: recovery ? 'true' : undefined,
+      }),
       agentEnvironment,
       options,
     );
@@ -113,6 +117,18 @@ export class AgentFiles {
       method: 'POST',
       body,
     });
+  }
+  /** Rename a file within its directory. The server refuses an existing destination. */
+  async rename(agentId: string, body: AgentFileRename, options: OperationOptions = {}) {
+    input(agentFileRename, body);
+    const receipt = await read(this.config, this.path(agentId, '/rename'), agentFileRename, {
+      ...options,
+      method: 'POST',
+      body,
+    });
+    if (receipt.path !== body.path || receipt.new_path !== body.new_path)
+      throw new ProtocolError('Agent Manager did not confirm this file rename.');
+    return receipt;
   }
   /** Remove exactly one path. Recursive directory removal must be explicit. */
   remove(agentId: string, path: string, recursive = false, options: OperationOptions = {}) {

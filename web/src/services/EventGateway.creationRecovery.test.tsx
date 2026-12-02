@@ -42,6 +42,7 @@ it('keeps independent pending-create recovery when the list exposes its incomple
   const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
   const editor = within(form.parentElement!);
   for (const [label, value] of [
+    ['Model', 'gpt-fixture'],
     ['Channel name', 'Pending creation'],
     ['Provider agent key', 'fixture-key'],
     ['NyxID issuer', 'https://nyx.example'],
@@ -102,6 +103,7 @@ it('retains a submitted record across reload, isolates owners, and resolves it b
   const submit = screen.getByRole('button', { name: 'Create channel' });
   const form = submit.closest('form')!;
   for (const [label, value] of [
+    ['Model', 'gpt-fixture'],
     ['Channel name', 'Retained pending channel'],
     ['Provider agent key', 'synthetic-private-provider'],
     ['NyxID issuer', 'https://relay.example.test'],

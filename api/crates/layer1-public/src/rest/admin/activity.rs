@@ -1,7 +1,8 @@
 //! Authorized Activity list response and name enrichment.
 use super::*;
 use layer2_core::{
-    ActivityAction, ActivityQuery, ActivityRecord, ActivityTarget, DEFAULT_ACTIVITY_LIMIT,
+    ActivityAction, ActivityChannel, ActivityDetail, ActivityQuery, ActivityRecord, ActivityResult,
+    ActivityRetention, ActivityTarget, DetailKey, DEFAULT_ACTIVITY_LIMIT,
 };
 use sha2::{Digest, Sha256};
 
@@ -10,6 +11,10 @@ use sha2::{Digest, Sha256};
 pub(crate) struct ActivityParams {
     actor: Option<String>,
     action: Option<ActivityAction>,
+    result: Option<ActivityResult>,
+    channel: Option<ActivityChannel>,
+    recorded_from: Option<String>,
+    recorded_before: Option<String>,
     exclude_successful_reads: Option<bool>,
     limit: Option<u32>,
     cursor: Option<String>,
@@ -25,7 +30,12 @@ enum ListView {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct ActivityView {
     id: String,
+    /// Event time reported by the activity producer.
     at: String,
+    /// Stored time used for filtering and ordering. Older responses may omit it.
+    #[schema(format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recorded_at: Option<String>,
     actor: Option<String>,
     actor_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,9 +47,46 @@ pub(crate) struct ActivityView {
     target: Option<ActivityTarget>,
     #[schema(value_type = Object)]
     outcome: layer2_core::ActivityOutcome,
+    #[serde(flatten)]
+    request: ActivityRequestView,
     #[schema(value_type = Object)]
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<layer2_core::ActivityDetail>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct ActivityRequestView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    http_status: Option<u16>,
+}
+
+impl From<&ActivityDetail> for ActivityRequestView {
+    fn from(detail: &ActivityDetail) -> Self {
+        let read = |key| detail.get(key).map(str::to_owned);
+        Self {
+            channel: read(DetailKey::ActivityChannel),
+            request_id: read(DetailKey::RequestId),
+            method: read(DetailKey::RequestMethod),
+            route: read(DetailKey::RequestRoute),
+            credential_kind: read(DetailKey::CredentialKind),
+            actor_scope: read(DetailKey::ActorScope),
+            http_status: detail
+                .get(DetailKey::HttpStatus)
+                .and_then(|status| status.parse().ok()),
+        }
+    }
 }
 
 impl From<ActivityRecord> for ActivityView {
@@ -47,6 +94,7 @@ impl From<ActivityRecord> for ActivityView {
         Self {
             id: record.id.0,
             at: record.at,
+            recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
             actor_name: None,
             actor_reference: None,
@@ -54,6 +102,7 @@ impl From<ActivityRecord> for ActivityView {
             action: record.action,
             target: record.target,
             outcome: record.outcome,
+            request: ActivityRequestView::from(&record.detail),
             detail: Some(record.detail),
         }
     }
@@ -64,6 +113,7 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
         Self {
             id: record.id.0,
             at: record.at,
+            recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
             actor_name: None,
             actor_reference: None,
@@ -71,12 +121,13 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
             action: record.action,
             target: record.target,
             outcome: record.outcome,
+            request: ActivityRequestView::from(&record.detail),
             detail: None,
         }
     }
 }
 
-fn actor_reference(actor: &str) -> String {
+pub(super) fn actor_reference(actor: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(b"cma:operator-activity:actor:v1\0");
     digest.update(actor.as_bytes());
@@ -88,6 +139,43 @@ fn actor_reference(actor: &str) -> String {
 pub(crate) struct ActivityPageView {
     items: Vec<ActivityView>,
     next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<ActivityCoverageView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ActivityCoverageView {
+    /// Coverage of recorded requests is currently unknown.
+    #[schema(example = "unknown")]
+    status: &'static str,
+    #[schema(example = "request_audit")]
+    scope: &'static str,
+    /// Configured window in days, independent of the effective storage TTL.
+    retention_days: u32,
+    /// Policy boundary computed at read time on the recorded-time axis.
+    #[schema(format = DateTime)]
+    policy_retained_from: String,
+    /// Whether effective storage retention has been verified for this response.
+    effective_retention_verified: bool,
+    gaps: Vec<&'static str>,
+}
+
+impl From<ActivityRetention> for ActivityCoverageView {
+    fn from(retention: ActivityRetention) -> Self {
+        let mut gaps = vec!["legacy_unknown"];
+        if retention.includes_older_history {
+            gaps.push("retention_boundary");
+        }
+        Self {
+            status: "unknown",
+            scope: "request_audit",
+            retention_days: retention.days,
+            policy_retained_from: retention.policy_retained_from,
+            // Startup index observations do not certify the current TTL.
+            effective_retention_verified: false,
+            gaps,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -157,13 +245,17 @@ pub(crate) async fn activity_actors(
     params(
         ("actor" = Option<String>, Query),
         ("action" = Option<String>, Query),
+        ("result" = Option<String>, Query, description = "succeeded, refused or failed"),
+        ("channel" = Option<String>, Query),
+        ("recorded_from" = Option<String>, Query, description = "Inclusive RFC 3339 start on the recorded time"),
+        ("recorded_before" = Option<String>, Query, description = "Exclusive RFC 3339 end on the recorded time"),
         ("exclude_successful_reads" = Option<bool>, Query, description = "Omit successful read, list and gateway record read events before pagination"),
         ("limit" = Option<u32>, Query),
         ("cursor" = Option<String>, Query),
         ("view" = Option<String>, Query, description = "summary omits undisplayed audit detail; absent preserves full records")
     ),
     responses(
-        (status = 200, body = ActivityPageView),
+        (status = 200, body = ActivityPageView, description = "Activity ordered by recorded_at descending, then record ID descending"),
         (status = 403, body = crate::rest::ProblemDocument)
     )
 )]
@@ -171,36 +263,38 @@ pub(crate) async fn activity(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     params: Result<Query<ActivityParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<ActivityPageView>, CollectionProblem> {
+) -> Result<
+    (
+        [(axum::http::HeaderName, &'static str); 1],
+        Json<ActivityPageView>,
+    ),
+    CollectionProblem,
+> {
+    caller.require(layer2_core::Capability::ReadActivityLog)?;
     let params = params.map_err(|_| CollectionProblem::InvalidRequest)?.0;
-    let query = ActivityQuery {
+    let mut query = ActivityQuery {
         actor: params.actor.map(SubjectId),
         action: params.action,
+        result: params.result,
+        channel: params.channel,
+        recorded_from: params.recorded_from,
+        recorded_before: params.recorded_before,
         exclude_successful_reads: params.exclude_successful_reads.unwrap_or_default(),
         limit: params.limit.unwrap_or(DEFAULT_ACTIVITY_LIMIT),
-        cursor: params.cursor,
+        cursor: None,
     };
-    let page = match params.view {
-        Some(ListView::Summary) => {
-            let page = state.activity.list_summaries(&caller, &query).await?;
-            layer2_core::Page::new(
-                page.items
-                    .into_iter()
-                    .map(ActivityView::from)
-                    .collect::<Vec<_>>(),
-                page.next_cursor,
-            )
-        }
-        None => {
-            let page = state.activity.list(&caller, &query).await?;
-            layer2_core::Page::new(
-                page.items
-                    .into_iter()
-                    .map(ActivityView::from)
-                    .collect::<Vec<_>>(),
-                page.next_cursor,
-            )
-        }
+    let filter = activity_filter_id(&query)?;
+    query.cursor = params
+        .cursor
+        .map(|cursor| activity_cursor(&query, &filter, cursor))
+        .transpose()?;
+    let page: layer2_core::ActivityPage<ActivityView> = match params.view {
+        Some(ListView::Summary) => state
+            .activity
+            .list_summaries(&caller, &query)
+            .await?
+            .map(Into::into),
+        None => state.activity.list(&caller, &query).await?.map(Into::into),
     };
     let mut subjects: Vec<_> = page
         .items
@@ -217,24 +311,141 @@ pub(crate) async fn activity(
     for batch in subjects.chunks(200) {
         names.extend(crate::rest::public_names::resolve(&state.users, batch).await);
     }
-    Ok(Json(ActivityPageView {
-        items: page
-            .items
-            .into_iter()
-            .map(|mut view| {
-                view.actor_reference = view.actor.as_deref().map(actor_reference);
-                view.actor_name = view
-                    .actor
-                    .as_ref()
-                    .and_then(|actor| names.get(actor))
-                    .cloned();
-                view.target_name = match &view.target {
-                    Some(ActivityTarget::Subject(subject)) => names.get(&subject.0).cloned(),
-                    _ => None,
-                };
-                view
-            })
-            .collect(),
-        next: page.next_cursor,
-    }))
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(ActivityPageView {
+            items: page
+                .items
+                .into_iter()
+                .map(|mut view| {
+                    view.actor_reference = view.actor.as_deref().map(actor_reference);
+                    view.actor_name = view
+                        .actor
+                        .as_ref()
+                        .and_then(|actor| names.get(actor))
+                        .cloned();
+                    view.target_name = match &view.target {
+                        Some(ActivityTarget::Subject(subject)) => names.get(&subject.0).cloned(),
+                        _ => None,
+                    };
+                    view
+                })
+                .collect(),
+            next: page
+                .next_cursor
+                .map(|cursor| format!("v2:{filter}:{cursor}")),
+            coverage: page.retention.map(Into::into),
+        }),
+    ))
+}
+
+fn activity_filter_id(query: &ActivityQuery) -> Result<String, CollectionProblem> {
+    let key = ActivityQuery {
+        limit: DEFAULT_ACTIVITY_LIMIT,
+        cursor: None,
+        ..query.clone()
+    };
+    let filter = serde_json::to_vec(&key).map_err(|_| CollectionProblem::Unavailable)?;
+    Ok(format!("{:x}", Sha256::digest(filter)))
+}
+
+fn activity_cursor(
+    query: &ActivityQuery,
+    filter: &str,
+    cursor: String,
+) -> Result<String, CollectionProblem> {
+    if let Some(cursor) = cursor.strip_prefix("v2:") {
+        return cursor
+            .split_once(':')
+            .filter(|(previous, _)| *previous == filter)
+            .map(|(_, position)| position.to_owned())
+            .ok_or(CollectionProblem::InvalidRequest);
+    }
+    if query.channel.is_none()
+        && query.result.is_none()
+        && query.recorded_from.is_none()
+        && query.recorded_before.is_none()
+    {
+        return Ok(cursor);
+    }
+    Err(CollectionProblem::InvalidRequest)
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn activity_openapi_describes_optional_recorded_time_for_both_views() {
+        let api = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+        let schemas = &api["components"]["schemas"];
+        let item = schemas["ActivityView"]["allOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["properties"].get("recorded_at").is_some())
+            .expect("ActivityView includes its recorded time property");
+        let required = item["required"].as_array().unwrap();
+        assert!(!required.iter().any(|field| field == "recorded_at"));
+        assert_eq!(item["properties"]["recorded_at"]["format"], "date-time");
+        assert_eq!(
+            schemas["ActivityPageView"]["properties"]["items"]["items"]["$ref"],
+            "#/components/schemas/ActivityView"
+        );
+        let request = &api["paths"]["/api/v1/admin/activity"]["get"];
+        assert_eq!(
+            request["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ActivityPageView"
+        );
+        assert!(request["responses"]["200"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("record ID descending"));
+    }
+
+    #[test]
+    fn activity_openapi_describes_optional_coverage_separately_from_rows() {
+        let api = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+        let schemas = &api["components"]["schemas"];
+        let page = &schemas["ActivityPageView"];
+        assert!(!page["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "coverage"));
+        assert!(page["properties"]["coverage"]
+            .to_string()
+            .contains("ActivityCoverageView"));
+        let coverage = &schemas["ActivityCoverageView"]["properties"];
+        assert_eq!(coverage["policy_retained_from"]["format"], "date-time");
+        assert_eq!(coverage["effective_retention_verified"]["type"], "boolean");
+    }
+
+    #[test]
+    fn activity_page_cursor_binds_actor_channel_result_and_time_without_binding_limit() {
+        let query = ActivityQuery {
+            actor: Some(SubjectId::new("fixture")),
+            channel: Some(ActivityChannel::Web),
+            result: Some(ActivityResult::Refused),
+            recorded_from: Some("2026-01-01T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let filter = activity_filter_id(&query).ok().unwrap();
+        let cursor = format!("v2:{filter}:123:act_fixture");
+        assert_eq!(
+            activity_cursor(&query, &filter, cursor.clone())
+                .ok()
+                .unwrap(),
+            "123:act_fixture"
+        );
+        assert!(activity_cursor(&query, &filter, "123:act_fixture".into()).is_err());
+        let another_channel = ActivityQuery {
+            channel: Some(ActivityChannel::Api),
+            ..query.clone()
+        };
+        let another_filter = activity_filter_id(&another_channel).ok().unwrap();
+        assert!(activity_cursor(&another_channel, &another_filter, cursor).is_err());
+        let different_limit = ActivityQuery { limit: 2, ..query };
+        assert_eq!(activity_filter_id(&different_limit).ok().unwrap(), filter);
+    }
 }

@@ -33,7 +33,7 @@ impl SandboxReconciler {
             {
                 return Ok(false);
             }
-            if automatic_updates && sandbox.managed_desktop_runtime_confirmed() {
+            if automatic_updates {
                 if let Some((lane, target)) =
                     self.store.managed_runtime_for_release(&sandbox, &release)
                 {

@@ -11,10 +11,13 @@ pub mod connections;
 pub(crate) mod connections_ui;
 pub mod creation;
 pub(crate) mod docs;
+pub(crate) mod effective_config;
 pub mod event_attestation;
 pub mod events;
 pub mod form_preparation;
+mod telegram_refusal_notice;
 
+pub(crate) mod configuration_view;
 pub mod history;
 pub(crate) mod html;
 pub mod management;

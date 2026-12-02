@@ -24,6 +24,33 @@ impl HostedAdapter {
         }
     }
 
+    pub(crate) async fn close_confirmed_agent_open(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
+    ) -> crate::Result<()> {
+        self.known_state(handle).await?;
+        match self
+            .exchange(
+                handle,
+                RequestFrame::CloseConfirmedAgentOpen(request.clone()),
+            )
+            .await?
+        {
+            ResponseFrame::CloseConfirmedAgentOpen(receipt)
+                if receipt.authority_fence == request.authority_fence
+                    && receipt.receipt.operation_id == request.request.close.operation_id
+                    && receipt.receipt.request_sha256 == request.request.close.request_sha256
+                    && receipt.receipt.agent_id == request.request.close.agent_id =>
+            {
+                Ok(())
+            }
+            _ => Err(AdapterError::Rejected(
+                "runtime returned a mismatched confirmed Agent Close receipt".into(),
+            )),
+        }
+    }
+
     pub(crate) async fn fence_agent_restart(
         &self,
         handle: &RuntimeHandle,
@@ -52,6 +79,7 @@ impl HostedAdapter {
             if failure.operation != operation {
                 return Err(AdapterError::unexpected_reply(operation_name(operation)));
             }
+            crate::workspace_prepare_observation::wire(&failure);
             return Err(failure_error(failure));
         }
         if response_operation(&response) != operation {

@@ -22,6 +22,7 @@ mod agent_v2;
 #[path = "projections/response_readers_tests.rs"]
 mod response_readers_tests;
 mod rest;
+pub(crate) use rest::{rest_links, rest_router, REST_LINKS};
 
 pub(crate) struct AgentProjectionServices {
     external_review_origin: String,
@@ -298,7 +299,13 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::AtCapacity(_) => AgentHistoryExportError::Unavailable,
                     AdapterError::Rejected(_)
                     | AdapterError::AdmittedSandboxSpecDrift
+                    | AdapterError::NativePoolBindingUidMismatch
+                    | AdapterError::NativePoolTargetWatermarkDrift
+                    | AdapterError::NativePoolTargetSuperseded
+                    | AdapterError::NativePoolDrainUnrecordedClaim
+                    | AdapterError::NativePoolDrainAttachedMember
                     | AdapterError::NativePoolConfigurationDrift
+                    | AdapterError::DesktopStarting
                     | AdapterError::DesktopFailed
                     | AdapterError::AccessRevoked
                     | AdapterError::SkillUpgradeRefused(_)
@@ -365,7 +372,13 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         ),
         AdapterError::Rejected(_)
         | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::AccessRevoked
         | AdapterError::SkillUpgradeRefused(_)
@@ -423,45 +436,6 @@ impl AdapterAgentSkillSupport {
             Ok(Ok(status)) => {
                 status.agent_skill_install
                     && (!upgrade || status.agent_skill_upgrade)
-                    && status.installation_ready
-                    && status.credential_ready
-                    && sandbox.runtime_process_matches(&status).unwrap_or(false)
-            }
-            Ok(Err(error)) => {
-                if let Some(capacity) =
-                    layer2_core::sandbox::RuntimeCapacityError::from_adapter(&error)
-                {
-                    return Err(capacity);
-                }
-                false
-            }
-            _ => false,
-        })
-    }
-}
-
-pub(crate) struct AdapterAgentModelSupport(pub Arc<dyn SandboxAdapter>);
-#[async_trait::async_trait]
-impl layer1_public::rest::AgentModelRuntimeSupport for AdapterAgentModelSupport {
-    async fn supported(&self, sandbox: &Sandbox) -> bool {
-        self.checked_supported(sandbox).await.unwrap_or(false)
-    }
-    async fn checked_supported(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<bool, layer2_core::sandbox::RuntimeCapacityError> {
-        let Some(binding) = &sandbox.runtime else {
-            return Ok(false);
-        };
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            self.0
-                .runtime_status(&RuntimeHandle::new(&binding.runtime_id)),
-        )
-        .await;
-        Ok(match result {
-            Ok(Ok(status)) => {
-                status.agent_model_catalog
                     && status.installation_ready
                     && status.credential_ready
                     && sandbox.runtime_process_matches(&status).unwrap_or(false)
