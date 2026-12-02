@@ -279,20 +279,7 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_busy_retry() {
-    let fixture = BootstrapHarness::new().await;
-    let h = &fixture.harness;
-    let agent = fixture.admit(None).await;
-    let before = h.backend.requests().await.len();
-    let mut due = h.now;
-    for _ in 0..2 {
-        due = scheduled_wait::assert_blocked_startup(h, &agent, due).await + Duration::from_secs(1);
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let waiting = h.stored(&agent.id).await;
-        assert_eq!(waiting.status, AgentStatus::Starting);
-        assert!(waiting.work.lease.is_none());
-        assert!(waiting.has_no_runtime_effects());
-    }
-    assert_eq!(h.backend.requests().await.len(), before);
+    scheduled_wait::exercise_bootstrap_poll_cadence().await;
 }
 
 #[tokio::test(start_paused = true)]

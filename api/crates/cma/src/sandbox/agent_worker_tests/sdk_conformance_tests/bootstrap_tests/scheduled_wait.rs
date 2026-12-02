@@ -1,8 +1,135 @@
 use super::*;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+use crate::sandbox::agent_scheduler::{AgentScheduler, DiagnosticOutput};
+use crate::sandbox::agent_worker::support::effects::{
+    AgentOperationClaim, ScopedAgentConnections, ScopedAgentOperations,
+};
+use crate::sandbox::agent_worker::ConnectionSweep;
+use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::StartupOnly;
+use crate::sandbox::agent_worker_tests::lifecycle_failure_tests::{
+    acquisition_backoff::memory_startup_persistence, owner,
+};
 use crate::sandbox::agent_worker_tests::startup_scheduling_tests::try_claim_memory_startup;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+use layer2_core::sandbox::store::{
+    AgentStartupReady, AgentWorkDiscovery, SandboxStoreError, StartupWorkFilter,
+};
+use tokio::sync::{watch, Notify};
+use tokio::time::Instant;
+
+struct NoLiveConnections;
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for NoLiveConnections {
+    async fn reconcile_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        Ok(0)
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+        _: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(true)
+    }
+
+    async fn attach_ready(
+        &self,
+        _: &AgentOperationClaim,
+        _: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        panic!("a blocked bootstrap cannot attach a runtime")
+    }
+}
+
+pub(super) async fn exercise_bootstrap_poll_cadence() {
+    let (ownership, coordinator) = owner().await;
+    let fixture = BootstrapHarness::with_worker_config(
+        Arc::new(InMemorySandboxStore::default()),
+        &InMemoryProfileStore::default(),
+        |config| config.with_ownership(Some(coordinator.clone())),
+    )
+    .await;
+    let h = &fixture.harness;
+    let agent = fixture.admit(None).await;
+    ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
+    h.registry.install_ownership(coordinator.clone());
+    h.worker
+        .install_agent_persistence(
+            ScopedAgentOperations {
+                controls: Arc::new(StartupOnly),
+                connections: Arc::new(NoLiveConnections),
+            },
+            memory_startup_persistence(h.store.clone()),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+
+    let before = h.stored(&agent.id).await;
+    let start = h.store.startup_lease_for_test(&agent.id).unwrap();
+    assert_eq!(start.deadline_at_ms - start.lease_until_ms, 60_000);
+    let now = SystemTime::now();
+    assert!(before.work.ready_at <= rfc3339_at(now));
+    assert!(
+        now >= SystemTime::UNIX_EPOCH
+            + Duration::from_millis(u64::try_from(start.lease_until_ms).unwrap())
+    );
+    let requests = h.backend.requests().await.len();
+
+    let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+    router
+        .replace_membership(&coordinator.subscribe_membership().borrow(), Instant::now())
+        .unwrap();
+    let routing = DispatchRouting::new(coordinator, router);
+    let logs = DiagnosticOutput::default();
+    let _subscriber =
+        tracing::subscriber::set_default(logs.subscriber(true, "agent_scheduler_failure=debug"));
+    let (shutdown, signal) = watch::channel(false);
+    let started = Instant::now();
+    let scheduler =
+        AgentScheduler::new(h.worker.clone(), Arc::new(Notify::new()), routing).spawn(signal);
+
+    assert_empty_discoveries(&logs, 1).await;
+    // Leave the due Agent and its Preparing Workspace untouched across the production sweep.
+    tokio::time::advance(Duration::from_millis(2_999)).await;
+    assert_empty_discoveries(&logs, 1).await;
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_empty_discoveries(&logs, 2).await;
+    assert_eq!(started.elapsed(), Duration::from_secs(3));
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    assert_empty_discoveries(&logs, 2).await;
+
+    let waiting = h.stored(&agent.id).await;
+    assert_eq!(waiting, before);
+    assert_eq!(waiting.status, AgentStatus::Starting);
+    assert!(waiting.work.lease.is_none());
+    assert!(waiting.has_no_runtime_effects());
+    assert_eq!(h.store.startup_lease_for_test(&agent.id), Some(start));
+    assert_eq!(h.backend.requests().await.len(), requests);
+}
+
+async fn assert_empty_discoveries(logs: &DiagnosticOutput, count: usize) {
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    let events = logs.events();
+    let discoveries: Vec<_> = events
+        .iter()
+        .map(|event| &event["fields"])
+        .filter(|fields| fields["message"] == "Agent work discovery completed")
+        .collect();
+    assert_eq!(discoveries.len(), count);
+    for fields in discoveries {
+        assert_eq!(fields["candidates"], 0);
+    }
+}
 
 fn startup_scope(shard: &u16) -> WorkScope<'_> {
     WorkScope {
