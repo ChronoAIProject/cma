@@ -100,7 +100,14 @@ async fn setup_and_prepared_completion_obey_parent_commit_order() {
 
 async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: PublicationRace) {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, mut parent, mut workspace, completed, _) = owned(&harness).await;
+    // Provisioning with a supplied credential has no unsettled provider mint
+    // for operator retirement to reconcile. Deliver that exact material to the
+    // retained runtime before importing the Sandbox into Mongo.
+    let supplied_credential = (race == PublicationRace::ParentRetires).then(|| {
+        ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap()
+    });
+    let (pools, mut parent, mut workspace, completed, _) =
+        owned(&harness, supplied_credential.as_ref()).await;
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
@@ -286,12 +293,17 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     match race {
         PublicationRace::Uncontested | PublicationRace::PeriodicRenewal => {}
         PublicationRace::ParentRetires => {
+            assert_eq!(parent.status, SandboxStatus::Provisioning);
+            assert!(!parent.credential.source.is_managed());
             let at = rfc3339_at(SystemTime::now());
             let retired = peer.admit_operator_retirement(&parent, &at).await.unwrap();
             let retirement = retired.in_flight_operation().unwrap();
             assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
             assert_eq!(retirement.phase, OpExecPhase::Executing);
+            assert!(retirement.op_fence > parent_lease.op_fence);
             expected_parent = SandboxStatus::Retiring;
+            assert_eq!(retired.status, expected_parent);
+            assert_eq!(peer.get_sandbox(&parent.id).await.unwrap(), Some(retired));
         }
         PublicationRace::LeaseExpires | PublicationRace::SuccessorClaims => {
             let mut expiration = doc! {"op_lease.lease_until_ms": 0_i64};
