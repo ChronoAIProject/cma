@@ -1,4 +1,6 @@
 import { ApiError, TransportError } from '@cma/client';
+import type { QueryClient } from '@tanstack/react-query';
+import { rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
 import { readableError } from '../vocabulary/errors';
@@ -28,14 +30,31 @@ export async function observeAuthority<Value>({
   signal,
   previous,
   retryWhen,
+  retry,
 }: {
   readonly read: (signal: AbortSignal) => Promise<AuthorizedValue<Value>>;
   readonly signal: AbortSignal;
   readonly previous: Observation<Value> | undefined;
+  readonly retry: { readonly client: QueryClient; readonly scope: string };
   readonly retryWhen?: (error: ApiError) => boolean;
 }): Promise<Observation<Value>> {
   const started = Date.now();
-  if (previous?.kind === 'failure' && (previous.error.retryAt ?? 0) > started) return previous;
+  signal.throwIfAborted();
+  const floor = retryFloor(retry.client, retry.scope);
+  if (floor && floor.retryAt > started) {
+    if (previous?.kind === 'failure' && previous.error.retryAt === floor.retryAt) return previous;
+    return {
+      kind: 'failure',
+      failures: floor.failures,
+      error: {
+        status: 'error',
+        retryAt: floor.retryAt,
+        httpStatus: floor.httpStatus,
+        transient: floor.transient,
+        message: 'Current resource access could not be checked. Try again.',
+      },
+    };
+  }
 
   const timeout = new AbortController();
   const request = AbortSignal.any([signal, timeout.signal]);
@@ -56,6 +75,7 @@ export async function observeAuthority<Value>({
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw new Error('Current resource access has expired. Try again.');
 
+    rememberRetryFloor(retry.client, retry.scope);
     const refreshAt = Date.parse(result.refreshAt ?? '');
     return {
       kind: 'authorized',
@@ -72,7 +92,22 @@ export async function observeAuthority<Value>({
       error instanceof TransportError ||
       error instanceof TypeError;
     const limited = apiError && (apiError.status === 429 || retryWhen?.(apiError));
-    const failures = limited ? (previous?.kind === 'failure' ? previous.failures : 0) + 1 : 0;
+    const failures = limited
+      ? Math.max(floor?.failures ?? 0, previous?.kind === 'failure' ? previous.failures : 0) + 1
+      : 0;
+    const retryAt = limited ? Date.now() + readRetryDelay(apiError, failures) : undefined;
+    rememberRetryFloor(
+      retry.client,
+      retry.scope,
+      retryAt !== undefined && apiError
+        ? {
+            retryAt,
+            failures,
+            httpStatus: apiError.status,
+            ...(transient ? { transient: true } : {}),
+          }
+        : undefined,
+    );
     const priorLease = previous?.kind === 'failure' ? previous.retained : previous;
     return {
       kind: 'failure',
@@ -81,7 +116,7 @@ export async function observeAuthority<Value>({
         message: readableError(error, TIMEOUT),
         ...(apiError ? { httpStatus: apiError.status } : {}),
         ...(transient ? { transient: true } : {}),
-        ...(limited ? { retryAt: Date.now() + readRetryDelay(apiError, failures) } : {}),
+        ...(retryAt !== undefined ? { retryAt } : {}),
       },
       failures,
       ...(transient && priorLease && priorLease.deadline > Date.now()
