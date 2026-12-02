@@ -2,6 +2,7 @@ import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentSkillsView } from '../api/client';
 import { AgentSkillsError } from '../api/rest/agentSkills';
 import { catalogFailure } from '../profiles/catalogFailure';
@@ -36,11 +37,12 @@ function SkillsSettingsForm({
   onClose,
 }: SkillsSettingsProps) {
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(agentId, viewerId);
   const catalog = useProfileViewsClient()?.authoring;
   const [saved, setSaved] = useState<AgentSkillsView>();
   const [statusError, setStatusError] = useState<string>();
   const [reload, setReload] = useState(0);
-  const catalogState = useSkillCatalog(catalog, active);
+  const catalogState = useSkillCatalog(catalog, active, agentId, viewerId);
   const { entries, query, next } = catalogState;
   const catalogLoading = catalogState.phase === 'loading';
   const catalogError =
@@ -70,7 +72,9 @@ function SkillsSettingsForm({
     let failures = 0;
     const observer = observeRead(async (signal) => {
       try {
-        const value = await client.readAgentSkills!(agentId, { signal: signal });
+        const value = await readDetail('installed-skills', signal, (current) =>
+          client.readAgentSkills!(agentId, { signal: current }),
+        );
         if (signal.aborted) return;
         setSaved(value);
         setStatusError(undefined);
@@ -98,7 +102,7 @@ function SkillsSettingsForm({
       }
     });
     return () => observer.dispose();
-  }, [active, agentId, busy, client, reload]);
+  }, [active, agentId, busy, client, reload, readDetail]);
   const install = async (id: string, version: string) => {
     if (
       !active ||

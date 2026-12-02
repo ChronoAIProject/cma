@@ -1,9 +1,36 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions, filterOwners } from './usage-filter-options.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
+
+test('LOCAL measured charts stay visible during the regular settings check', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.measuredVisible = true;
+  await page.clock.install();
+  await boundary.route(page, baseURL!);
+  await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+  await metrics.route(page);
+  await page.goto('/operations?tab=usage&range=7d');
+  const charts = page.getByRole('region', { name: 'Measured resource charts' });
+  await expect(charts).toBeVisible();
+  const held: Route[] = [];
+  await page.route('**/auth/session', (route) => {
+    held.push(route);
+  });
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect(charts).toBeVisible();
+  await Promise.all(held.map((route) => route.fallback()));
+  await expect(charts).toBeVisible();
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+});
 
 for (const theme of ['light', 'dark', 'system']) {
   test(`LOCAL Operations dashboard in ${theme}`, async ({ page, baseURL }, info) => {

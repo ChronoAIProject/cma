@@ -100,13 +100,30 @@ describe('CommandMenu', () => {
     expect(active()).toContain('Docs');
   });
 
+  it('keeps the initial highlight on the first drawn option as navigation arrives', async () => {
+    const entries = commands().map((command) => ({ ...command, run: vi.fn() }));
+    const onClose = vi.fn();
+    const actor = userEvent.setup();
+    const { rerender } = render(<CommandMenu open onClose={onClose} commands={entries.slice(2)} />);
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    rerender(<CommandMenu open onClose={onClose} commands={entries} />);
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    await actor.keyboard('{Enter}');
+    expect(entries[0]?.run).toHaveBeenCalledOnce();
+    expect(entries[2]?.run).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('says so when nothing matches and runs nothing on Enter', async () => {
     const run = vi.fn();
     const actor = userEvent.setup();
     render(<CommandMenu open onClose={vi.fn()} commands={commands(run)} />);
     await actor.type(screen.getByRole('combobox', { name: 'Search commands' }), 'zzz');
-    expect(screen.getByRole('status')).toHaveTextContent('No results.');
-    await actor.keyboard('{Enter}');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('No results.');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await actor.keyboard('{Enter}{Enter}');
+    expect(screen.getByRole('status')).toBe(status);
     expect(run).not.toHaveBeenCalled();
   });
 

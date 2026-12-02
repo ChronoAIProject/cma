@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
@@ -51,6 +52,51 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+it.each([
+  {
+    mode: 'polite',
+    result: 'No channels yet.',
+    response: () => json({ items: [], next_cursor: null }),
+  },
+  {
+    mode: 'assertive',
+    result: 'Channel read failed',
+    response: () =>
+      new Response(JSON.stringify({ detail: 'Channel read failed' }), { status: 503 }),
+  },
+])(
+  'announces a repeated channel result after the refresh settles ($mode)',
+  async ({ mode, result, response }) => {
+    let settleRefresh!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      settleRefresh = resolve;
+    });
+    const read = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(response())
+      .mockReturnValueOnce(pending);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => (path.endsWith('/v1/channels') ? read() : Promise.resolve(json({})))),
+    );
+    render(<EventGateway session={session} denied={vi.fn()} />);
+    const announcement = () => {
+      const region = document.querySelector<HTMLElement>(
+        `[data-live-announcer] [aria-live="${mode}"]`,
+      );
+      if (!region) throw new Error('Missing shared announcement channel');
+      return within(region).getByRole('img', { name: result });
+    };
+    await waitFor(() => expect(announcement()).toBeInTheDocument());
+    const first = announcement();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh channels' }));
+    expect(announcement()).toBe(first);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => settleRefresh(response()));
+    await waitFor(() => expect(announcement()).not.toBe(first));
+  },
+);
+
 it.each(['keyboard', 'pointer'])(
   'returns from a channel draft to the landing page by %s',
   async (input) => {
@@ -100,7 +146,7 @@ function channel(id: string, version = 1): Channel {
     },
   };
 }
-const select = async (name: string) => {
+const select = async (name: string, openSettings = true) => {
   const dialog = screen.queryByRole('dialog');
   if (dialog) await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await userEvent.click(
@@ -108,7 +154,7 @@ const select = async (name: string) => {
       name: new RegExp(name),
     }),
   );
-  if (screen.queryByRole('region', { name: 'Delivery map' }))
+  if (openSettings && screen.queryByRole('region', { name: 'Delivery map' }))
     await userEvent.click(
       await screen.findByRole('button', { name: new RegExp(`Channel: .*${name}`) }),
     );
@@ -168,7 +214,11 @@ it('retains an uncertain edit while switching channels and retries the original 
   fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
   const resumedSettings = await openSettings('Renamed Alpha');
   await clickAndSettle(resumedSettings.getByRole('button', { name: 'Retry same request' }));
-  expect(details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' })).toBeVisible();
+  expect(
+    within(screen.getByLabelText('Renamed Alpha details')).getByText('Renamed Alpha', {
+      selector: 'h1',
+    }),
+  ).toBeVisible();
   const requests = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
   expect(requests).toHaveLength(2);
   expect(requests[1]?.[1]?.body).toBe(requests[0]?.[1]?.body);
@@ -311,7 +361,7 @@ it('recovers legacy endpoints automatically when the original creation record is
     );
   vi.stubGlobal('fetch', fetcher);
   render(<EventGateway session={session} denied={vi.fn()} />);
-  await select('Recovered');
+  await select('Recovered', false);
   await userEvent.click(await screen.findByRole('button', { name: /Channel: Recovered/ }));
   expect(await screen.findByLabelText('Channel name')).toBeEnabled();
   expect(screen.queryByLabelText('Original channel ID')).not.toBeInTheDocument();

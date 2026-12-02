@@ -245,7 +245,9 @@ it('refuses a new start when its intent cannot be stored', async () => {
   click();
   await flush();
   expect(f.client.start).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert')).toHaveTextContent('Storage unavailable');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The sign-in could not be saved for recovery',
+  );
 });
 
 it('cancels an uncertain intent and keeps the original continuation fenced after remount', async () => {
@@ -284,9 +286,9 @@ it.each([undefined, 'false', 'TRUE'])('preserves the legacy path with flag %s', 
   f.connect();
   await poll();
   expect(ready).toHaveBeenCalledOnce();
-  expect(
-    Object.keys(sessionStorage).some((key) => key.startsWith('cma.connection-recovery.')),
-  ).toBe(false);
+  expect(Object.keys(sessionStorage).some((key) => key.startsWith('cma:connection-intent-'))).toBe(
+    false,
+  );
 });
 
 it('refuses malformed saved display data before restoring a handoff', async () => {

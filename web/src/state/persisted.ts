@@ -23,7 +23,14 @@ function clearSessionRecords() {
     const storage = window.sessionStorage;
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
     for (const key of keys) {
-      if (key !== null && ownedKey.test(key)) storage.removeItem(key);
+      if (
+        key !== null &&
+        (ownedKey.test(key) ||
+          key.startsWith('cma.connection.') ||
+          key.startsWith('cma.connection-recovery.v1.') ||
+          key === 'cma.connection-same-tab.v1')
+      )
+        storage.removeItem(key);
     }
     cleanupPending = false;
   } catch {
