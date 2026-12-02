@@ -215,7 +215,7 @@ impl MongoSandboxStore {
         Ok(Some((parent, seed.id, seed.profile)))
     }
 
-    async fn executing_create_row(
+    pub(in crate::store) async fn executing_create_row(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<Document>, SandboxStoreError> {
