@@ -11,14 +11,21 @@ use layer2_core::agent_ownership::{
 use layer2_core::sandbox::store::AgentStartupClaim;
 use mongodb::Client;
 
-pub(super) struct ScopedBootstrap {
+pub(in crate::sandbox::agent_worker_tests) struct ScopedBootstrap {
     pub(super) bootstrap: BootstrapHarness<MongoSandboxStore>,
-    pub(super) database: mongodb::Database,
-    coordinator: Arc<OwnershipCoordinator>,
+    pub(in crate::sandbox::agent_worker_tests) database: mongodb::Database,
+    pub(in crate::sandbox::agent_worker_tests) coordinator: Arc<OwnershipCoordinator>,
 }
 
 impl ScopedBootstrap {
     pub(super) async fn with_client(client: Client) -> Self {
+        Self::with_startup_hold(client, false).await
+    }
+
+    pub(in crate::sandbox::agent_worker_tests) async fn with_startup_hold(
+        client: Client,
+        enabled: bool,
+    ) -> Self {
         const MEMBER: &str = "bootstrap-worker";
         let name = format!("cma_bootstrap_controls_{}", uuid::Uuid::new_v4().simple());
         let database = client.database(&name);
@@ -50,6 +57,7 @@ impl ScopedBootstrap {
             config
                 .with_ownership(Some(coordinator.clone()))
                 .with_parent_readiness(store.agent_parent_ready.clone())
+                .with_startup_sibling_hold(enabled)
         })
         .await;
         let h = &bootstrap.harness;
@@ -74,6 +82,14 @@ impl ScopedBootstrap {
             database,
             coordinator,
         }
+    }
+
+    pub(in crate::sandbox::agent_worker_tests) async fn admit_startup_with_ready_parent(
+        &self,
+    ) -> (&Harness<MongoSandboxStore>, Agent) {
+        let admitted = self.bootstrap.admit(None).await;
+        self.bootstrap.ready().await;
+        (&self.bootstrap.harness, admitted)
     }
 
     pub(super) async fn authority(&self, agent: &Agent) -> Arc<Authority> {

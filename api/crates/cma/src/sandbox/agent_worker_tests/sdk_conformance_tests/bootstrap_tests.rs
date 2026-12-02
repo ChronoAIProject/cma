@@ -15,6 +15,7 @@ const OPERATION: &str = "worker-bootstrap";
 mod parent_wake_tests;
 
 mod claims;
+pub(in crate::sandbox::agent_worker_tests) use claims::ScopedBootstrap;
 mod execution;
 mod lifecycle_publication;
 mod retry_hint_capture;
