@@ -68,7 +68,8 @@ operationsAccessibilityTest(
       } finally {
         releaseContinuation();
       }
-      await expect(select).toHaveValue('agt_21');
+      await expect(select.getByRole('option')).toHaveCount(21);
+      await expect(select).toHaveValue('agt_01');
       await expect(more).toHaveCount(0);
       await expect(select).toBeFocused();
       await page.keyboard.press('Escape');
