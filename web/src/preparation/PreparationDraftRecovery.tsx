@@ -3,12 +3,12 @@ import type { AgentDraft } from '../agent/draft';
 import type { AgentDetail } from '../api/types';
 import type { CmaWebClient } from '../api/client';
 import { Button } from '../ui/Button';
-import { retainPreparationDraftOwner } from './preparationDraftIdentity';
+import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import {
   preparationDraftsForAgent,
   preparationDraftReadError,
   type PreparationDraftRecord,
-} from './preparationDraftStorage';
+} from '../state/preparationDraftStorage';
 import { transferPreparationDraft } from './preparationDraftHandoff';
 
 function restore(owner: string, agentId: string) {

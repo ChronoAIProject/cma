@@ -1,8 +1,8 @@
 import { storeAttachments } from '../agent/draftAttachments';
 import { agentDraftPrefix, parseAgentDraft } from '../agent/draftStorage';
 import { parseLegacyTaskDraft, parseTaskDraftRecord } from '../create/taskDraftStorage';
-import { preparationDraftPrefix } from '../preparation/preparationDraftIdentity';
-import { parsePreparationDraft } from '../preparation/preparationDraftStorage';
+import { preparationDraftPrefix } from './preparationDraftIdentity';
+import { parsePreparationDraft } from './preparationDraftStorage';
 import { newChannelDraftKey, parseNewChannelDraft } from '../services/channelForm/newChannelDraft';
 
 const taskPrefix = 'cma:task-draft:';
