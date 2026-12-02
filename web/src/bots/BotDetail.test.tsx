@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { BotDetail } from './BotDetail';
 import { bot, botClient } from './fixtures.test-support';
 import { BotStatus } from './BotStatus';
+import { QueryIdentity, QueryIdentityReady } from '../data/queryIdentity';
 
 it('shows completed setup stages only when the recorded sequential checkpoint proves them', () => {
   const view = render(
@@ -141,6 +142,54 @@ it('uses explicit disable, enable and rotation actions, with no automatic retry 
   await user.click(screen.getByRole('button', { name: 'Refresh status' }));
   expect(client.bots.rotateKeys).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Rotate keys' })).toBeDisabled();
+});
+
+it('keeps a lost rotation fenced through a same-owner outage until the channel version advances', async () => {
+  let reject!: (reason: Error) => void;
+  const rotateKeys = vi.fn(
+    () =>
+      new Promise<typeof bot>((_, fail) => {
+        reject = fail;
+      }),
+  );
+  let observed = bot;
+  const get = vi.fn(async () => observed);
+  const client = botClient({ get, rotateKeys });
+  const before = new AbortController();
+  const after = new AbortController();
+  const view = (sessionSignal: AbortSignal, ready: boolean) => (
+    <QueryIdentity
+      value={{ epoch: 0, ready, sessionSignal, canRead: () => ready && !sessionSignal.aborted }}
+    >
+      <QueryIdentityReady value={ready}>
+        <BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />
+      </QueryIdentityReady>
+    </QueryIdentity>
+  );
+  const { rerender } = render(view(before.signal, true));
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Rotate keys' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm key rotation' }));
+  await waitFor(() => expect(rotateKeys).toHaveBeenCalledOnce());
+
+  before.abort();
+  rerender(view(before.signal, false));
+  await act(async () => reject(new TypeError('Response lost')));
+  rerender(view(after.signal, true));
+  await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(screen.queryByText('Current status must be checked before another action.')).toBeNull(),
+  );
+  expect(screen.getByRole('button', { name: 'Confirm key rotation' })).toBeDisabled();
+  const detail = within(screen.getByRole('region', { name: bot.name }));
+  expect(detail.getByText(/key rotation outcome is unconfirmed/)).toBeVisible();
+
+  observed = { ...bot, channel: { ...bot.channel!, version: 2 } };
+  await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Rotate keys' })).toBeEnabled());
+  expect(detail.queryByText(/key rotation outcome is unconfirmed/)).not.toBeInTheDocument();
+  expect(rotateKeys).toHaveBeenCalledOnce();
 });
 
 it('cancels an in-flight observation before publishing an accepted command', async () => {

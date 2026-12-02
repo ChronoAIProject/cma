@@ -82,6 +82,7 @@ export function TriggerWizard({
     errors,
     resetSaved,
     validateCurrentStep,
+    updateContent,
     navigationPrompt,
     discardDraft,
   } = useWizardForm(owner, document, profiles, sources.length);
@@ -167,9 +168,9 @@ export function TriggerWizard({
     },
   );
   useEffect(() => {
-    onLock(command.locked || placementLocked);
+    onLock(command.hasIntent || placementLocked);
     return () => onLock(false);
-  }, [command.locked, placementLocked, onLock]);
+  }, [command.hasIntent, placementLocked, onLock]);
   const profileBusy =
     useProfileReconciliation(
       client,
@@ -198,15 +199,10 @@ export function TriggerWizard({
     }
   }, [step, invalidAttempt, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {
-    const current = form.getValues('content');
-    form.setValue('content', typeof next === 'function' ? next(current) : next, {
-      shouldDirty: true,
-    });
+    updateContent(next);
     if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
-    form.clearErrors('content');
-    form.clearErrors('root.validation');
   };
   const editSource = (source: SourceDraft) => {
     setSourceDraft(source);

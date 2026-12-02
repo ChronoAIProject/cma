@@ -65,3 +65,38 @@ it('refreshes an active owner catalogue after its list is invalidated', async ()
   expect(await screen.findByText('after')).toBeInTheDocument();
   expect(screen.queryByText('before')).not.toBeInTheDocument();
 });
+
+it('retains a page during a failed continuation and retries the same cursor', async () => {
+  const client = {};
+  const cache = createQueryClient();
+  const cursor = 'next';
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [{ id: 'first' }], next: cursor })
+    .mockRejectedValueOnce(new Error('Fixture unavailable'))
+    .mockResolvedValueOnce({ items: [] });
+  function View() {
+    const result = useProfilePages(client, ['fixture'], request);
+    return (
+      <>
+        <p>{result.items.map(({ id }) => id).join(' ')}</p>
+        {result.error ? <p role="alert">Continuation failed</p> : null}
+        <button onClick={result.more}>More</button>
+        <button onClick={result.reload}>Reload</button>
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={cache}>
+      <View />
+    </QueryClientProvider>,
+  );
+  await screen.findByText('first');
+  act(() => screen.getByRole('button', { name: 'More' }).click());
+  await screen.findByRole('alert');
+  expect(screen.getByText('first')).toBeVisible();
+  act(() => screen.getByRole('button', { name: 'Reload' }).click());
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.getByText('first')).toBeVisible();
+  expect(request.mock.calls.map(([after]) => after)).toEqual([undefined, cursor, cursor]);
+});

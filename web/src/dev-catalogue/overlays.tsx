@@ -110,11 +110,11 @@ function PopoverExample() {
         open={open}
         label="Example popover"
         onClose={() => setOpen(false)}
-        anchor={
-          <Button aria-expanded={open} onClick={() => setOpen(!open)}>
+        anchor={(trigger) => (
+          <Button {...trigger} onClick={() => setOpen(!open)}>
             Toggle popover
           </Button>
-        }
+        )}
       >
         <Button onClick={() => setOpen(false)}>Done</Button>
       </Popover>

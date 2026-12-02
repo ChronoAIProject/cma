@@ -1,5 +1,5 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
@@ -87,8 +87,10 @@ it('configures and removes the pair explicitly using exact integers and the curr
   expect(screen.getByText('Projects daily cloud spend between observations.')).toBeVisible();
   change(rateLabel, '9007199254740991');
   fireEvent.submit(save().closest('form')!);
+  await waitFor(() =>
+    expect(screen.getByLabelText(ageLabel)).toHaveAttribute('aria-invalid', 'true'),
+  );
   expect(local.writes).toEqual([]);
-  expect(screen.getByLabelText(ageLabel)).toHaveAttribute('aria-invalid', 'true');
   change(ageLabel, '60');
   await userEvent.click(save());
   await screen.findByText('Settings saved at revision 5.');

@@ -1,4 +1,12 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { Composer } from './Composer';
@@ -353,7 +361,9 @@ it('limits concurrent uploads to two and drains the queue after completion', asy
     dataTransfer: { files: [1, 2, 3].map((id) => new File(['a'], `${String(id)}.txt`)) },
   });
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-  expect(screen.getByText('Queued')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('list', { name: 'Attachments' })).getByText('Queued'),
+  ).toBeVisible();
   await act(async () => finish[0]!());
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
 });

@@ -27,7 +27,7 @@ for (const origin of ['manual', 'trigger'] as const) {
     let policy = 1;
     let allowed = true;
     let shares: ResourceShare[] = [];
-    const commands: { method: string; path: string; body: unknown; key: string | undefined }[] = [];
+    const commands: { method: string; key?: string }[] = [];
     await page.route('**/api/v1/resource-access/**', (route) =>
       route.fulfill({
         json: {
@@ -51,36 +51,34 @@ for (const origin of ['manual', 'trigger'] as const) {
         },
       }),
     );
-    await page.route('**/api/v1/resource-shares/**', async (route) => {
+    await page.route('**/api/v1/resource-shares/**', (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      const kind = url.pathname.split('/')[4];
-      const selector =
-        kind === 'agent'
-          ? { kind: 'agent' as const, agent_id: boundary.agent.id }
-          : { kind: 'sandbox' as const, sandbox_id: boundary.sandbox.id };
+      const sharePath = `/api/v1/resource-shares/sandbox/${boundary.sandbox.id}`;
+      const selector = { kind: 'sandbox' as const, sandbox_id: boundary.sandbox.id };
       if (request.method() === 'GET')
         return route.fulfill({
           json: {
-            items: shares.filter(
-              (share) => share.selector.kind === kind && share.revoked_at === null,
-            ),
+            items: shares.filter((share) => share.revoked_at === null),
           },
         });
       const body = request.postDataJSON();
       commands.push({
         method: request.method(),
-        path: url.pathname,
-        body,
         key: request.headers()['idempotency-key'],
       });
-      if (kind === 'agent' && body?.mode === 'org_roles')
+      if (request.method() === 'PATCH') {
+        expect(url.pathname).toBe(`${sharePath}/${shares[0]!.id}`);
+        expect(body).toEqual({ expected_revision: 1, mode: 'org_roles' });
         return route.fulfill({
           status: 409,
-          json: { code: 'unsafe_interactive_share', detail: 'Isolation is unproved' },
+          json: { code: 'resource_access_changed', detail: 'Read the current revision.' },
         });
+      }
       let share: ResourceShare;
       if (request.method() === 'POST') {
+        expect(url.pathname).toBe(sharePath);
+        expect(body).toEqual({ target_org_id: 'org_research', mode: 'view' });
         share = {
           id: `share_${policy}`,
           owner: { kind: 'person', subject: 'local-owner' },
@@ -94,7 +92,9 @@ for (const origin of ['manual', 'trigger'] as const) {
         };
         shares.push(share);
       } else {
+        expect(request.method()).toBe('DELETE');
         const found = shares.find((share) => url.pathname.endsWith('/' + share.id))!;
+        expect(url.pathname).toBe(`${sharePath}/${found.id}`);
         expect(Number(url.searchParams.get('expected_revision'))).toBe(found.revision);
         share = { ...found, revoked_at: localTime, revision: found.revision + 1 };
         shares = shares.map((old) => (old === found ? share : old));
@@ -102,7 +102,7 @@ for (const origin of ['manual', 'trigger'] as const) {
       policy += 1;
       return route.fulfill({
         json: {
-          operation_id: `operation_${policy}`,
+          operation_id: String(policy).repeat(64),
           share,
           actor: share.issuer_actor,
           at: localTime,
@@ -115,19 +115,21 @@ for (const origin of ['manual', 'trigger'] as const) {
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
     await composer.fill('Keep my unsent personal work');
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-    await composer.evaluate((element) =>
-      element.setAttribute('data-continuity-fixture', 'original'),
-    );
     const creationLabel = origin === 'manual' ? 'Created manually' : 'Created by Trigger';
     await page.getByRole('button', { name: 'More Agent actions' }).click();
     await expect(page.getByRole('menu', { name: 'More Agent actions' })).toContainText(
       creationLabel,
     );
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'More Agent actions' }).click();
-    await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
-    await page.getByRole('button', { name: 'Sharing', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Resource sharing' });
+    await page.getByRole('button', { name: 'Show Agent details' }).click();
+    const details = page.getByRole('complementary', { name: 'Agent details' });
+    await expect(
+      details.getByText('Share this Agent conversation and files in its Sandbox home.'),
+    ).toBeVisible();
+    await details.getByRole('button', { name: 'Sandbox operation progress' }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Sharing', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sandbox sharing' });
     await expect(dialog.getByText('No direct organization grants.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Share with organization', exact: true }).click();
     await page.getByRole('option', { name: 'Research', exact: true }).click();
@@ -159,23 +161,15 @@ for (const origin of ['manual', 'trigger'] as const) {
         });
       }
     }
-    await dialog.getByRole('button', { name: 'Create share', exact: true }).click();
+    const create = dialog.getByRole('button', { name: 'Create share', exact: true });
+    await expect(create).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: /I intend to share the whole Sandbox/ }).check();
+    await create.click();
     await expect(dialog.getByText('Current access: View only')).toBeVisible();
     await dialog.getByRole('button', { name: 'Access for Research', exact: true }).click();
     await page.getByRole('option', { name: 'Use organization roles', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save access' }).click();
-    await expect(dialog.getByRole('alert')).toContainText(
-      'does not have proven execution isolation',
-    );
-    expect(commands.every((command) => command.path.includes('/agent/'))).toBe(true);
-    await dialog.getByRole('button', { name: 'Share scope', exact: true }).click();
-    await page.getByRole('option', { name: 'Whole Sandbox', exact: true }).click();
-    await expect(dialog.getByText('No direct organization grants.')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Share with organization', exact: true }).click();
-    await page.getByRole('option', { name: 'Research', exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'Create share', exact: true })).toBeDisabled();
-    await dialog.getByRole('checkbox').check();
-    await dialog.getByRole('button', { name: 'Create share', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toContainText('share change was rejected');
     await expect(dialog.getByText('Current access: View only')).toBeVisible();
     await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
     await dialog.getByRole('button', { name: 'Revoke grant', exact: true }).click();
@@ -186,8 +180,8 @@ for (const origin of ['manual', 'trigger'] as const) {
     await expect(dialog.getByRole('button', { name: 'Create share', exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goBack();
     await expect(composer).toHaveValue('Keep my unsent personal work');
-    await expect(composer).toHaveAttribute('data-continuity-fixture', 'original');
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'More Agent actions' }).click();
     await expect(page.getByRole('menu', { name: 'More Agent actions' })).toContainText(
@@ -195,8 +189,9 @@ for (const origin of ['manual', 'trigger'] as const) {
     );
     await page.keyboard.press('Escape');
     expect(boundary.agent).toEqual(retained);
-    expect(commands).toHaveLength(4);
+    expect(commands.map(({ method }) => method)).toEqual(['POST', 'PATCH', 'DELETE']);
     expect(commands.every((command) => command.key)).toBe(true);
+    expect(new Set(commands.map(({ key }) => key)).size).toBe(commands.length);
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

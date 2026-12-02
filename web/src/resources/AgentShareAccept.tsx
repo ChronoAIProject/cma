@@ -10,26 +10,38 @@ import {
   retainAgentShareToken,
 } from './agentShareToken';
 
+class ShareHandoffError extends Error {}
+
 export function AgentShareAccept({
   client,
   shareId,
+  owner,
   onAccepted,
 }: {
   readonly client: ResourceViewsClient;
   readonly shareId: string;
+  readonly owner: string;
   readonly onAccepted: (agentId: string) => void;
 }) {
-  const [token] = useState(() => readAgentShareToken(shareId));
+  const [token] = useState(() => readAgentShareToken(shareId, owner));
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState<string>();
   const [terminal, setTerminal] = useState(false);
   const startCommand = useConcurrentCommands();
   useEffect(() => {
     if (!token) return;
-    retainAgentShareToken(shareId);
-    const request = startCommand((signal) =>
-      client.resourceAccess.redeemAgentShareLink(shareId, token, { signal }),
-    );
+    const request = startCommand(async (signal) => {
+      signal.throwIfAborted();
+      let retained: string | undefined;
+      try {
+        retained = retainAgentShareToken(shareId, true, owner);
+      } catch {
+        throw new ShareHandoffError('Allow session storage, then reopen the share link.');
+      }
+      if (retained !== token)
+        throw new ShareHandoffError('Open the complete share link supplied by the Agent owner.');
+      return client.resourceAccess.redeemAgentShareLink(shareId, token, { signal });
+    });
     void request.result
       .then((link) => {
         if (request.signal.aborted) return;
@@ -40,6 +52,11 @@ export function AgentShareAccept({
       })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
+        if (cause instanceof ShareHandoffError) {
+          setTerminal(true);
+          setError(cause.message);
+          return;
+        }
         const refused =
           cause instanceof ApiError && [400, 401, 403, 404, 410, 422].includes(cause.status);
         if (refused) clearAgentShareToken(shareId);
@@ -51,7 +68,7 @@ export function AgentShareAccept({
         );
       });
     return request.cancel;
-  }, [client, shareId, token, retry, onAccepted, startCommand]);
+  }, [client, shareId, owner, token, retry, onAccepted, startCommand]);
   return (
     <section className="console__empty" aria-label="Open shared Agent">
       <h1>{error || !token ? 'Shared Agent unavailable' : 'Opening shared Agent'}</h1>

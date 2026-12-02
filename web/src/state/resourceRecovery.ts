@@ -1,4 +1,10 @@
-import { tabStorage } from './persisted';
+import {
+  agentShareHandoffPrefix,
+  browserStorage,
+  sessionRecordsReadable,
+  tabStorage,
+} from './persisted';
+import { SIGN_OUT_NOTICE_KEY } from './authRecovery';
 import type { ResourceRevocationStatus, ResourceShare, ShareReceipt } from '@cma/client';
 import { requireTaskStorage } from '../create/taskIdentity';
 import type { ShareTarget } from '../resources/sharing';
@@ -301,17 +307,27 @@ export function forgetRevocation(owner: string, agent: string, share: string) {
   else tabStorage().setItem(revocationIntentKey(owner, agent), JSON.stringify(rows));
 }
 
-const shareHandoffPrefix = 'cma:agent-share:';
 const shareHandoffLifetime = 30 * 60 * 1000;
+const revokedHandoffs = new Set<string>();
+
+interface AgentShareHandoff {
+  readonly token: string;
+  readonly expiresAt: number;
+  readonly owner: string | null;
+  readonly signOutNotice: string | null;
+}
 
 export function isAgentShareToken(value: string): boolean {
   return /^[a-f0-9]{64}$/.test(value);
 }
 
-// A bearer handoff stays in its existing tab-scoped record and expires independently.
-export function readAgentShareHandoff(id: string): string | undefined {
+function shareHandoff(id: string, owner?: string): AgentShareHandoff | undefined {
+  if (!sessionRecordsReadable() || revokedHandoffs.has(id)) return undefined;
   try {
-    const stored: unknown = JSON.parse(tabStorage().getItem(shareHandoffPrefix + id) ?? 'null');
+    const stored: unknown = JSON.parse(
+      tabStorage().getItem(agentShareHandoffPrefix + id) ?? 'null',
+    );
+    const notice = browserStorage().getItem(SIGN_OUT_NOTICE_KEY);
     if (
       stored &&
       typeof stored === 'object' &&
@@ -320,27 +336,61 @@ export function readAgentShareHandoff(id: string): string | undefined {
       isAgentShareToken(stored.token) &&
       'expiresAt' in stored &&
       typeof stored.expiresAt === 'number' &&
-      stored.expiresAt > Date.now()
+      Number.isFinite(stored.expiresAt) &&
+      stored.expiresAt > Date.now() &&
+      'owner' in stored &&
+      (stored.owner === null || (typeof stored.owner === 'string' && stored.owner === owner)) &&
+      'signOutNotice' in stored &&
+      stored.signOutNotice === notice
     )
-      return stored.token;
+      return {
+        token: stored.token,
+        expiresAt: stored.expiresAt,
+        owner: stored.owner,
+        signOutNotice: notice,
+      };
   } catch {
-    // An unreadable record provides no retained authority.
+    // An unreadable or legacy record cannot establish the handoff's authority.
   }
   return undefined;
 }
 
-export function writeAgentShareHandoff(id: string, token: string) {
-  if (!isAgentShareToken(token)) throw new Error('Invalid share handoff.');
-  tabStorage().setItem(
-    shareHandoffPrefix + id,
-    JSON.stringify({ token, expiresAt: Date.now() + shareHandoffLifetime }),
-  );
+export function readAgentShareHandoff(id: string, owner?: string): string | undefined {
+  return shareHandoff(id, owner)?.token;
+}
+
+/** Bind an anonymous OAuth handoff before using it in an authenticated request. */
+export function claimAgentShareHandoff(id: string, owner: string): string | undefined {
+  const stored = shareHandoff(id, owner);
+  if (!stored) return undefined;
+  if (stored.owner === null) {
+    try {
+      tabStorage().setItem(agentShareHandoffPrefix + id, JSON.stringify({ ...stored, owner }));
+    } catch {
+      return undefined;
+    }
+  }
+  return stored.token;
+}
+
+export function writeAgentShareHandoff(id: string, token: string, owner?: string) {
+  if (!isAgentShareToken(token) || !sessionRecordsReadable())
+    throw new Error('Invalid share handoff.');
+  const stored: AgentShareHandoff = {
+    token,
+    expiresAt: Date.now() + shareHandoffLifetime,
+    owner: owner ?? null,
+    signOutNotice: browserStorage().getItem(SIGN_OUT_NOTICE_KEY),
+  };
+  tabStorage().setItem(agentShareHandoffPrefix + id, JSON.stringify(stored));
+  revokedHandoffs.delete(id);
 }
 
 export function clearAgentShareHandoff(id: string) {
   try {
-    tabStorage().removeItem(shareHandoffPrefix + id);
+    tabStorage().removeItem(agentShareHandoffPrefix + id);
+    revokedHandoffs.delete(id);
   } catch {
-    // Storage may be disabled.
+    revokedHandoffs.add(id);
   }
 }

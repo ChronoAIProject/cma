@@ -7,10 +7,12 @@ import {
   rememberRecoveredConsent,
 } from './authRecovery';
 import {
+  claimAgentShareHandoff,
   clearAgentShareHandoff,
   readAgentShareHandoff,
   writeAgentShareHandoff,
 } from './resourceRecovery';
+import { clearPersistedOnSignOut } from './persisted';
 
 afterEach(() => vi.useRealTimers());
 
@@ -65,4 +67,47 @@ it('keeps a share handoff scoped to its share and expires it at the session boun
   expect(readAgentShareHandoff('share-a')).toBeUndefined();
   clearAgentShareHandoff('share-a');
   expect(sessionStorage.getItem('cma:agent-share:share-a')).toBeNull();
+});
+
+it('stores the verified owner in the share handoff and clears it on confirmed sign-out', () => {
+  const fixtureToken = 'c'.repeat(64);
+  writeAgentShareHandoff('share-owned', fixtureToken, 'fixture-owner');
+  const record = JSON.parse(sessionStorage.getItem('cma:agent-share:share-owned')!);
+  expect(record.owner).toBe('fixture-owner');
+  expect(readAgentShareHandoff('share-owned', 'fixture-owner')).toBe(fixtureToken);
+  clearPersistedOnSignOut();
+  expect(sessionStorage.getItem('cma:agent-share:share-owned')).toBeNull();
+});
+
+it('claims an anonymous handoff for its verified owner without extending its expiry', () => {
+  const fixtureToken = 'd'.repeat(64);
+  writeAgentShareHandoff('share-claim', fixtureToken);
+  const key = 'cma:agent-share:share-claim';
+  const before = JSON.parse(sessionStorage.getItem(key)!);
+  expect(before.owner).toBeNull();
+  expect(claimAgentShareHandoff('share-claim', 'fixture-owner')).toBe(fixtureToken);
+  const claimed = JSON.parse(sessionStorage.getItem(key)!);
+  expect(claimed.owner).toBe('fixture-owner');
+  expect(claimed.expiresAt).toBe(before.expiresAt);
+  expect(readAgentShareHandoff('share-claim', 'fixture-owner')).toBe(fixtureToken);
+  clearAgentShareHandoff('share-claim');
+});
+
+it('keeps retained handoffs unavailable until failed session cleanup can be completed', () => {
+  writeAgentShareHandoff('share-cleanup', 'e'.repeat(64), 'fixture-owner');
+  const removal = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    throw new DOMException('Storage unavailable', 'SecurityError');
+  });
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    clearPersistedOnSignOut();
+    expect(removal).toHaveBeenCalled();
+    expect(readAgentShareHandoff('share-cleanup', 'fixture-owner')).toBeUndefined();
+    expect(warning).toHaveBeenCalled();
+  } finally {
+    removal.mockRestore();
+    warning.mockRestore();
+    clearPersistedOnSignOut();
+  }
+  expect(sessionStorage.getItem('cma:agent-share:share-cleanup')).toBeNull();
 });

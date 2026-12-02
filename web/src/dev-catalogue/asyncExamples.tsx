@@ -9,11 +9,13 @@ import { Sample } from './example';
 
 export function ActionExamples() {
   const complete = useRef<(outcome: ActionOutcome) => void>(null);
+  const awaitingOutcome = () =>
+    new Promise<ActionOutcome>((resolve) => {
+      complete.current = resolve;
+    });
   const action = useAsyncAction({
-    execute: () =>
-      new Promise((resolve) => {
-        complete.current = resolve;
-      }),
+    execute: awaitingOutcome,
+    reconcile: awaitingOutcome,
     availability: { allowed: true },
     pendingLabel: 'Saving sample…',
     unknownMessage: 'Sample result unknown',
@@ -32,27 +34,50 @@ export function ActionExamples() {
     complete.current = null;
   }
 
+  const checking = action.state.phase === 'pending' && action.state.operation === 'reconcile';
+  const saving = action.busy && !checking;
   return (
     <>
-      <Sample state="Ready, loading, success, and error">
+      <Sample state="Save, reconcile, and resolve an unknown outcome">
         <ActionButton action={action} variant="primary">
-          {action.busy ? 'Saving…' : 'Start save'}
+          {saving ? 'Saving…' : 'Start save'}
         </ActionButton>
         <Button
-          disabled={!action.busy}
+          disabled={!saving}
           onClick={() => settle({ kind: 'succeeded', message: 'Sample saved' })}
         >
           Resolve
         </Button>
         <Button
-          disabled={!action.busy}
+          disabled={!saving}
           onClick={() => settle({ kind: 'rejected', message: 'Could not save sample' })}
         >
           Reject
         </Button>
+        <Button
+          disabled={!saving}
+          onClick={() => settle({ kind: 'unknown', message: 'Sample result unknown' })}
+        >
+          Mark result unknown
+        </Button>
+        <ActionButton action={action} operation="reconcile">
+          {checking ? 'Checking result…' : 'Reconcile sample'}
+        </ActionButton>
+        <Button
+          disabled={!checking}
+          onClick={() => settle({ kind: 'succeeded', message: 'Sample save confirmed' })}
+        >
+          Confirm saved result
+        </Button>
         {action.state.phase === 'settled' && (
           <Alert
-            tone={action.state.outcome.kind === 'succeeded' ? 'success' : 'error'}
+            tone={
+              action.state.outcome.kind === 'succeeded'
+                ? 'success'
+                : action.state.outcome.kind === 'unknown'
+                  ? 'warning'
+                  : 'error'
+            }
             title={action.state.outcome.message}
           />
         )}
