@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::checkpoint_capture::seed_historical_capture;
 use super::lifecycle::MajorOpKind;
 use super::lifecycle_test_support::{checkpoint, sandbox, NOW};
 use super::lifecycle_tests::lease;
@@ -114,19 +115,16 @@ fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() 
 #[test]
 fn pause_remains_ineligible_until_checkpoint_writer_release_is_recorded() {
     let mut value = super::runtime_update_test_support::native();
-    value.begin_checkpoint_capture(NOW.into()).unwrap();
+    seed_historical_capture(&mut value, NOW);
     let fence = claim_capture(&mut value, NOW);
     let pause = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, LATER);
+    let archived = checkpoint(1, NOW);
     for published in [false, true] {
         if published {
             value
-                .publish_captured_checkpoint(
-                    checkpoint(1, NOW),
-                    "capture-worker",
-                    fence,
-                    LATER.into(),
-                )
+                .require_checkpoint_writer_resume("capture-worker", fence, LATER.into())
                 .unwrap();
+            value.lifecycle.checkpoints.latest = Some(archived.clone());
         }
         assert_eq!(
             value.pause_eligibility(),
@@ -144,6 +142,7 @@ fn pause_remains_ineligible_until_checkpoint_writer_release_is_recorded() {
         .unwrap();
     assert_eq!(value.pause_eligibility(), Ok(()));
     value.begin_pause(LATER.into(), None, pause).unwrap();
+    assert_eq!(value.lifecycle.checkpoints.latest, Some(archived));
 }
 
 #[tokio::test]
@@ -152,7 +151,7 @@ async fn busy_lifecycle_refusal_is_typed_preserves_state_and_conceals_foreign_id
         let mut value = active();
         let (revive, reason) = match case {
             0 => {
-                value.begin_checkpoint_capture(NOW.into()).unwrap();
+                seed_historical_capture(&mut value, NOW);
                 (false, SandboxLifecycleBlocker::CheckpointInProgress)
             }
             1 => {
