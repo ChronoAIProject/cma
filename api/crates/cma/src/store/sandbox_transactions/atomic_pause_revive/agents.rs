@@ -11,6 +11,7 @@ use mongodb::ClientSession;
 
 use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 
+#[path = "agents/retained_page.rs"]
 mod retained_page;
 
 impl MongoSandboxStore {
