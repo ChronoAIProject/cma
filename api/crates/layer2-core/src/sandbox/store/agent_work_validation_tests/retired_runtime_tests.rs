@@ -293,7 +293,7 @@ fn retired_runtime_close_requires_exact_quiet_retirement_and_checkpoint_provenan
                 let mut capturing = crate::sandbox::lifecycle_test_support::sandbox();
                 capturing.runtime.as_mut().unwrap().provision_generation = Some(1);
                 capturing.lifecycle.runtime_generation_high_water = 1;
-                capturing.begin_checkpoint_capture(AT.into()).unwrap();
+                crate::sandbox::checkpoint_capture::seed_historical_capture(&mut capturing, AT);
                 sandbox.lifecycle.checkpoint_capture = capturing.lifecycle.checkpoint_capture;
             }
         }
