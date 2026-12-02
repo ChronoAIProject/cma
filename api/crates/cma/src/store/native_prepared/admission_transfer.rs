@@ -12,6 +12,8 @@ use layer2_core::sandbox::{
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::{bson::doc, ClientSession};
 
+#[path = "admission_agent_profile.rs"]
+mod agent_profile;
 #[path = "admission_startup_seal.rs"]
 mod startup_seal;
 
@@ -22,6 +24,7 @@ impl MongoSandboxStore {
         &self,
         sandbox: &Sandbox,
         ctx: &OperationContext,
+        warm_receiver_fence: Option<u64>,
         at: &str,
         session: &mut ClientSession,
     ) -> Result<(), AdmissionError> {
@@ -30,10 +33,7 @@ impl MongoSandboxStore {
         };
         use crate::store::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
         let conflict = || domain(SandboxStoreError::Conflict);
-        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-            || ctx.lease.op_fence != 1
-            || ctx.sandbox_id != sandbox.id
-        {
+        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox || ctx.sandbox_id != sandbox.id {
             return Err(conflict());
         }
         let mut record = native_prepared::adoption::claimed(self, sandbox, session)
@@ -41,6 +41,13 @@ impl MongoSandboxStore {
             .map_err(domain)?
             .ok_or_else(conflict)?;
         let owned = record.ownership.as_mut().ok_or_else(conflict)?;
+        let expected_fence = match warm_receiver_fence {
+            Some(fence) => fence.checked_add(1).ok_or_else(conflict)?,
+            None => 1,
+        };
+        if ctx.lease.op_fence != expected_fence || ctx.lease.originating_fence() != expected_fence {
+            return Err(conflict());
+        }
         let prepared = &record.payload.workspaces[0];
         let original_agent = &prepared.agents[0];
         let name = owned.workspace.content.workspace_name().map_err(corrupt)?;
@@ -85,6 +92,14 @@ impl MongoSandboxStore {
             .await
             .map_err(AdmissionError::Driver)?
             .ok_or_else(conflict)?;
+        let profile = agent_profile::owned_initial_profile(
+            &self.client.database(&self.sandboxes.namespace().db),
+            &sandbox.owner,
+            &operation.key,
+            &owned.agent_content,
+            session,
+        )
+        .await?;
         let origin = AgentOrigin::Lifecycle {
             operation_id: owned.operation_id.clone(),
         };
@@ -112,7 +127,7 @@ impl MongoSandboxStore {
             workspace_id: workspace.id.clone(),
             agent_id: original_agent.id.clone(),
             worktree_id: original_agent.worktree_id.clone(),
-            profile: record.payload.plan.workspaces[0].agents[0].clone(),
+            profile,
             capabilities: crate::sandbox::runtime_capabilities(
                 layer3_adapter::RuntimeContract::V4.capabilities(),
             ),
@@ -130,12 +145,27 @@ impl MongoSandboxStore {
         ready_view.status = WorkspaceStatus::Ready;
         let mut creation = admission.materialize(&ready_view).map_err(domain)?;
         creation.agent.work.settle(at.into());
+        crate::store::agent_provenance::record_creation(
+            self,
+            &admission,
+            &creation.agent,
+            sandbox,
+            None,
+            session,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::resource_access::ReadError::Driver(error) => {
+                AdmissionError::Driver(error)
+            }
+            crate::store::resource_access::ReadError::Domain(error) => corrupt(error),
+        })?;
         workspace.next_worktree_number = 2;
         let mut workspace_row =
             crate::store::workspaces::workspace_document(&workspace).map_err(domain)?;
         let mut worktree_row =
             crate::store::worktrees::worktree_document(&creation.worktree).map_err(domain)?;
-        let workspace_lease = ActiveOpLease::successor(
+        let mut workspace_lease = ActiveOpLease::successor(
             None,
             ctx.keys()
                 .supervisor_operation_key("prepared-workspace")
@@ -145,6 +175,8 @@ impl MongoSandboxStore {
             mongodb::bson::DateTime::now().timestamp_millis(),
         )
         .ok_or_else(conflict)?;
+        workspace_lease.op_fence =
+            crate::store::sandbox_admission::atomic_create::prepared_workspace_predecessor(ctx);
         let lease = mongodb::bson::serialize_to_document(&workspace_lease).map_err(corrupt)?;
         workspace_row.insert("op_lease", lease.clone());
         worktree_row.insert("op_lease", lease);

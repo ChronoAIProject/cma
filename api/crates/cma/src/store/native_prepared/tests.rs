@@ -9,6 +9,8 @@ use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
 };
 
+mod adopted_workspace_removal;
+
 mod adoption_tests;
 mod agent_replay_tests;
 mod claim_race_tests;
@@ -19,6 +21,8 @@ mod machine_origin_tests;
 pub(super) mod machine_tests;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
+#[path = "tests/private_profile.rs"]
+pub(super) mod private_profile;
 mod runtime_release_tests;
 mod target_tests;
 mod tool_enrollment_tests;
@@ -366,7 +370,7 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     let record = ready(old);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
@@ -376,18 +380,37 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     record
 }
 
+fn ready_receiver_token(record: &Record) -> mongodb::bson::Document {
+    doc! {
+        "holder": "fixture-prepared-worker",
+        "operation_id": format!("native-preparation:{}", record.payload.id),
+        "originating_fence": 1_i64,
+        "fence": 8_i64,
+    }
+}
+
 async fn admission(
     store: &MongoSandboxStore,
     plan: &NativePreparedPlan,
     owner: &str,
     key: &str,
 ) -> SandboxAdmission {
+    admit_lifecycle_fixture(store, plan, owner, key, lifecycle_input(plan)).await
+}
+
+async fn admit_lifecycle_fixture(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    input: crate::store::LifecycleInput,
+) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
     let ops = crate::store::MongoAgentLifecycleStore::open(&database)
         .await
         .unwrap();
     let result = ops
-        .create(&SubjectId::new(owner), key, lifecycle_input(plan))
+        .create(&SubjectId::new(owner), key, input)
         .await
         .unwrap();
     let crate::store::CreateResult::Created(operation_id) = result else {
@@ -441,6 +464,14 @@ async fn sandbox_admission_with_profiles(
     (profile, workspace): (SandboxProfileSnapshot, WorkspaceProfileSnapshot),
 ) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
+    private_profile::seed(
+        store,
+        &SubjectId::new(owner),
+        key,
+        "Prepared test",
+        &plan.warm.workspaces[0].agents[0].content,
+    )
+    .await;
     let revision = WorkspaceProfileRevision {
         profile_id: workspace.id.clone(),
         revision: workspace.revision,
