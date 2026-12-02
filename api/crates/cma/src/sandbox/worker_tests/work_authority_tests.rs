@@ -5,6 +5,8 @@ use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WOR
 mod workspace;
 
 mod b1_mongo_contracts {
+    mod known_abort;
+
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::cold_dispatch;
