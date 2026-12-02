@@ -4,7 +4,7 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
-import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../test/bootstrap';
+import { BOOTSTRAP_AGENT, bootstrapSandbox, checkpointHeldSandbox } from '../test/bootstrap';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { lifecycleRecoveryKey } from './lifecycleIntentStorage';
@@ -183,6 +183,28 @@ it('opens the real Starting Agent once before lifecycle success without recreati
   expect(onCreated).toHaveBeenCalledOnce();
   expect(client.createAgentLifecycle).not.toHaveBeenCalled();
   expect(client.readAgentLifecycle).toHaveBeenCalledOnce();
+});
+
+it('holds creation handoff until a fresh Active observation releases the checkpoint hold', async () => {
+  const readSandbox = vi
+    .fn()
+    .mockResolvedValueOnce({ ...checkpointHeldSandbox(), owner: 'owner' })
+    .mockResolvedValue(active);
+  const client = clientFor({ readSandbox });
+  const { onCreated } = show(client, 'wsp_1', 'sbx_1');
+
+  await advance();
+  expect(onCreated).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(lifecycleStorageKey('owner', 'wsp_1', 'sbx_1'))).toContain(
+    'same-key',
+  );
+  await advance(499);
+  expect(readSandbox).toHaveBeenCalledTimes(1);
+  expect(onCreated).not.toHaveBeenCalled();
+  await advance(1);
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
+  expect(client.createAgentLifecycle).not.toHaveBeenCalled();
 });
 
 it.each([

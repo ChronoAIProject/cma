@@ -34,3 +34,20 @@ export function bootstrapSandbox(
     ),
   };
 }
+
+export function checkpointHeldSandbox(): SandboxDetail {
+  const observation = observations.find(
+    (value) => value.status === 'active' && value.pause?.reason === 'checkpoint_in_progress',
+  );
+  if (observation === undefined) throw new Error('Missing public checkpoint hold observation');
+  return {
+    ...sandboxFixture('active'),
+    lifecycle: sandboxLifecycle(
+      decodeLifecycle({
+        pause: observation.pause,
+        revive: { allowed: false, reason: 'not_paused' },
+        operation: observation.operation,
+      }),
+    ),
+  };
+}

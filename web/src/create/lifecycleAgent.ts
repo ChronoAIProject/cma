@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import type { AgentDetail } from '../api/types';
 import { bootstrapInputAllowed } from '../agent/bootstrap';
+import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 // The creation receipt identifies an operation. Only its admitted Agent may open early.
 export function useLifecycleAgent(
@@ -47,6 +48,7 @@ export function useLifecycleAgent(
               parent.id !== detail.sandbox.id ||
               parent.owner !== viewerId ||
               parent.lifecycle === undefined ||
+              sandboxCheckpointCaptureHeld(parent) ||
               (parent.status === 'active'
                 ? parent.lifecycle.operation !== undefined
                 : !bootstrapInputAllowed(detail, parent, viewerId, operationId))
