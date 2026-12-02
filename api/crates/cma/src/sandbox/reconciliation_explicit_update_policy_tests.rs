@@ -283,16 +283,24 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     }
 
     let (db, store, _) = traced_mongo().await;
-    let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    let target_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let store = Arc::new(store.with_managed_runtime_version(target_image.clone()));
     store.install_sandbox_admission_routing_fixture().unwrap();
     let unrelated = retained(0, true);
     let mut manual = retained(1, false);
+    let home = manual.lifecycle.home.as_ref().unwrap();
+    let native = home.native_pool.as_ref().unwrap();
+    let source_runtime = manual.runtime.as_mut().unwrap();
+    source_runtime.boot_id = Some("b".repeat(32));
+    source_runtime
+        .runtime_version
+        .clone_from(&native.request.pool.spec.image.uri);
     for row in [&unrelated, &manual] {
         store.create_sandbox(row.clone()).await.unwrap();
     }
     let revision = manual.revision;
     manual
-        .request_runtime_update("image-v2".into(), false, rfc3339_at(now()))
+        .request_runtime_update(target_image.clone(), false, rfc3339_at(now()))
         .unwrap();
     store.save_sandbox(revision, manual.clone()).await.unwrap();
     let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
@@ -330,7 +338,10 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
         Some(unrelated)
     );
     let resumed = store.get_sandbox(&manual.id).await.unwrap().unwrap();
-    assert_eq!(resumed.admitted_runtime_update_target(), Some("image-v2"));
+    assert_eq!(
+        resumed.admitted_runtime_update_target(),
+        Some(target_image.as_str())
+    );
     assert_eq!(resumed.lifecycle.home, manual.lifecycle.home);
     assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
     db.drop().await.unwrap();
