@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import { Button } from '../ui/Button';
@@ -23,7 +24,7 @@ function CatalogNotice({
   readonly error?: string;
   readonly onRetry: () => void;
 }) {
-  if (loading) return <p role="status">Loading available models…</p>;
+  if (loading) return <AsyncStatus kind="loading" message="Loading available models…" />;
   if (error !== undefined)
     return (
       <div role="alert" className="model-effort__catalog-error">
@@ -33,13 +34,14 @@ function CatalogNotice({
         </Button>
       </div>
     );
-  if (models.length === 0) return <p role="status">No models are available for this Agent.</p>;
+  if (models.length === 0)
+    return <AsyncStatus kind="empty" message="No models are available for this Agent." />;
   if (models.every((model) => !model.available))
     return (
-      <p role="status">
-        Model changes are unavailable for this Agent. You can still change reasoning effort and
-        permissions.
-      </p>
+      <AsyncStatus
+        kind="empty"
+        message="Model changes are unavailable for this Agent. You can still change reasoning effort and permissions."
+      />
     );
   return null;
 }

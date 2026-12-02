@@ -1,4 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { useForm, useWatch, type FieldPath, type FieldPathValue } from 'react-hook-form';
+import { Form } from '../ui/Form';
+import { AgentProfileEditorNavigation } from './AgentProfileEditorNavigation';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
@@ -38,9 +41,14 @@ export function AgentProfileEditor(props: AgentProfileEditorProps) {
 
 function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditorProps) {
   const editor = useProfileEditor(client, profileId, INITIAL, validateAgentProfile, onSaved);
-  const form = useRef<HTMLFormElement>(null);
+  const form = useForm<ProfileDraft<AgentProfileContent>>({
+    values: editor.draft,
+    shouldFocusError: false,
+  });
+  const { control, getValues, handleSubmit, setValue } = form;
+  const draft = useWatch({ control, defaultValue: editor.draft });
   const heading = useRef<HTMLHeadingElement>(null);
-  const { draft, errors, locked } = editor;
+  const { errors, locked } = editor;
   const title = editor.profile?.name ?? 'New agent profile';
   useEffect(() => {
     document.title = `${title} · Profiles · CMA`;
@@ -51,12 +59,15 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
   useEffect(() => {
     if (!editor.loading) heading.current?.focus();
   }, [editor.loading]);
-  useEffect(() => {
-    if (editor.validationAttempt > 0)
-      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [editor.validationAttempt]);
-  const content = (next: Partial<AgentProfileContent>) =>
-    editor.change({ ...draft, content: { ...draft.content, ...next } });
+  function change<Field extends FieldPath<ProfileDraft<AgentProfileContent>>>(
+    field: Field,
+    value: FieldPathValue<ProfileDraft<AgentProfileContent>, Field>,
+  ) {
+    if (locked) return;
+    setValue(field, value, { shouldDirty: true });
+    editor.change(structuredClone(getValues()));
+  }
+
   const propsFor = (field: string) => ({
     id: `profile-${field}`,
     'aria-invalid': errors[field] === undefined ? undefined : (true as const),
@@ -91,13 +102,11 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
         </div>
         {editor.profile?.retiredAt === undefined ? null : <span>Retired</span>}
       </header>
-      <form
-        ref={form}
+      <AgentProfileEditorNavigation dirty={editor.dirty} />
+      <Form
+        invalidSubmit={editor.validationAttempt}
         noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          editor.save();
-        }}
+        onSubmit={handleSubmit(editor.save)}
       >
         <section className="profile-editor__band">
           <h2>Profile</h2>
@@ -110,7 +119,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
             <Input
               {...propsFor('name')}
               value={draft.name}
-              onChange={(event) => editor.change({ ...draft, name: event.target.value })}
+              onChange={(event) => change('name', event.target.value)}
             />
           </Field>
           <Field
@@ -124,7 +133,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
               className="profile-textarea"
               rows={3}
               value={draft.description}
-              onChange={(event) => editor.change({ ...draft, description: event.target.value })}
+              onChange={(event) => change('description', event.target.value)}
             />
           </Field>
         </section>
@@ -138,39 +147,41 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
           >
             <Input
               {...propsFor('model')}
-              value={draft.content.model ?? ''}
+              value={draft.content?.model ?? ''}
               placeholder="Deployment default"
-              onChange={(event) =>
-                content({ model: event.target.value === '' ? undefined : event.target.value })
-              }
+              onChange={(event) => change('content.model', event.target.value || undefined)}
             />
           </Field>
           <div className="profile-field">
             <span className="profile-field__label">Thinking effort</span>
             <ChoiceGroup
               label="Thinking effort"
-              value={draft.content.thinkingEffort}
+              value={draft.content?.thinkingEffort ?? editor.draft.content.thinkingEffort}
               options={EFFORT_STOPS}
               disabled={locked}
-              describedBy="profile-thinking-help"
-              onChange={(thinkingEffort) => content({ thinkingEffort })}
+              describedBy={fieldDescription('profile-thinking', errors.thinkingEffort)}
+              invalid={errors.thinkingEffort !== undefined}
+              onChange={(thinkingEffort) => change('content.thinkingEffort', thinkingEffort)}
             />
             <p id="profile-thinking-help" className="profile-field__help">
               Higher effort gives the agent more time to reason through a task.
             </p>
             {errors.thinkingEffort === undefined ? null : (
-              <p className="profile-field__error">{errors.thinkingEffort}</p>
+              <p id="profile-thinking-error" className="profile-field__error">
+                {errors.thinkingEffort}
+              </p>
             )}
           </div>
           <div className="profile-field">
             <span className="profile-field__label">How freely it acts</span>
             <ChoiceGroup
               label="How freely it acts"
-              value={draft.content.permissionLevel}
+              value={draft.content?.permissionLevel ?? editor.draft.content.permissionLevel}
               options={PERMISSION_CHOICES}
               disabled={locked}
-              describedBy="profile-permission-help"
-              onChange={(permissionLevel) => content({ permissionLevel })}
+              describedBy={fieldDescription('profile-permission', errors.permissionLevel)}
+              invalid={errors.permissionLevel !== undefined}
+              onChange={(permissionLevel) => change('content.permissionLevel', permissionLevel)}
             />
             <p id="profile-permission-help" className="profile-field__help">
               {PERMISSION_CHOICES.map(({ value, label, description }, index) => (
@@ -181,7 +192,9 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
               ))}
             </p>
             {errors.permissionLevel === undefined ? null : (
-              <p className="profile-field__error">{errors.permissionLevel}</p>
+              <p id="profile-permission-error" className="profile-field__error">
+                {errors.permissionLevel}
+              </p>
             )}
           </div>
         </section>
@@ -189,10 +202,10 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
           <h2>Skills</h2>
           <SkillPicker
             catalog={catalog}
-            value={draft.content.skills}
+            value={editor.draft.content.skills}
             disabled={locked}
             error={errors.skills}
-            onChange={(skills) => content({ skills })}
+            onChange={(skills) => change('content.skills', skills)}
           />
           {errors.skills === undefined ? null : (
             <p id="profile-skills-error" className="profile-field__error">
@@ -212,8 +225,8 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
               {...propsFor('systemPrompt')}
               className="profile-textarea"
               rows={8}
-              value={draft.content.systemPrompt}
-              onChange={(event) => content({ systemPrompt: event.target.value })}
+              value={draft.content?.systemPrompt ?? ''}
+              onChange={(event) => change('content.systemPrompt', event.target.value)}
             />
           </Field>
         </section>
@@ -260,7 +273,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
           onRetry={editor.retry}
           onLoadCurrent={editor.loadCurrent}
         />
-      </form>
+      </Form>
     </section>
   );
 }
