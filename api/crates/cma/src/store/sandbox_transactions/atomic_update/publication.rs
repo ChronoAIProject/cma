@@ -260,17 +260,32 @@ impl MongoSandboxStore {
         };
         require_dispatch(&row, field, Some(publication.dispatch))?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let paused_agents = doc! {"sandbox_id": id, "status": "paused"};
         let rows = scope
             .find_page(
                 &self.agents,
-                doc! {"sandbox_id": id, "status": "paused"},
+                paused_agents.clone(),
                 doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32 + 1,
+                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
             )
             .await
             .map_err(ApplyError::Driver)?;
-        if rows.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
-            return Err(conflict());
+        if rows.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
+            let last_id = rows[MAX_SANDBOX_LIFECYCLE_AGENTS - 1]
+                .get_str("_id")
+                .map_err(|error| corrupt(error.to_string()))?;
+            if scope
+                .find_projected(
+                    &self.agents,
+                    doc! {"$and": [paused_agents, {"_id": {"$gt": last_id}}]},
+                    doc! {"_id": 1},
+                )
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_some()
+            {
+                return Err(conflict());
+            }
         }
         let agents = rows
             .iter()

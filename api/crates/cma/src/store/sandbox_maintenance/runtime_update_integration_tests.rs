@@ -56,6 +56,15 @@ fn admit_deletion(agent: &mut Agent) {
     ));
 }
 
+fn deleting_agent_row(agent: &Agent) -> mongodb::bson::Document {
+    let mut row = agent_document(agent).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(agent.operation_lease().unwrap()).unwrap(),
+    );
+    row
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
@@ -94,6 +103,13 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
             }
         }
         insert_agent(&store, &agent, IDLE_AT).await;
+        if scenario == "cleanup" {
+            store
+                .agents
+                .replace_one(doc! {"_id": agent.id.as_str()}, deleting_agent_row(&agent))
+                .await
+                .unwrap();
+        }
         store.create_workspace(workspace.clone()).await.unwrap();
         if scenario == "unreadable_ceilings" {
             store.budget_settings.insert_one(doc! {
@@ -177,7 +193,7 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                 .agents
                 .replace_one(
                     doc! {"_id": agent.id.as_str()},
-                    agent_document(&pending).unwrap(),
+                    deleting_agent_row(&pending),
                 )
                 .await
                 .unwrap();

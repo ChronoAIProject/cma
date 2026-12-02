@@ -29,6 +29,8 @@ pub(super) use reconciliation::reconcile;
 use request::Admission;
 pub(super) use request::MaintenanceRequest;
 #[cfg(test)]
+pub(super) use request::{apply_custom_in_scope_for_test, pin_sandbox_snapshot_for_test};
+#[cfg(test)]
 pub(super) use scoped::apply;
 pub(in crate::store) use scoped::MaintenancePlan;
 use scoped::NumberedAdmission;

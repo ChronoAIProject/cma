@@ -352,21 +352,17 @@ async fn custom_migration_mongo_conflicts_with_parent_change_after_snapshot() {
     let request = admission(&original);
     install_policy(&mut store, &request);
     let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    store
-        .sandboxes
-        .find_one(doc! {"_id":original.id.as_str()})
-        .session(&mut session)
-        .await
-        .unwrap();
+    let (scope, now_ms) =
+        transaction::pin_sandbox_snapshot_for_test(&store, &mut session, &original.id).await;
     store
         .set_sandbox_always_on(original.id.clone(), original.revision, true)
         .await
         .unwrap();
-    let result = transaction::apply(
+    let result = transaction::apply_custom_in_scope_for_test(
         &store,
+        scope,
         &MaintenanceRequest::Custom(Box::new(request)),
-        &mut session,
+        now_ms,
     )
     .await;
     assert!(matches!(result, Err(ApplyError::Driver(error)) if is_transient(&error)));
