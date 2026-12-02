@@ -33,8 +33,11 @@ impl Fixture {
         };
         verify_capacity_retry(&self.db, &app, &apply, &status).await;
         verify_reclamation_retry(&self.db, &apply, &status).await;
-        let mut reconcile = command(&binary, &self.db, Some(self.operator_uri.as_str()), true);
-        verify_uncertain_route(&self.db, &app, apply, status, &mut reconcile).await;
+        for competing in [false, true] {
+            let mut reconcile = command(&binary, &self.db, Some(self.operator_uri.as_str()), true);
+            verify_uncertain_route(&self.db, &app, &apply, &status, &mut reconcile, competing)
+                .await;
+        }
     }
 }
 
@@ -165,10 +168,12 @@ async fn assert_prewrite_refusal(
 async fn verify_uncertain_route(
     db: &Database,
     app: &str,
-    apply: impl Fn() -> tokio::process::Command,
-    status: impl Fn() -> tokio::process::Command,
+    apply: &impl Fn() -> tokio::process::Command,
+    status: &impl Fn() -> tokio::process::Command,
     reconcile: &mut tokio::process::Command,
+    competing: bool,
 ) {
+    const GUARD_HOLD: &str = "hangDuringBatchUpdate";
     let source = retained_runtime_sandbox();
     let id = source.get_str("_id").unwrap();
     let sandboxes = db.collection::<Document>("sandboxes");
@@ -189,15 +194,43 @@ async fn verify_uncertain_route(
 
     db.run_command(doc! {"profile":2}).await.unwrap();
     let admin = db.client().database("admin");
-    let hold = admin
-        .run_command(doc! {
-            "configureFailPoint":"failCommand", "mode":{"times":1},
-            "data":{
-                "failCommands":["findAndModify"], "appName":app,
-                "namespace":format!("{}.runtime_backend_routes", db.name()),
-                "blockConnection":true, "blockTimeMS":3_000,
-            }
-        })
+    let before_snapshot = if competing {
+        // The first collectionless transaction read belongs to ledger claim.
+        // The second occurs after the migrator's absent route lookup.
+        Some(
+            admin
+                .run_command(doc! {
+                    "configureFailPoint":"failCommand", "mode":{"skip":1},
+                    "data":{
+                        "failCommands":["aggregate"], "appName":app,
+                        "blockConnection":true, "blockTimeMS":5_000,
+                    }
+                })
+                .await
+                .unwrap(),
+        )
+    } else {
+        None
+    };
+    let hold_guard =
+        || async {
+            admin.run_command(doc! {
+            "configureFailPoint":GUARD_HOLD, "mode":"alwaysOn",
+            "data":{"nss":format!("{}.sandboxes", db.name()), "shouldCheckForInterrupt":true},
+        }).await.unwrap()
+        };
+    let hold = if before_snapshot.is_none() {
+        Some(hold_guard().await)
+    } else {
+        None
+    };
+    let observations = db.collection::<Document>("system.profile");
+    let upsert_filter = doc! {
+        "appName":app, "command.findAndModify":"runtime_backend_routes",
+        "command.query._id":&key,
+    };
+    let prior_upserts = observations
+        .count_documents(upsert_filter.clone())
         .await
         .unwrap();
     let child = apply()
@@ -206,13 +239,25 @@ async fn verify_uncertain_route(
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    admin
-        .run_command(doc! {
-            "waitForFailPoint":"failCommand", "timesEntered":failpoint_count(&hold) + 1,
-            "maxTimeMS":10_000,
-        })
+    let hold = if let Some(snapshot) = before_snapshot {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use layer3_adapter::hosted::RuntimeRoutingStore as _;
+        wait_for_injection(&admin, "failCommand", &snapshot).await;
+        let routing = MongoRuntimeRouting::open_with_default_pool_holds(
+            db,
+            "fixture",
+            false,
+            Default::default(),
+        )
         .await
         .unwrap();
+        assert!(routing.select(id, 1, false).await.unwrap());
+        assert!(routes.find_one(route.clone()).await.unwrap().is_some());
+        hold_guard().await
+    } else {
+        hold.unwrap()
+    };
+    wait_for_injection(&admin, GUARD_HOLD, &hold).await;
     // Reject each commit before execution while reporting uncertain custody.
     // The next normal commit can record the failed attempt.
     let commit = admin
@@ -225,6 +270,10 @@ async fn verify_uncertain_route(
         })
         .await
         .unwrap();
+    admin
+        .run_command(doc! {"configureFailPoint":GUARD_HOLD, "mode":"off"})
+        .await
+        .unwrap();
     let result = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
         .await
         .unwrap()
@@ -235,7 +284,12 @@ async fn verify_uncertain_route(
         .unwrap();
     assert_eq!(failpoint_count(&off) - failpoint_count(&commit), 5);
     assert!(!result.status.success());
-    assert!(routes.find_one(route.clone()).await.unwrap().is_none());
+    let observed_route = routes
+        .find_one(route.clone())
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .unwrap();
+    assert_eq!(observed_route.is_some(), competing);
     assert!(routes.find_one(marker).await.unwrap().is_none());
     let report: serde_json::Value = run(&mut status()).await;
     assert_eq!(report["completed"], true);
@@ -253,16 +307,9 @@ async fn verify_uncertain_route(
         .await
         .unwrap();
     assert!(!apply().output().await.unwrap().status.success());
-    let observations = db.collection::<Document>("system.profile");
     assert_eq!(
-        observations
-            .count_documents(doc! {
-                "appName":app, "command.findAndModify":"runtime_backend_routes",
-                "command.query._id":&key,
-            })
-            .await
-            .unwrap(),
-        1
+        observations.count_documents(upsert_filter).await.unwrap(),
+        prior_upserts + 1
     );
     let still_pending: serde_json::Value = run(&mut status()).await;
     assert_eq!(&still_pending["pending_effect"], pending);
@@ -273,7 +320,7 @@ async fn verify_uncertain_route(
         pending["holder"].as_str().unwrap(),
         &fence,
         pending["pending_checksum"].as_str().unwrap(),
-        "Disposable fixture rejected the commits, ended the migration session and verified route absence",
+        "Disposable fixture rejected the commits, ended the migration session and checked durable routing",
     ])).await;
     assert_eq!(reconciled["outcome"], "reconciled");
     let outcome: serde_json::Value = run(&mut apply()).await;
@@ -281,6 +328,9 @@ async fn verify_uncertain_route(
     let persisted = routes.find_one(route.clone()).await.unwrap().unwrap();
     assert_eq!(persisted.get_str("backend").unwrap(), "agent-sandbox");
     assert_eq!(persisted.get_i64("generation").unwrap(), 1);
+    if let Some(observed_route) = observed_route {
+        assert_eq!(persisted, observed_route);
+    }
     let stored = sandboxes.find_one(doc! {"_id": id}).await.unwrap().unwrap();
     assert_eq!(stored.get("record"), source.get("record"));
     assert_eq!(stored.get("revision"), source.get("revision"));
@@ -290,6 +340,16 @@ async fn verify_uncertain_route(
     assert!(report["pending_effect"].is_null());
     routes.delete_one(route).await.unwrap();
     sandboxes.delete_one(doc! {"_id":id}).await.unwrap();
+}
+
+async fn wait_for_injection(admin: &Database, name: &str, failpoint: &Document) {
+    admin
+        .run_command(doc! {
+            "waitForFailPoint":name, "timesEntered":failpoint_count(failpoint) + 1,
+            "maxTimeMS":10_000,
+        })
+        .await
+        .unwrap();
 }
 
 fn failpoint_count(reply: &Document) -> i64 {

@@ -377,6 +377,7 @@ impl MongoRuntimeRouting {
                 return Err(error);
             }
         };
+        let migration = cma_service_migrations::applying();
         let database = self.rows.client().database(&self.rows.namespace().db);
         cma_service_migrations::effect(
             &database,
@@ -388,13 +389,16 @@ impl MongoRuntimeRouting {
                 match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => Ok(Some(backend)),
                     CommitOutcome::Retry(_) => Ok(None),
-                    CommitOutcome::Unknown(error) => match self.recorded(key).await {
-                        Ok(Some(recorded)) => Ok(Some(recorded.is_agent_sandbox())),
-                        Ok(None) => Err(Error::custom(format!(
-                            "retained runtime route commit remains unconfirmed: {error}"
-                        ))),
-                        Err(read_error) => Err(Error::custom(read_error.to_string())),
-                    },
+                    // A competing writer's route does not prove this migration's
+                    // Sandbox progress guard committed.
+                    CommitOutcome::Unknown(error) if migration => Err(Error::custom(format!(
+                        "retained runtime route commit remains unconfirmed: {error}"
+                    ))),
+                    CommitOutcome::Unknown(_) => self
+                        .recorded(key)
+                        .await
+                        .map(|recorded| recorded.map(Backend::is_agent_sandbox))
+                        .map_err(|error| Error::custom(error.to_string())),
                     CommitOutcome::Failed(error) => Err(error),
                 }
             },
