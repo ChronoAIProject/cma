@@ -2,7 +2,9 @@ use super::*;
 use crate::sandbox::native_retire::{
     original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
 };
-use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
+use crate::store::outbox_debts::{
+    decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget, Origin,
+};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -383,21 +385,20 @@ impl HistoricalObligations {
                     self.credential.extend(targets);
                     return Ok(());
                 }
-                if let Some(keys) = payload
-                    .get("legacy_provider_key_ids")
-                    .filter(|_| original_migrated_release)
-                {
-                    let keys: Vec<String> =
-                        mongodb::bson::deserialize_from_bson(keys.clone()).map_err(child_error)?;
-                    self.keys.extend(keys);
+                let DebtPayload::MigratedCredential {
+                    mint,
+                    key_ids,
+                    unobserved,
+                } = decode_migrated_credential(row).map_err(child_error)?
+                else {
+                    return Err(child_error("expected migrated credential debt"));
+                };
+                if original_migrated_release {
+                    self.keys.extend(key_ids);
+                    self.unobserved_mint |= unobserved;
+                    self.original_mint |= unobserved || mint.is_some();
                 }
-                self.unobserved_mint |= original_migrated_release
-                    && payload.get_bool("legacy_unobserved").ok() == Some(true);
-                self.original_mint |= self.unobserved_mint;
-                if let Some(mint) = super::capture::mint::read_migrated(payload)? {
-                    self.credential.push(mint);
-                    self.original_mint |= original_migrated_release;
-                }
+                self.credential.extend(mint);
             }
         }
         Ok(())

@@ -57,10 +57,12 @@ async fn marked_retirement_requires_valid_original_migrated_mint_evidence() {
             doc! {
                 "mint_op_id":"original-mint",
                 "provider_identity":"fixture-issuer",
-                "request_digest":"a".repeat(63),
+                "request_digest":"a".repeat(64),
+                "legacy_provider_key_ids":["original-provider-key"],
+                "legacy_unobserved":false,
             }
         };
-        let mut migrated = doc! {
+        let migrated = doc! {
             "_id":&key, "debt_key":&key, "sandbox_id":parent.id.as_str(),
             "owner_id":parent.owner.as_str(), "kind":kind.as_str(), "op_fence":1_i64,
             "payload":payload, "status":"pending", "attempts":0_i32,
@@ -79,27 +81,57 @@ async fn marked_retirement_requires_valid_original_migrated_mint_evidence() {
         let scope = doc! {"sandbox_id":parent.id.as_str()};
         if !unobserved {
             let snapshot = parents.find_one(filter.clone()).await.unwrap();
-            let mut wakes = 0;
-            assert!(matches!(
-                store.seal_retirement_with_wake(&request, |_, _| wakes += 1).await,
-                Err(SandboxStoreError::Corrupt(detail))
-                    if detail == "invalid migrated retirement mint identity"
-            ));
-            assert_eq!(wakes, 0);
-            assert_eq!(parents.find_one(filter.clone()).await.unwrap(), snapshot);
-            assert_eq!(
-                store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
-                events
-            );
-            assert_eq!(debts.count_documents(scope.clone()).await.unwrap(), 1);
-            assert_eq!(
-                debts.find_one(debt_filter.clone()).await.unwrap().as_ref(),
-                Some(&migrated)
-            );
-            migrated
-                .get_document_mut("payload")
-                .unwrap()
-                .insert("request_digest", "a".repeat(64));
+            for (field, value, expected) in [
+                (
+                    "request_digest",
+                    Bson::String("a".repeat(63)),
+                    "prepared mint digest",
+                ),
+                (
+                    "legacy_provider_key_ids",
+                    Bson::Array(vec![Bson::String(" ".into())]),
+                    "empty or malformed identity",
+                ),
+                (
+                    "legacy_unobserved",
+                    Bson::String("true".into()),
+                    "historical issuance evidence",
+                ),
+            ] {
+                let mut malformed = migrated.clone();
+                malformed
+                    .get_document_mut("payload")
+                    .unwrap()
+                    .insert(field, value);
+                assert_eq!(
+                    debts
+                        .replace_one(debt_filter.clone(), &malformed)
+                        .await
+                        .unwrap()
+                        .matched_count,
+                    1
+                );
+                let mut wakes = 0;
+                assert!(
+                    matches!(
+                        store.seal_retirement_with_wake(&request, |_, _| wakes += 1).await,
+                        Err(SandboxStoreError::Corrupt(detail))
+                            if detail == format!("outbox identity or payload is invalid: {expected}")
+                    ),
+                    "{field}"
+                );
+                assert_eq!(wakes, 0, "{field}");
+                assert_eq!(parents.find_one(filter.clone()).await.unwrap(), snapshot);
+                assert_eq!(
+                    store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+                    events
+                );
+                assert_eq!(debts.count_documents(scope.clone()).await.unwrap(), 1);
+                assert_eq!(
+                    debts.find_one(debt_filter.clone()).await.unwrap(),
+                    Some(malformed)
+                );
+            }
             assert_eq!(
                 debts
                     .replace_one(debt_filter.clone(), &migrated)

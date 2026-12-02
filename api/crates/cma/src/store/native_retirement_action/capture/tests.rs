@@ -209,7 +209,7 @@ fn historical_key_coverage_preserves_issuer_ambiguity() {
     let kind = CompensationDebtKind::CredentialRevoke;
     historical
         .record(
-            &doc! { "payload": { "legacy_provider_key_ids": ["historical-key"] } },
+            &doc! { "status": "pending", "payload": { "legacy_provider_key_ids": ["historical-key"] } },
             kind,
             true,
         )
