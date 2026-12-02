@@ -29,7 +29,8 @@
   visibility: hidden;
 }
 
-.react-aria-ModalOverlay .react-aria-Dialog {
+/* Keep the shared card at one-class specificity so placement styles can size it. */
+:where(.react-aria-ModalOverlay) .react-aria-Dialog {
   position: relative;
   z-index: 1;
   display: flex;
@@ -123,7 +124,7 @@
 
 /* A short card must not spend its entire height on fixed header/footer chrome. */
 @media (max-width: 480px), (max-height: 480px) {
-  .react-aria-ModalOverlay .react-aria-Dialog {
+  :where(.react-aria-ModalOverlay) .react-aria-Dialog {
     overflow: auto;
     overscroll-behavior: contain;
   }
@@ -141,7 +142,7 @@
     padding-block: 16px;
   }
 
-  .react-aria-ModalOverlay .react-aria-Dialog {
+  :where(.react-aria-ModalOverlay) .react-aria-Dialog {
     width: 100%;
     max-width: 100%;
     /* A phone keeps the footer action on screen instead of 40% of the height empty. */
