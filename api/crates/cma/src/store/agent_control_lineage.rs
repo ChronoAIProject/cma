@@ -8,6 +8,7 @@ use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
 use super::agent_control_receipt::{read_control_receipts, StoredControlReceipts};
+use super::agent_control_transaction::undispatched::workspace_permits_stop;
 use super::agents::read_agent;
 use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
@@ -133,6 +134,10 @@ pub(in crate::store) fn has_settled_agent_delete(
         || settled.get_i64("observation_generation").ok() != Some(revision)
     {
         return false;
+    }
+    if proof.get_str("kind").ok() == Some("undispatched") {
+        return proof.len() == 1
+            && super::agent_control_transaction::undispatched::no_open_record(row, agent);
     }
     if proof.get_str("kind").ok() == Some("offline") {
         return proof.len() == 2 && proof.get_i64("sandbox_fence").is_ok_and(|fence| fence > 0);
@@ -345,7 +350,16 @@ pub(super) async fn fence_control_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, false).await
+    fence_lineage(store, snapshot, operation_id, session, false, false).await
+}
+
+pub(super) async fn fence_control_claim_lineage(
+    store: &MongoSandboxStore,
+    snapshot: &ControlSnapshot,
+    operation_id: &str,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), LineageError> {
+    fence_lineage(store, snapshot, operation_id, session, false, true).await
 }
 
 pub(super) async fn fence_restart_lineage(
@@ -354,7 +368,7 @@ pub(super) async fn fence_restart_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, true).await
+    fence_lineage(store, snapshot, operation_id, session, true, false).await
 }
 
 async fn fence_lineage(
@@ -363,7 +377,15 @@ async fn fence_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
     requires_active_parent: bool,
+    local_claim: bool,
 ) -> Result<(), LineageError> {
+    let stopping = snapshot.agent.operation_lease().is_some_and(|lease| {
+        lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+            && lease.op_id == operation_id
+    });
+    if stopping && !workspace_permits_stop(snapshot, local_claim) {
+        return Err(LineageError::Domain(AgentControlStoreError::Conflict));
+    }
     let mutation = lineage_write(operation_id);
     let worktree_revision = signed(snapshot.worktree.revision, "worktree revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
@@ -388,16 +410,17 @@ async fn fence_lineage(
 
     let workspace_revision = signed(snapshot.workspace.revision, "workspace revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
-    let workspace_filter = active_parent_filter(
-        doc! {
-            "_id": snapshot.workspace.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": workspace_revision,
-            "sandbox_id": snapshot.agent.sandbox_id.as_str(),
-            "owner": snapshot.agent.owner.as_str(),
-        },
-        requires_active_parent,
-    );
+    let mut workspace_filter = doc! {
+        "_id": snapshot.workspace.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "revision": workspace_revision,
+        "sandbox_id": snapshot.agent.sandbox_id.as_str(),
+        "owner": snapshot.agent.owner.as_str(),
+    };
+    if stopping {
+        workspace_filter.insert("status", snapshot.workspace.status.as_str());
+    }
+    let workspace_filter = active_parent_filter(workspace_filter, requires_active_parent);
     let result = store
         .workspaces
         .update_one(workspace_filter, mutation.clone())
