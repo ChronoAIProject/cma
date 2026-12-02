@@ -405,6 +405,84 @@ async fn retained_policy_refuses_an_owned_pod_even_without_its_tracking_label() 
 }
 
 #[tokio::test]
+async fn retained_policy_parking_keeps_compute_stopped_and_replays_after_reply_loss() {
+    let fixture = Resume::new().await;
+    let observed = predecessor(&fixture).await.unwrap();
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let admission = RetainedStartupPolicyUpgrade {
+        operation_id: "retained-policy-park",
+        predecessor: &observed,
+        target_image: &image,
+        successor_generation: 2,
+        journal_recovery: false,
+    };
+    let adapter = client(&fixture.fixture, true);
+    let park = || {
+        adapter.park_retained_startup_policy(
+            &fixture.handle,
+            &fixture.previous,
+            &fixture.home,
+            &admission,
+        )
+    };
+    let patch = format!("PATCH {MEMBER}");
+    fixture
+        .fixture
+        .state
+        .lock()
+        .unwrap()
+        .lose
+        .push(patch.clone());
+    assert!(park().await.is_err());
+    {
+        let mut state = fixture.fixture.state.lock().unwrap();
+        let patches: Vec<_> = state
+            .calls
+            .iter()
+            .filter(|(call, _)| call == &patch)
+            .collect();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].1["spec"]["operatingMode"], "Suspended");
+        let member = state.rows.get(MEMBER).unwrap();
+        assert_eq!(member["spec"]["operatingMode"], "Suspended");
+        assert_eq!(
+            member["metadata"]["annotations"]["cma/runtime-generation"],
+            "2"
+        );
+        let proof: serde_json::Value = serde_json::from_str(
+            member["metadata"]["annotations"][UPGRADE_ANNOTATION]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(proof["image"], image);
+        assert_eq!(
+            proof["retained_policy"]["operation_id"],
+            admission.operation_id
+        );
+        assert_eq!(proof["retained_policy"]["parked"], true);
+        state.calls.clear();
+    }
+    park().await.unwrap();
+    assert!(dispatch(&fixture, &admission).await.is_err());
+    fixture.no_writes();
+
+    fixture.fixture.state.lock().unwrap().rows.insert(
+        format!("{PODS}/late-pod"),
+        json!({"apiVersion":"v1","kind":"Pod","metadata":{
+            "name":"late-pod","namespace":"cma-test","uid":"late-pod",
+            "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1",
+                "kind":"Sandbox","name":"warm-member","uid":observed.uid}]
+        }}),
+    );
+    assert!(
+        matches!(park().await, Err(crate::AdapterError::Unavailable(message))
+        if message == "native member Pods remain present")
+    );
+    fixture.no_writes();
+}
+
+#[tokio::test]
 async fn retained_policy_observation_refuses_a_concurrent_member_edit() {
     use super::super::read_fixture::Effects;
 
