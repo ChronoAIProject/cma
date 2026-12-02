@@ -99,13 +99,17 @@ fn delete_of(exchange: &Exchange, id: &str) {
 }
 
 fn listing(exchange: Exchange, keys: &[(&str, &str)]) {
-    assert_eq!(exchange.method, Method::GET);
-    assert_eq!(exchange.uri.path(), "/api/v1/api-keys");
-    authorized(&exchange);
     let rows: Vec<Value> = keys
         .iter()
         .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
+    listing_rows(exchange, rows);
+}
+
+fn listing_rows(exchange: Exchange, rows: Vec<Value>) {
+    assert_eq!(exchange.method, Method::GET);
+    assert_eq!(exchange.uri.path(), "/api/v1/api-keys");
+    authorized(&exchange);
     exchange.json(json!({ "keys": rows }));
 }
 
@@ -130,10 +134,12 @@ async fn d2_direct_key_deletion_or_proved_absence_settles() {
     let mut peer = Peer::start().await;
     let issuer = issuer(&peer);
 
+    // Even a successful deletion settles only from the owner's raw inventory.
     let task = direct(&issuer, key(&issuer));
     let exchange = peer.next().await;
     delete_of(&exchange, KEY);
     exchange.respond(204, "");
+    listing(peer.next().await, &[("fixture-personal-key", "personal")]);
     let revoked = finish(task).await.unwrap();
     assert!(is_digest(&revoked));
 
@@ -152,26 +158,54 @@ async fn d2_direct_key_deletion_or_proved_absence_settles() {
     let absent = finish(task).await.unwrap();
     assert!(is_digest(&absent));
     assert_ne!(revoked, absent);
-    assert_eq!(peer.count(), 3);
+
+    // A conflict settles once the exact ID is listed explicitly inactive.
+    let task = direct(&issuer, key(&issuer));
+    let exchange = peer.next().await;
+    delete_of(&exchange, KEY);
+    exchange.respond(409, r#"{"error":"conflict"}"#);
+    listing_rows(
+        peer.next().await,
+        vec![json!({"id": KEY, "name": issued_name(MINT), "is_active": false})],
+    );
+    assert_eq!(finish(task).await.unwrap(), absent);
+    assert_eq!(peer.count(), 6);
 }
 
 #[tokio::test]
-async fn d2_direct_key_404_still_listed_or_unreadable_does_not_settle() {
+async fn d2_direct_key_still_active_or_unreadable_does_not_settle() {
     let mut peer = Peer::start().await;
     let issuer = issuer(&peer);
     let still_listed = issued_name(MINT);
+    let active = Err(CredentialFailure::Retry(AttemptError::Unavailable));
 
     let task = direct(&issuer, key(&issuer));
     let exchange = peer.next().await;
     delete_of(&exchange, KEY);
     exchange.respond(404, "");
     listing(peer.next().await, &[(KEY, &still_listed)]);
-    assert_eq!(
-        finish(task).await,
-        Err(CredentialFailure::Retry(AttemptError::Unavailable))
-    );
+    assert_eq!(finish(task).await, active);
 
-    for (status, body, expected) in [
+    // A rename cannot hide a key that is still active after a 204.
+    let task = direct(&issuer, key(&issuer));
+    let exchange = peer.next().await;
+    delete_of(&exchange, KEY);
+    exchange.respond(204, "");
+    listing(peer.next().await, &[(KEY, "renamed-by-owner")]);
+    assert_eq!(finish(task).await, active);
+
+    // A conflict with the exact ID still listed active.
+    let task = direct(&issuer, key(&issuer));
+    let exchange = peer.next().await;
+    delete_of(&exchange, KEY);
+    exchange.respond(409, "");
+    listing_rows(
+        peer.next().await,
+        vec![json!({"id": KEY, "name": still_listed, "is_active": true})],
+    );
+    assert_eq!(finish(task).await, active);
+
+    for ((status, body, expected), deleted) in [
         (
             401,
             "",
@@ -190,17 +224,39 @@ async fn d2_direct_key_404_still_listed_or_unreadable_does_not_settle() {
             "not json",
             CredentialFailure::Retry(AttemptError::ProofUnavailable),
         ),
-    ] {
+    ]
+    .into_iter()
+    .zip([204, 404, 409].into_iter().cycle())
+    {
         let task = direct(&issuer, key(&issuer));
         let exchange = peer.next().await;
         delete_of(&exchange, KEY);
-        exchange.respond(404, "");
+        exchange.respond(deleted, "");
         let exchange = peer.next().await;
         assert_eq!(exchange.method, Method::GET);
         exchange.respond(status, body);
-        assert_eq!(finish(task).await, Err(expected), "listing {status}");
+        assert_eq!(
+            finish(task).await,
+            Err(expected),
+            "delete {deleted}, listing {status}"
+        );
     }
-    assert_eq!(peer.count(), 14);
+
+    // Custody lost while the deletion was in flight: nothing is listed.
+    let custody = Arc::new(AtomicBool::new(true));
+    let task = retire(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        key(&issuer),
+        custody.clone(),
+    );
+    let exchange = peer.next().await;
+    delete_of(&exchange, KEY);
+    custody.store(false, Ordering::SeqCst);
+    exchange.respond(204, "");
+    assert_eq!(finish(task).await, Err(CredentialFailure::CustodyLost));
+    assert_eq!(peer.count(), 19);
+    assert_eq!(peer.count_route("GET", "/api/v1/api-keys"), 9);
 }
 
 #[tokio::test]

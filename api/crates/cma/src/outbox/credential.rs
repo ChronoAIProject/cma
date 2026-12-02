@@ -380,6 +380,7 @@ impl CredentialRetirement<'_> {
         Ok(issued)
     }
 
+    /// Delete one exact key, then settle only from the owner's raw inventory.
     async fn revoke_key(
         &self,
         key: &str,
@@ -388,27 +389,27 @@ impl CredentialRetirement<'_> {
     ) -> Result<DirectDisposition, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Retry};
 
-        match self.issuer.revoke(key, grant.expose()).await {
-            Ok(()) => Ok(DirectDisposition::Revoked),
-            // A replay after the original deletion, or a key the owner no
-            // longer holds. Only the owner's complete listing proves absence.
-            Err(KeyIssuerError::Refused(404)) => {
-                if !is_current() {
-                    return Err(CustodyLost);
-                }
-                if self
-                    .owned_keys(grant)
-                    .await?
-                    .iter()
-                    .any(|owned| owned.id == key)
-                {
-                    Err(Retry(AttemptError::Unavailable))
-                } else {
-                    Ok(DirectDisposition::Absent)
-                }
-            }
-            Err(error) => Err(issuer_failure(error)),
+        let disposition = match self.issuer.revoke(key, grant.expose()).await {
+            Ok(()) => DirectDisposition::Revoked,
+            // A replay after the original deletion, or a key the provider no
+            // longer holds active for this owner.
+            Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
+            Err(error) => return Err(issuer_failure(error)),
+        };
+        if !is_current() {
+            return Err(CustodyLost);
         }
+        // Whatever DELETE answered, only the owner's complete raw inventory
+        // proves the exact ID absent or inactive. A rename cannot hide it.
+        let active = self
+            .issuer
+            .owner_has_active_key(key, grant.expose())
+            .await
+            .map_err(listing_failure)?;
+        if active {
+            return Err(Retry(AttemptError::Unavailable));
+        }
+        Ok(disposition)
     }
 
     /// The sorted provider key IDs of the owner's active keys named by this mint.
