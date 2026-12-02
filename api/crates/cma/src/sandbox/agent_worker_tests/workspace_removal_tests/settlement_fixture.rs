@@ -5,6 +5,26 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 
+pub(super) async fn run_next_removal_pass(worker: &WorkspaceWorker, id: &WorkspaceId) {
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+
+    // The prior pass requeues ordinary work, but its numbered custody can
+    // still be live. A subsequent pass must acquire it using Mongo time.
+    tokio::time::timeout(
+        ActiveOpLease::LEASE_DURATION + Duration::from_secs(5),
+        async {
+            loop {
+                if worker.run_one(id, SystemTime::now()).await.unwrap() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        },
+    )
+    .await
+    .expect("Workspace removal did not resume after the numbered claim expired");
+}
+
 pub(super) async fn admit_ready_agent(harness: &Harness, key: &str) -> Agent {
     use super::super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
     use layer2_core::sandbox::store::AgentStartupPublication;

@@ -384,6 +384,22 @@ async fn stop_replays_exact_result_after_publication_aborts() {
 async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_deletion() {
     let fixture = SettlementFixture::working_agent().await;
     let harness = &fixture.scoped.harness;
+    let sandbox_id = harness.workspace.sandbox_id.as_str();
+    // The shared Harness inserts an already-Active Sandbox. Numbered creation
+    // writes this routing field before a scoped Workspace worker can claim it.
+    let routed = fixture
+        .scoped
+        .database
+        .collection::<mongodb::bson::Document>("sandboxes")
+        .update_one(
+            mongodb::bson::doc! {"_id": sandbox_id},
+            mongodb::bson::doc! {
+                "$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox_id))}
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(routed.matched_count, 1);
     let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
     config.retry_delay = Duration::ZERO;
     let worker = WorkspaceWorker::new(
@@ -420,10 +436,7 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
     fixture.assert_pending(&admitted).await;
 
     fixture.finish_stop(&admitted).await;
-    assert!(worker
-        .run_one(&harness.workspace.id, SystemTime::now())
-        .await
-        .unwrap());
+    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id).await;
     assert_eq!(
         fixture.scoped.lease(&fixture.agent.id).await.op_kind,
         MajorOpKind::DeleteAgent
@@ -434,10 +447,7 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
         ScheduleOutcome::Completed
     );
     fixture.assert_settled_once(AgentStatus::Deleted).await;
-    assert!(worker
-        .run_one(&harness.workspace.id, SystemTime::now())
-        .await
-        .unwrap());
+    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id).await;
     let log_after_first = harness
         .store
         .agent_log(&fixture.agent.id, 0, 100)
