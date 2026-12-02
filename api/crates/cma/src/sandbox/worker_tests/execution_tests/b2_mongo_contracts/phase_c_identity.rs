@@ -1,0 +1,345 @@
+use super::*;
+use layer2_core::sandbox::binding::ProvidedCredential;
+use layer2_core::sandbox::store::{AgentAdmissionStore, AgentStore, WorkspaceStore};
+use layer2_core::sandbox::{
+    AgentOrigin, AgentStatus, SandboxCredentialSource, Workspace, WorkspaceOrigin,
+    WorkspaceService, WorkspaceStatus,
+};
+use layer2_core::WorkspaceId;
+use layer3_adapter::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION};
+
+const INLINE_ORIGIN: &str = "inline-create-fixture";
+
+#[derive(Clone, Copy, Debug)]
+enum Occupancy {
+    Empty,
+    SameOrigin,
+    ForeignName,
+    WrongOriginAtReservedId,
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_publishes_the_early_slot_zero_reservation() {
+    exercise(Occupancy::SameOrigin).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_refuses_a_foreign_workspace_at_the_live_name() {
+    exercise(Occupancy::ForeignName).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_refuses_wrong_origin_at_the_reserved_id() {
+    exercise(Occupancy::WrongOriginAtReservedId).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_inserts_slot_zero_without_an_early_reservation() {
+    exercise(Occupancy::Empty).await;
+}
+
+async fn exercise(occupancy: Occupancy) {
+    let (store, database) = create_store().await;
+    let profiles = Arc::new(
+        MongoProfileStore::open(database.client(), database.name())
+            .await
+            .unwrap(),
+    );
+    let custody = store.create_credential_custody_fixture().await;
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let mut sandbox = harness.create().await;
+    sandbox.origin = SandboxOrigin::Lifecycle {
+        operation_id: INLINE_ORIGIN.into(),
+    };
+    seed_cold_workspace_profiles(&profiles, &mut sandbox).await;
+    sandbox.profile.content.workspace_profiles.truncate(1);
+    sandbox.profile.digest =
+        layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+    let reference = sandbox.profile.content.workspace_profiles[0].clone();
+    let key = ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+    let material = ManagedSandboxCredentials::provided_material(
+        &sandbox.id,
+        &sandbox.owner,
+        &sandbox.credential.effective_reaches(),
+        &key,
+    )
+    .unwrap();
+    sandbox.credential.source = material.source.clone();
+    assert!(matches!(
+        &sandbox.credential.source,
+        SandboxCredentialSource::Provided { .. }
+    ));
+    let credential = material.authority.clone();
+    custody.insert(material).await.unwrap();
+    sandbox.work.execution = Some(custom_execution());
+    let ctx = admit(&store, sandbox, &layer2_core::now_rfc3339()).await;
+    assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
+    let (parent, reserved_id, profile) = store
+        .read_cold_create_workspace(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(parent.accepts_lifecycle_bootstrap(INLINE_ORIGIN));
+    assert_eq!(reserved_id, ctx.keys().bootstrap_workspace_id(0));
+    assert_eq!(profile.id, reference.id);
+    assert_eq!(profile.revision, reference.revision);
+
+    let mut early_agent = None;
+    let incumbent = match occupancy {
+        Occupancy::Empty => None,
+        Occupancy::SameOrigin => {
+            let service = WorkspaceService::new(Arc::new(store.clone()), profiles);
+            let workspace = service
+                .create_profile_workspace(&parent, &reference, 0)
+                .await
+                .expect("admit the inline profile Workspace while Create owns the Sandbox");
+            assert_eq!(workspace.status, WorkspaceStatus::Preparing);
+            assert_eq!(
+                workspace.origin,
+                WorkspaceOrigin::SandboxProfile { index: 0 }
+            );
+            assert_eq!(workspace.profile, profile);
+            let mut agent = crate::store::agent_access_fixtures::admission(&workspace, "phase_c");
+            agent.origin = AgentOrigin::Lifecycle {
+                operation_id: INLINE_ORIGIN.into(),
+            };
+            agent.event_at = layer2_core::now_rfc3339();
+            let agent_id = agent.agent_id.clone();
+            store.admit_agent(agent).await.unwrap();
+            let agent = store.get_agent(&agent_id).await.unwrap().unwrap();
+            assert_eq!(agent.workspace_id, workspace.id);
+            assert_eq!(agent.status, AgentStatus::Starting);
+            early_agent = Some(agent);
+            Some(workspace)
+        }
+        Occupancy::ForeignName | Occupancy::WrongOriginAtReservedId => {
+            // Seed occupied slots directly so the Phase C transaction has to
+            // distinguish these rows independently of catalogue admission.
+            let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "phase-c");
+            workspace.profile = profile.clone();
+            workspace.name = profile.content.workspace_name().unwrap();
+            workspace.path = format!("/home/cma/{}", workspace.name);
+            if matches!(occupancy, Occupancy::WrongOriginAtReservedId) {
+                workspace.id = reserved_id.clone();
+                workspace.origin = WorkspaceOrigin::Lifecycle {
+                    operation_id: "foreign-inline-create".into(),
+                };
+                workspace.status = WorkspaceStatus::Preparing;
+                workspace.resolved_commit = None;
+                workspace.ready_at = None;
+            } else {
+                workspace.id = WorkspaceId::generate();
+            }
+            store.create_workspace(workspace.clone()).await.unwrap();
+            assert_eq!(
+                store.get_workspace(&workspace.id).await.unwrap(),
+                Some(workspace.clone())
+            );
+            Some(workspace)
+        }
+    };
+
+    let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
+    let home = fixture_home(&ctx.sandbox_id);
+    let attachment = home.attachment().unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    let revision = parent.revision;
+    parent.revision += 1;
+    assert_eq!(
+        store
+            .save_cold_create_progress(&ctx, revision, &parent)
+            .await
+            .unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+    );
+    assert_eq!(
+        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+    );
+    let adapter = Arc::new(
+        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+            .with_home_volumes(Arc::new(InstallationHome(attachment))),
+    );
+    let worker = harness.worker_with_adapter(&ctx.lease.owner_member, adapter);
+    harness.backend.record_credential_requests();
+    let receipt = worker
+        .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
+        .await
+        .expect("owner-qualified Bootstrap must finish before testing Phase C");
+    let requests = harness.backend.bootstrap_requests();
+    let [(runtime, request)] = requests.as_slice() else {
+        panic!("expected exactly one Bootstrap at Phase C");
+    };
+    assert_eq!(
+        runtime.0,
+        receipt.parent.runtime.as_ref().unwrap().runtime_id
+    );
+    assert_eq!(
+        request.request.default_workspace.workspace_id,
+        reserved_id.as_str()
+    );
+    assert_eq!(request.authority_fence, ctx.lease.op_fence);
+    assert_eq!(receipt.credential, credential);
+    let provenance = request.provenance.as_ref().unwrap();
+    assert_eq!(provenance.originating_fence, ctx.lease.originating_fence());
+    assert_eq!(
+        harness.backend.bootstrap_sandbox_owners(),
+        [SandboxTransportOwner {
+            protocol: OWNER_PROTOCOL_VERSION,
+            runtime: provenance.runtime.clone(),
+            instance_id: ctx.lease.owner_member.clone(),
+            epoch: ctx.owner_epoch,
+        }]
+    );
+    let now = layer2_core::now_rfc3339();
+    let ready = receipt.ready_workspace(&now).unwrap();
+    let before = PhaseCSnapshot::read(&store, &database, &ctx).await;
+    assert_eq!(before.parent.get_str("status").unwrap(), "provisioning");
+    assert!(!before.parent.contains_key("op_terminal_result"));
+    assert_eq!(before.workspaces.len(), usize::from(incumbent.is_some()));
+    let result = store
+        .commit_cold_create(&ctx, &custody, receipt, &now)
+        .await;
+    let after = PhaseCSnapshot::read(&store, &database, &ctx).await;
+    match occupancy {
+        Occupancy::Empty | Occupancy::SameOrigin => {
+            let incumbent_id = incumbent.as_ref().map(|row| &row.id);
+            assert_eq!(
+                result,
+                Ok(Confirmed::Applied(())),
+                "Phase C for {occupancy:?}, incumbent {incumbent_id:?}, Bootstrap ID {reserved_id}"
+            );
+            if let Some(incumbent_id) = incumbent_id {
+                assert_eq!(
+                    incumbent_id, &reserved_id,
+                    "early admission must return the cold seed ID"
+                );
+            }
+            assert_eq!(after.parent.get_str("status").unwrap(), "active");
+            assert_eq!(
+                after
+                    .parent
+                    .get_document("record")
+                    .unwrap()
+                    .get_str("status")
+                    .unwrap(),
+                "active"
+            );
+            assert_eq!(
+                after
+                    .parent
+                    .get_document("op_terminal_result")
+                    .unwrap()
+                    .get_i64("op_fence")
+                    .unwrap(),
+                i64::try_from(ctx.lease.op_fence).unwrap()
+            );
+            assert!(store
+                .get_sandbox(&ctx.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .in_flight_operation()
+                .is_none());
+            let [workspace] = after.workspaces.as_slice() else {
+                panic!("Phase C must publish exactly one Workspace");
+            };
+            assert_eq!(workspace.get_str("_id").unwrap(), reserved_id.as_str());
+            let stored = store.get_workspace(&reserved_id).await.unwrap().unwrap();
+            assert_eq!(stored.status, WorkspaceStatus::Ready);
+            assert_eq!(stored.origin, WorkspaceOrigin::SandboxProfile { index: 0 });
+            assert_eq!(stored.profile, ready.profile);
+            assert_eq!(stored.resolved_commit, ready.resolved_commit);
+            assert_eq!(stored.path, ready.path);
+            assert_publication_events(&after.events, &reserved_id);
+            if let Some(agent) = early_agent {
+                assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+            }
+        }
+        Occupancy::ForeignName | Occupancy::WrongOriginAtReservedId => {
+            assert_eq!(
+                after, before,
+                "refusal must preserve parent and Workspace BSON and events"
+            );
+            let conflict = match occupancy {
+                Occupancy::ForeignName => SandboxStoreError::WorkspaceNameConflict,
+                _ => SandboxStoreError::WorkspaceOriginConflict,
+            };
+            assert!(
+                matches!(&result, Err(error) if error == &conflict || error == &SandboxStoreError::Conflict),
+                "Phase C must classify {occupancy:?} as an identity conflict, got {result:?}"
+            );
+        }
+    }
+    database.drop().await.unwrap();
+}
+
+#[derive(Debug, PartialEq)]
+struct PhaseCSnapshot {
+    parent: Document,
+    workspaces: Vec<Document>,
+    events: Vec<layer2_core::sandbox::SandboxEvent>,
+}
+
+impl PhaseCSnapshot {
+    async fn read(
+        store: &MongoSandboxStore,
+        database: &mongodb::Database,
+        ctx: &OperationContext,
+    ) -> Self {
+        use futures_util::TryStreamExt as _;
+
+        let parent = database
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"_id": ctx.sandbox_id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let workspaces = database
+            .collection::<Document>("workspaces")
+            .find(doc! {"sandbox_id": ctx.sandbox_id.as_str()})
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let events = store.sandbox_events(&ctx.sandbox_id, 0, 20).await.unwrap();
+        Self {
+            parent,
+            workspaces,
+            events,
+        }
+    }
+}
+
+fn assert_publication_events(events: &[layer2_core::sandbox::SandboxEvent], id: &WorkspaceId) {
+    let mut created = Vec::new();
+    let mut ready = Vec::new();
+    let mut activated = Vec::new();
+    for event in events {
+        match &event.kind {
+            SandboxEventKind::WorkspaceCreated { workspace_id } => {
+                assert_eq!(workspace_id, id);
+                created.push(event.seq);
+            }
+            SandboxEventKind::WorkspaceReady { workspace_id, .. } => {
+                assert_eq!(workspace_id, id);
+                ready.push(event.seq);
+            }
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            } => activated.push(event.seq),
+            _ => {}
+        }
+    }
+    assert_eq!(created.len(), 1);
+    assert_eq!(ready.len(), 1);
+    assert_eq!(activated.len(), 1);
+    assert!(created[0] < ready[0] && ready[0] < activated[0]);
+}

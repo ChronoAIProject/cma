@@ -4,6 +4,8 @@ use super::*;
 mod bootstrap;
 #[path = "b2_mongo_contracts/cold_faults.rs"]
 mod cold_faults;
+#[path = "b2_mongo_contracts/phase_c_identity.rs"]
+mod phase_c_identity;
 #[path = "b2_mongo_contracts/prepared_publication_tests.rs"]
 mod prepared_publication_tests;
 #[path = "b2_mongo_contracts/rollback.rs"]
