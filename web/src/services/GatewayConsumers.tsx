@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import type { Bot } from '@cma/client';
+import { useGatewayConsumers } from '../data/services/topology';
 import type { BotClient } from '../bots/model';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
@@ -14,46 +13,15 @@ import { GatewayRecordMeta } from './GatewayRecordMeta';
 export function GatewayConsumers({
   client,
   selected,
+  viewer,
   onNavigate,
 }: {
   readonly client: BotClient;
   readonly selected?: string;
+  readonly viewer?: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [items, setItems] = useState<readonly Bot[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [next, setNext] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(true);
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.bots
-      .list({ after: cursor, limit: 50, signal: controller.signal })
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        setItems((previous) =>
-          cursor
-            ? [...new Map([...previous, ...page.items].map((item) => [item.bot_id, item])).values()]
-            : page.items,
-        );
-        setNext(page.next_after ?? undefined);
-        setError(undefined);
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setError(cause instanceof Error ? cause.message : 'Consumers could not be loaded.');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
-      });
-    return () => controller.abort();
-  }, [client, cursor, revision]);
-  const refresh = () => {
-    setBusy(true);
-    setCursor(undefined);
-    setRevision((value) => value + 1);
-  };
+  const { items, next, busy, error, refresh, loadMore } = useGatewayConsumers(client, viewer);
   return (
     <section className="gateway-sidebar" aria-label="Consumers">
       <div className="gateway-sidebar__heading">
@@ -100,13 +68,7 @@ export function GatewayConsumers({
         ))}
       </Tree>
       {next ? (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setCursor(next);
-          }}
-        >
+        <Button disabled={busy} onClick={loadMore}>
           Load more consumers
         </Button>
       ) : null}

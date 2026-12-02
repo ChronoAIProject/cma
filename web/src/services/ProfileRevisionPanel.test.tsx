@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -41,7 +42,16 @@ function setup({
   const denied = vi.fn();
   const changed = vi.fn();
   const panel = (channel: Channel = revisionChannel, subject = 'local-owner', writable = true) => (
-    <RelayCapabilitiesProvider key={subject} denied={denied}>
+    <RelayCapabilitiesProvider
+      key={subject}
+      session={{
+        authenticated: true,
+        subject: subject,
+        permissions: [],
+        expires_at: 9_999_999_999,
+      }}
+      denied={denied}
+    >
       <ProfileRevisionPanel
         channel={channel}
         subject={subject}

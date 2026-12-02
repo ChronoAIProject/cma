@@ -71,6 +71,7 @@ export function EventGatewayPortal({
       ) : client.botViews ? (
         <GatewayConsumers
           key={state.status === 'authenticated' ? state.user.id : ''}
+          viewer={state.status === 'authenticated' ? state.user.id : undefined}
           client={client.botViews}
           selected={consumerRoute?.kind === 'bot' ? consumerRoute.botId : undefined}
           onNavigate={onNavigate}

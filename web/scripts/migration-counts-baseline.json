@@ -191,11 +191,11 @@
   "services": {
     "focus": 21,
     "statusRole": 38,
-    "busyState": 13,
-    "abortController": 12,
+    "busyState": 12,
+    "abortController": 11,
     "visibilityListener": 0,
     "storage": 12,
-    "widgetRole": 2
+    "widgetRole": 1
   },
   "shell": {
     "focus": 8,
