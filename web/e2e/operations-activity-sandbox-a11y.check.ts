@@ -26,13 +26,14 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await metrics.session(page, [...ADMIN_CAPABILITIES, 'read_user_directory']);
 
   let gate: { actor: string; wait: Promise<void> } | undefined;
+  const unmatchedActor = `actor-${'LongFixtureName'.repeat(15)}`;
   await page.route('**/api/v1/admin/activity/actors**', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/v1/admin/activity?**', async (route) => {
     const url = new URL(route.request().url());
     const actor = url.searchParams.get('actor') ?? '';
     const cursor = url.searchParams.get('cursor');
     if (gate && gate.actor === actor) await gate.wait;
-    if (actor === '__qa_no_actor_20261130__') {
+    if (actor === unmatchedActor) {
       return route.fulfill({ json: { items: [], next: null } });
     }
     if (cursor === 'page-2') {
@@ -70,19 +71,34 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   const apply = activity.getByRole('button', { name: 'Apply filters' });
   const runUnmatchedExactActor = async () => {
     const search = activity.getByRole('searchbox', { name: 'Find actor by name or ID' });
-    await search.fill('__qa_no_actor_20261130__');
-    await activity.getByRole('button', { name: 'Activity actor' }).click();
-    await page.getByRole('option', { name: 'Use exact actor ID __qa_no_actor_20261130__' }).click();
+    await search.fill(unmatchedActor);
+    const picker = activity.getByRole('button', { name: 'Activity actor' });
+    await picker.click();
+    await page.getByRole('option', { name: `Use exact actor ID ${unmatchedActor}` }).click();
+    await expect(picker).toHaveAttribute(
+      'title',
+      `Activity actor: Use exact actor ID ${unmatchedActor}`,
+    );
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    await expect(picker.locator('svg')).toBeInViewport({ ratio: 1 });
 
     let release!: () => void;
     gate = {
-      actor: '__qa_no_actor_20261130__',
+      actor: unmatchedActor,
       wait: new Promise<void>((resolve) => {
         release = resolve;
       }),
     };
+    const filteredRead = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === '/api/v1/admin/activity' &&
+        url.searchParams.get('actor') === unmatchedActor
+      );
+    });
     await apply.focus();
     await apply.press('Enter');
+    await filteredRead;
     await expect(apply).toBeFocused();
     // Stale count clears while the filtered query is in flight.
     await expect(liveStatus).toHaveText('');
