@@ -59,13 +59,13 @@ impl NativeBackend {
     pub(super) async fn attach_typed_agent(
         &self,
         handle: &RuntimeHandle,
-        slot: &AgentSlot,
-        authority_fence: u64,
+        slot_authority: (&AgentSlot, u64),
         conversation_id: &str,
         worktree_path: &str,
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
+        let (slot, authority_fence) = slot_authority;
         self.record_agent_receiver_attachment();
         let pod = self.pod(handle).await?;
         let conversation = (pod.clone(), slot.clone(), conversation_id.to_owned());
