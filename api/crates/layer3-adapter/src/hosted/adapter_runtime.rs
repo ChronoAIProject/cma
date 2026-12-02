@@ -11,6 +11,7 @@ mod status;
 
 #[path = "adapter_runtime_transition.rs"]
 mod transition;
+pub(super) use transition::validate_transition_permit;
 
 impl HostedAdapter {
     pub(super) async fn provision_receipted_exact(
