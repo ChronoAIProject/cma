@@ -155,7 +155,7 @@ export function useComposerAttachments(
         return updated.length <= attachmentLimit ? updated : current;
       });
     },
-    [enabled, items, setItems, startUpload, upload],
+    [enabled, items, setItems, upload],
   );
   const remove = (key: string) => {
     active.current.get(key)?.cancel();
