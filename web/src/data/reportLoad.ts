@@ -9,23 +9,23 @@ import {
   type UsageMetricReport,
   type UsageMetricViewQuery,
 } from '@cma/client';
-import { metricQuery, type MetricsClient, type Selection } from './model';
-import { invalidatesUsageReport, metricsFailure } from './failure';
+import { metricQuery, type MetricsClient, type Selection } from '../usage/metrics/model';
+import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
 import {
   latestQuery,
   unsupportedLatestRoute,
   type LatestMetricsClient,
   type LatestUsageMetricView,
-} from './latest';
-import { jitteredRetryDelay } from './request';
+} from '../usage/metrics/latest';
+import { jitteredRetryDelay } from '../usage/metrics/request';
 import {
   retryUsageRead,
   waitForUsageRetry as waitForRetry,
   REPORT_OBSERVATION_MS,
   UsageObservationLimit,
 } from './retry';
-import { reportRequest } from './reportRequests';
-import { observeUsageView, viewUnavailable } from './viewCapability';
+import { reportRequest } from '../usage/metrics/reportRequests';
+import { observeUsageView, viewUnavailable } from '../usage/metrics/viewCapability';
 import {
   abortWhenIdle,
   clearReportOwner,
@@ -38,7 +38,6 @@ function retryAfterMilliseconds(report: UsageMetricReport): number {
   const seconds = Number(report.retry_after_seconds);
   return jitteredRetryDelay(Number.isFinite(seconds) ? seconds * 1000 : 1000);
 }
-
 function validateReport(report: UsageMetricReport, principal: string | undefined, admin: boolean) {
   if (
     report.scope.admin !== admin ||
@@ -46,7 +45,6 @@ function validateReport(report: UsageMetricReport, principal: string | undefined
   )
     throw new ApiError(403, 'Report authority mismatch');
 }
-
 function commitLatest(
   entry: ReportEntry,
   view: LatestUsageMetricView,
@@ -77,7 +75,6 @@ function initialProjection(selection: Selection, measured: boolean): UsageInitia
     total_metrics: measured ? ['cpu', 'memory', 'disk'] : [],
   };
 }
-
 function commitInitial(
   entry: ReportEntry,
   report: UsageMetricReport,
@@ -321,7 +318,6 @@ async function loadLegacy(
   if (signal.aborted) return;
   commitLegacy(entry, report, principal, admin);
 }
-
 function commitLegacy(
   entry: ReportEntry,
   report: UsageMetricReport,
@@ -359,8 +355,9 @@ export function startReportLoad(
   background = false,
   measured = false,
   initialEnabled = false,
+  sessionSignal?: AbortSignal,
 ) {
-  if (entry.authorityBlocked || entry.stopped) return () => {};
+  if (sessionSignal?.aborted || entry.authorityBlocked || entry.stopped) return () => {};
   let released = false;
   const release = () => {
     if (released) return;
@@ -375,7 +372,9 @@ export function startReportLoad(
   installVisibilityGuard();
   if (keepAlive) entry.prefetchers += 1;
   const controller = new AbortController();
-  const signal = controller.signal;
+  const signal = sessionSignal
+    ? AbortSignal.any([controller.signal, sessionSignal])
+    : controller.signal;
   entry.controller = controller;
   liveEntries.add(entry);
   entry.attempted = true;
@@ -471,7 +470,6 @@ export function startReportLoad(
     });
   return release;
 }
-
 function observeReport<T>(
   api: MetricsClient,
   entry: ReportEntry,

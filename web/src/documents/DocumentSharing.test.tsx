@@ -38,14 +38,14 @@ function setup() {
       onClose={vi.fn()}
     />,
   );
-  const input = screen.getByRole('textbox', { name: 'Find share recipients' });
+  const input = screen.getByRole('combobox', { name: 'Find share recipients' });
   const submit = screen.getByRole('button', { name: 'Add person' });
   return { grant, search, input, submit, onUpdated };
 }
 
 async function choose(input: HTMLElement) {
   fireEvent.change(input, { target: { value: 'example' } });
-  fireEvent.click(await screen.findByRole('button', { name: 'Select Example Person (Person-A)' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Example Person.*Person-A/ }));
 }
 
 describe('Document share recipient selection', () => {
@@ -72,8 +72,8 @@ describe('Document share recipient selection', () => {
     search.mockResolvedValue([{ subject, display_name: null }]);
     fireEvent.change(input, { target: { value: subject } });
     expect(submit).toBeDisabled();
-    const candidate = await screen.findByRole('button', {
-      name: `Select Name unavailable (${subject})`,
+    const candidate = await screen.findByRole('option', {
+      name: new RegExp(`Name unavailable.*${subject}`),
     });
     expect(search).toHaveBeenCalledWith(document.id, subject, { signal: expect.any(AbortSignal) });
     fireEvent.click(candidate);
@@ -135,7 +135,7 @@ describe('Document share recipient selection', () => {
     ).toBeVisible();
     await act(async () => resolveOld([recipient]));
     expect(search.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
-    expect(screen.queryByRole('list', { name: 'Matching people' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Matching people' })).not.toBeInTheDocument();
     expect(submit).toBeDisabled();
   });
 

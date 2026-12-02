@@ -1,8 +1,9 @@
+import { focusManager } from '@tanstack/react-query';
 import type { UsageInitialData, UsageInitialProjection, UsageMetricReport } from '@cma/client';
-import type { MetricsClient, Selection } from './model';
-import type { MetricsFailure } from './failure';
+import type { MetricsClient, Selection } from '../usage/metrics/model';
+import type { MetricsFailure } from '../usage/metrics/failure';
 import type { UsageRetryState } from './retry';
-import { clearDisabledViews } from './viewCapability';
+import { clearDisabledViews } from '../usage/metrics/viewCapability';
 
 export type CommittedUsageReport = UsageMetricReport & {
   /** Optional fields supplied by the cached-report API when available. */
@@ -52,8 +53,8 @@ let visibilityGuardInstalled = false;
 export function installVisibilityGuard() {
   if (visibilityGuardInstalled || typeof document === 'undefined') return;
   visibilityGuardInstalled = true;
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') return;
+  focusManager.subscribe((focused) => {
+    if (focused) return;
     for (const entry of liveEntries) cancelReportLoad(entry);
   });
 }
