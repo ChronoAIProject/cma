@@ -220,8 +220,9 @@ def validate(documents, actions)
   ci = documents.fetch('ci')
   events = ci.fetch('on', ci[true])
   require_check(events.keys.sort == %w[merge_group push schedule workflow_dispatch], 'post-merge CI must cover pushes and verification events')
-  require_check(events['schedule'] == [{'cron' => '17 */2 * * *'}] && events['workflow_dispatch'] == {},
-    'develop verification must use the scheduled or manually selected GitHub revision')
+  verification_schedule = [{'cron' => '17 0-23/3 * * *'}, {'cron' => '47 1-23/3 * * *'}]
+  require_check(events['schedule'] == verification_schedule && events['workflow_dispatch'] == {},
+    'develop verification must use a 90-minute schedule or the manually selected GitHub revision')
   require_check(events['push'] == {'branches' => ['develop', 'tl/release/**']}, 'CI push must cover develop and isolated candidates without path filters')
   # Without a branch or path filter every queue entry creates the required
   # checks; a non-develop queue is refused by the selector, not left pending.
