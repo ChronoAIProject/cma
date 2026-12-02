@@ -1,3 +1,6 @@
+import { useCommand } from '../data/command';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { PageHeader } from '../ui/PageHeader';
@@ -87,10 +90,9 @@ export function BotCreate({
   const draft = useWatch({ control, compute: (values) => values });
   const { name, botId, repository, model, effort, permission, systemPrompt, scopes, skills } =
     draft;
-  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget>();
-  const active = useRef<AbortController | undefined>(undefined);
+  const submitting = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const authority = useContext(QueryIdentity);
   const choices = useBotConnections(viewer, client);
@@ -104,12 +106,16 @@ export function BotCreate({
   const connection = validateConsumerConnection(draft, selected !== undefined);
   const policy = validateConsumerPolicy(draft);
   const ready = [connection.valid, true, policy.valid];
-  useEffect(() => () => active.current?.abort(), []);
+  const creation = useCommand({
+    send: (body: CreateBot, { idempotencyKey, signal }) =>
+      client.bots.create(body, { idempotencyKey, signal }),
+  });
+  const busy = creation.isPending;
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [step]);
   const submit = async () => {
-    if (!authority.canRead() || active.current || busy) return;
+    if (!authority.canRead() || submitting.current || busy) return;
     const values = form.getValues();
     const selected = connectionFor(values.botId);
     const connectionStep = consumerConnectionStep(selected !== undefined);
@@ -151,26 +157,21 @@ export function BotCreate({
           });
     if (command === undefined) return;
     if (retain(command) === false) return;
-    const request = new AbortController();
-    active.current = request;
-    setBusy(true);
+    submitting.current = true;
     setFailure(undefined);
     try {
-      const bot = await client.bots.create(command.body, {
-        idempotencyKey: command.key,
-        signal: request.signal,
-      });
-      if (request.signal.aborted || !authority.canRead()) return;
+      const bot = await creation.run(command.body, command.key);
+      if (!authority.canRead()) return;
       if (retain(undefined) === false) return;
       onNavigate({ kind: 'bot', botId: bot.bot_id });
     } catch (error) {
-      if (request.signal.aborted || !authority.canRead()) return;
+      if (!authority.canRead() || (error instanceof DOMException && error.name === 'AbortError'))
+        return;
       setFailure(problem(error));
       setConnectionTarget(connectionTargetFrom(error));
       if (definiteRefusal(error)) retain(undefined);
     } finally {
-      if (active.current === request) active.current = undefined;
-      if (!request.signal.aborted) setBusy(false);
+      submitting.current = false;
     }
   };
   useDocumentTitle('New consumer');
@@ -406,10 +407,10 @@ export function BotCreate({
                 services in NyxID so the Agent can use them when responding to messages.
               </p>
               {intent === undefined ? null : (
-                <p role="status">
+                <AsyncStatus as="p" live="polite">
                   Creation has not been confirmed. Recover the same request to avoid creating a
                   second consumer.
-                </p>
+                </AsyncStatus>
               )}
             </>
           )}

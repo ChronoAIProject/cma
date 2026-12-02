@@ -1,3 +1,4 @@
+import { useConcurrentCommands } from '../data/command';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDraft } from './draft';
 import {
@@ -41,7 +42,8 @@ export function useComposerAttachments(
   const items = draft?.attachments ?? local;
   const setItems = draft?.setAttachments ?? setLocal;
   const [notice, setNotice] = useState<{ readonly message: string }>();
-  const active = useRef(new Map<string, AbortController>());
+  const startUpload = useConcurrentCommands();
+  const active = useRef(new Map<string, { cancel: () => void }>());
 
   useEffect(() => {
     if (notice === undefined) return;
@@ -54,7 +56,7 @@ export function useComposerAttachments(
   useEffect(() => {
     const pending = active.current;
     return () => {
-      for (const controller of pending.values()) controller.abort();
+      for (const controller of pending.values()) controller.cancel();
       pending.clear();
     };
   }, []);
@@ -65,7 +67,7 @@ export function useComposerAttachments(
       if (!item || item.status === 'ready' || item.status === 'error') active.current.delete(key);
     }
     if (!enabled || upload === undefined) {
-      for (const controller of active.current.values()) controller.abort();
+      for (const controller of active.current.values()) controller.cancel();
       active.current.clear();
       return;
     }
@@ -89,8 +91,8 @@ export function useComposerAttachments(
     for (const item of next) {
       if (item.file === undefined) continue;
       const file = item.file;
-      const controller = new AbortController();
-      active.current.set(item.key, controller);
+      const request = startUpload((signal) => upload(file, { idempotencyKey: item.key, signal }));
+      active.current.set(item.key, request);
       setItems((current) =>
         current.map((entry) =>
           entry.key === item.key && entry.file !== undefined
@@ -98,34 +100,32 @@ export function useComposerAttachments(
             : entry,
         ),
       );
-      void Promise.resolve()
-        .then(() => upload(file, { idempotencyKey: item.key, signal: controller.signal }))
-        .then(
-          (uploaded) => {
-            if (controller.signal.aborted) return;
-            setItems((current) =>
-              current.map((entry) =>
-                entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
-              ),
-            );
-          },
-          (reason: unknown) => {
-            if (controller.signal.aborted) return;
-            setItems((current) =>
-              current.map((entry) =>
-                entry.key === item.key && entry.file !== undefined
-                  ? {
-                      ...entry,
-                      status: 'error',
-                      error: reason instanceof Error ? reason.message : 'Upload failed. Try again.',
-                    }
-                  : entry,
-              ),
-            );
-          },
-        );
+      void request.result.then(
+        (uploaded) => {
+          if (request.signal.aborted) return;
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
+            ),
+          );
+        },
+        (reason: unknown) => {
+          if (request.signal.aborted) return;
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key && entry.file !== undefined
+                ? {
+                    ...entry,
+                    status: 'error',
+                    error: reason instanceof Error ? reason.message : 'Upload failed. Try again.',
+                  }
+                : entry,
+            ),
+          );
+        },
+      );
     }
-  }, [enabled, items, setItems, upload]);
+  }, [enabled, items, setItems, startUpload, upload]);
 
   const add = useCallback(
     (files: readonly File[]) => {
@@ -158,7 +158,7 @@ export function useComposerAttachments(
     [enabled, items, setItems, upload],
   );
   const remove = (key: string) => {
-    active.current.get(key)?.abort();
+    active.current.get(key)?.cancel();
     active.current.delete(key);
     setItems((current) => current.filter((item) => item.key !== key));
   };

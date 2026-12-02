@@ -78,6 +78,12 @@ function answer(content = 'The final answer is ready.') {
   return within(screen.getByText(content).closest('article')!);
 }
 
+async function closeFeedbackDialog() {
+  const dialog = await screen.findByRole('dialog', { name: 'Reasons for improvement' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 it.each(['active', 'failed', 'interrupted'])(
@@ -245,6 +251,7 @@ it.each(['available', 'rejecting writes'])(
       expect(answer().getByRole('button', { name: 'Needs improvement' })).toBeEnabled(),
     );
     await userEvent.click(answer().getByRole('button', { name: 'Needs improvement' }));
+    await closeFeedbackDialog();
     expect(await screen.findByRole('button', { name: 'Retry vote' })).toBeEnabled();
     view.unmount();
     render(draw({ viewer: storageMode }));
@@ -256,6 +263,7 @@ it.each(['available', 'rejecting writes'])(
     expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
     available = true;
     await userEvent.click(retry);
+    await closeFeedbackDialog();
     await waitFor(() =>
       expect(answer().getByRole('button', { name: 'Needs improvement' })).toHaveAttribute(
         'aria-pressed',
@@ -323,6 +331,7 @@ it('announces confirmed helpful, changed and removed votes without accepting a s
       await userEvent.click(answer().getByRole('button', { name: 'Needs improvement' }));
       await userEvent.click(screen.getByRole('button', { name: 'Remove vote' }));
     } else await userEvent.click(answer().getByRole('button', { name: label }));
+    if (label === 'Needs improvement') await closeFeedbackDialog();
     expect(answer().getByRole('status', { name: 'Vote status' })).toHaveTextContent('Saving vote');
     expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
     expect(answer().getByRole('button', { name: 'Needs improvement' })).toBeDisabled();

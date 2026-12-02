@@ -65,10 +65,7 @@ export default defineConfig(({ command, mode }) => {
       globals: true,
       // Components under test render real DOM and use browser focus behavior.
       environment: 'jsdom',
-      setupFiles: [
-        './src/test/setup.ts',
-        ...(mode === 'authorized-query' ? ['./src/test/authorizedReadAdapter.ts'] : []),
-      ],
+      setupFiles: ['./src/test/setup.ts'],
       coverage: {
         provider: 'v8',
         // CLAUDE.md and the global engineering rules require >= 80%.

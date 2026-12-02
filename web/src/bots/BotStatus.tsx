@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { Bot, BotTest } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { creationStepIndex, setupSteps, operationLabel } from './model';
@@ -7,7 +8,7 @@ export function BotStatus({ bot }: { readonly bot: Bot }) {
   const progress = operationLabel(bot);
   const current = creationStepIndex(bot);
   return (
-    <div role="status" aria-live="polite">
+    <AsyncStatus as="div" live="polite">
       {progress === undefined ? null : <p>{progress}</p>}
       {current === undefined ? null : (
         <ol aria-label="Consumer setup progress">
@@ -19,7 +20,7 @@ export function BotStatus({ bot }: { readonly bot: Bot }) {
         </ol>
       )}
       {bot.failure === null ? null : <Alert tone="error">{bot.failure}</Alert>}
-    </div>
+    </AsyncStatus>
   );
 }
 export function BotTestResult({ result }: { readonly result: BotTest | null }) {
