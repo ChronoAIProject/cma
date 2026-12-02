@@ -3,7 +3,10 @@ use super::transaction::child_error as invalid;
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{
+    store::{retirement_debt_is_local, SandboxStoreError},
+    Sandbox,
+};
 use layer2_core::CompensationDebtKind;
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -396,6 +399,9 @@ pub(super) async fn close_agents(
         for row in rows {
             let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
             super::transaction::child_status_fields(&row, origin, "deleted")?;
+            if !retirement_debt_is_local(&current) {
+                return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
+            }
             let (mut next, mut logs) = crate::sandbox::native_retire::terminal_agent(&current, at)
                 .map_err(RetirementApplyError::Domain)?;
             crate::store::agent_conversation_store::checkpoint::finish_published_text(
