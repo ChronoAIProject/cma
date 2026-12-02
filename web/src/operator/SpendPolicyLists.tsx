@@ -32,7 +32,6 @@ function useListRowFocus(keys: readonly string[], canAdd: boolean) {
     const row = addButtonRef.current?.previousElementSibling;
     if (!(row instanceof HTMLElement)) return;
     // Adding is an explicit entry into a new editor.
-    // eslint-disable-next-line ui-contracts/no-local-focus-recovery
     focusable(row)[0]?.focus();
   }, [keys.length]);
 

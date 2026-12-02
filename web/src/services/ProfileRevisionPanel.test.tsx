@@ -1,4 +1,4 @@
-import { renderWithQueryClient } from '../test/query';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -42,7 +42,11 @@ function setup({
   const denied = vi.fn();
   const changed = vi.fn();
   const panel = (channel: Channel = revisionChannel, subject = 'local-owner', writable = true) => (
-    <RelayCapabilitiesProvider key={subject} denied={denied}>
+    <RelayCapabilitiesProvider
+      key={subject}
+      session={{ authenticated: true, subject, permissions: [], expires_at: 9_999_999_999 }}
+      denied={denied}
+    >
       <ProfileRevisionPanel
         channel={channel}
         subject={subject}
@@ -52,7 +56,7 @@ function setup({
       />
     </RelayCapabilitiesProvider>
   );
-  const rendered = renderWithQueryClient(panel());
+  const rendered = render(panel());
   fireEvent.click(button('Show configuration and partition check'));
   const writes = () =>
     fetch.mock.calls.filter(([, init]) => init?.method === 'PUT' || init?.method === 'POST');

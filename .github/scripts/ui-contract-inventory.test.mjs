@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import {
+  browserConfigs,
+  browserCoordinates,
+  contracts,
+  validateInventory,
+} from "../../web/scripts/ui-contracts/inventory.mjs";
+import { verifyCoverageFloor } from "../../web/scripts/ui-contracts/coverage-floor.mjs";
+import { verifyContractSources } from "../../web/scripts/ui-contracts/source-contracts.mjs";
+import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-report.mjs";
+import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
+
+const root = fileURLToPath(new URL("../../web/", import.meta.url));
+const require = createRequire(
+  new URL("../../web/package.json", import.meta.url),
+);
+
+test("migrated entries use the actual primitive in the registered source", () => {
+  verifyContractSources(root);
+});
+
+test("migrated focus and action sources resolve to active ESLint guards", async () => {
+  const { ESLint } = require("eslint");
+  const eslint = new ESLint({ cwd: root });
+  for (const [check, rule] of [
+    ["focus", "ui-contracts/no-local-focus-recovery"],
+    ["action", "ui-contracts/require-action-handle"],
+  ]) {
+    const sources = new Set(
+      contracts.entries
+        .filter(
+          ({ status, checks }) =>
+            status === "migrated" && checks.includes(check),
+        )
+        .map(({ source }) => source),
+    );
+    for (const source of sources) {
+      const config = await eslint.calculateConfigForFile(source);
+      assert.equal(
+        config?.rules[rule]?.[0],
+        2,
+        `${source} must enable ${rule}`,
+      );
+    }
+  }
+});
+
+test("missing source, missing entry and a removed primitive import fail validation", () => {
+  for (const change of [
+    { source: "src/missing.tsx" },
+    { entry: "MissingEntry" },
+    { source: "src/shell/taskTitle.ts" },
+  ]) {
+    const inventory = structuredClone(contracts);
+    const [entry] = inventory.entries;
+    Object.assign(entry, change);
+    assert.throws(
+      () => verifyContractSources(root, inventory),
+      /Missing migrated source|Missing migrated entry|Missing primitive import or usage/,
+    );
+  }
+});
+
+test("PR inventory keeps existing coverage and bounded exceptions", () => {
+  const base = process.env.CMA_UI_CONTRACT_BASE;
+  if (base) {
+    assert.match(base, /^[a-f0-9]{40}$/);
+    const previous = execFileSync(
+      "git",
+      ["show", `${base}:web/scripts/ui-contract-inventory.json`],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
+    verifyCoverageFloor(JSON.parse(previous));
+  }
+  for (const mutate of [
+    (data) => data.entries.shift(),
+    (data) => {
+      data.entries[0].status = "planned";
+    },
+    (data) => {
+      data.entries[0].source = "src/another-surface.tsx";
+    },
+    (data) => {
+      data.entries[0].browser[0].cases.splice(1);
+    },
+    (data) => {
+      data.exceptions[0].sites[0].count++;
+    },
+  ]) {
+    const changed = structuredClone(contracts);
+    mutate(changed);
+    assert.throws(() => verifyCoverageFloor(contracts, changed));
+  }
+  const duplicate = structuredClone(contracts);
+  duplicate.entries.push(duplicate.entries[0]);
+  assert.throws(() => validateInventory(duplicate), /Duplicate contract ID/);
+});
+
+function registeredCase(report, config) {
+  const [, project, file, title] = JSON.parse(
+    browserCoordinates(config).keys().next().value,
+  );
+  const suite = report.suites.find((suite) => `e2e/${suite.file}` === file);
+  const spec = suite?.specs.find((spec) => spec.title === title);
+  const run = spec?.tests.find((run) => run.projectName === project);
+  assert.ok(
+    run,
+    "Discovery must include the inventory case selected for mutation",
+  );
+  return { suite, spec, run };
+}
+
+test("discovery refuses omitted spec, a partial matrix and changed runner settings", () => {
+  const [config] = browserConfigs();
+  const { report, status } = browserReport(config, false);
+  assert.equal(status, 0);
+  assert.equal(
+    verifyBrowserReport(report, { root, config }),
+    browserCoordinates(config).size,
+  );
+  for (const mutate of [
+    (data, { suite }) => data.suites.splice(data.suites.indexOf(suite), 1),
+    (_data, { suite, spec }) => {
+      suite.specs.splice(suite.specs.indexOf(spec), 1);
+    },
+    (data) => {
+      data.config.projects[0].retries++;
+    },
+    (data) => {
+      data.config.workers++;
+    },
+    (data) => {
+      data.config.forbidOnly = false;
+    },
+    (_data, { run }) => {
+      run.expectedStatus = "skipped";
+    },
+    (_data, { suite, spec }) => suite.specs.push(spec),
+  ]) {
+    const copy = structuredClone(report);
+    mutate(copy, registeredCase(copy, config));
+    assert.throws(() => verifyBrowserReport(copy, { root, config }));
+  }
+});
+
+test("runtime evidence rejects skipped, failed, expected-failure and retried cases", () => {
+  const [config] = browserConfigs();
+  const { report } = browserReport(config, false);
+  for (const suite of report.suites)
+    for (const spec of suite.specs)
+      for (const run of spec.tests) run.results = [{ status: "passed" }];
+  assert.equal(
+    verifyBrowserReport(report, { root, config, run: true }),
+    browserCoordinates(config).size,
+  );
+  for (const mutate of [
+    (run) => {
+      run.results[0].status = "skipped";
+    },
+    (run) => {
+      run.results[0].status = "failed";
+    },
+    (run) => {
+      run.expectedStatus = "failed";
+    },
+    (run) => run.results.push({ status: "passed" }),
+    (run) => run.results.pop(),
+  ]) {
+    const copy = structuredClone(report);
+    mutate(registeredCase(copy, config).run);
+    assert.throws(() => verifyBrowserReport(copy, { root, config, run: true }));
+  }
+});

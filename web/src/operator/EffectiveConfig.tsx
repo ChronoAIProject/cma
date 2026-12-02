@@ -14,13 +14,12 @@ const services = [
 
 type Result =
   | { readonly kind: 'ready'; readonly snapshot: EffectiveConfigSnapshot }
-  | { readonly kind: 'denied' | 'unavailable' | 'failed' };
+  | { readonly kind: 'denied' | 'unsupported' | 'unavailable' | 'failed' };
 
 function failure(error: unknown): Result {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.status === 403) return { kind: 'denied' };
-    if (error.status === 404 || error.code === 'effective_config_unavailable')
-      return { kind: 'unavailable' };
+    if (error.code === 'effective_config_unavailable') return { kind: 'unavailable' };
   }
   return { kind: 'failed' };
 }
@@ -31,6 +30,8 @@ function snapshotStatus(result: Result | undefined, serviceLabel: string): strin
       return `Reading ${serviceLabel} startup configuration…`;
     case 'denied':
       return 'This account does not have permission to read this startup snapshot.';
+    case 'unsupported':
+      return `${serviceLabel} startup snapshot is not available on this server.`;
     case 'unavailable':
       return `${serviceLabel} startup snapshot is unavailable. The service may still be rolling out.`;
     case 'failed':
@@ -51,14 +52,14 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
   const query = useEffectiveConfig(client, service);
   const serviceLabel = services.find(({ value }) => value === service)!.label;
   const statusId = useId();
-  const result: Result | undefined = query.isFetching
-    ? undefined
-    : query.error !== null
-      ? failure(query.error)
-      : query.data === undefined
-        ? undefined
-        : { kind: 'ready', snapshot: query.data };
-  const unavailable = result === undefined || result.kind === 'denied';
+  let result: Result | undefined;
+  if (!query.isFetching) {
+    if (query.error !== null) result = failure(query.error);
+    else if (query.data === null) result = { kind: 'unsupported' };
+    else if (query.data !== undefined) result = { kind: 'ready', snapshot: query.data };
+  }
+  const unavailable =
+    result === undefined || result.kind === 'denied' || result.kind === 'unsupported';
 
   return (
     <section className="operator-settings" aria-label="Effective configuration">

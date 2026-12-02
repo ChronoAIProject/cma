@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext } from 'react';
+import { ApiError } from '@cma/client';
 import type {
   EffectiveConfigService,
   MarketplaceSummary,
@@ -20,8 +21,16 @@ export function useEffectiveConfig(
     'operator',
     client,
     ['effective-config', service],
-    (signal) => client.admin.readEffectiveConfig(service, { signal }),
-    { retry: false, gcTime: 0 },
+    async (signal) => {
+      try {
+        return await client.admin.readEffectiveConfig(service, { signal });
+      } catch (error) {
+        // Older servers lack this endpoint. Keep the absence stable while the panel is open.
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    { retry: false, gcTime: 0, staleTime: (query) => (query.state.data === null ? 'static' : 0) },
   );
 }
 
