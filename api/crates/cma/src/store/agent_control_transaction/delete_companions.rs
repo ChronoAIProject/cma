@@ -6,7 +6,10 @@ use crate::store::{
     worktrees::worktree_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-use layer2_core::sandbox::{store::AgentStartupReady, SandboxEventKind, Worktree};
+use layer2_core::sandbox::{
+    agent_capacity_recovery::state::OriginalOpenReceipt, store::AgentStartupReady,
+    SandboxEventKind, Worktree,
+};
 use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
 
 pub(super) fn offline_paths(
@@ -81,6 +84,19 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
         return None;
     }
     let materialized_branch = format!("{original_branch}-{key}");
+    // Startup admission creates the first numbered operation. Later claims
+    // and control preemption preserve its deterministic effect identity.
+    let startup_operation = crate::store::agents::startup_operation_id(
+        &snapshot.agent.origin,
+        &snapshot.agent.owner,
+        &snapshot.agent.creation_key,
+    );
+    let startup_key =
+        layer2_core::DeterministicKeyTree::new(snapshot.agent.id.as_str(), &startup_operation, 1)
+            .supervisor_operation_key("open_agent_complete");
+    if startup_operation.is_empty() || startup_key.as_str() != key {
+        return None;
+    }
     let provenance: MutationProvenance = if snapshot.row.contains_key("startup_ready_receipt") {
         let witness = snapshot.row.get_document("startup_ready_receipt").ok()?;
         let proof: AgentStartupReady =
@@ -99,14 +115,16 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
         )
         .ok()?;
         let operation = witness.get_str("operation_id").ok()?;
-        let expected_key = layer2_core::DeterministicKeyTree::new(
-            snapshot.agent.id.as_str(),
-            operation,
+        let opened: AgentLogEntry =
+            mongodb::bson::deserialize_from_bson(witness.get_array("logs").ok()?.first()?.clone())
+                .ok()?;
+        let receipt = OriginalOpenReceipt::from_startup(
+            startup_operation.clone(),
             provenance.originating_fence,
-        )
-        .supervisor_operation_key("open_agent_complete");
-        if operation.is_empty()
-            || expected_key.as_str() != key
+            &proof,
+            opened.appended_at.clone(),
+        )?;
+        if operation != startup_operation
             || witness
                 .get_i64("originating_fence")
                 .ok()
@@ -120,7 +138,10 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
             || proof.worktree_path != tree.path
             || proof.worktree_branch != tree.branch
             || proof.worktree_base_commit != tree.base_commit
-            || proof.authority_fence < provenance.originating_fence
+            || opened.agent_id != snapshot.agent.id
+            || !matches!(&opened.kind, AgentLogKind::ConversationOpened {
+                conversation_id, runtime_generation,
+            } if *conversation_id == proof.conversation_id && *runtime_generation == proof.runtime_generation)
             || tree.branch != materialized_branch
             || source.status != WorktreeStatus::Creating
             || source.branch != original_branch
@@ -135,10 +156,7 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
                 .work
                 .original_open
                 .as_ref()
-                .is_some_and(|receipt| {
-                    receipt.operation_id != key
-                        || receipt.request_sha256 != proof.open_request_sha256
-                })
+                .is_some_and(|stored| *stored != receipt)
         {
             return None;
         }
@@ -188,7 +206,7 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
         .attachment()?
         .identity()
         .ok()?;
-    (provenance.originating_fence > 0
+    (provenance.originating_fence == 1
         && provenance.runtime.sandbox_id == snapshot.sandbox.id.as_str()
         && provenance.runtime.generation > 0
         && !provenance.runtime.boot_id.is_empty()
