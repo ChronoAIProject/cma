@@ -40,7 +40,8 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     let (ownership, coordinator) = owner().await;
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let (routing, candidate) = route(&coordinator, &agent);
-    store.delay_read("get_agent", 1, Duration::from_millis(125));
+    // Ready attachment reads the Agent first. Delay the later ownership read.
+    store.delay_read("get_agent", 2, Duration::from_millis(125));
     h.registry.install_ownership(coordinator.clone());
     let worker = runner(&h, store.clone(), Some(coordinator));
     install_memory_startup(&worker, h.store.clone());
