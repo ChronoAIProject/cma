@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::agent_worker_tests::skill_material_tests::{
-    attach_mutation_faults, install_skill_key, runtime_skill,
+    attach_scoped_mutation_faults, install_skill_key, runtime_skill,
 };
 use layer2_core::sandbox::AgentSkillInstallStatus;
 use layer2_core::{Authorization, Caller, Capability};
@@ -12,9 +12,10 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
         vec![runtime_skill("7.0", 'a', "archive").source_url],
         vec![runtime_skill("7.0", 'a', "archive").source_url],
     ]);
-    let mut h = Harness::with_upgrade_support(skills.clone()).await;
-    let faults = attach_mutation_faults(&mut h, skills);
+    let (mut h, placement, owner) = Harness::with_scoped_startup(skills.clone()).await;
+    let faults = attach_scoped_mutation_faults(&mut h, skills, owner);
     let initial = h.admit("ledger-skill", vec![]).await;
+    placement.set_parent(initial.id.clone(), initial.sandbox_id.clone());
     let ready = h.drive_ready(&initial.id).await;
     let service = AgentOperationService::new(h.store.clone(), h.registry.clone());
     let admitted = service

@@ -57,6 +57,24 @@ impl HostedAccessToolSource for Source {
     }
 }
 
+struct LegacySource;
+
+#[async_trait::async_trait]
+impl HostedAccessToolSource for LegacySource {
+    async fn resolve(
+        &self,
+        _: &RuntimeHandle,
+        _: &AgentOpenRequest,
+        _: u64,
+    ) -> crate::Result<Option<HostedAccessToolBinding>> {
+        panic!("numbered Open must not invoke legacy enrollment");
+    }
+
+    async fn confirm_open(&self, _: &HostedAccessToolBinding, _: &str) -> crate::Result<()> {
+        panic!("numbered Open must not invoke legacy enrollment confirmation");
+    }
+}
+
 #[tokio::test]
 async fn numbered_open_confirms_only_the_exact_runtime_receipt() {
     let (adapter, backend, handle, receiver) = fixture().await;
@@ -115,4 +133,36 @@ async fn numbered_open_confirms_only_the_exact_runtime_receipt() {
         ]
     );
     assert!(request.startup_access_tool.is_none());
+}
+
+#[tokio::test]
+async fn numbered_open_allows_a_source_without_numbered_enrollment() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    backend.record_receiver_observations();
+    let adapter = adapter.with_access_tools(Arc::new(LegacySource));
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "numbered-access"))
+        .await
+        .unwrap();
+    let request = open_request(&receiver, "agent-1");
+    let attachment = AgentOpenRequest::new(
+        request.request.rt_op_id.clone(),
+        RuntimeOptions {
+            slot: request.request.resources.agent_id.clone(),
+            working_directory: "/home/cma/main/.worktrees/agent-1".into(),
+            home_directory: "/home/cma/agents/agent-1".into(),
+            ..RuntimeOptions::default()
+        },
+        None,
+    );
+    let response = with_numbered_access_tool_request(
+        attachment,
+        adapter.open_agent_complete(&handle, &request),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.receipt.rt_op_id, request.request.rt_op_id);
+    let observations = backend.open_agent_complete_observations();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0].request, request);
 }

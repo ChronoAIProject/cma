@@ -1,4 +1,4 @@
-use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator};
 use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentLogStore};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{doc, serialize_to_document, Document};
@@ -11,7 +11,14 @@ pub(super) async fn adopt(
     coordinator: &OwnershipCoordinator,
 ) {
     enable_segments(store, agent).await;
-    let authority = coordinator.local(&agent.id).await.unwrap();
+    let authority = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .expect("read the historical Agent's ownership")
+        .expect("claim ownership for fenced history adoption");
     let identity = AgentLogPublicationIdentity {
         key: "restart-adoption".into(),
         appended_at: layer2_core::now_rfc3339(),
@@ -81,6 +88,73 @@ pub(super) async fn retain_unfinished_turn(database: &mongodb::Database, stopped
         1
     );
     turn
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn scoped_owner_stop_appends_one_terminal_entry_in_each_history_format() {
+    for segmented in [false, true] {
+        Box::pin(check_stop_entry(segmented)).await;
+    }
+}
+
+async fn check_stop_entry(segmented: bool) {
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+    use crate::store::skill_result_test_support::assert_format;
+    use layer2_core::sandbox::{
+        store::{AgentControlStore, AgentControlTarget, AgentStopRequest},
+        AgentStatus, AgentStopReason,
+    };
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let store = &harness.store;
+    let agent = harness.admit("owner-stop-history", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    if segmented {
+        let ready = harness.stored(&agent.id).await;
+        let adoption_store = store.as_ref().clone().with_segment_adoption_enabled(true);
+        adopt(&adoption_store, &ready, &fixture.coordinator).await;
+    }
+    assert_format(store, &agent.id, segmented).await;
+    let ready = harness.stored(&agent.id).await;
+    store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&agent.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    let entries = store
+        .agent_log(&agent.id, ready.conversation.last_seq, 10)
+        .await
+        .unwrap();
+    let [entry] = entries.as_slice() else {
+        panic!("expected one Stopped entry, got {entries:?}");
+    };
+    assert_eq!(entry.seq, ready.conversation.last_seq + 1);
+    assert_eq!(entry.seq, stopped.conversation.last_seq);
+    assert_eq!(entry.appended_at, stopped.stopped_at.as_deref().unwrap());
+    assert_eq!(
+        entry.kind,
+        AgentLogKind::Stopped {
+            reason: AgentStopReason::Owner.as_str().into(),
+        }
+    );
+    assert!(store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .is_some());
+    assert_format(store, &agent.id, segmented).await;
+    fixture.database.drop().await.unwrap();
 }
 
 pub(super) async fn exercise_receipt_transactions() {

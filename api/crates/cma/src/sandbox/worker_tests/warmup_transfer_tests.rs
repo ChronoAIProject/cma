@@ -2,10 +2,10 @@ use super::*;
 use crate::sandbox::warmup::prepare_environment;
 use layer2_core::sandbox::{ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
 
-async fn prepare(harness: &Harness, candidate: &Sandbox) -> WarmSandbox {
+async fn provision(harness: &Harness, candidate: &Sandbox) -> (CodexAdapter, WarmSandbox) {
     let mut reaches = candidate.credential.reaches.clone();
     reaches.sort();
-    let record = WarmSandbox::new(
+    let mut record = WarmSandbox::new(
         WarmSandboxPlan {
             profile: candidate.profile.clone(),
             workspaces: Vec::new(),
@@ -16,11 +16,20 @@ async fn prepare(harness: &Harness, candidate: &Sandbox) -> WarmSandbox {
         layer2_core::now_rfc3339(),
     )
     .unwrap();
-    let installing = prepare_environment(harness.adapter.as_ref(), "test", &record, None)
+    let homes = super::warmup_tests::bind_warm_home(&mut record);
+    let adapter = CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+        .with_home_volumes(homes);
+    let installing = prepare_environment(&adapter, "test", &record, None)
         .await
         .unwrap();
     assert_eq!(installing.state, WarmSandboxState::Bootstrapping);
-    let ready = prepare_environment(harness.adapter.as_ref(), "test", &installing, None)
+    assert!(installing.runtime.as_ref().unwrap().valid_boot_id());
+    (adapter, installing)
+}
+
+async fn prepare(harness: &Harness, candidate: &Sandbox) -> WarmSandbox {
+    let (adapter, installing) = provision(harness, candidate).await;
+    let ready = prepare_environment(&adapter, "test", &installing, None)
         .await
         .unwrap();
     ready.validate().unwrap();
@@ -64,6 +73,7 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
         ready.installed_request_sha256.as_ref(),
         Some(&installed_digest)
     );
+    assert_eq!(candidate.lifecycle.home, ready.home);
     assert!(candidate.work.prepared_installation_digest.is_none());
     harness.store.create_sandbox(candidate).await.unwrap();
     let active = harness
@@ -111,6 +121,7 @@ async fn lost_warm_runtime_is_replaced_before_any_user_credential_is_delivered()
             &layer2_core::now_rfc3339(),
         )
         .unwrap();
+    assert_eq!(candidate.lifecycle.home, ready.home);
     harness.store.create_sandbox(candidate).await.unwrap();
     let old = harness
         .adapter
@@ -172,28 +183,16 @@ async fn lost_warm_runtime_is_replaced_before_any_user_credential_is_delivered()
 async fn installation_failure_never_becomes_ready_or_obtains_a_user_key() {
     let harness = Harness::new(vec!["install test-tool".into()], 0, Duration::from_secs(60)).await;
     let candidate = harness.create().await;
-    let mut reaches = candidate.credential.reaches.clone();
-    reaches.sort();
-    let record = WarmSandbox::new(
-        WarmSandboxPlan {
-            workspaces: Vec::new(),
-            profile: candidate.profile.clone(),
-            reaches,
-            runtime_version: runtime_image(),
-            execution: ProvisioningExecution::default(),
-        },
-        layer2_core::now_rfc3339(),
-    )
-    .unwrap();
-    let installing = prepare_environment(harness.adapter.as_ref(), "test", &record, None)
-        .await
-        .unwrap();
+    let (adapter, installing) = provision(&harness, &candidate).await;
     harness.backend.corrupt_next_install_receipt();
-    assert!(
-        prepare_environment(harness.adapter.as_ref(), "test", &installing, None)
-            .await
-            .is_err()
+    assert_eq!(
+        prepare_environment(&adapter, "test", &installing, None).await,
+        Err(layer3_adapter::AdapterError::Rejected(
+            "runtime returned mismatched prepared installation evidence".into()
+        ))
     );
+    assert_eq!(installing.state, WarmSandboxState::Bootstrapping);
+    assert!(installing.installed_request_sha256.is_none());
     assert!(harness.actions.snapshot().is_empty());
     let handle = RuntimeHandle::new(&installing.runtime.as_ref().unwrap().runtime_id);
     assert!(
@@ -230,4 +229,14 @@ async fn changed_identity_or_incomplete_install_cannot_be_claimed() {
             .is_err());
         assert_eq!(changed, before);
     }
+    let mut unchanged = candidate;
+    let mut reservation = ready;
+    reservation
+        .claim(
+            &mut unchanged,
+            &runtime_image(),
+            &layer2_core::now_rfc3339(),
+        )
+        .unwrap();
+    assert_eq!(reservation.state, WarmSandboxState::Claimed);
 }

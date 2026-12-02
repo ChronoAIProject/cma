@@ -2,6 +2,61 @@ use super::*;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 
+use super::first_message_contention_tests::scoped_startup::StartupOnly;
+use super::lifecycle_failure_tests::acquisition_backoff::memory_startup_persistence;
+use crate::sandbox::agent_worker::support::effects::{
+    AgentOperationClaim, ScopedAgentConnections, ScopedAgentOperations,
+};
+use crate::sandbox::agent_worker::ConnectionSweep;
+
+pub(super) fn install_memory_startup(worker: &Arc<AgentWorker>, store: Arc<InMemorySandboxStore>) {
+    worker
+        .install_agent_persistence(
+            ScopedAgentOperations {
+                controls: Arc::new(StartupOnly),
+                connections: Arc::new(MemoryStartupConnections(Arc::downgrade(worker))),
+            },
+            memory_startup_persistence(store),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+}
+
+struct MemoryStartupConnections(std::sync::Weak<AgentWorker>);
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for MemoryStartupConnections {
+    async fn reconcile_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        panic!("the scoped memory startup fixture does not drive recovery")
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+        _: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        panic!("the scoped memory startup fixture does not drive recovery")
+    }
+
+    async fn attach_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        proof: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let startup = claim
+            .startup
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        worker.attach_memory_startup(startup, proof).await
+    }
+}
+
 pub(super) async fn claim_memory_startup(harness: &Harness, agent: &Agent) -> AgentStartupClaim {
     try_claim_memory_startup(harness, agent)
         .await

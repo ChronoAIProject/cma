@@ -220,14 +220,13 @@ pub trait HostedAccessToolSource: Send + Sync {
     ) -> crate::Result<()>;
 
     /// Verify the exact numbered dispatch before enrolling its consent tool.
+    /// A source that does not offer numbered enrollment returns no binding.
     async fn resolve_numbered(
         &self,
         _runtime: &RuntimeHandle,
         _open: &NumberedAccessToolOpen<'_>,
     ) -> crate::Result<Option<HostedAccessToolBinding>> {
-        Err(AdapterError::Unsupported(
-            "numbered access tool enrollment is unavailable".into(),
-        ))
+        Ok(None)
     }
 
     /// Confirm the enrolled binding after the native startup receipt has been verified.

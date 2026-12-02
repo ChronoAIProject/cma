@@ -11,9 +11,7 @@ use fixtures::*;
 const INPUT: &str = "Read the file after my approval.";
 
 async fn exercise(route: Route) -> Vec<Value> {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("public-approval", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
+    let (harness, agent) = ready_sdk_agent("public-approval").await;
     let probe = runtime_tests::RuntimeProbe::approving();
     let (router, worker) =
         conversation_router_with_probe(&harness, Some(probe.clone()), "approval-first-worker")

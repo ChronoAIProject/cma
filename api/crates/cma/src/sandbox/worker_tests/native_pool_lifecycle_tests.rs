@@ -1,5 +1,21 @@
 use super::*;
 
+fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
+    let worker = super::worker(harness, pools);
+    harness.install_numbered_fixture(&worker);
+    worker
+}
+
+fn takeover_worker(
+    harness: &Harness,
+    pools: Arc<Pools>,
+    config: SandboxWorkerConfig,
+) -> Arc<SandboxWorker> {
+    let worker = super::worker_with_config(harness, pools, config);
+    harness.install_numbered_fixture(&worker);
+    worker
+}
+
 #[tokio::test]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
@@ -170,7 +186,7 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
         SandboxWorkerConfig::new(holder, "test", runtime_image(), h.policy.clone())
             .with_home_policy(Some(policy.clone()))
     };
-    let worker = worker_with_config(&h, first.clone(), config("first"));
+    let worker = takeover_worker(&h, first.clone(), config("first"));
     let id = created.id.clone();
     let now = start_time(&created);
     let task = tokio::spawn(async move { worker.run_one(&id, now).await });
@@ -183,12 +199,13 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     assert!(home.receipt.as_ref().unwrap().native_authority.is_some());
     let runtimes = h.backend.inventory().await.unwrap();
     assert_eq!(runtimes.len(), 1);
-    let lease = original.work.lease.as_ref().unwrap();
+    let lease = original.in_flight_operation().unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    let successor = worker_with_config(&h, first.clone(), config("successor"));
-    let takeover = stamp_time(&lease.expires_at);
+    let successor = takeover_worker(&h, first.clone(), config("successor"));
+    let takeover_ms = lease.lease_until_ms;
+    let takeover = SystemTime::UNIX_EPOCH + Duration::from_millis(takeover_ms.try_into().unwrap());
     assert!(successor.run_one(&created.id, takeover).await.unwrap());
     let recovered = h.stored(&created.id).await;
     assert_eq!(recovered.lifecycle.home.as_ref(), Some(home));
@@ -196,20 +213,26 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
         recovered.runtime.as_ref().unwrap().runtime_id,
         runtimes[0].handle.as_str()
     );
-    assert!(recovered.work.next_fence > original.work.next_fence);
-    use layer2_core::sandbox::store::SandboxWorkerStore as _;
-    let stale_authority = h
-        .store
-        .renew_sandbox_authority(
-            &original,
-            &rfc3339_at(takeover),
-            &rfc3339_at(takeover + Duration::from_secs(5)),
-        )
-        .await
-        .unwrap();
-    assert!(
-        stale_authority.is_none(),
-        "replaced claim must lose renewal authority"
+    let recovered_lease = recovered.operation_lease().unwrap();
+    assert!(recovered_lease.op_fence > lease.op_fence);
+    assert_eq!(recovered_lease.op_id, lease.op_id);
+    assert_eq!(
+        recovered_lease.originating_fence(),
+        lease.originating_fence()
+    );
+    assert_eq!(recovered_lease.owner_member, "successor");
+    assert_eq!(
+        h.store
+            .record_numbered_cold_dispatch(&created.id, lease, None, takeover_ms),
+        Err(SandboxStoreError::Conflict),
+        "the replaced claim must lose authority to dispatch"
+    );
+    assert_eq!(
+        h.store
+            .renew_numbered_sandbox_lease(&created.id, lease, takeover_ms)
+            .unwrap(),
+        None,
+        "the replaced claim must lose renewal authority"
     );
     assert_eq!(h.stored(&created.id).await, recovered);
     assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
