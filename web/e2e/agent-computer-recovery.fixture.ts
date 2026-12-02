@@ -293,8 +293,11 @@ export class ComputerRecovery {
   }
 
   async open(page: Page) {
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-    await expect(this.computer(page)).toBeVisible();
+    const computer = this.computer(page);
+    const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    await expect(computer.or(opener).first()).toBeVisible();
+    if (!(await computer.isVisible())) await opener.click();
+    await expect(computer).toBeVisible();
   }
 
   async recovered(page: Page) {

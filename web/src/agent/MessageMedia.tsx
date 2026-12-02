@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { AgentFilesClient } from '../api/agentFiles';
 import { useMessageMedia } from '../data/agentAuxiliary/media';
@@ -108,7 +109,7 @@ function MediaDisplay({
   return (
     <span className="agent-content__media" ref={ref}>
       {failed || (url !== undefined && rejected === url) ? (
-        <span className="agent-content__media-status" role="status">
+        <AsyncStatus as="span" className="agent-content__media-status" live="polite">
           {label || 'Media'} — preview unavailable.
           <Button
             size="sm"
@@ -119,11 +120,11 @@ function MediaDisplay({
           >
             Retry preview
           </Button>
-        </span>
+        </AsyncStatus>
       ) : url === undefined ? (
-        <span className="agent-content__media-status" role="status">
+        <AsyncStatus as="span" className="agent-content__media-status" live="polite">
           Loading {label || 'media'}…
-        </span>
+        </AsyncStatus>
       ) : type.startsWith('image/') ? (
         <img
           src={url}

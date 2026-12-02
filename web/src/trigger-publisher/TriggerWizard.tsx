@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent, TriggerDocument } from '@cma/client';
@@ -458,14 +459,14 @@ export function TriggerWizard({
         </Presence>
         <Presence>
           {notice || command.pending || profileBusy ? (
-            <p className="trigger-notice" role="status">
+            <AsyncStatus as="p" live="polite" className="trigger-notice">
               {notice ||
                 (command.pending
                   ? 'Saving Trigger'
                   : profileBusy
                     ? 'Loading profile revisions'
                     : '')}
-            </p>
+            </AsyncStatus>
           ) : null}
         </Presence>
         <WizardActions

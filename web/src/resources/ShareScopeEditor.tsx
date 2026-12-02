@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import type { ShareReceipt, ResourceShare } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -147,13 +148,23 @@ export function ShareScopeEditor({
         Refresh sharing
       </Button>
       {failure === undefined ? null : <p role="alert">{failure}</p>}
-      {notice === undefined ? null : <p role="status">{notice}</p>}
+      {notice === undefined ? null : (
+        <AsyncStatus as="p" live="polite">
+          {notice}
+        </AsyncStatus>
+      )}
       {sharing.state.status === 'loading' ? (
-        <p role="status">Checking current sharing access</p>
+        <AsyncStatus as="p" live="polite">
+          Checking current sharing access
+        </AsyncStatus>
       ) : null}
       {sharing.state.status === 'error' ? <p role="alert">{sharing.state.message}</p> : null}
       {recovery.error ? <p role="alert">{recovery.error}</p> : null}
-      {recovery.notice ? <p role="status">{recovery.notice}</p> : null}
+      {recovery.notice ? (
+        <AsyncStatus as="p" live="polite">
+          {recovery.notice}
+        </AsyncStatus>
+      ) : null}
       {available ? (
         <UnresolvedRevocations client={client} owner={ownerId} kind={kind} id={id} />
       ) : null}
@@ -208,7 +219,9 @@ export function ShareScopeEditor({
           )}
           <h3>Share with an organization</h3>
           {organizations.state.status === 'loading' ? (
-            <p role="status">Loading organization choices</p>
+            <AsyncStatus as="p" live="polite">
+              Loading organization choices
+            </AsyncStatus>
           ) : null}
           {organizations.state.status === 'error' ? (
             <p role="alert">

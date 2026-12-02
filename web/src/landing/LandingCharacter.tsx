@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
@@ -7,10 +8,10 @@ export type CharacterState = 'brand' | 'running' | 'completed' | 'pending' | 'fa
 
 export function BrandLoading({ label = 'Loading' }: { readonly label?: string }) {
   return (
-    <div className="brand-loading" role="status">
+    <AsyncStatus as="div" live="polite" className="brand-loading">
       <LandingCharacter compact state="running" />
       <span>{label}</span>
-    </div>
+    </AsyncStatus>
   );
 }
 

@@ -5,7 +5,7 @@ import {
   samePreparationBinding,
   type PreparationDraftBinding,
   type PreparationDraftRecord,
-} from './preparationDraftStorage';
+} from '../state/preparationDraftStorage';
 
 export type PreparationDraftTransfer = 'transferred' | 'retained';
 

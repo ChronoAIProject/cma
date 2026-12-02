@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -12,11 +12,16 @@ import { useAgentController } from './controller';
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 
+const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
+vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
+
 vi.mock('@novnc/novnc', () => ({
   default: class extends EventTarget {
     disconnect() {}
   },
 }));
+
+afterEach(() => announcement.mockClear());
 
 it('shows authorized history while later pages load and preserves the editable draft when hydration finishes', async () => {
   let finish!: (page: { items: [] }) => void;
@@ -49,7 +54,7 @@ it('shows authorized history while later pages load and preserves the editable d
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
   const loadingNotice = screen
     .getByText('Loading conversation activity.')
-    .closest('[role="status"]');
+    .closest('[data-presence]');
   expect(loadingNotice).toBeInTheDocument();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
@@ -105,7 +110,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     expect(
       screen
         .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[role="status"]'),
+        .closest('[data-presence]'),
     ).toBeInTheDocument();
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
@@ -116,7 +121,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     expect(
       screen
         .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[role="status"]'),
+        .closest('[data-presence]'),
     ).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(200));
@@ -202,7 +207,11 @@ it.each([true, false])(
         onNavigate={vi.fn()}
       />,
     );
-    expect((await screen.findByText(notice)).closest('[role="status"]')).toBeVisible();
+    const message = await screen.findByText(notice);
+    expect(message).toBeVisible();
+    await waitFor(() =>
+      expect(announcement).toHaveBeenCalledWith({ 'aria-labelledby': message.id }, 'polite'),
+    );
     expect(screen.getByText('The repository is ready.')).toBeVisible();
   },
 );

@@ -51,9 +51,11 @@ it('shows uncertainty after four seconds and recovers the original stalled contr
       </BrowserControl>,
     );
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1);
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
+    const takeControl = screen.getByRole('button', { name: 'Take control' });
+    expect(takeControl).toBeEnabled();
+    fireEvent.click(takeControl);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4000);
     });

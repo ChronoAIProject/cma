@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import { Button } from '../ui/Button';
 import { CharacterAvatar } from '../character/CharacterAvatar';
@@ -96,10 +97,13 @@ export function PendingRequestPanel({
             </Button>
           ) : null}
         </div>
-        {copy === 'copied' ? <p role="status">Message copied.</p> : null}
+        {copy === 'copied' ? <AsyncStatus kind="complete" message="Message copied." /> : null}
         {copy === 'failed' ? (
-          <div role="status">
-            <p>Copy was unavailable. Select and copy your message below.</p>
+          <div>
+            <AsyncStatus
+              kind="refresh"
+              message="Copy was unavailable. Select and copy your message below."
+            />
             <textarea aria-label="Message to copy" readOnly value={message} />
           </div>
         ) : null}
