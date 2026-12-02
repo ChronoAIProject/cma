@@ -60,9 +60,7 @@ mod native_pool_tests;
 mod native_suspension_tests;
 pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
 pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
-pub(crate) use native_suspension_tests::{
-    restart_retirement_capture_fixture, restart_retirement_fixture,
-};
+pub(crate) use native_suspension_tests::restart_retirement_capture_fixture;
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
@@ -134,8 +132,8 @@ impl SandboxPolicySource for MutablePolicy {
 mod credential_fixture;
 pub(crate) use credential_fixture::MemoryCredentials;
 pub(super) mod harness;
+pub(crate) use harness::WorkspaceRecorder;
 use harness::*;
-pub(crate) use harness::{AgentStopRecorder, WorkspaceRecorder};
 mod profile_fixtures;
 pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;

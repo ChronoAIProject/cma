@@ -199,12 +199,12 @@ pub(super) fn validate_predecessor(
                     .stop
                     .as_ref()
                     .is_some_and(|receipt| receipt.operation_id != evidence.operation_id)
-                || !predecessor
+                || predecessor
                     .stopped_at
                     .as_deref()
                     .and_then(seconds_from_rfc3339)
                     .zip(seconds_from_rfc3339(&evidence.completed_at))
-                    .is_some_and(|(stopped, completed)| completed <= stopped)
+                    .is_none_or(|(stopped, completed)| completed > stopped)
             {
                 return Err(invalid());
             }
