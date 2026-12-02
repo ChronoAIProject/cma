@@ -3,8 +3,8 @@
     "focus": 2,
     "statusRole": 6,
     "busyState": 1,
-    "abortController": 5,
-    "visibilityListener": 3,
+    "abortController": 4,
+    "visibilityListener": 2,
     "storage": 14,
     "widgetRole": 0
   },
