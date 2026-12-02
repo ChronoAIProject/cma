@@ -28,6 +28,7 @@ interface TreeRowProps {
   readonly level: 1 | 2 | 3;
   readonly label: string;
   readonly accessibleLabel?: string;
+  readonly description?: string;
   readonly actionTargetLabel?: string;
   readonly disambiguationContext?: string;
   readonly controlsId?: string;
@@ -63,6 +64,7 @@ export function TreeRow({
   level,
   label,
   accessibleLabel,
+  description,
   actionTargetLabel,
   disambiguationContext,
   controlsId,
@@ -116,7 +118,12 @@ export function TreeRow({
         {disambiguationContext === undefined ? null : (
           <span className="sr-only">{` ${disambiguationContext}${meta === undefined ? '' : ' '}`}</span>
         )}
-        {meta === undefined ? null : <span className="tree-row__meta">{meta}</span>}
+        {meta === undefined ? null : (
+          <>
+            {' '}
+            <span className="tree-row__meta">{meta}</span>
+          </>
+        )}
       </span>
     </>
   );
@@ -125,6 +132,7 @@ export function TreeRow({
     className: 'tree-row',
     role: 'treeitem',
     'aria-label': accessibleLabel,
+    'aria-description': description,
     'aria-labelledby': collection && !accessibleLabel ? labelId : undefined,
     tabIndex: collection ? -1 : 0,
     'aria-keyshortcuts': collection && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined,
@@ -192,6 +200,7 @@ export function TreeRow({
           <button
             type="button"
             className="tree-row__label"
+            aria-description={description}
             tabIndex={-1}
             aria-current={selected ? 'page' : undefined}
             aria-expanded={
@@ -207,6 +216,7 @@ export function TreeRow({
         ) : (
           <a
             aria-label={accessibleLabel}
+            aria-description={description}
             className="tree-row__label"
             href={disabled ? undefined : routePath(route)}
             role={disabled ? 'link' : undefined}

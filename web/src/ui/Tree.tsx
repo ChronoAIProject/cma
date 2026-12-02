@@ -129,7 +129,24 @@ function TreeRoot({
     );
   }, [collection, selectionManager, isEmpty, selectedKey]);
 
-  return <div {...dom} role="tree" tabIndex={isEmpty ? undefined : dom.tabIndex} />;
+  return (
+    <div
+      {...dom}
+      role="tree"
+      tabIndex={isEmpty ? undefined : dom.tabIndex}
+      onKeyDown={(event) => {
+        // The focused row is already the tree's single tab stop. Moving focus
+        // to the root before Shift+Tab confuses the enclosing drawer's trap.
+        if (
+          event.key === 'Tab' &&
+          event.target instanceof HTMLElement &&
+          event.target.matches('[role="treeitem"][tabindex="0"]')
+        )
+          return;
+        dom.onKeyDown?.(event);
+      }}
+    />
+  );
 }
 
 function visibleKeys(collection: TreeRenderProps['state']['collection']) {
@@ -213,6 +230,7 @@ function TreeItem({
             role="treeitem"
             aria-label={row['aria-label']}
             aria-labelledby={row['aria-labelledby']}
+            aria-description={row['aria-description']}
             aria-level={row['aria-level']}
             aria-expanded={row['aria-expanded']}
             aria-selected={row['aria-selected']}

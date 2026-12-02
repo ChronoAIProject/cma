@@ -21,10 +21,10 @@ it.each(owners)('keeps compact metadata concise for owner %j', (owner) => {
       <GatewayRecordMeta compact createdAt={createdAt} owner={owner} />
     </button>,
   );
-  expect(screen.getByRole('button')).toHaveAccessibleName(`Updates, Created ${shortDate}`);
+  expect(screen.getByRole('button')).toHaveAccessibleName(`Updates ${shortDate}`);
   expect(container.querySelector('time')).toHaveTextContent(shortDate);
   expect(container.querySelector('time')).toHaveAttribute('datetime', createdAt);
-  expect(container.querySelector('.sr-only')).toHaveTextContent(`, Created ${shortDate}`);
+  expect(container.querySelector('.sr-only')).toHaveTextContent(shortDate);
   expect(screen.getByTitle(`Created ${shortDate}`)).toHaveAttribute('aria-hidden', 'true');
   expect(container.textContent).not.toMatch(/00000000|Project team|By |T00:30/);
   expect(container.querySelector('[aria-label]')).toBeNull();
@@ -62,7 +62,7 @@ it.each([undefined, '', 'not-a-date'])(
         <GatewayRecordMeta compact createdAt={date} owner={subject} />
       </button>,
     );
-    expect(screen.getByRole('button')).toHaveAccessibleName('Updates, Created Not reported');
+    expect(screen.getByRole('button')).toHaveAccessibleName('Updates Not reported');
     expect(screen.getByTitle('Created Not reported')).toHaveTextContent('Not reported');
     expect(container.querySelector('time')).toBeNull();
     rerender(<GatewayRecordMeta createdAt={date} owner={{ subject, display_name: '' }} />);
