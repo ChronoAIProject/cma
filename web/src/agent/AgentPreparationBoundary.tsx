@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AgentLifecycleFollowup,
   type LifecycleFollowupView,
@@ -9,6 +9,7 @@ import { PreparationView } from '../preparation/PreparationView';
 import { PreparationDraft } from '../preparation/PreparationDraft';
 import { PreparationDraftRecovery } from '../preparation/PreparationDraftRecovery';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
+import { usePreparationTimestampFocus } from '../preparation/usePreparationTimestampFocus';
 import { derivePreparationView } from '../preparation/preparationPresentation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
@@ -97,6 +98,14 @@ function PreparationHost(
     hasRequest &&
     !started &&
     (intent !== undefined || detail.status === 'starting' || first?.purpose === 'task');
+  const [wasPreparing, setWasPreparing] = useState(false);
+  const checkingPreparation =
+    wasPreparing &&
+    (props.accessUncertain ||
+      controller.state.status === 'loading' ||
+      controller.state.status === 'idle');
+  if (!checkingPreparation && wasPreparing !== preparing) setWasPreparing(preparing);
+  const preparationRef = usePreparationTimestampFocus(preparing, checkingPreparation);
   const preparationTitle = detail === undefined ? undefined : agentDisplayTitle(detail);
   useDocumentTitle(preparing ? preparationTitle : undefined, preparing ? 'task' : 'inherit');
   const clearAttempt = useRef<typeof operation>(undefined);
@@ -153,6 +162,12 @@ function PreparationHost(
       </section>
     );
   }
+  if (checkingPreparation)
+    return (
+      <section ref={preparationRef} className="agent-surface agent-preparation">
+        <AsyncStatus kind="loading" message="Checking setup access…" />
+      </section>
+    );
   if (!preparing || !detail)
     return (
       <ActiveAgentSurface
@@ -216,7 +231,7 @@ function PreparationHost(
     environmentReady: sandboxStatus === 'active' && detail.status !== 'starting',
   });
   return (
-    <section className="agent-surface agent-preparation">
+    <section ref={preparationRef} className="agent-surface agent-preparation">
       <PreparationView
         model={model}
         motion={{
