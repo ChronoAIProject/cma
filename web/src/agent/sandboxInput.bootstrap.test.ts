@@ -34,16 +34,7 @@ it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
     expect(view.result.current.inputAvailability.allowed).toBe(false);
     await act(async () => detail.resolve(BOOTSTRAP_AGENT));
     expect(view.result.current.inputAvailability.allowed).toBe(false);
-    const sandbox = bootstrapSandbox();
-    await act(async () =>
-      parent.resolve({
-        ...sandbox,
-        lifecycle: {
-          ...sandbox.lifecycle!,
-          operation: { opId: 'parent-operation', opKind, phase: 'executing' },
-        },
-      }),
-    );
+    await act(async () => parent.resolve(bootstrapSandbox(opKind)));
     expect(view.result.current.inputAvailability).toEqual({ allowed: true });
     expect(view.result.current.resourceAvailability.state).toBe('inactive');
     expect(view.result.current.progressObservation).toMatchObject({
@@ -114,6 +105,15 @@ it.each([
   ['unknown viewer', BOOTSTRAP_AGENT, bootstrapSandbox(), undefined],
   ['missing lifecycle', BOOTSTRAP_AGENT, { ...bootstrapSandbox(), lifecycle: undefined }, 'alice'],
   [
+    'missing parent operation',
+    BOOTSTRAP_AGENT,
+    {
+      ...bootstrapSandbox(),
+      lifecycle: { ...bootstrapSandbox().lifecycle!, operation: undefined },
+    },
+    'alice',
+  ],
+  [
     'unrelated parent transition',
     BOOTSTRAP_AGENT,
     { ...bootstrapSandbox(), status: 'reviving' },
@@ -149,6 +149,18 @@ it.each([
       lifecycle: {
         ...bootstrapSandbox().lifecycle!,
         operation: { opId: 'rollback', opKind: 'provision_sandbox', phase: 'fencing_rollback' },
+      },
+    },
+    'alice',
+  ],
+  [
+    'prepared claim rollback',
+    BOOTSTRAP_AGENT,
+    {
+      ...bootstrapSandbox('claim_prepared_sandbox'),
+      lifecycle: {
+        ...bootstrapSandbox('claim_prepared_sandbox').lifecycle!,
+        operation: { opId: 'claim-prepared', opKind: 'claim_prepared_sandbox', phase: 'fencing_rollback' },
       },
     },
     'alice',

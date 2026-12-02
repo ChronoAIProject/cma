@@ -12,19 +12,16 @@ afterEach(() => {
 
 it('keeps a parked parent input-gated and observes it no sooner than five seconds', async () => {
   vi.useFakeTimers();
-  const sandbox = transitioning('reviving', {
-    opId: 'parked-revive',
-    opKind: 'revive_sandbox',
-    phase: 'executing',
-  });
+  const sandbox = transitioning('paused');
   const readSandbox = vi.fn(async () => ({
     ...sandbox,
     lifecycle: {
       ...sandbox.lifecycle!,
+      revive: { allowed: false, reason: 'work_in_progress' as const },
       result: {
         state: 'failed' as const,
         code: 'runtime_update_parked',
-        operationId: 'parked-revive',
+        operationId: 'parked-image-update',
         continuing: false,
         actions: ['observe' as const],
       },
