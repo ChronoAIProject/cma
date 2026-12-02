@@ -172,7 +172,11 @@ export function useWarmPools(client: OperatorClient) {
     { retry: false, refetchInterval: 10_000, refetchIntervalInBackground: false },
   );
   return {
-    ...query,
+    data: query.data,
+    error: query.error,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
     accept: async (pool: WarmPoolView) => {
       const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';
       await cache.cancelQueries({ queryKey: query.queryKey, exact: true });

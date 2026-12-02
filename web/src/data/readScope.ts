@@ -68,7 +68,12 @@ export function useDomainQuery<Value>(
   });
   useCancelInactiveQuery(queryKey, enabled);
   return {
-    ...query,
+    isFetching: query.isFetching,
+    isPending: query.isPending,
+    isError: query.isError,
+    isSuccess: query.isSuccess,
+    refetch: query.refetch,
+    errorUpdatedAt: query.errorUpdatedAt,
     data: ready ? query.data : undefined,
     error: ready ? query.error : null,
     queryKey,

@@ -1,0 +1,18 @@
+[
+  {
+    "issue": 5364,
+    "source": "src/operator/ActivityRecords.tsx",
+    "primitive": "data",
+    "status": "migrated",
+    "browserSpec": "migration/s2b-03a.check.ts",
+    "scenario": "Operations resets Activity pagination when filters change"
+  },
+  {
+    "issue": 5364,
+    "source": "src/operator/EffectiveConfig.tsx",
+    "primitive": "data",
+    "status": "migrated",
+    "browserSpec": "migration/s2b-03a.check.ts",
+    "scenario": "Operations withdraws startup settings after a refused refresh"
+  }
+]
