@@ -151,7 +151,7 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         layer2_core::now_rfc3339(),
     )
     .unwrap();
-    let adapter = CodexAdapter::new(probe.clone(), CodexSandboxSpec::default())
+    let adapter = CodexAdapter::new(probe.clone(), warm_runtime_spec(&record))
         .with_home_volumes(bind_warm_home(&mut record));
     let identities = (
         record.workspaces[0].id.clone(),
@@ -206,6 +206,7 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     );
     let handle = RuntimeHandle::new(&record.runtime.as_ref().unwrap().runtime_id);
     let prepared = harness.backend.snapshot(&handle).await.unwrap();
+    assert_eq!(prepared.request.image.uri, record.plan.runtime_version);
     assert!(!prepared.credential_delivered);
     assert_eq!(prepared.workspaces.len(), 1);
     assert_eq!(prepared.worktrees.len(), 1);
@@ -323,6 +324,15 @@ pub(super) fn bind_warm_home(record: &mut WarmSandbox) -> Arc<dyn layer3_adapter
     homes
 }
 
+pub(super) fn warm_runtime_spec(record: &WarmSandbox) -> CodexSandboxSpec {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment
+        .image
+        .uri
+        .clone_from(&record.plan.runtime_version);
+    spec
+}
+
 async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSandbox) {
     let candidate = harness.create().await;
     let mut reaches = candidate.credential.reaches.clone();
@@ -340,7 +350,7 @@ async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSan
     .unwrap();
     let homes = bind_warm_home(&mut record);
     let adapter: Arc<dyn SandboxAdapter> = Arc::new(
-        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+        CodexAdapter::with_backend(harness.backend.clone(), warm_runtime_spec(&record))
             .with_home_volumes(homes),
     );
     let installing = prepare_environment(adapter.as_ref(), "test", &record, None)

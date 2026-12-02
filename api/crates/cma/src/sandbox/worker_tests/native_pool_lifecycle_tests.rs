@@ -1,22 +1,6 @@
 use super::*;
 use layer3_adapter::hosted::HostedBackend;
 
-fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
-    let worker = super::worker(harness, pools);
-    harness.install_numbered_fixture(&worker);
-    worker
-}
-
-fn takeover_worker(
-    harness: &Harness,
-    pools: Arc<Pools>,
-    config: SandboxWorkerConfig,
-) -> Arc<SandboxWorker> {
-    let worker = super::worker_with_config(harness, pools, config);
-    harness.install_numbered_fixture(&worker);
-    worker
-}
-
 #[tokio::test]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
@@ -187,7 +171,7 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
         SandboxWorkerConfig::new(holder, "test", runtime_image(), h.policy.clone())
             .with_home_policy(Some(policy.clone()))
     };
-    let worker = takeover_worker(&h, first.clone(), config("first"));
+    let worker = worker_with_config(&h, first.clone(), config("first"));
     let id = created.id.clone();
     let now = start_time(&created);
     let task = tokio::spawn(async move { worker.run_one(&id, now).await });
@@ -204,7 +188,7 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    let successor = takeover_worker(&h, first.clone(), config("successor"));
+    let successor = worker_with_config(&h, first.clone(), config("successor"));
     let takeover_ms = lease.lease_until_ms;
     let takeover = SystemTime::UNIX_EPOCH + Duration::from_millis(takeover_ms.try_into().unwrap());
     assert!(successor.run_one(&created.id, takeover).await.unwrap());

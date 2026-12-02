@@ -1,3 +1,4 @@
+use super::warmup_tests::{bind_warm_home, warm_runtime_spec};
 use super::*;
 use crate::sandbox::warmup::prepare_environment;
 use layer2_core::sandbox::{ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
@@ -16,8 +17,8 @@ async fn provision(harness: &Harness, candidate: &Sandbox) -> (CodexAdapter, War
         layer2_core::now_rfc3339(),
     )
     .unwrap();
-    let homes = super::warmup_tests::bind_warm_home(&mut record);
-    let adapter = CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+    let homes = bind_warm_home(&mut record);
+    let adapter = CodexAdapter::with_backend(harness.backend.clone(), warm_runtime_spec(&record))
         .with_home_volumes(homes);
     let installing = prepare_environment(&adapter, "test", &record, None)
         .await
