@@ -80,8 +80,12 @@ for (const theme of ['light', 'dark'] as const) {
         timeout: 1500,
       });
       releaseIdentity();
-      await expect(page.getByText('Opening Event Gateway…')).toBeVisible();
-      await expect.soft(main.getByText('Opening Event Gateway…')).toBeVisible({ timeout: 1500 });
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText('Opening Event Gateway…', { exact: true }),
+      ).toHaveCount(1);
+      await expect(main.getByText('Opening Event Gateway…', { exact: true })).toBeVisible();
       releaseGateway();
       const retry = page.getByRole('button', { name: 'Try again', exact: true });
       await expect(retry).toBeVisible();

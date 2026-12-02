@@ -99,7 +99,9 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   if (await openComputer.isVisible()) await openComputer.click();
   await page.getByRole('tab', { name: 'Browser', exact: true }).click();
   await page.getByRole('button', { name: 'Enable browser', exact: true }).click();
-  await expect(page.getByText('Live', { exact: true })).toBeVisible({ timeout: 15000 });
+  const observation = page.getByRole('region', { name: 'Browser observation' });
+  const live = observation.getByRole('figure', { name: 'Live browser page' });
+  await expect(live).toBeVisible({ timeout: 15000 });
   const image = page.getByAltText('Agent browser page');
   let previous = await image.getAttribute('src');
   const frames = [];
@@ -108,7 +110,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
     await expect.poll(() => image.getAttribute('src')).not.toBe(previous);
     await expect(image).toHaveJSProperty('naturalWidth', 1280);
     await expect(image).toHaveJSProperty('naturalHeight', 720);
-    await expect(page.getByText('Live', { exact: true })).toBeVisible();
+    await expect(live).toBeVisible();
     previous = await image.getAttribute('src');
     assert(previous, 'Native navigation must display a browser image');
     const encoded = previous.split(',')[1];
@@ -161,10 +163,10 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
     ).status(),
   ).toBe(409);
   disconnected = true;
-  await expect(page.getByText('Live', { exact: true })).not.toBeVisible({ timeout: 5000 });
-  await expect(page.getByText('Last frame · Reconnecting…')).toBeVisible();
+  await expect(live).not.toBeVisible({ timeout: 5000 });
+  await expect(observation.getByText('Last frame · Reconnecting…', { exact: true })).toBeVisible();
   disconnected = false;
-  await expect(page.getByText('Live', { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(live).toBeVisible({ timeout: 10000 });
   expect(await image.getAttribute('src')).toBe(previous);
   await page.getByRole('button', { name: 'Back to conversation' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
@@ -179,7 +181,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
     'aria-selected',
     'true',
   );
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(live).toBeVisible();
   expect(await image.getAttribute('src')).toBe(previous);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
