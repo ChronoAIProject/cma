@@ -1,6 +1,6 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
-use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
+use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox, SandboxStatus};
 
 #[path = "sandbox_save/operation_phase.rs"]
 pub(in crate::store) mod operation_phase;
@@ -98,6 +98,17 @@ pub(super) async fn apply(
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
+    if revival_receipt.is_some()
+        && current.status == SandboxStatus::Paused
+        && sandbox.status == SandboxStatus::Reviving
+    {
+        let lease = sandbox
+            .in_flight_operation()
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        let lease = mongodb::bson::serialize_to_document(lease)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        fields.insert("op_lease", lease);
+    }
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
     fields.insert(
