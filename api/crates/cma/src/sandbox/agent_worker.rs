@@ -31,10 +31,6 @@ mod cleanup_retry;
 pub(super) use cleanup_retry::same_cleanup_claim;
 mod completion_lookup;
 mod connection;
-#[cfg(test)]
-pub(in crate::sandbox) mod connection_output;
-#[cfg(not(test))]
-mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
 pub(super) use connection_recovery_progress::same_recovery_observation;
