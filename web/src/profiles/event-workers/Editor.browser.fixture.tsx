@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import type { EventWorkerProfileInput, EventWorkerProfileRecord } from '@cma/client';
 import corpus from '../../../../api/crates/layer1-public/tests/fixtures/public-contract/event-worker-profiles.json';
 import { creationClient } from '../../test/creation';
+import { requestNavigation } from '../../routing/navigationGuard';
+import { routePath } from '../../routing/routes';
 import { EventWorkerEditor } from './Editor';
 
 const record = corpus.cases[0]!.response.body as unknown as EventWorkerProfileRecord;
@@ -24,7 +26,9 @@ function Fixture() {
       profiles={profiles}
       profileId="new"
       viewerId="fixture-owner"
-      onNavigate={() => setSaved(true)}
+      onNavigate={(route) =>
+        requestNavigation({ url: routePath(route), state: null }, () => setSaved(true))
+      }
     />
   );
 }

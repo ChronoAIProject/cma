@@ -10,8 +10,46 @@ import {
   CREATION_WORKSPACE,
 } from '../../test/creation';
 import { EventWorkerEditor } from './Editor';
+import { needsNavigationConfirmation, requestNavigation } from '../../routing/navigationGuard';
+import { routePath, type AppRoute } from '../../routing/routes';
 
 const record = corpus.cases[0]!.response.body as unknown as EventWorkerProfileRecord;
+const profilesRoute = { url: '/profiles/event-workers', state: null };
+
+function reloadIsPrevented() {
+  return !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+}
+
+it('protects an unsaved worker draft until the user confirms leaving', async () => {
+  const user = userEvent.setup();
+  const leave = vi.fn();
+  const onNavigate = (route: AppRoute) =>
+    requestNavigation({ url: routePath(route), state: null }, leave);
+  const view = render(
+    <EventWorkerEditor
+      client={{ create: vi.fn(), get: vi.fn(), update: vi.fn(), retire: vi.fn() }}
+      profiles={creationClient()}
+      profileId="new"
+      viewerId="owner"
+      onNavigate={onNavigate}
+    />,
+  );
+  expect(reloadIsPrevented()).toBe(false);
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await user.type(name, 'Unsaved worker');
+  expect(reloadIsPrevented()).toBe(true);
+
+  await user.click(screen.getByRole('button', { name: 'Back to profiles' }));
+  expect(leave).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole('button', { name: 'Stay' }));
+  expect(name).toHaveValue('Unsaved worker');
+
+  await user.click(screen.getByRole('button', { name: 'Back to profiles' }));
+  await user.click(await screen.findByRole('button', { name: 'Leave without saving' }));
+  expect(leave).toHaveBeenCalledOnce();
+  view.unmount();
+  expect(reloadIsPrevented()).toBe(false);
+});
 
 it('retains the original creation across navigation and reload, without replaying it until requested', async () => {
   const user = userEvent.setup();
@@ -20,7 +58,9 @@ it('retains the original creation across navigation and reload, without replayin
     .mockRejectedValueOnce(new TypeError('lost response'))
     .mockResolvedValue(record);
   const client = { create, get: vi.fn(), update: vi.fn(), retire: vi.fn() };
-  const onNavigate = vi.fn();
+  const navigated = vi.fn();
+  const onNavigate = (route: AppRoute) =>
+    requestNavigation({ url: routePath(route), state: null }, () => navigated(route));
   const profiles = creationClient();
   const element = (
     <EventWorkerEditor
@@ -41,14 +81,16 @@ it('retains the original creation across navigation and reload, without replayin
   await user.click(screen.getByRole('button', { name: 'Create worker profile' }));
   await screen.findByRole('button', { name: 'Retry the same save' });
   expect(screen.getByLabelText('Name')).toBeDisabled();
+  expect(needsNavigationConfirmation(profilesRoute)).toBe(true);
   view.unmount();
   render(element);
   expect(create).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Name')).toHaveValue('Research worker');
   await user.click(screen.getByRole('button', { name: 'Retry the same save' }));
   await waitFor(() =>
-    expect(onNavigate).toHaveBeenCalledWith({ kind: 'event_worker_profile', profileId: record.id }),
+    expect(navigated).toHaveBeenCalledWith({ kind: 'event_worker_profile', profileId: record.id }),
   );
+  expect(needsNavigationConfirmation(profilesRoute)).toBe(false);
   const [originalBody, originalOptions] = create.mock.calls[0]!;
   const [retriedBody, retriedOptions] = create.mock.calls[1]!;
   expect(retriedBody).toEqual(originalBody);
