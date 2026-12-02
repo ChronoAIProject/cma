@@ -44,12 +44,12 @@ import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { createQueryClient } from './data/queryClient';
-import { QueryIdentityReady, useQueryIdentityReady } from './data/queryIdentity';
+import { QueryIdentity, useQueryIdentity } from './data/queryIdentity';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 
 export function App() {
-  const { state: identity } = useAuth();
+  const { state: identity, outage, sessionReadSignal } = useAuth();
   const [queryClient] = useState(createQueryClient);
   const identityScope =
     identity.status === 'authenticated'
@@ -62,12 +62,17 @@ export function App() {
   const [scope, setScope] = useState({ identity: identityScope, epoch: 0 });
   if (scope.identity !== identityScope)
     setScope({ identity: identityScope, epoch: scope.epoch + 1 });
-  const queryIdentityReady = useQueryIdentityReady(queryClient, scope.epoch);
+  const authority = useQueryIdentity(
+    queryClient,
+    scope.epoch,
+    sessionReadSignal,
+    identity.status === 'authenticated' && outage === undefined,
+  );
   return (
     <QueryClientProvider client={queryClient}>
-      <QueryIdentityReady value={queryIdentityReady}>
+      <QueryIdentity value={authority}>
         <AppContent authEpoch={scope.epoch} />
-      </QueryIdentityReady>
+      </QueryIdentity>
     </QueryClientProvider>
   );
 }
