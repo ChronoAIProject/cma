@@ -195,6 +195,7 @@ async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings(
             expected_child
         );
         let mut expected = claimed.clone();
+        expected.hydrate_operation_lease(None);
         expected.work.lease.as_mut().unwrap().expires_at = grant.expires_at;
         assert_eq!(
             f.independent.get_workspace(&claimed.id).await.unwrap(),
