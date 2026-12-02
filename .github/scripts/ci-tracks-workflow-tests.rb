@@ -292,8 +292,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['web-images']['if'] = 'false' },
   ->(d) { d['ci']['jobs']['eg']['with']['packages'] = '["cmaeg"]' },
   ->(d) { d['ci']['permissions']['contents'] = 'write' },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = false },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = true },
+  *[false, true].map { |value| ->(d) { d['ci']['concurrency']['cancel-in-progress'] = value } },
+  ->(d) { d['ci']['concurrency']['queue'] = 'max' },
   ->(d) { d['ci']['jobs']['gate-eg']['needs'].delete('runtime-images') },
   ->(d) { d['ci']['jobs']['gate-am']['if'] = 'success()' },
   ->(d) { d['ci']['jobs']['gate-repo']['if'] = 'always()' },
@@ -303,11 +303,7 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['if'] = 'success()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'always()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'success()' },
-  ->(d) { d['ci-pr-am'][true]['pull_request']['types'].delete('labeled') },
-  ->(d) { d['ci-pr-eg'][true]['pull_request']['types'].delete('unlabeled') },
-  ->(d) { d['ci-pr-web'][true]['pull_request']['paths-ignore'] = ['README.md'] },
-  ->(d) { d['ci-pr-am']['jobs']['runtime-images']['if'] = "needs.changes.outputs.am == 'true'" },
-  ->(d) { d['ci-pr-eg']['jobs']['gate-eg']['needs'] << 'runtime-images' },
+  *pr_workflow_mutations,
   ->(d) { d['ci-track-selection']['jobs']['changes']['steps'].last['run'] = 'true' },
   ->(d) { d['ci']['jobs']['gate-repo']['needs'].delete('version-label') },
   ->(d) { d['ci']['jobs']['version-label']['if'] = "needs.changes.outputs.deployables != '[]'" },
@@ -379,6 +375,8 @@ sdk_dependencies = "Install the Web SDK's locked dependencies"
  ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
  ->(d) { d['ci']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
 restore_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic home restore evidence regressions' }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].delete_at(restore_index) }
