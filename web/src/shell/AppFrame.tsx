@@ -319,10 +319,11 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
-  // Keep the destination explicit when the Agent changes within this document.
+  // Give each destination a fresh link so native accessibility clients release the old URL.
   const skipLink =
     mainContent && !detailsModal ? (
       <a
+        key={mainContent.path}
         className="frame__skip-link sr-only"
         href={`${mainContent.path ?? ''}#${mainContent.id}`}
         onClick={(event) => {
@@ -391,7 +392,7 @@ export function AppFrame({
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
-          <div className="frame__topbar">
+          <header className="frame__topbar">
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
@@ -405,7 +406,7 @@ export function AppFrame({
               </button>
             )}
             <span className="frame__title">{phoneTitle}</span>
-          </div>
+          </header>
         ) : null}
         {center}
       </div>

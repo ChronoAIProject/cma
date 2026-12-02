@@ -25,7 +25,6 @@ async fn organization_channel_crud_and_source_checks_require_current_owner_admin
     let base = format!("http://{address}");
     let mut command = files.command(&address, &cma, &nyxid, &provider);
     database.configure(&mut command);
-    command.env("CMAEG_GITHUB_ENABLED", "false");
     let mut child = spawn_ready(command, &address, &files.dir.join("organization.log")).await;
     let client = Client::new();
     let mut body = create_body();

@@ -11,7 +11,7 @@ mod payload;
 pub mod repository;
 pub mod schema;
 mod service;
-pub use config::Config;
+pub use crate::config::activity_history::Config;
 pub use model::*;
 pub use mongo::MongoHistory;
 pub use service::ActivityHistory;

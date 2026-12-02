@@ -15,6 +15,7 @@ use layer2_core::{
 pub(crate) struct Names {
     pub calls: AtomicUsize,
     pub(crate) searches_enabled: AtomicBool,
+    pub(crate) reads_unavailable: AtomicBool,
     identities: Mutex<BTreeMap<String, PublicIdentity>>,
 }
 
@@ -57,6 +58,11 @@ impl UserDirectoryStore for Names {
 
     async fn user(&self, subject: &SubjectId) -> Result<Option<RegisteredUser>, StoreError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.reads_unavailable.load(Ordering::Relaxed) {
+            return Err(StoreError::Unavailable(
+                "fixture directory unavailable".into(),
+            ));
+        }
         Ok(self
             .identities
             .lock()

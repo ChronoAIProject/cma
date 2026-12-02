@@ -26,10 +26,23 @@ pub(crate) fn platform(
     config: &crate::Config,
     auth: &crate::service_auth::ServiceAuth,
 ) -> Result<Option<(Arc<SnapshotCell>, refresh::Worker)>, &'static str> {
+    use crate::effective_config::{self as capture, registry::CMAEG_RUNTIME_SWITCH_SOURCE};
     use std::env::VarError;
-    match std::env::var("CMAEG_RUNTIME_SWITCH_SOURCE").as_deref() {
-        Ok("environment") | Err(VarError::NotPresent) => Ok(None),
-        Ok("platform") => refresh::Refresh::new(config, auth).map(|refresh| Some(refresh.start())),
+    let input = capture::unicode(&CMAEG_RUNTIME_SWITCH_SOURCE);
+    let origin = capture::origin(&input);
+    match input.as_deref() {
+        Ok("environment") | Err(VarError::NotPresent) => {
+            capture::record(|recorder| {
+                recorder.resolve_label(&CMAEG_RUNTIME_SWITCH_SOURCE, 0, origin)
+            });
+            Ok(None)
+        }
+        Ok("platform") => {
+            capture::record(|recorder| {
+                recorder.resolve_label(&CMAEG_RUNTIME_SWITCH_SOURCE, 1, origin)
+            });
+            refresh::Refresh::new(config, auth).map(|refresh| Some(refresh.start()))
+        }
         _ => Err("CMAEG_RUNTIME_SWITCH_SOURCE must be environment or platform"),
     }
 }

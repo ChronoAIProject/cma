@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import type { GitHubConnectionFacts } from '../src/api-client/repository-connection-facts';
 import { LocalStartup } from './agent-startup-fixtures';
 import { operationsAccessibilityTest } from './operations-a11y-matrix';
 import {
@@ -8,6 +9,7 @@ import {
 } from './task-home-repository-failure.fixture';
 
 const manageUrl = 'https://identity.example/keys';
+const checkedAt = '2026-01-01T00:00:00Z';
 
 function githubInventory() {
   return {
@@ -34,6 +36,41 @@ function githubInventory() {
   };
 }
 
+function githubProjection(
+  target: GitHubConnectionFacts['target'],
+  binding: GitHubConnectionFacts['binding'],
+  assessment?: GitHubConnectionFacts['assessment'],
+) {
+  const legacy = githubInventory();
+  const facts: GitHubConnectionFacts = {
+    target,
+    checked_at: checkedAt,
+    inventory: {
+      status: 'complete',
+      connections: legacy.github.connections.map((row) => ({
+        id: row.id,
+        label: row.label,
+        state: 'active',
+        checked_at: checkedAt,
+        source: 'personal',
+        account: { login: row.account.login, account_key: 'test-account' },
+        reported_scopes: row.granted_scopes,
+        observed_scopes: row.account.observed_scopes,
+        manage_url: row.manage_url,
+      })),
+    },
+    binding,
+    assessment,
+    actions: {
+      can_preview: true,
+      can_approve_exact_connection: target.type === 'agent_service_access',
+      can_replace_retained_task_connection: false,
+      manage_url: manageUrl,
+    },
+  };
+  return { ...legacy, ux_v1: facts };
+}
+
 operationsAccessibilityTest(
   'GitHub connection selection and approval',
   async ({ page, baseURL }, info) => {
@@ -54,7 +91,7 @@ operationsAccessibilityTest(
         sandbox_id: boundary.sandbox.id,
         sandbox_name: 'Shared Sandbox',
         other_agents: ['agt_other'],
-        current_user_service_id: 'grant-profile',
+        current_user_service_id: null,
         scope_revision: 3,
         credential_generation: 7,
       },
@@ -82,9 +119,18 @@ operationsAccessibilityTest(
       releaseRefresh = resolve;
     });
     await page.route('**/auth/connections/repository-access', async (route) => {
-      reads.push(route.request().postDataJSON());
+      const body = route.request().postDataJSON();
+      reads.push(body);
       if (reads.length === 2) await refreshResponse;
-      return route.fulfill({ json: githubInventory() });
+      const binding: GitHubConnectionFacts['binding'] = applying
+        ? { state: 'applying', pending_connection_id: 'grant-repository' }
+        : {
+            state: 'applied',
+            applied_connection_id: 'grant-profile',
+            scope_revision: 3,
+            credential_generation: 7,
+          };
+      return route.fulfill({ json: githubProjection(body.target, binding) });
     });
     await page.goto(`/agents/${request.agent_id}`);
     const dialog = page.getByRole('dialog', { name: 'Agent key access' });
@@ -97,6 +143,7 @@ operationsAccessibilityTest(
     await expect(repository).not.toBeChecked();
     await expect(approve).toBeDisabled();
     await expect(card.getByText('GitHub account @example')).toHaveCount(2);
+    await expect(card.getByText(/Some connections share a GitHub account/)).toBeVisible();
     await expect(card.getByText(/Current applied connection · Work GitHub.*rofile/)).toBeVisible();
     await expect(
       card.getByRole('link', { name: /Manage permissions in NyxID.*sitory/ }),
@@ -169,6 +216,10 @@ operationsAccessibilityTest(
     boundary.preflight = true;
     boundary.connection = 'missing';
     await boundary.route(page, baseURL!);
+    const target = {
+      type: 'sandbox_profile',
+      profile: { id: 'sbp_route', revision: 3 },
+    } as const;
     await page.route('**/api/agent-manager/v1/agent-lifecycle/*', (route) =>
       route.fulfill({
         json: {
@@ -178,16 +229,40 @@ operationsAccessibilityTest(
           events: [],
           connection: {
             services: ['api-github'],
-            target: { type: 'sandbox_profile', profile: { id: 'sbp_route', revision: 3 } },
-            repository_access: 'verification_unavailable',
+            target,
+            repository_access: 'insufficient_scope',
+            repository_scope_repair: {
+              operation: 'private_repository_read',
+              connection_id: 'grant-profile',
+              required_scope: 'repo',
+              manage_url: `${manageUrl}/grant-profile`,
+            },
           },
         },
       }),
     );
-    let reads = 0;
+    const reads: unknown[] = [];
     await page.route('**/auth/connections/repository-access', (route) => {
-      reads += 1;
-      return route.fulfill({ json: githubInventory() });
+      const body = route.request().postDataJSON();
+      reads.push(body);
+      return route.fulfill({
+        json: githubProjection(
+          target,
+          { state: 'unknown' },
+          body.github_connection_id
+            ? {
+                connection_id: 'grant-repository',
+                operation: 'private_repository_read',
+                scope_status: 'satisfied',
+                missing_capabilities: [],
+                accepted_scope_sets: [['repo']],
+                repository_status: 'not_checked',
+                reference_status: 'not_checked',
+                checked_at: checkedAt,
+              }
+            : undefined,
+        ),
+      });
     });
     await submitRepository(page);
     const card = page.getByRole('region', { name: 'GitHub connections' });
@@ -199,9 +274,24 @@ operationsAccessibilityTest(
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('github-recovery.png') });
     const original = await retainedTask(page);
+    expect(reads).toEqual([{ target }]);
+    await card.getByRole('button', { name: /Check permissions · Work GitHub.*sitory/ }).click();
+    await expect(card.getByText('Required GitHub scopes verified.')).toBeVisible();
+    await expect(card.getByText('Repository access · Not checked')).toBeVisible();
+    await expect(card.getByText('Ref access · Not checked')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('github-assessment.png') });
     await refresh.click();
     await expect(card.getByText('Reported scopes: repo, read:user')).toBeVisible();
-    expect(reads).toBe(2);
+    await expect(card.getByText('Required GitHub scopes verified.')).toHaveCount(0);
+    expect(reads).toEqual([
+      { target },
+      {
+        target,
+        github_operation: 'private_repository_read',
+        github_connection_id: 'grant-repository',
+      },
+      { target },
+    ]);
     expect(boundary.submissions).toHaveLength(1);
     expect(await retainedTask(page)).toBe(original);
     await resume.click();

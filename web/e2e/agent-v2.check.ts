@@ -1,3 +1,4 @@
+import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
@@ -96,6 +97,16 @@ for (const theme of ['light', 'dark']) {
         theme === 'dark',
       );
       const activityPanel = page.locator('.thinking');
+      const scrollToActivity = async () => {
+        // The reply growth animation can put the panel in view at its old position.
+        await activityPanel.evaluate(async (element) => {
+          const container = element.closest('.active-thinking')!;
+          await Promise.allSettled(
+            container.getAnimations().map((animation) => animation.finished),
+          );
+        });
+        await activityPanel.scrollIntoViewIfNeeded();
+      };
       const fits = () =>
         page.evaluate(() => {
           const dock = document.querySelector('.thinking')!.getBoundingClientRect();
@@ -117,7 +128,7 @@ for (const theme of ['light', 'dark']) {
         });
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
-        await activityPanel.scrollIntoViewIfNeeded();
+        await scrollToActivity();
         await expect.poll(fits).toBe(true);
         await page.locator('.agent-surface__conversation').evaluate((element) => {
           element.scrollTop = 0;
@@ -134,7 +145,7 @@ for (const theme of ['light', 'dark']) {
             }),
           )
           .toBe(true);
-        await activityPanel.scrollIntoViewIfNeeded();
+        await scrollToActivity();
         await expect.poll(fits).toBe(true);
         await page.screenshot({
           path: info.outputPath(`agent-v2-${theme}-${width}.png`),
@@ -251,6 +262,12 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
+    expect(fixture.controlReceiptReads).toEqual(
+      [fixture.writes[0], fixture.writes[0]].map((write) => ({
+        ...write,
+        path: `${write!.path}/lookup`,
+      })),
+    );
     clean(fixture);
   } finally {
     await fixture.close(page);

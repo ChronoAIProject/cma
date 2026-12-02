@@ -41,6 +41,9 @@ impl Http {
                 .await
                 .map(Some)
         } else {
+            crate::effective_config::conditional(
+                &crate::effective_config::registry::CMAEG_REPLICA_ADDRESS,
+            );
             Runtime::verify_legacy(state, &config.management.public_url).await?;
             Ok(None)
         }
@@ -156,4 +159,75 @@ async fn bind_http(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(address)
         .await
         .map_err(|error| io::Error::new(error.kind(), format!("HTTP listener {address}: {error}")))
+}
+
+pub(super) fn publish_effective_config(
+    state: &ManagementState,
+    listener: &TcpListener,
+    metrics: SocketAddr,
+    discord_media_edits: bool,
+    discord_media_replacements: bool,
+) -> crate::effective_config::Completion {
+    use crate::effective_config::{self, registry};
+    use cma_effective_config::Origin;
+    if let Ok(bound) = listener.local_addr() {
+        effective_config::resolved(
+            &registry::HTTP_PORT,
+            u64::from(bound.port()),
+            Origin::Derived,
+        );
+    }
+    effective_config::resolved(
+        &registry::METRICS_PORT,
+        u64::from(metrics.port()),
+        Origin::Derived,
+    );
+    effective_config::resolved(
+        &registry::DISCORD_MEDIA_EDITS,
+        discord_media_edits,
+        Origin::Derived,
+    );
+    effective_config::resolved(
+        &registry::DISCORD_MEDIA_REPLACEMENTS,
+        discord_media_replacements,
+        Origin::Derived,
+    );
+    effective_config::publish(&state.effective_config)
+}
+
+pub(super) async fn drive_http(
+    listener: TcpListener,
+    router: axum::Router,
+    shutdown_signal: tokio::sync::oneshot::Receiver<std::time::Instant>,
+    snapshot_log: crate::effective_config::Completion,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::future::IntoFuture;
+    let server = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .into_future();
+    tokio::pin!(server);
+
+    tokio::select! {
+        result = &mut server => {
+            snapshot_log.finish().await;
+            result?;
+        },
+        deadline = shutdown_signal => {
+            let deadline = deadline?;
+            let deadline = tokio::time::Instant::from_std(deadline);
+            let (http, _) = tokio::join!(
+                tokio::time::timeout_at(deadline, &mut server),
+                tokio::time::timeout_at(deadline, snapshot_log.finish()),
+            );
+            match http {
+                Ok(result) => result?,
+                Err(_) => tracing::warn!("HTTP drain deadline reached"),
+            }
+        }
+    }
+    Ok(())
 }

@@ -3,18 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ActivitySummary } from '@cma/client';
 import { Activity } from './Activity';
-import { operatorClient, now } from './testFixtures';
+import { activityRow as row, operatorClient } from './testFixtures';
 import { chooseOptionValue } from '../test/select';
 
 type Page = { items: ActivitySummary[]; next: string | null };
-const row = (id: string): ActivitySummary => ({
-  id,
-  at: now,
-  actor: null,
-  action: 'read',
-  target: { kind: 'resource', id },
-  outcome: { status: 'succeeded' },
-});
 function pending() {
   let resolve!: (page: Page) => void;
   let reject!: (error: unknown) => void;
@@ -260,7 +252,10 @@ describe('Activity summary pages', () => {
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
     ).toHaveTextContent('Refreshing records');
-    expect(screen.getByRole('button', { name: 'Refresh records' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Refresh records' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     await act(async () => held.resolve({ items: [row('fresh')], next: null }));
     expect(screen.queryByText('first')).not.toBeInTheDocument();
     expect(screen.getByText('fresh')).toBeInTheDocument();

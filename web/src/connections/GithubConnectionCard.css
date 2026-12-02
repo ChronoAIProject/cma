@@ -52,3 +52,7 @@
   min-height: 2rem;
   white-space: normal;
 }
+
+.github-connection-card__check {
+  justify-self: start;
+}

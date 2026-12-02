@@ -122,6 +122,15 @@
   gap: 16px;
   margin-bottom: 24px;
 }
+.document-gallery__item {
+  display: grid;
+  align-content: start;
+}
+
+.document-gallery__item > .button {
+  justify-self: end;
+}
+
 .document-card {
   display: flex;
   flex-direction: column;

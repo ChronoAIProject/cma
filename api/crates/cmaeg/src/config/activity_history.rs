@@ -1,5 +1,6 @@
 //! History has an independent rolling retention policy; execution TTLs do not change.
 use crate::activity::history::Error;
+use crate::effective_config::{origins::Origins, registry};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -18,7 +19,27 @@ impl Default for Config {
 }
 impl Config {
     pub fn from_env() -> Result<Self, Error> {
-        Self::read(|name| std::env::var(name).ok())
+        let origins = Origins::default();
+        let config = Self::read(|name| match name {
+            "CMAEG_ACTIVITY_HISTORY_ENABLED" => {
+                origins.read(&registry::CMAEG_ACTIVITY_HISTORY_ENABLED).ok()
+            }
+            "CMAEG_ACTIVITY_HISTORY_CAPTURE" => {
+                origins.read(&registry::CMAEG_ACTIVITY_HISTORY_CAPTURE).ok()
+            }
+            "CMAEG_ACTIVITY_HISTORY_RETENTION_DAYS" => origins
+                .read(&registry::CMAEG_ACTIVITY_HISTORY_RETENTION_DAYS)
+                .ok(),
+
+            _ => unreachable!("unregistered activity history input"),
+        })?;
+        origins.resolve(&registry::CMAEG_ACTIVITY_HISTORY_ENABLED, config.enabled);
+        origins.resolve(&registry::CMAEG_ACTIVITY_HISTORY_CAPTURE, config.capture);
+        origins.resolve(
+            &registry::CMAEG_ACTIVITY_HISTORY_RETENTION_DAYS,
+            u64::from(config.retention_days),
+        );
+        Ok(config)
     }
     fn read(get: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
         let flag = |name| match get(name).as_deref() {

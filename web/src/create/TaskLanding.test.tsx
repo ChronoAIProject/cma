@@ -156,9 +156,7 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
         ? 'Setup needs attention'
         : status === 'waiting_for_connection'
           ? 'Waiting for connection'
-          : status === 'succeeded'
-            ? 'Cloud computer ready'
-            : 'Preparing';
+          : 'Preparing';
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(expected));
     expect(screen.getByText('Request accepted')).toBeVisible();
     expect(screen.getAllByRole('status')).toHaveLength(1);

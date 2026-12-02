@@ -3,6 +3,7 @@ import { transientReadFailure } from './loadAgent';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
+import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { currentAgentStatus } from './status';
@@ -58,7 +59,8 @@ export function errorMessage(error: unknown): string {
   if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';
-  return readableError(error, 'The Agent operation did not complete.');
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  return limit ?? readableError(error, 'The Agent operation did not complete.');
 }
 
 export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
@@ -66,7 +68,8 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
     error instanceof ApiError &&
     ((error.status === 422 &&
       ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
-      (error.status === 409 && error.code === 'agent_not_ready'))
+      (error.status === 409 && error.code === 'agent_not_ready') ||
+      isModelBudgetRefusal(error))
   );
 }
 
@@ -86,7 +89,8 @@ export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean
           'response_control_not_admitted',
           'response_interrupt_not_admitted',
           'agent_command_not_admissible',
-        ].includes(error.code ?? '')))
+        ].includes(error.code ?? '')) ||
+      isModelBudgetRefusal(error))
   );
 }
 

@@ -4,7 +4,7 @@ use super::{
     intents::{DeliveryOutcome, IntentReceipt},
     pacing::Pacing,
     relay_client::{unknown, Credential, RelayClient},
-    render::{LiteralText, RelayText, Renderer},
+    render::{DiscordText, LiteralText, RelayText, Renderer},
 };
 use crate::{
     channels::resolver::ResolvedChannel, tools::Capabilities, turns::observer::ActivityObserver,
@@ -218,7 +218,10 @@ impl Sender {
         if !interactive {
             capabilities.buttons = "numbered_text".into();
         }
-        let (parts, rendering) = if super::render::literal_platform(*platform) {
+        let (parts, rendering) = if *platform == cmaeg_core::channel::Platform::Discord {
+            capabilities.max_text_chars = Capabilities::native_discord().max_text_chars;
+            DiscordText.render(message, &capabilities)
+        } else if super::render::literal_platform(*platform) {
             LiteralText.render(message, &capabilities)
         } else {
             RelayText.render(message, &capabilities)

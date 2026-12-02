@@ -3,12 +3,15 @@ use crate::providers::ProviderError;
 const KEY: &str = "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED";
 
 pub(in crate::providers) fn enabled() -> Result<bool, ProviderError> {
-    let value = match std::env::var(KEY) {
-        Ok(value) => Some(value),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(std::env::VarError::NotUnicode(_)) => return Err(invalid()),
-    };
-    parse(value.as_deref())
+    use crate::effective_config::{parsed_bool, registry};
+    parsed_bool(&registry::CMAEG_CONTEXT_DIAGNOSTICS_ENABLED, |input| {
+        let value = match input {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(invalid()),
+        };
+        parse(value.as_deref())
+    })
 }
 
 fn parse(value: Option<&str>) -> Result<bool, ProviderError> {

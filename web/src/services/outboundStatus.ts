@@ -40,7 +40,7 @@ export function validOutboundReceipt(value: unknown): value is OutboundReceipt {
 
 const reasons: Readonly<Record<string, string>> = {
   provider_failure:
-    'The provider reported an error. Delivery is unconfirmed; some or all of the message may have been sent.',
+    'Sending failed. The provider reported an error. Delivery is unconfirmed; some or all of the message may have been sent.',
   response_lost:
     'The provider response was lost. Delivery is unconfirmed; some or all of the message may have been sent.',
   receipt_invalid:

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserHistory } from './browserHistory';
+import { readInventoryStatus, type InventoryStatus } from './inventoryStatus';
 import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
 
 export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
@@ -15,7 +16,12 @@ export type AppRoute =
   | { readonly kind: 'workspace'; readonly workspaceId: string }
   | { readonly kind: 'agent'; readonly agentId: string }
   | { readonly kind: 'agent_share'; readonly shareId: string }
-  | { readonly kind: 'inventory'; readonly organization?: string; readonly shared?: boolean }
+  | {
+      readonly kind: 'inventory';
+      readonly organization?: string;
+      readonly shared?: boolean;
+      readonly status?: InventoryStatus;
+    }
   | { readonly kind: 'bots' }
   | { readonly kind: 'bot_new' }
   | { readonly kind: 'bot'; readonly botId: string }
@@ -36,6 +42,7 @@ export type AppRoute =
   | { readonly kind: 'launch'; readonly launchId: string }
   | { readonly kind: 'operations' }
   | { readonly kind: 'usage' }
+  | { readonly kind: 'account_deletion' }
   | { readonly kind: 'not_found'; readonly pathname: string };
 
 const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
@@ -103,6 +110,7 @@ export function parseRoute(pathname: string): AppRoute {
 
   if (path.length === 2) {
     const [resource = '', id = ''] = path;
+    if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
     if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
     if (resource === 'docs') {
       const view = docsView(`/docs/${id}`);
@@ -216,6 +224,8 @@ export function routePath(route: AppRoute): string {
       return '/operations';
     case 'usage':
       return '/usage';
+    case 'account_deletion':
+      return '/account/deletion';
     case 'not_found':
       return route.pathname;
   }
@@ -247,7 +257,11 @@ function savedBackground(): AppRoute | undefined {
 /** Retired URLs replace their entry; Back never repeats the redirect. */
 function currentRoute(): RouteState {
   const path = window.location.pathname;
-  const route = parseRoute(path);
+  const parsed = parseRoute(path);
+  const status =
+    path === '/agents' ? readInventoryStatus(window.history.state?.inventoryStatus) : undefined;
+  const route =
+    parsed.kind === 'inventory' && status !== undefined ? { ...parsed, status } : parsed;
   const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
   if (
     path === '/developer' ||
@@ -298,14 +312,23 @@ export function useAppRouter(): AppRouter {
         ? window.location.pathname + window.location.search + window.location.hash
         : undefined;
       const path = routePath(next);
+      const personalInventory = next.kind === 'inventory' && path === '/agents';
+      const editingStatus =
+        personalInventory &&
+        next.status !== undefined &&
+        options?.replace &&
+        path === window.location.pathname;
       const historyState =
         next.kind === 'usage'
           ? opening
             ? { usageBackground: background }
             : window.history.state
-          : null;
+          : personalInventory
+            ? { inventoryStatus: next.status ?? null }
+            : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(path, historyState, options?.replace);
+      const url = editingStatus ? path + window.location.search + window.location.hash : path;
+      controller().navigate(url, historyState, options?.replace);
     },
     [controller],
   );

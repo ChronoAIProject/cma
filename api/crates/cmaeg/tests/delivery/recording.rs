@@ -217,6 +217,7 @@ fn record() -> Value {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 fn legacy_delivery_matches_the_recorded_sequences() {
     let recorded = record();
     if std::env::var_os("UPDATE_LEGACY_SEQUENCES").is_some() {

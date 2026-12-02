@@ -20,7 +20,13 @@ if (
 export default defineConfig({
   projects: browserProjects(),
   testDir: '.',
-  testMatch: ['channel-setup.check.ts', 'channel-setup-validation.check.ts'],
+  testMatch: [
+    'channel-setup.check.ts',
+    'channel-setup-validation.check.ts',
+    'channel-profile-revision.check.ts',
+    'gateway-axe.check.ts',
+    'channel-refresh-focus.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,

@@ -137,24 +137,21 @@ impl ActivityObserver for ObservedActivity {
         owner: &'a str,
         record: &'a RecordId,
         receipt: super::ChannelActivity,
-        received: time::OffsetDateTime,
+        _received: time::OffsetDateTime,
     ) -> BoxFuture<'a, Result<(), ()>> {
         Box::pin(async move {
-            let write =
-                self.store
-                    .persist_receipt(owner, record.as_str(), receipt.clone(), received);
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), write).await;
-            // An acknowledgement can be lost after the commit. Verify the exact
-            // retained receipt, including its outcome, before confirming refusal.
-            let confirmed = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                self.store
-                    .confirms_receipt(owner, record.as_str(), &receipt),
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(6),
+                self.store.persist_refusal(owner, record.as_str(), &receipt),
             )
             .await
-            .map_err(|_| ())?
-            .map_err(|_| ())?;
-            confirmed.then_some(()).ok_or(())
+            {
+                Ok(Ok(())) => Ok(()),
+                _ => {
+                    tracing::warn!("channel refusal activity confirmation unavailable");
+                    Err(())
+                }
+            }
         })
     }
     fn launched(

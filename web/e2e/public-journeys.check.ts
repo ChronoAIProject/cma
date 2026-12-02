@@ -6,6 +6,7 @@ import { publisherFixture } from './public-journeys.fixture';
 import { publishCurrentTrigger } from './publisher-current';
 import { routePolicy } from './shell-layout.fixture';
 import { assertNewAgentCommandSemantics } from './shell-new-agent-a11y.cases';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -25,6 +26,10 @@ for (const width of [390, 1600]) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await boundary.route(page, baseURL!);
+        // Keep the public visitor anonymous so the auth check does not remount the preview.
+        await page.route('**/auth/session', (route) =>
+          route.fulfill({ status: 401, json: { authenticated: false } }),
+        );
         await page.route('**/api/v1/triggers/public/public_example', (route) => {
           expect(route.request().method()).toBe('GET');
           reads += 1;
@@ -53,11 +58,13 @@ for (const width of [390, 1600]) {
         );
         expect(reads).toBe(1);
 
+        const home = page.getByRole('banner').getByRole('link', { name: 'CMA', exact: true });
+        await expect(home).toHaveAttribute('href', '/');
         const retry = page.getByRole('button', { name: 'Try again', exact: true });
         if (missing) {
           await expect(retry).toHaveCount(0);
         } else {
-          await page.getByRole('link', { name: 'CMA', exact: true }).focus();
+          await home.focus();
           await page.keyboard.press('Tab');
           await expect(retry).toBeFocused();
         }
@@ -97,13 +104,12 @@ test('LOCAL Trigger title error is exposed as an alert and clears after correcti
   const message = 'Enter a title of 1 to 120 bytes.';
   const error = page.getByRole('alert').filter({ hasText: message });
   await expect(title).toBeFocused();
-  await expect(title).toHaveAttribute('aria-invalid', 'true');
-  await expect(title).toHaveAccessibleDescription(message);
+  await expectFieldError(title, message);
   await expect(error).toMatchAriaSnapshot(`- alert: ${message}`);
 
   await page.keyboard.type('Project notes');
   await expect(title).toHaveValue('Project notes');
-  await expect(title).toHaveAttribute('aria-invalid', 'false');
+  await expectFieldErrorCleared(title);
   await expect(title).toHaveAccessibleDescription('');
   await expect(error).toHaveCount(0);
   expect(harness.commands).toEqual([]);
@@ -213,6 +219,12 @@ for (const width of [390, 1600] as const) {
       }, info) => {
         const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
         await page.goto('/triggers/manage');
+
+        if (width === 390) {
+          const banner = page.getByRole('banner');
+          await expect(banner).toContainText('Agent Manager');
+          await expect(banner.getByRole('button', { name: 'Show navigation' })).toBeVisible();
+        }
 
         const nav = page.getByRole('complementary', { name: 'Application navigation' });
         const mode = nav.getByRole('group', { name: 'Navigation view' });

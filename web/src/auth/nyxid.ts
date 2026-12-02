@@ -63,6 +63,7 @@ interface IdentityResponse {
   privacy_export?: unknown;
   legal_terms?: unknown;
   binding_diagnostics?: unknown;
+  model_credits_management_url?: unknown;
 }
 
 /** Published terms, or none when the field is absent or not exactly usable. */
@@ -291,6 +292,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       });
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
+      const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
       return {
         status: 'authenticated',
         user: {
@@ -304,6 +306,7 @@ export function createNyxidAuthProvider(): AuthProvider {
           ...(body.service_authorization === true ? { serviceAuthorization: true } : {}),
           ...(body.privacy_export === true ? { privacyExport: true } : {}),
           ...(body.binding_diagnostics === true ? { bindingDiagnostics: true } : {}),
+          ...(modelCreditsManagementUrl ? { modelCreditsManagementUrl } : {}),
           ...withLegalTerms(legalTermsFrom(body.legal_terms)),
         },
       };

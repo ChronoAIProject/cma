@@ -4,6 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import { ChannelEditor, type Channel } from './ChannelEditor';
 
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 it('keeps same-name channel rows concise and independently selectable with the keyboard', async () => {
   const owner = '00000000-0000-4000-8000-000000000383';
@@ -87,7 +92,12 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
       },
       endpoints: { custom_event_url: '', nyxid_callback_url: '' },
     };
-    const fetcher = vi.fn().mockResolvedValue(new Response('{}'));
+    const saved = {
+      ...channel,
+      version: channel.version + 1,
+      definition: { ...channel.definition, name: 'Renamed channel' },
+    };
+    const fetcher = vi.fn().mockResolvedValue(Response.json(saved));
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
     render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);
@@ -181,7 +191,8 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   expect(screen.queryByRole('heading', { name: 'Existing channel' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Modern channel' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await userEvent.click(await screen.findByRole('button', { name: /Channel: Modern channel/ }));
+  const details = within(screen.getByRole('region', { name: 'Modern channel details' }));
+  await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   expect(within(sidebar).getByRole('button', { name: /Modern channel/ })).toHaveAttribute(

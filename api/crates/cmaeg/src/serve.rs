@@ -1,11 +1,13 @@
 //! Compose CMAEG and drain turns, deliveries and connections on termination.
-use std::{future::IntoFuture, net::SocketAddr, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 
 use crate::{
-    connections, console, delivery, http, ingress, interactions, media, router_with_state,
-    service_auth, telegram, telemetry, tools, turns, Config, REQUEST_BODY_LIMIT_BYTES,
+    connections, console, delivery,
+    effective_config::{effect, registry},
+    http, ingress, interactions, media, router_with_state, service_auth, telegram, telemetry,
+    tools, turns, Config, REQUEST_BODY_LIMIT_BYTES,
 };
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
@@ -108,8 +110,14 @@ pub(crate) async fn serve(
         state.resolver.clone(),
         interactions.as_ref().clone(),
         whatsapp.clone(),
-        state.native_whatsapp_forms_enabled && state.native_whatsapp_admission_enabled,
-        state.native_whatsapp_flow_writes_enabled && state.native_whatsapp_admission_enabled,
+        effect(
+            &registry::WHATSAPP_FORMS,
+            state.native_whatsapp_forms_enabled && state.native_whatsapp_admission_enabled,
+        ),
+        effect(
+            &registry::WHATSAPP_FLOW_WRITES,
+            state.native_whatsapp_flow_writes_enabled && state.native_whatsapp_admission_enabled,
+        ),
     ));
     let native_typing = source_settings::native_typing(&config, &state)?;
     let (native_lark_controls, native_lark_thread_start) =
@@ -238,7 +246,10 @@ pub(crate) async fn serve(
     .with_whatsapp_receipts(whatsapp_receipts)
     .with_telegram(telegram.clone())
     .with_routing_notice_relay(state.outbound_relay.clone())
-    .with_telegram_effects(telegram_effects || config.native_telegram_received_reactions_enabled)
+    .with_telegram_effects(effect(
+        &registry::TELEGRAM_INGRESS_EFFECTS,
+        telegram_effects || config.native_telegram_received_reactions_enabled,
+    ))
     .with_interactions(interactions)
     .with_native_intake_config(&config)
     .with_routed(
@@ -301,16 +312,21 @@ pub(crate) async fn serve(
         native_lark_outbound_media_enabled: config.native_lark_outbound_media_enabled,
         native_lark_sticker_replies_enabled: true,
         native_lark_thread_start_enabled: native_lark_thread_start,
-        native_lark_media_controls_enabled: native_lark_controls,
+        native_lark_media_controls_enabled: effect(
+            &registry::LARK_MEDIA_CONTROLS,
+            native_lark_controls,
+        ),
         native_lark_multi_image_controls_enabled: true,
         native_lark_media_card_replacements_enabled: true,
         native_media_presentations_enabled: config.native_media_presentations_enabled,
         native_discord_voice_enabled: config.native_discord_voice_enabled,
         native_telegram_structured_replies_enabled: config
             .native_telegram_structured_replies_enabled,
-        native_whatsapp_structured_replies_enabled: config
-            .native_whatsapp_structured_replies_enabled
-            && config.native_whatsapp_writes_enabled,
+        native_whatsapp_structured_replies_enabled: effect(
+            &registry::WHATSAPP_STRUCTURED_REPLIES,
+            config.native_whatsapp_structured_replies_enabled
+                && config.native_whatsapp_writes_enabled,
+        ),
         native_telegram_albums_enabled: config.native_telegram_albums_enabled,
         native_whatsapp_outbound_media_enabled: config.native_whatsapp_outbound_media_enabled,
         whatsapp_reactions: Some(Arc::new(tools::WhatsappReactionsClient::new(
@@ -321,7 +337,7 @@ pub(crate) async fn serve(
         native_whatsapp_groups_enabled: config.native_whatsapp_groups_enabled,
         relay_text_edits_enabled: relay_text_edits,
         native_discord_edits_enabled: true,
-        discord_effects_issuance_enabled: true,
+        discord_effects_issuance_enabled: effect(&registry::DISCORD_EFFECTS_ISSUANCE, true),
         discord_effects: Some(Arc::new(
             tools::DiscordEffectsClient::new(crate::discord::DiscordRest::new()?)
                 .with_card_effects(true)
@@ -354,9 +370,8 @@ pub(crate) async fn serve(
     };
     let _connection_worker = connections.start_completion_worker(completion_launcher);
     let (listener, ephemeral) = http_listener.bind(config.listen).await?;
-    let github_initialization = config
-        .github_enabled
-        .then(|| crate::github::Initialization::start(state.clone(), ingress.clone()));
+    let github_initialization =
+        crate::github::Initialization::start(state.clone(), ingress.clone());
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
     let metrics =
         crate::serve_routed::start_metrics(config.metrics_listen, metrics, routed.as_ref()).await?;
@@ -392,67 +407,51 @@ pub(crate) async fn serve(
     listener::announce(&listener, metrics.address(), ephemeral)?;
     tracing::info!(bind = %config.listen, "CMAEG listening");
     let (shutdown_started, shutdown_signal) = oneshot::channel();
+    let snapshot_log =
+        listener::publish_effective_config(&state, &listener, metrics.address(), true, true);
     let side_messages = delivery_engine.side_messages_if(config.event_side_messages_enabled);
     let router = router_with_state(state)
         .merge(drain_control.router(replicas.enabled))
         .merge(replica_routes)
-        .merge(http::events::router(http::events::CustomIngressState {
-            ingress: ingress.clone(),
-            waiters,
-        }))
+        .merge(public_routes::ingress_callbacks(ingress, waiters))
         .merge(http::connections::router(connections.clone()))
         .merge(http::relay_resource_connections::router(
             resource_connections,
         ))
         .merge(http::connection_browser::router(connections))
-        .merge(http::native_lark::router(ingress.clone()))
-        .merge(http::whatsapp::router(ingress.clone()))
-        .merge(http::telegram::router(ingress.clone()))
-        .merge(http::callbacks::router(ingress))
         .merge(http::tools::gateway_router(tools_state, side_messages))
         .layer(RequestBodyLimitLayer::new(REQUEST_BODY_LIMIT_BYTES))
         .layer(CatchPanicLayer::custom(http::problems::panic_response));
     let router = public_routes::mount(router, browser, console, request_audit);
-    let server = axum::serve(
+    listener::drive_http(
         listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
-        tokio::select! {
-            _ = shutdown::wait_for_shutdown_signal() => drain_control.start(),
-            _ = drain_control.requested() => {}
-        }
-        if let Some(worker) = runtime_switch_worker {
-            worker.stop().await;
-        }
-        let deadline = shutdown::Drain {
-            tracker,
-            drain_timeout: config.turns.drain,
-            native_lark_controls,
-            whatsapp_form_worker,
-            native_discord,
-            routed_workers,
-            github_initialization,
-            delivery_engine,
-        }
-        .run()
-        .await;
-        let _ = shutdown_started.send(deadline);
-    })
-    .into_future();
-    tokio::pin!(server);
-
-    tokio::select! {
-        result = &mut server => result?,
-        deadline = shutdown_signal => {
-            let deadline = deadline?;
-            match tokio::time::timeout_at(deadline.into(), &mut server).await {
-                Ok(result) => result?,
-                Err(_) => tracing::warn!("HTTP drain deadline reached"),
+        router,
+        shutdown_signal,
+        snapshot_log,
+        async move {
+            tokio::select! {
+                _ = shutdown::wait_for_shutdown_signal() => drain_control.start(),
+                _ = drain_control.requested() => {}
             }
-        }
-    }
-    Ok(())
+            if let Some(worker) = runtime_switch_worker {
+                worker.stop().await;
+            }
+            let deadline = shutdown::Drain {
+                tracker,
+                drain_timeout: config.turns.drain,
+                native_lark_controls,
+                whatsapp_form_worker,
+                native_discord,
+                routed_workers,
+                github_initialization: Some(github_initialization),
+                delivery_engine,
+            }
+            .run()
+            .await;
+            let _ = shutdown_started.send(deadline);
+        },
+    )
+    .await
 }
 
 #[path = "serve_listener.rs"]
