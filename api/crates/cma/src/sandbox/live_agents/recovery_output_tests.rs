@@ -77,6 +77,53 @@ fn stage(
 }
 
 #[tokio::test]
+async fn recovering_recorder_cannot_publish_before_input_is_connected() {
+    for finish_reconnect in [false, true] {
+        let registry = Arc::new(LiveAgentRegistry::default());
+        let target = target();
+        let recorder = Arc::new(Recorder::default());
+        let (updates, received) = mpsc::channel(1);
+        let recovery = registry
+            .begin_recovery(
+                &target,
+                9,
+                RuntimeCapabilities::default(),
+                received,
+                recorder.clone(),
+            )
+            .unwrap();
+        let (_overlap_updates, overlap_received) = mpsc::channel(1);
+        let overlap = stage(&registry, &target, 9, overlap_received, recorder);
+        assert!(registry.target_is_staged(&target));
+        assert!(!registry.published_target_is_attached(&target));
+        assert!(registry.resolve(&target).is_none());
+
+        if finish_reconnect {
+            let attachment = recovery.finish(input()).unwrap();
+            assert_eq!(overlap.identity(), attachment.identity());
+            registry.publish_and_activate(&attachment).unwrap();
+            assert!(registry.published_target_is_attached(&target));
+            assert!(registry.resolve(&target).is_some());
+            assert!(!updates.is_closed());
+            registry.fence(&target.agent_id, Some(target.runtime_generation), 9);
+        } else {
+            assert_eq!(
+                registry.publish_and_activate(&overlap),
+                Err(LiveAgentRegistryError::NotAttached)
+            );
+            assert!(!registry.published_target_is_attached(&target));
+            assert!(registry.resolve(&target).is_none());
+            drop(recovery);
+            assert!(!registry.target_is_staged(&target));
+            assert!(!registry.has_published_entry(&target.agent_id));
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(1), updates.closed())
+            .await
+            .expect("the recovery recorder releases its channel");
+    }
+}
+
+#[tokio::test]
 async fn staged_attachment_buffers_output_until_published_recording_commits() {
     let registry = Arc::new(LiveAgentRegistry::default());
     let target = target();
