@@ -174,31 +174,55 @@ async fn prepared_connection_retry_guard_refuses_settings_or_input_mutation() {
         let command = fixture.command(&admitted).await.unwrap();
         let opening = HeldOpen::begin(&fixture, &admitted).await;
         let target = opening.target(&admitted.id);
-        let mut edited = fixture.stored(&admitted.id).await;
-        edited.revision += 1;
-        match case {
-            0 => edited.conversation.settings = Some(edited.settings()),
+        // NonLifecycle admission keeps the first input on the command row. The
+        // Agent document retains the numbered input witness the guard checks.
+        let change = match case {
             1 => {
-                edited.conversation.first_message.as_mut().unwrap().text = "different input".into()
+                let row = startup_row(&fixture, &admitted.id).await;
+                let admitted_sha256 = row
+                    .get_document("startup_first_input")
+                    .unwrap()
+                    .get_str("command_sha256")
+                    .unwrap();
+                let forged = if admitted_sha256 == "f".repeat(64) {
+                    "e".repeat(64)
+                } else {
+                    "f".repeat(64)
+                };
+                doc! { "$set": { "startup_first_input.command_sha256": forged } }
             }
-            2 => edited.conversation.first_message.as_mut().unwrap().attempt += 1,
-            3 => edited.conversation.runtime_generation = Some(2),
-            _ => edited.profile.content.system_prompt = "different startup profile".into(),
-        }
+            2 => {
+                let row = startup_row(&fixture, &admitted.id).await;
+                let fence = row
+                    .get_document("startup_command_origin")
+                    .unwrap()
+                    .get_i64("originating_fence")
+                    .unwrap();
+                doc! { "$set": { "startup_command_origin.originating_fence": fence + 1 } }
+            }
+            _ => {
+                let mut edited = fixture.stored(&admitted.id).await;
+                edited.revision += 1;
+                match case {
+                    0 => edited.conversation.settings = Some(edited.settings()),
+                    3 => edited.conversation.runtime_generation = Some(2),
+                    _ => edited.profile.content.system_prompt = "different startup profile".into(),
+                }
+                doc! { "$set": {
+                    "record": mongodb::bson::serialize_to_document(&edited).unwrap(),
+                    "revision": i64::try_from(edited.revision).unwrap(),
+                }}
+            }
+        };
         let collection = fixture.database.collection::<Document>("agents");
         assert_eq!(
             collection
-                .update_one(
-                    doc! { "_id": admitted.id.as_str() },
-                    doc! { "$set": {
-                        "record": mongodb::bson::serialize_to_document(&edited).unwrap(),
-                        "revision": i64::try_from(edited.revision).unwrap(),
-                    }}
-                )
+                .update_one(doc! { "_id": admitted.id.as_str() }, change)
                 .await
                 .unwrap()
                 .modified_count,
-            1
+            1,
+            "case {case}"
         );
         assert!(
             !matches!(opening.finish().await, Ok(Some(ScheduleOutcome::Completed))),
