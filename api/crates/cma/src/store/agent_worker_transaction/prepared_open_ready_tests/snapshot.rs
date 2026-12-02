@@ -17,12 +17,11 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
             .await
             .unwrap()
             .unwrap();
-        if sandbox_version != 1 {
+        {
             let sandbox = &mut observed.sandbox;
             let previous = sandbox.revision;
-            if sandbox_version == 3 {
-                sandbox.work.authority_protocol = Some(RenewedV1);
-            } else {
+            sandbox.work.authority_protocol = (sandbox_version == 3).then_some(RenewedV1);
+            if sandbox_version == 4 {
                 let reservation = store
                     .native_prepared
                     .find_one(doc! {"_id": sandbox.id.as_str(), "state": "claimed"})
@@ -40,6 +39,9 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                         .unwrap()
                         .to_owned(),
                 );
+            } else {
+                // Prepared admission normally installs the version-4 proof.
+                sandbox.work.prepared_installation_digest = None;
             }
             sandbox.revision += 1;
             store.save_sandbox(previous, sandbox.clone()).await.unwrap();
@@ -131,8 +133,18 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(row.get_i64("document_schema_version").unwrap(), schema);
-            assert_eq!(row.get_i64("agent_prepared_open_ready_fence").unwrap(), 1);
+            assert_eq!(
+                row.get_i64("document_schema_version").unwrap(),
+                schema,
+                "{} for parent schemas ({sandbox_version}, {workspace_version})",
+                collection.name(),
+            );
+            assert_eq!(
+                row.get_i64("agent_prepared_open_ready_fence").unwrap(),
+                1,
+                "{} for parent schemas ({sandbox_version}, {workspace_version})",
+                collection.name(),
+            );
         }
         client.database(&name).drop().await.unwrap();
     }
