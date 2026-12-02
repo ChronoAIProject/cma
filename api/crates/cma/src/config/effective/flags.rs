@@ -164,6 +164,7 @@ declare_flags! {
     CHRONO_RECEIVER_HOUSEKEEPING_CONTAINMENT_ENABLED => Execution, |c: &Config| Some(c.features.receiver_housekeeping_containment), |_| None;
     CHRONO_RESOURCE_LIST_BATCH_READS_ENABLED => Execution, |c: &Config| Some(c.features.resource_list_batch_reads), |_| None;
     CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED => Execution, |c: &Config| Some(c.features.control_receipt_lookup), |_| None;
+    CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED => Execution, |c: &Config| Some(c.features.read_only_input_receipts), |_| None;
     CHRONO_RESPONSE_PAGED_EVENTS_ENABLED => Execution, |c: &Config| Some(c.features.paged_response_events), |_| None;
     CHRONO_RETAINED_REOPEN_ENABLED => Execution, |c: &Config| Some(c.features.retained_reopen_enabled), |_| None;
     CHRONO_RETAINED_REPEAT_REOPEN_ENABLED => Execution, |c: &Config| Some(c.features.retained_repeat_reopen_enabled), |_| None;

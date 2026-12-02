@@ -49,7 +49,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
-      "read_sites": [{"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/effective/flags.rs", "symbol": "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
