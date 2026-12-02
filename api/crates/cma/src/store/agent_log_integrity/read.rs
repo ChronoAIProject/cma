@@ -116,8 +116,7 @@ pub(in crate::store) async fn legacy_proof_for_context(
     session: &mut mongodb::ClientSession,
     snapshot: bool,
 ) -> Result<bool, SandboxStoreError> {
-    let agent_id = &agent.id;
-    if store.bounded_log_enabled(agent_id) && row.contains_key(QUARANTINE_FIELD) {
+    if row.contains_key(QUARANTINE_FIELD) {
         fleet::telemetry::record(fleet::telemetry::Event::Quarantined);
     }
     let proof = proof::read_only_summary(store, agent, row, session, snapshot)
@@ -126,8 +125,11 @@ pub(in crate::store) async fn legacy_proof_for_context(
             TransactionLogError::Domain(error) => error,
             TransactionLogError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
         })?;
-    let trusted = proof.is_some() && store.bounded_log_enabled(agent_id);
-    Ok(trusted)
+    #[cfg(test)]
+    if store.test_log_mode == fleet::TestLogMode::Legacy {
+        return Ok(false);
+    }
+    Ok(proof.is_some())
 }
 
 pub(in crate::store) async fn preview_legacy_proof(

@@ -209,7 +209,6 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
             f.store = MongoSandboxStore::open(&f.client, &f.name)
                 .await
                 .unwrap()
-                .with_fleet_log_percentage(100)
                 .with_bounded_close_retries(true);
         } else if attempt == 4 {
             f.store = f.store.with_bounded_close_retries(false);

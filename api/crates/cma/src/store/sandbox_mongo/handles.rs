@@ -28,7 +28,6 @@ impl MongoSandboxStore {
             public_owner_sandbox_limit: None,
             #[cfg(test)]
             request_budget_clock: None,
-            bounded_admission_agents: Default::default(),
             runtime_migration_authority: None,
             runtime_migration_verifier: None,
             runtime_migration_enabled: false,
@@ -43,7 +42,9 @@ impl MongoSandboxStore {
             retry_single_marker_enabled: false,
             retry_audits: Default::default(),
             scan_cooperation: Default::default(),
-            fleet_log_activation: Default::default(),
+            agent_log_preparation: Default::default(),
+            #[cfg(test)]
+            test_log_mode: Default::default(),
             platform_counter_shards: false,
             bounded_title_reads: false,
             title_effect_custody: false,

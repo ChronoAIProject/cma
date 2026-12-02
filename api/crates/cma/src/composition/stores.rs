@@ -100,7 +100,6 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_scan_cooperation(config.features.agent_log_scan_cooperative_enabled)
             .with_agent_connection_observations(config.features.agent_connection_observations)
             .with_bounded_approval_reads(config.features.bounded_approval_reads)
-            .with_fleet_log_percentage(config.agent_log_fleet_percent)
             .with_segment_adoption_enabled(config.features.segment_adoption_enabled)
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
@@ -110,9 +109,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_sandbox_batched_reads(config.features.sandbox_batched_reads)
             .with_bounded_response_reads(config.features.bounded_response_reads)
             .with_bounded_transcript_reads(config.features.bounded_transcript_reads)
-            .with_bounded_usage_reads(config.features.bounded_usage_reads)
-            .prepare_bounded_admission(&config.bounded_admission_agents)
-            .await?,
+            .with_bounded_usage_reads(config.features.bounded_usage_reads),
     );
     if config.agent_manager_replicas.is_some() {
         stores.sandbox_model = Arc::new(

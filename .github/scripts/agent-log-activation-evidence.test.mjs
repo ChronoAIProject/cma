@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { operationLimitsMs, qualifyOperations, readerDisposition, previewFleetPatch }
+import { operationLimitsMs, qualifyOperations, readerDisposition }
   from './agent-log-activation-evidence.mjs';
 
 const minute = 60_000;
@@ -197,42 +196,4 @@ test('both readers HOLD for absent scope or approval and retain the future scope
     assert.ok(result.reasons.includes('fleet_100_plus_stable_hour_required'));
     assert.ok(result.reasons.includes('mandatory_v2_reader_floor_required'));
   }
-});
-
-test('stage previews refuse failed or unknown preconditions with zero mutation', () => {
-  for (const stage of ['off', '10', '50', '100']) {
-    const patch = JSON.parse(readFileSync(new URL(`../agent-log-stages/${stage}.json`, import.meta.url)));
-    for (const adoption of ['false', 'true', undefined]) {
-      for (const recovery of ['false', 'true', undefined]) {
-        const before = { CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED: adoption,
-          CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED: recovery, unrelated: 'retained',
-          CHRONO_AGENT_LOG_ADMISSION_AGENTS: 'agt_old', CHRONO_AGENT_LOG_FLEET_PERCENT: '50' };
-        const original = structuredClone({ before, patch });
-        const result = previewFleetPatch(before, patch);
-        assert.deepEqual({ before, patch }, original);
-        if (stage !== 'off' && (adoption !== 'false' || recovery !== 'false')) {
-          assert.equal(result.status, 'HOLD');
-          assert.equal(result.patch, null);
-          assert.equal(result.after, undefined);
-        } else {
-          assert.equal(result.status, 'PREVIEW_ONLY');
-          assert.equal(result.after.CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED, adoption);
-          assert.equal(result.after.CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED, recovery);
-          assert.equal(result.after.unrelated, 'retained');
-          assert.equal(result.after.CHRONO_AGENT_LOG_ADMISSION_AGENTS, '');
-          assert.equal(result.after.CHRONO_AGENT_LOG_FLEET_PERCENT, stage === 'off' ? '0' : stage);
-        }
-      }
-    }
-  }
-  assert.equal(previewFleetPatch({}, { data: { unexpected: 'true' } }).status, 'HOLD');
-  const stage = JSON.parse(readFileSync(new URL('../agent-log-stages/10.json', import.meta.url)));
-  const off = JSON.parse(readFileSync(new URL('../agent-log-stages/off.json', import.meta.url)));
-  assert.equal(previewFleetPatch(undefined, stage).status, 'HOLD');
-  assert.equal(previewFleetPatch(undefined, off).status, 'PREVIEW_ONLY');
-  const inherited = Object.create({
-    CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED: 'false',
-    CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED: 'false',
-  });
-  assert.equal(previewFleetPatch(inherited, stage).status, 'HOLD');
 });

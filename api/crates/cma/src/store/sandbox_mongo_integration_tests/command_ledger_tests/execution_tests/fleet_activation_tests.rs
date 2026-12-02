@@ -1,5 +1,5 @@
 use super::bounded_compatibility_tests::old_writer_append;
-use super::bounded_fixtures::prepare_history;
+use super::bounded_fixtures::seed_history;
 use super::*;
 use crate::store::agent_log_integrity::{parse_integrity, INTEGRITY_FIELD, QUARANTINE_FIELD};
 use crate::store::agent_log_telemetry::{isolated_test as isolated, snapshot, ScanCaller};
@@ -10,26 +10,46 @@ fn kind() -> AgentLogKind {
     }
 }
 
-async fn remove_metadata(store: &MongoSandboxStore, id: &AgentId) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn fleet_preparation_leaves_deleted_agent_history_untouched() {
+    let (client, name) = database("fleet_deleted").await;
+    let (store, agent, _) = fixture(&name, &client).await;
+    let agent = seed_history(&store, agent, 1_000).await;
+    let filter = doc! { "_id": agent.id.as_str() };
     store
         .agents
         .update_one(
-            doc! { "_id": id.as_str() },
-            doc! { "$unset": { INTEGRITY_FIELD: "" }},
+            filter.clone(),
+            doc! { "$set": { "status": "deleted", "record.status": "deleted" }},
         )
         .await
         .unwrap();
+    let before = store
+        .agents
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::store::agents::read_agent(&before).unwrap().status,
+        layer2_core::sandbox::AgentStatus::Deleted
+    );
+    isolated(async {
+        store.prepare_agent_log(&agent.id).await;
+        assert_eq!(snapshot(ScanCaller::RecoveryProof, true)[0], 0);
+    })
+    .await;
+    assert_eq!(store.agents.find_one(filter).await.unwrap(), Some(before));
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fleet_first_append_prepares_lazily_and_restart_reuses_durable_proof() {
     let (client, name) = database("fleet_lazy").await;
-    let (legacy, agent, _) = fixture(&name, &client).await;
-    let (mut store, agent) = prepare_history(legacy, agent, 1_000).await;
-    remove_metadata(&store, &agent.id).await;
-    store.bounded_admission_agents.clear();
-    let store = store.with_fleet_log_percentage(100);
+    let (store, agent, _) = fixture(&name, &client).await;
+    let agent = seed_history(&store, agent, 1_000).await;
     let before = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
@@ -61,10 +81,7 @@ async fn fleet_first_append_prepares_lazily_and_restart_reuses_durable_proof() {
         assert_eq!(snapshot(ScanCaller::Other, true)[0], 0);
     })
     .await;
-    let restarted = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_fleet_log_percentage(100);
+    let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     isolated(async {
         restarted
             .append_agent_log(&agent.id, NOW.into(), kind())
@@ -93,16 +110,11 @@ async fn fleet_first_append_prepares_lazily_and_restart_reuses_durable_proof() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fleet_quarantine_and_failed_preparation_are_isolated_per_agent() {
     let (client, name) = database("fleet_isolation").await;
-    let (legacy, bad, parent) = fixture(&name, &client).await;
-    let (store, bad) = prepare_history(legacy, bad, 1_000).await;
+    let (store, bad, parent) = fixture(&name, &client).await;
+    let bad = seed_history(&store, bad, 1_000).await;
     let healthy = ready_agent(&parent, "agt_fleet_healthy");
     insert_agent(&store, &healthy, NOW).await;
-    let (mut store, healthy) = prepare_history(store, healthy, 1_000).await;
-    store.bounded_admission_agents.clear();
-    let store = store.with_fleet_log_percentage(100);
-    for id in [&bad.id, &healthy.id] {
-        remove_metadata(&store, id).await;
-    }
+    let healthy = seed_history(&store, healthy, 1_000).await;
     store
         .agent_log
         .delete_one(doc! { "agent_id": bad.id.as_str(), "seq": 500_i64 })
@@ -152,13 +164,11 @@ async fn fleet_quarantine_and_failed_preparation_are_isolated_per_agent() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn fleet_mixed_writers_and_kill_switch_preserve_history_and_repair_stale_proof() {
+async fn fleet_mixed_writers_and_restart_preserve_history_and_repair_stale_proof() {
     let (client, name) = database("fleet_mixed").await;
-    let (legacy, agent, _) = fixture(&name, &client).await;
-    let (mut store, agent) = prepare_history(legacy, agent, 1_000).await;
-    store.bounded_admission_agents.clear();
-    let store = store.with_fleet_log_percentage(100);
-    store.prepare_fleet_log(&agent.id).await;
+    let (store, agent, _) = fixture(&name, &client).await;
+    let agent = seed_history(&store, agent, 1_000).await;
+    store.prepare_agent_log(&agent.id).await;
     let (old, new) = tokio::join!(
         old_writer_append(&store, &agent.id),
         store.append_agent_log(&agent.id, NOW.into(), kind())
@@ -184,9 +194,12 @@ async fn fleet_mixed_writers_and_kill_switch_preserve_history_and_repair_stale_p
         assert_eq!(snapshot(ScanCaller::Other, true)[0], 1);
     })
     .await;
-    let disabled = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let legacy = MongoSandboxStore::open(&client, &name)
+        .await
+        .unwrap()
+        .with_legacy_log_validation();
     isolated(async {
-        disabled
+        legacy
             .append_agent_log(&agent.id, NOW.into(), kind())
             .await
             .unwrap();
@@ -194,7 +207,7 @@ async fn fleet_mixed_writers_and_kill_switch_preserve_history_and_repair_stale_p
         assert_eq!(snapshot(ScanCaller::RecoveryProof, true)[0], 0);
     })
     .await;
-    let resumed = disabled.with_fleet_log_percentage(100);
+    let resumed = MongoSandboxStore::open(&client, &name).await.unwrap();
     isolated(async {
         resumed
             .append_agent_log(&agent.id, NOW.into(), kind())
@@ -219,11 +232,8 @@ async fn fleet_mixed_writers_and_kill_switch_preserve_history_and_repair_stale_p
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fleet_message_reservation_keeps_exact_replay_and_authority_deadlines() {
     let (client, name) = database("fleet_command").await;
-    let (legacy, agent, parent) = fixture(&name, &client).await;
-    let (mut store, agent) = prepare_history(legacy, agent, 1_000).await;
-    store.bounded_admission_agents.clear();
-    remove_metadata(&store, &agent.id).await;
-    let store = store.with_fleet_log_percentage(100);
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let agent = seed_history(&store, agent, 1_000).await;
     let mut expired = request(&agent, &parent, "expired");
     expired.authority_deadline = Some(tokio::time::Instant::now());
     assert!(store.reserve_command(expired).await.is_err());
@@ -259,11 +269,8 @@ async fn failed_fleet_preparation_keeps_the_existing_append_fallback_usable() {
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
     let client = Client::with_options(options).unwrap();
-    let (legacy, agent, _) = fixture(&name, &client).await;
-    let (mut store, agent) = prepare_history(legacy, agent, 1_000).await;
-    store.bounded_admission_agents.clear();
-    remove_metadata(&store, &agent.id).await;
-    let store = store.with_fleet_log_percentage(100);
+    let (store, agent, _) = fixture(&name, &client).await;
+    let agent = seed_history(&store, agent, 1_000).await;
     admin
         .database("admin")
         .run_command(doc! {
@@ -273,7 +280,7 @@ async fn failed_fleet_preparation_keeps_the_existing_append_fallback_usable() {
         })
         .await
         .unwrap();
-    store.prepare_fleet_log(&agent.id).await;
+    store.prepare_agent_log(&agent.id).await;
     admin
         .database("admin")
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
@@ -322,8 +329,7 @@ async fn fleet_legacy_semantic_ineligibility_keeps_the_complete_append_contract(
     let (client, name) = database("fleet_legacy_fallback").await;
     // This retained fixture intentionally lacks a complete semantic prefix.
     // Structural appends remain valid under the existing compatibility contract.
-    let (legacy, agent, _) = fixture(&name, &client).await;
-    let store = legacy.with_fleet_log_percentage(100);
+    let (store, agent, _) = fixture(&name, &client).await;
     isolated(async {
         let first = store
             .append_agent_log(&agent.id, NOW.into(), kind())

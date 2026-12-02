@@ -24,7 +24,6 @@ mod creation_outcomes;
 mod legal_terms;
 pub(crate) use control_admission::ControlAdmissionConfig;
 pub(crate) use creation_outcomes::CreationOutcomesConfig;
-mod admission_log;
 mod anonymous_public;
 mod auth_mode;
 mod debug;
@@ -179,8 +178,6 @@ pub struct Config {
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
-    pub(crate) agent_log_fleet_percent: u8,
-    pub(crate) bounded_admission_agents: Vec<layer2_core::AgentId>,
     pub bind: SocketAddr,
     pub(crate) http_connection_max_age: Option<std::time::Duration>,
     pub metrics_bind: SocketAddr,
@@ -299,9 +296,6 @@ impl Config {
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
-        let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
-        let agent_log_fleet_percent =
-            admission_log::fleet_percent(&mut lookup, &bounded_admission_agents)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
         let shell_settings::DatabaseSettings {
@@ -433,8 +427,6 @@ impl Config {
             service_authorization,
             agent_manager_replicas,
             task_experience: task_experience::from_lookup(&mut lookup)?,
-            bounded_admission_agents,
-            agent_log_fleet_percent,
             gateway: GatewayConfig::from_lookup(&mut lookup)?,
             usage_billing: UsageBillingConfig::from_lookup(&mut lookup)?,
             usage_capture: UsageCaptureConfig::from_lookup(&mut lookup)?,

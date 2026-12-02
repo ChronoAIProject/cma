@@ -29,10 +29,7 @@ pub(super) async fn read(
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    if !store.bounded_title_reads
-        || !store.bounded_log_enabled(&expected.id)
-        || expected.conversation.last_seq <= u64::from(PREFIX_ENTRIES)
-    {
+    if !store.bounded_title_reads || expected.conversation.last_seq <= u64::from(PREFIX_ENTRIES) {
         return Ok(None);
     }
     let (agent, trusted) = read_proven_agent(store, &expected.id, session)

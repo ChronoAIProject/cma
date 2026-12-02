@@ -199,7 +199,7 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
 async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
     for mode in [
         "off",
-        "cohort_off",
+        "legacy_validation",
         "restart",
         "expiry",
         "missing",
@@ -211,12 +211,11 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         warm(&mut f).await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
-            "cohort_off" => f.store.bounded_admission_agents.clear(),
+            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
             "restart" => {
                 f.store = MongoSandboxStore::open(&f.client, &f.name)
                     .await
                     .unwrap()
-                    .with_fleet_log_percentage(100)
                     .with_bounded_close_retries(true)
             }
             "expiry" => f.store.retry_audits.expire(&f.agent),
@@ -257,7 +256,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         );
         let reason = match mode {
             "off" => "flag_disabled",
-            "cohort_off" => "cohort_excluded",
+            "legacy_validation" => "cohort_excluded",
             "restart" | "expiry" => "audit_due",
             _ => "proof_fallback",
         };

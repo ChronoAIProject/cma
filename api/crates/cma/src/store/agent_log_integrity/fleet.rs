@@ -1,7 +1,7 @@
-//! Fleet selection and bounded scheduling; durable proof remains the authority.
+//! Bounded scheduling for lazy preparation. Durable proof remains the authority.
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
@@ -14,16 +14,27 @@ const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const SUCCESS_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 const MAX_CACHED_AGENTS: usize = 1_024;
 
-pub(in crate::store) struct Activation {
-    percent: u8,
+pub(in crate::store) struct Preparation {
     slots: Semaphore,
     cooldowns: Mutex<BTreeMap<AgentId, Instant>>,
 }
 
-impl Default for Activation {
+impl Default for Preparation {
     fn default() -> Self {
-        Self::new(0)
+        Self {
+            slots: Semaphore::new(1),
+            cooldowns: Mutex::new(BTreeMap::new()),
+        }
     }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::store) enum TestLogMode {
+    #[default]
+    Lazy,
+    PreparedFixture,
+    Legacy,
 }
 
 #[derive(Clone, Copy)]
@@ -32,38 +43,11 @@ enum Prepared {
     Audited,
 }
 
-impl Activation {
-    fn new(percent: u8) -> Self {
-        assert!(
-            percent <= 100,
-            "fleet percentage must be validated by config"
-        );
-        Self {
-            percent,
-            slots: Semaphore::new(1),
-            cooldowns: Mutex::new(BTreeMap::new()),
-        }
-    }
-
-    pub(in crate::store) fn selected(&self, id: &AgentId) -> bool {
-        if self.percent == 0 {
-            return false;
-        }
-        let mut digest = Sha256::new();
-        digest.update(b"cma.agent-log.fleet.v1\0");
-        digest.update(id.as_str().as_bytes());
-        let hash = digest.finalize();
-        let bucket = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 prefix")) % 100;
-        bucket < u64::from(self.percent)
-    }
-
+impl Preparation {
     async fn prepare<F>(&self, id: &AgentId, operation: F)
     where
         F: std::future::Future<Output = Result<Prepared, ()>>,
     {
-        if !self.selected(id) {
-            return;
-        }
         let now = Instant::now();
         // Cache only scheduling. Neither a positive nor a negative entry grants
         // trust: the caller still validates the fresh durable snapshot.
@@ -120,20 +104,21 @@ impl Activation {
 }
 
 impl MongoSandboxStore {
-    pub(crate) fn with_fleet_log_percentage(mut self, percent: u8) -> Self {
-        self.fleet_log_activation = Arc::new(Activation::new(percent));
+    #[cfg(test)]
+    pub(in crate::store) fn with_legacy_log_validation(mut self) -> Self {
+        self.test_log_mode = TestLogMode::Legacy;
         self
-    }
-
-    pub(in crate::store) fn bounded_log_enabled(&self, id: &AgentId) -> bool {
-        self.bounded_admission_agents.contains(id) || self.fleet_log_activation.selected(id)
     }
 
     /// Call before opening an append transaction or taking a local writer lock.
     /// Any failure leaves the ordinary append/proof path responsible for the
     /// outcome; quarantine is never bypassed and other Agents remain usable.
-    pub(in crate::store) async fn prepare_fleet_log(&self, id: &AgentId) {
-        self.fleet_log_activation
+    pub(in crate::store) async fn prepare_agent_log(&self, id: &AgentId) {
+        #[cfg(test)]
+        if self.test_log_mode != TestLogMode::Lazy {
+            return;
+        }
+        self.agent_log_preparation
             .prepare(id, async {
                 let mut session = self
                     .client

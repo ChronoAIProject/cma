@@ -301,16 +301,13 @@ impl AgentCommandStore for MongoSandboxStore {
         let result = async {
             request.require_non_channel()?;
             request.validate()?;
-            if self
-                .fleet_log_activation
-                .selected(&request.envelope.agent_id)
-                && matches!(
-                    request.envelope.command,
-                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-                )
+            if matches!(
+                request.envelope.command,
+                layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+            )
             {
                 request.require_current_authority()?;
-                self.prepare_fleet_log(&request.envelope.agent_id).await;
+                self.prepare_agent_log(&request.envelope.agent_id).await;
             }
             // Local period-row writers are scheduled for the whole retry loop
             // (concurrency rule 5); the guard drops with this block, before

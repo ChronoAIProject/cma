@@ -93,9 +93,10 @@ pub(super) async fn read(
             || selection.repeated_marker.is_some_and(|marker| {
                 validate_agent_repeated_failure(current, mutation, marker, Some(marker)).is_ok()
             }));
-    let selected = selection.ordinary
-        && (eligible_close_retry || store.bounded_close_retries)
-        && store.bounded_log_enabled(&current.id);
+    let selected = selection.ordinary && (eligible_close_retry || store.bounded_close_retries);
+    #[cfg(test)]
+    let selected = selected
+        && store.test_log_mode != crate::store::agent_log_integrity::fleet::TestLogMode::Legacy;
     let close_retry =
         eligible_close_retry.then(|| CloseRetry::observe(store.bounded_close_retries, selected));
     let bounded = store.bounded_close_retries && selected;

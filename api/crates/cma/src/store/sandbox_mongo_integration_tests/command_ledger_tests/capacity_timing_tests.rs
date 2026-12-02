@@ -85,7 +85,7 @@ async fn sixty_four_mib_terminal_settlement_measures_trusted_and_full_fallback_t
             .await
             .unwrap();
         if !enabled {
-            measured.bounded_admission_agents.clear();
+            measured = measured.with_legacy_log_validation();
         }
         let measured = Arc::new(measured);
         let recorder = DurableAgentUpdateRecorder::new(measured);

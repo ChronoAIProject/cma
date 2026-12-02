@@ -48,7 +48,7 @@ pub(super) async fn old_writer_append(store: &MongoSandboxStore, id: &AgentId) -
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mixed_writer_race_and_disable_reenable_keep_original_history() {
+async fn mixed_writers_and_legacy_validation_keep_original_history() {
     let (client, name) = database("bounded_mixed_writers").await;
     let (legacy, agent, _) = fixture(&name, &client).await;
     let (store, agent) = prepare_history(legacy, agent, 1000).await;
@@ -76,16 +76,19 @@ async fn mixed_writer_race_and_disable_reenable_keep_original_history() {
         assert_eq!(snapshot(ScanCaller::Other, true)[0], 1);
     })
     .await;
-    let disabled = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let older_writer = MongoSandboxStore::open(&client, &name)
+        .await
+        .unwrap()
+        .with_legacy_log_validation();
     isolated(async {
-        disabled
+        older_writer
             .append_agent_log(&agent.id, NOW.into(), kind.clone())
             .await
             .unwrap();
         assert_eq!(snapshot(ScanCaller::Other, true)[0], 1);
     })
     .await;
-    let prepared = disabled
+    let prepared = older_writer
         .prepare_bounded_admission(std::slice::from_ref(&agent.id))
         .await
         .unwrap();

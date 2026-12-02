@@ -49,7 +49,7 @@ fn capture(json: bool, filter: &str, disable_root: bool) -> String {
             private_canary = "synthetic-private-opening"
         );
         let _entered = private.enter();
-        decision("cohort_excluded");
+        decision("untrusted");
     });
     let bytes = output.0.lock().unwrap().clone();
     String::from_utf8(bytes).unwrap()
@@ -64,7 +64,7 @@ fn assert_safe(log: &str, json: bool) {
     ] {
         assert!(!log.contains(private), "{log}");
     }
-    assert!(log.contains("cohort_excluded"), "{log}");
+    assert!(log.contains("untrusted"), "{log}");
     if json {
         let event: serde_json::Value = serde_json::from_str(log).unwrap();
         assert_eq!(event["level"], "DEBUG");
@@ -73,7 +73,7 @@ fn assert_safe(log: &str, json: bool) {
             event["fields"],
             serde_json::json!({
                 "message": "Agent opening legacy projection decision",
-                "outcome": "cohort_excluded"
+                "outcome": "untrusted"
             })
         );
         assert_eq!(

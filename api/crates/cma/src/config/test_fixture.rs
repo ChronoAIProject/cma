@@ -56,16 +56,17 @@ impl Drop for TemporaryEntry {
 }
 
 pub(crate) fn configured(overrides: &[(&str, &str)]) -> Result<Config, String> {
-    configured_with_removed_key(overrides, None)
+    configured_with(overrides, None, |_, value| Ok(value))
 }
 
 pub(super) fn configured_without(key: &str) -> Result<Config, String> {
-    configured_with_removed_key(&[], Some(key))
+    configured_with(&[], Some(key), |_, value| Ok(value))
 }
 
-fn configured_with_removed_key(
+pub(super) fn configured_with(
     overrides: &[(&str, &str)],
     removed_key: Option<&str>,
+    mut lookup: impl FnMut(&str, Option<String>) -> Result<Option<String>, String>,
 ) -> Result<Config, String> {
     let secret = TemporaryEntry::file(format!("\n  {TEST_API_KEY}\t\n").as_bytes());
     let mut values = HashMap::from([
@@ -114,7 +115,7 @@ fn configured_with_removed_key(
         values.remove(key);
     }
     execution(StartupConfig::from_lookup_with_names(
-        |key| Ok(values.get(key).cloned()),
+        |key| lookup(key, values.get(key).cloned()),
         values.keys().cloned(),
     )?)
 }

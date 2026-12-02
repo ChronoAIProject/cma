@@ -6,17 +6,7 @@ use crate::store::agent_log_telemetry::{isolated_test, snapshot, ScanCaller};
 async fn fleet_window_reads_never_prepare_and_measure_first_and_steady_append_cost() {
     // Leave room for both measured appends below the 10,000-entry normal cap.
     for history in [1_000, 9_990] {
-        let mut f = Fixture::new(history).await.prepare().await;
-        f.store.bounded_admission_agents.clear();
-        f.store
-            .agents
-            .update_one(
-                doc! { "_id": f.id.as_str() },
-                doc! { "$unset": { INTEGRITY_FIELD: "" }},
-            )
-            .await
-            .unwrap();
-        f.store = f.store.with_fleet_log_percentage(100);
+        let f = Fixture::new(history).await.seed_history().await;
         let before_row = f
             .store
             .agents
@@ -65,9 +55,7 @@ async fn fleet_window_reads_never_prepare_and_measure_first_and_steady_append_co
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fleet_quarantined_public_read_never_mutates_the_marker() {
-    let mut f = Fixture::new(1_000).await.prepare().await;
-    f.store.bounded_admission_agents.clear();
-    f.store = f.store.with_fleet_log_percentage(100);
+    let f = Fixture::new(1_000).await.prepare().await;
     f.store
         .agents
         .update_one(

@@ -119,11 +119,9 @@ pub(in crate::store) async fn visit_page(
             crate::store::agent_log_integrity::fleet::telemetry::Event::WindowScanAvoided,
         );
     } else {
-        if store.bounded_log_enabled(id) {
-            crate::store::agent_log_integrity::fleet::telemetry::record(
-                crate::store::agent_log_integrity::fleet::telemetry::Event::Fallback,
-            );
-        }
+        crate::store::agent_log_integrity::fleet::telemetry::record(
+            crate::store::agent_log_integrity::fleet::telemetry::Event::Fallback,
+        );
         scan_collection(
             ScanCaller::PublicWindowPrefix,
             &store.agent_log,

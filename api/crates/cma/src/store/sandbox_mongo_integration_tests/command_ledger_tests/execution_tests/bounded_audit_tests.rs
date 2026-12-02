@@ -109,7 +109,7 @@ async fn semantic_audit_quarantines_middle_damage_across_revision_writes_and_res
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn flag_off_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
+async fn legacy_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
     let (client, name) = database("bounded_disabled_semantic_audit").await;
     let (legacy, agent, parent) = fixture(&name, &client).await;
     let (enabled, agent) = prepare_history(legacy, agent, 1000).await;
@@ -121,7 +121,10 @@ async fn flag_off_semantic_admission_audit_also_revokes_the_shared_checkpoint() 
         )
         .await
         .unwrap();
-    let disabled = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let older_writer = MongoSandboxStore::open(&client, &name)
+        .await
+        .unwrap()
+        .with_legacy_log_validation();
     let mut command = request(&agent, &parent, "semantic-audit");
     AnswerContext {
         turn_sequence: 997,
@@ -130,7 +133,7 @@ async fn flag_off_semantic_admission_audit_also_revokes_the_shared_checkpoint() 
     .bind(&mut command.envelope.command)
     .unwrap();
     command.envelope.request_fingerprint = command.envelope.command.fingerprint().unwrap();
-    assert!(disabled.reserve_command(command).await.is_err());
+    assert!(older_writer.reserve_command(command).await.is_err());
     assert!(enabled
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
@@ -158,7 +161,7 @@ async fn incomplete_legacy_turn_stays_eligible_for_full_fallback_without_quarant
         let (client, name) = database("bounded_incomplete_semantics").await;
         let (legacy, agent, _) = fixture(&name, &client).await;
         let (mut store, mut agent) = prepare_history(legacy, agent, 20).await;
-        store.bounded_admission_agents.clear();
+        store = store.with_legacy_log_validation();
         let started = AgentLogEntry {
             agent_id: agent.id.clone(),
             seq: 21,
