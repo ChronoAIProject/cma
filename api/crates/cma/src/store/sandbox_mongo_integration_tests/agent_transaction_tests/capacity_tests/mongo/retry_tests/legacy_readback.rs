@@ -4,7 +4,10 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn legacy_retry_reconciles_committed_reply_using_exact_history() {
     use crate::store::agent_control_transaction::legacy_publication_matches;
+    use crate::store::agent_log_codec::turn_log_document;
     use crate::store::agent_log_integrity::parse_integrity;
+    use mongodb::options::ReadConcern;
+    use sha2::{Digest, Sha256};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let app = format!("retry-receipt-{}", uuid::Uuid::new_v4());
@@ -78,11 +81,22 @@ async fn legacy_retry_reconciles_committed_reply_using_exact_history() {
     let row = reopened
         .agents
         .find_one(doc! {"_id":agent.id.as_str()})
+        .read_concern(ReadConcern::snapshot())
         .session(&mut read)
         .await
         .unwrap()
         .unwrap();
     let proof = parse_integrity(&row).unwrap().unwrap();
+    let mut active_turn = agent.conversation.active_turn;
+    let expected_raw = mongodb::bson::RawDocumentBuf::try_from(
+        &turn_log_document(&expected, &mut active_turn).unwrap(),
+    )
+    .unwrap();
+    let mut digest = Sha256::new();
+    digest.update(b"cma.agent-log.head.v1\0");
+    digest.update(expected_raw.as_bytes());
+    let expected_hash: [u8; 32] = digest.finalize().into();
+    assert_eq!(proof.head_hash, expected_hash);
     let expected_receipt = doc! {
         "operation_id": &lease.op_id,
         "originating_fence": i64::try_from(lease.originating_fence()).unwrap(),
@@ -96,7 +110,7 @@ async fn legacy_retry_reconciles_committed_reply_using_exact_history() {
         "attempts": i64::from(saved.work.attempts), "ready_at": &saved.work.ready_at,
         "published_raw_tail_hash": Bson::Binary(mongodb::bson::Binary {
             subtype: mongodb::bson::spec::BinarySubtype::Generic,
-            bytes: proof.head_hash.to_vec(),
+            bytes: expected_hash.to_vec(),
         }),
     };
     assert_eq!(
