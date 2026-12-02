@@ -4,10 +4,9 @@ use layer3_adapter::AdapterError;
 use super::WorkerFailure;
 
 pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> WorkerFailure {
-    tracing::warn!(error = %error, "agent-sandbox runtime operation failed");
     let external = matches!(&error, AdapterError::Unavailable(detail)
         if crate::sandbox::work_retry::replaced_runtime(detail));
-    match error {
+    let failure = match &error {
         stale @ AdapterError::StaleFence { .. } => {
             WorkerFailure::new("stale_fence", &stale.to_string(), false)
         }
@@ -27,13 +26,13 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         }),
         AdapterError::NativeClaimNotReady(reason) => {
             use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
-            let detail = if reason == NativeClaimGuardReason::Unschedulable {
+            let detail = if *reason == NativeClaimGuardReason::Unschedulable {
                 "runtime pod could not be scheduled; original identity retained"
             } else {
                 "native claim is not ready; original identity retained"
             };
             let mut failure = WorkerFailure::retryable(detail);
-            failure.native_claim_pending = reason == NativeClaimGuardReason::Pending;
+            failure.native_claim_pending = *reason == NativeClaimGuardReason::Pending;
             failure
         }
         AdapterError::RuntimeStartupHold(failure) => WorkerFailure::startup_hold(failure.class),
@@ -65,5 +64,13 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         AdapterError::RuntimeContractMismatch(_) => {
             WorkerFailure::terminal_security("runtime image contract was not admitted")
         }
-    }
+    };
+    tracing::warn!(
+        error = %error,
+        failure_class = failure.class,
+        failure_detail = %failure.detail,
+        retry_class = failure.retry_kind.label(),
+        "agent-sandbox runtime operation failed"
+    );
+    failure
 }

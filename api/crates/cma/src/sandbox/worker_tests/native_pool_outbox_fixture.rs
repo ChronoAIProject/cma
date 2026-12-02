@@ -59,24 +59,6 @@ impl Pools {
             .is_ok());
     }
 
-    // The provider can assign the member and create its PVC after Create loses
-    // its response and before the control plane has observed the assignment.
-    pub(in crate::sandbox::worker_tests) fn assign_unpublished_member(&self) -> NativePoolClaim {
-        let mut stored = self.claim.lock().unwrap();
-        let claim = stored
-            .as_mut()
-            .expect("the provider accepted the original Claim");
-        let member = claim
-            .sandbox_name
-            .get_or_insert_with(|| "warm-member".into());
-        assert_eq!(member.as_str(), "warm-member");
-        let mut disk = self.disk.lock().unwrap();
-        let original = attachment_for_claim(claim);
-        assert!(disk.as_ref().is_none_or(|existing| existing == &original));
-        *disk = Some(original);
-        claim.clone()
-    }
-
     pub(super) fn plan_outbox_cleanup(
         &self,
         prior: &NativePoolCleanup,

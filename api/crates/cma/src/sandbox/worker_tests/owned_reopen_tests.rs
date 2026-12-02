@@ -32,8 +32,6 @@ pub(super) fn workers_with_renewal(
                         actions: harness.actions.clone(),
                     }),
                     registry: registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-                    operations: AgentOperationService::new(harness.store.clone(), registry.clone()),
                 },
                 SandboxWorkerConfig::new(
                     format!("replica-{index}"),
@@ -153,8 +151,6 @@ mod b3b_mongo_contracts {
                     actions: harness.actions.clone(),
                 }),
                 registry: registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(store.clone()),
-                operations: AgentOperationService::new(store.clone(), registry),
             },
             SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
         );

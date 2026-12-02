@@ -54,13 +54,7 @@ impl SandboxCredentialController for LegacySandboxCredentials {
         self.provenance.require_ordinary(&sandbox.id).await?;
         self.ordinary.revoke(sandbox, provider_key_id).await
     }
-    async fn retirement_authority_version(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        self.provenance.require_ordinary(&sandbox.id).await?;
-        self.ordinary.retirement_authority_version(sandbox).await
-    }
+    #[cfg(test)]
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(&sandbox.id).await?;
         self.ordinary.settle_revocations(sandbox).await
@@ -72,12 +66,14 @@ impl SandboxCredentialController for LegacySandboxCredentials {
     ) -> Result<Option<CredentialMaterial>, CredentialError> {
         self.ordinary.material(sandbox_id, generation).await
     }
+    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialError> {
         self.ordinary.custodied(sandbox_id).await
     }
+    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(sandbox_id).await?;
         self.ordinary.forget(sandbox_id, generation).await

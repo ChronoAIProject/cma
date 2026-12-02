@@ -1,25 +1,39 @@
 use std::sync::Arc;
 
-use super::WorkspaceService;
+use super::{MongoStores, WorkspaceService};
+use crate::connections::ConnectionPrerequisite;
 use layer2_core::{
     profiles::{ProfileUseRecorder, WorkspaceProfileStore},
     sandbox::{store::WorkspaceServiceStore, SandboxCredentialPrerequisite},
 };
 use tokio::sync::Notify;
 
-pub(super) fn compose<S, P>(
+pub(super) fn compose(
+    stores: &MongoStores,
+    connections: &Arc<ConnectionPrerequisite>,
+    scheduler_wake: &Arc<Notify>,
+) -> Arc<WorkspaceService> {
+    with_recovery_wake(
+        stores.sandbox_model.clone(),
+        stores.sandbox_profiles.clone(),
+        connections.clone(),
+        scheduler_wake,
+    )
+}
+
+fn with_recovery_wake<S, P>(
     store: Arc<S>,
     profiles: Arc<P>,
     connections: Arc<dyn SandboxCredentialPrerequisite>,
-    scheduler_wake: Arc<Notify>,
-) -> (Arc<WorkspaceService>, Arc<Notify>)
+    scheduler_wake: &Arc<Notify>,
+) -> Arc<WorkspaceService>
 where
     S: WorkspaceServiceStore + 'static,
     P: WorkspaceProfileStore + ProfileUseRecorder + 'static,
 {
     let service = WorkspaceService::new(store, profiles).with_connections(connections);
-    service.attach_prepare_recovery_wake(Arc::clone(&scheduler_wake));
-    (service, scheduler_wake)
+    service.attach_prepare_recovery_wake(Arc::clone(scheduler_wake));
+    service
 }
 
 #[cfg(test)]
@@ -55,11 +69,12 @@ mod tests {
         failed.work.execution = Some(Default::default());
         store.create_workspace(failed.clone()).await.unwrap();
 
-        let (service, scheduler_wake) = compose(
+        let scheduler_wake = Arc::new(Notify::new());
+        let service = with_recovery_wake(
             store.clone(),
             Arc::new(InMemoryProfileStore::default()),
             Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-            Arc::new(Notify::new()),
+            &scheduler_wake,
         );
         let authorization = || Authorization::new([Capability::UseOwnSandboxes]);
         let foreign = Caller::new(SubjectId("other-owner".into()), authorization());

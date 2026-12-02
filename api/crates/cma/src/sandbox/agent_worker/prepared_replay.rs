@@ -13,9 +13,7 @@ pub(in crate::sandbox) mod transfer_fixture {
     };
     use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
     use layer2_core::profiles::WorkspaceProfileRef;
-    use layer2_core::sandbox::{
-        AgentOperationService, DurableAgentUpdateRecorder, Sandbox, SandboxCredentialAuthority,
-    };
+    use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
     use layer2_core::AgentId;
     use layer3_adapter::wire::v4::{PrepareAgentResourcesRequest, PrepareAgentResourcesResponse};
     use layer3_adapter::{
@@ -232,8 +230,6 @@ pub(in crate::sandbox) mod transfer_fixture {
                     credentials: self.provider.controller.clone(),
                     workspaces: Arc::new(NoWorkspacePreparation),
                     registry: registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(self.store.clone()),
-                    operations: AgentOperationService::new(self.store.clone(), registry),
                 },
                 SandboxWorkerConfig::new(
                     self.operation.lease.owner_member.clone(),

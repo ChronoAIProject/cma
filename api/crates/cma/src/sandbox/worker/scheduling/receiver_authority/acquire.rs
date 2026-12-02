@@ -109,7 +109,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             }
             match self.effects.prove_stopped_source(&claim).await {
                 Ok(proof) => proof.map(|proof| (until, proof)),
-                Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_)) => return Ok(None),
+                Err(
+                    PhaseBError::CustodyLost
+                    | PhaseBError::RetryAfter(_)
+                    | PhaseBError::RetryNativeHomeAt { .. },
+                ) => return Ok(None),
                 Err(PhaseBError::Fatal) => {
                     return Err(SandboxStoreError::Unavailable(
                         "retained provider evidence could not be qualified".into(),

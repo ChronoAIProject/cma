@@ -1,13 +1,21 @@
 //! The ordinary and lifecycle publishers use the same durable retry policy.
-use super::{support::WorkerFailure, SandboxWorker};
+use super::fenced_timeout::{OperationContext, PhaseBError};
+#[cfg(test)]
+use super::support::WorkerFailure;
+use super::SandboxWorker;
+#[cfg(test)]
 use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
+#[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
 use layer2_core::sandbox::{
     lifecycle::{MajorOpKind, OpExecPhase},
     Sandbox,
 };
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::SystemTime;
 
+#[cfg(test)]
 impl SandboxWorker {
     pub(super) fn is_image_rotation(sandbox: &Sandbox) -> bool {
         sandbox
@@ -69,6 +77,7 @@ impl SandboxWorker {
 }
 
 impl SandboxWorker {
+    #[cfg(test)]
     pub(super) fn native_retry_class(
         &self,
         sandbox: &Sandbox,
@@ -77,72 +86,61 @@ impl SandboxWorker {
         if !failure.native_claim_pending {
             return None;
         }
-        self.initial_native_retry_class(sandbox)
+        self.initial_native_retry_class(sandbox, sandbox.work.attempts)
     }
 
-    pub(super) fn initial_home_recheck_deadline(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<tokio::time::Instant>, layer2_core::sandbox::SandboxStoreError> {
-        use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
-        if !self.config.native_home_readiness_recheck_enabled
-            || sandbox.runtime.is_some()
-            || self.initial_native_retry_class(sandbox).is_none()
-            || !sandbox.lifecycle.home.as_ref().is_some_and(|home| {
+    pub(super) fn initial_home_recheck_enabled(&self, sandbox: &Sandbox, attempt: u32) -> bool {
+        self.config.native_home_readiness_recheck_enabled
+            && self.initial_native_retry_class(sandbox, attempt).is_some()
+            && sandbox.lifecycle.home.as_ref().is_some_and(|home| {
                 home.receipt.is_none()
                     && home
                         .native_pool
                         .as_ref()
-                        .and_then(|native| native.claim.as_ref())
+                        .and_then(|pool| pool.claim.as_ref())
                         .is_some_and(|claim| claim.sandbox_name.is_some())
             })
-        {
-            return Ok(None);
-        }
-        let authorities = WorkAuthority::current()?;
-        let Some(lease) = &sandbox.work.lease else {
-            return Ok(None);
-        };
-        if !authorities.iter().any(|authority| {
-            matches!(authority.claimed(), ClaimedWork::Sandbox(claimed)
-                if claimed.id == sandbox.id && claimed.work.lease.as_ref()
-                    .is_some_and(|captured| captured.holder == lease.holder && captured.fence == lease.fence))
-        }) {
-            return Ok(None);
-        }
-        let deadlines = authorities
-            .iter()
-            .map(WorkAuthority::deadline)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(deadlines.into_iter().min())
     }
 
-    fn initial_native_retry_class(&self, sandbox: &Sandbox) -> Option<&'static str> {
-        let home = sandbox.lifecycle.home.as_deref()?;
-        let native = home.native_pool.as_deref()?;
-        // Only expected initial readiness can spend this durable retry budget.
-        // A transport outage or observed crash must retain the ordinary backoff.
+    pub(super) fn cold_home_failure(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        observed: layer3_adapter::AdapterError,
+        started: tokio::time::Instant,
+    ) -> PhaseBError {
+        use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
+        let pending = matches!(
+            &observed,
+            layer3_adapter::AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)
+        );
+        let failure = super::native_create::provider_failure(ctx, observed);
+        if !matches!(failure, PhaseBError::RetryAfter(_))
+            || initial_native_home(sandbox).is_none_or(|home| home.receipt.is_some())
+        {
+            return failure;
+        }
+        // Mint can still be in flight after the observation. Carry the due
+        // instant across the join so mint latency cannot extend the delay.
+        let class = pending
+            .then(|| self.initial_native_retry_class(sandbox, ctx.attempt))
+            .flatten();
+        let ready_at = if class.is_some() {
+            tokio::time::Instant::now() + self.config.retry_delay.min(Duration::from_secs(1))
+        } else {
+            started + self.config.retry_delay
+        };
+        PhaseBError::RetryNativeHomeAt { ready_at, class }
+    }
+
+    pub(super) fn initial_native_retry_class(
+        &self,
+        sandbox: &Sandbox,
+        attempt: u32,
+    ) -> Option<&'static str> {
         (self.config.native_create_retry_enabled
-            && is_provisioning_execution(sandbox)
-            && sandbox.runtime.is_none()
-            && sandbox.work.attempts < 5
-            && sandbox.lifecycle.suspended_runtime.is_none()
-            && sandbox.lifecycle.retirement_archive.is_none()
-            && sandbox.lifecycle.interruption.is_none()
-            && sandbox.lifecycle.home_recovery.is_none()
-            && sandbox.lifecycle.unpublished_recovery.is_none()
-            && sandbox.lifecycle.runtime_update.is_none()
-            && sandbox.lifecycle.runtime_generation_high_water <= 1
-            && sandbox.credential.key_generation == 0
-            && !sandbox.credential.delivered
-            && sandbox.credential.pending.is_none()
-            && sandbox.credential.current.is_none()
-            && native.claim.is_some()
-            && !native.cleaned
-            && native.cleanup.is_none()
-            && !home.released
-            && home.request.policy.is_native_vct()
-            && home.validate(&sandbox.id).is_ok())
+            && attempt < 5
+            && initial_native_home(sandbox).is_some())
         .then_some(
             if sandbox
                 .profile
@@ -156,23 +154,6 @@ impl SandboxWorker {
                 "plain"
             },
         )
-    }
-
-    pub(super) async fn handle_provision_failure(
-        &self,
-        sandbox: Sandbox,
-        failure: WorkerFailure,
-        now: SystemTime,
-        started: tokio::time::Instant,
-    ) -> Result<(), layer2_core::sandbox::SandboxStoreError> {
-        // Readiness has already consumed seconds. A shortened delay must start
-        // at observation completion, never at the stale worker claim timestamp.
-        let observed_at = if self.native_retry_class(&sandbox, &failure).is_some() {
-            rounded_observation(now + started.elapsed())
-        } else {
-            now
-        };
-        self.handle_failure(sandbox, failure, observed_at).await
     }
 
     #[cfg(test)]
@@ -190,12 +171,38 @@ impl SandboxWorker {
     }
 }
 
+fn initial_native_home(sandbox: &Sandbox) -> Option<&layer2_core::sandbox::SandboxHome> {
+    let home = sandbox.lifecycle.home.as_deref()?;
+    let native = home.native_pool.as_deref()?;
+    (is_provisioning_execution(sandbox)
+        && sandbox.runtime.is_none()
+        && sandbox.lifecycle.suspended_runtime.is_none()
+        && sandbox.lifecycle.retirement_archive.is_none()
+        && sandbox.lifecycle.interruption.is_none()
+        && sandbox.lifecycle.home_recovery.is_none()
+        && sandbox.lifecycle.unpublished_recovery.is_none()
+        && sandbox.lifecycle.runtime_update.is_none()
+        && sandbox.lifecycle.runtime_generation_high_water <= 1
+        && sandbox.credential.key_generation == 0
+        && !sandbox.credential.delivered
+        && sandbox.credential.pending.is_none()
+        && sandbox.credential.current.is_none()
+        && native.claim.is_some()
+        && !native.cleaned
+        && native.cleanup.is_none()
+        && !home.released
+        && home.request.policy.is_native_vct()
+        && home.validate(&sandbox.id).is_ok())
+    .then_some(home)
+}
+
 fn is_provisioning_execution(sandbox: &Sandbox) -> bool {
     sandbox.in_flight_operation().is_some_and(|lease| {
         lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
     })
 }
 
+#[cfg(test)]
 fn rounded_observation(observed: SystemTime) -> SystemTime {
     // Durable due times have whole-second precision. Round up so truncation
     // cannot turn a one-second delay into an immediate scheduler retry.
@@ -204,16 +211,6 @@ fn rounded_observation(observed: SystemTime) -> SystemTime {
         .unwrap_or_default();
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(elapsed.as_secs() + u64::from(elapsed.subsec_nanos() > 0))
-}
-
-pub(super) fn native_retry_published(class: Option<&'static str>) {
-    if let Some(class) = class {
-        metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
-        tracing::info!(
-            class,
-            "Initial native readiness retry published; original Claim retained"
-        );
-    }
 }
 
 #[cfg(test)]

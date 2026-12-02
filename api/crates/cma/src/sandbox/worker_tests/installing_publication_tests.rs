@@ -177,11 +177,6 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                             actions: harness.actions.clone(),
                         }),
                         registry: harness.registry.clone(),
-                        updates: DurableAgentUpdateRecorder::new(store.clone()),
-                        operations: AgentOperationService::new(
-                            store.clone(),
-                            harness.registry.clone(),
-                        ),
                     },
                     SandboxWorkerConfig::new(
                         holder,

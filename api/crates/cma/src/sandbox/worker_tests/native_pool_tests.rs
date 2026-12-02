@@ -393,8 +393,6 @@ fn worker_with_config(
                 actions: harness.actions.clone(),
             }),
             registry: harness.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
         config,
     )

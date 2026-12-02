@@ -55,8 +55,6 @@ pub(super) async fn start(
                 workspace_worker.clone(),
             )),
             registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
         SandboxWorkerConfig::new(
             "ticket19-sandbox",

@@ -106,14 +106,6 @@ impl WorkerFailure {
     }
 }
 
-pub(super) fn claimed_fence(agent: &Agent, holder: &str) -> Result<u64, SandboxStoreError> {
-    agent
-        .operation_lease()
-        .filter(|lease| lease.owner_member == holder)
-        .map(|lease| lease.op_fence)
-        .ok_or(SandboxStoreError::Conflict)
-}
-
 pub(super) fn validate_lineage(
     agent: &Agent,
     sandbox: &Sandbox,

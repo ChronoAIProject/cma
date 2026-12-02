@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
     SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
-use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{ClientSession, Collection, IndexModel};
 

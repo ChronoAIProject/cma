@@ -115,6 +115,7 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
             PhaseBError::RetryAfter(_) => scoped,
             PhaseBError::Fatal => !scoped,
             PhaseBError::CustodyLost => false,
+            PhaseBError::RetryNativeHomeAt { .. } => false,
         });
         let row = sandboxes
             .find_one(doc! {"_id": ctx.sandbox_id.as_str()})
