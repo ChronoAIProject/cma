@@ -49,6 +49,22 @@ export function useFocusRecovery<K extends string>({
 
   useLayoutEffect(() => {
     committedKeys.current = keys;
+    const track = (root: HTMLElement, target: EventTarget | null) => {
+      if (
+        !(target instanceof HTMLElement) ||
+        target === root.ownerDocument.body ||
+        target === root.ownerDocument.documentElement
+      )
+        return;
+      owner.current = undefined;
+      if (!root.contains(target)) return;
+      for (const [key, item] of items.current) {
+        if (committedKeys.current.includes(key) && item.contains(target)) {
+          owner.current = { key, element: target, order: committedKeys.current };
+          return;
+        }
+      }
+    };
     recover.current = () => {
       const root = binding.current?.root;
       const previous = owner.current;
@@ -99,7 +115,9 @@ export function useFocusRecovery<K extends string>({
       root.focus();
     };
     const root = active ? rootRef.current : null;
-    if (binding.current?.root === root) {
+    if (root && binding.current?.root === root) {
+      // A newly mounted input can autofocus before its row has committed.
+      if (!owner.current) track(root, root.ownerDocument.activeElement);
       recover.current();
       return;
     }
@@ -107,24 +125,8 @@ export function useFocusRecovery<K extends string>({
     releaseBinding();
     if (!root) return;
     const document = root.ownerDocument;
-    const track = (target: EventTarget | null) => {
-      if (
-        !(target instanceof HTMLElement) ||
-        target === document.body ||
-        target === document.documentElement
-      )
-        return;
-      owner.current = undefined;
-      if (!root.contains(target)) return;
-      for (const [key, item] of items.current) {
-        if (committedKeys.current.includes(key) && item.contains(target)) {
-          owner.current = { key, element: target, order: committedKeys.current };
-          return;
-        }
-      }
-    };
-    track(document.activeElement);
-    const onFocusIn = (event: FocusEvent) => track(event.target);
+    track(root, document.activeElement);
+    const onFocusIn = (event: FocusEvent) => track(root, event.target);
     document.addEventListener('focusin', onFocusIn);
     const observer = new MutationObserver(() => recover.current());
     observer.observe(root, {

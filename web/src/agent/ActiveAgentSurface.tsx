@@ -254,7 +254,8 @@ export function ActiveAgentSurface({
           parentSandbox={parentSandbox}
           readOnly={readOnly}
           actionsBusy={commandPending || !controlReady}
-          busy={status !== 'ready' || commandPending || state.historyLoading === true}
+          requestPending={commandPending}
+          historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
           onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
           title={title}
@@ -266,7 +267,6 @@ export function ActiveAgentSurface({
           taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
           headingRef={headingRef}
           viewerId={viewerId}
-          branch={readOnly ? undefined : detail.worktree.branch}
           detailsOpen={detailsOpen}
           detailsUnavailable={accessUncertain}
           onDetailsOpenChange={(open) => {
