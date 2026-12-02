@@ -122,7 +122,8 @@ async fn admit_control(
         ),
     };
     let decision = admit(AdmissionState::new(current.sandbox.status), intent);
-    if decision == AdmissionDecision::Idempotent {
+    let retirement_replay = operation.request.replays_retirement_stop(&current);
+    if decision == AdmissionDecision::Idempotent || retirement_replay {
         if kind == MajorOpKind::DeleteAgent {
             return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
         }
@@ -131,7 +132,7 @@ async fn admit_control(
             .requested_stop_reason
             .as_ref()
             .or(current.agent.stop_reason.as_ref());
-        return if recorded_reason == reason {
+        return if recorded_reason == reason || retirement_replay {
             Ok((AgentControlResult::Existing(current.agent), Vec::new()))
         } else {
             Err(ApplyError::Domain(
