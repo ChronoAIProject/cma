@@ -54,11 +54,11 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             .last_seq = 10_000;
     }
     let original = store.lock().agent_logs[&creation.agent.id].clone();
-    let mut claim_at = now;
-    for _ in 0..3 {
+    let mut claim_at = SystemTime::now();
+    for attempt in 0..3 {
         let claim = claim_startup(&store, &creation.agent, "worker", claim_at)
             .await
-            .expect("eligible numbered Startup operation");
+            .unwrap_or_else(|| panic!("eligible numbered Startup operation at attempt {attempt}"));
         assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
         assert_eq!(claim.agent.operation_lease(), Some(&claim.lease));
         let current = claim.agent;
