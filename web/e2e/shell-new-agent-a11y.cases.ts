@@ -114,6 +114,9 @@ export function registerNewAgentAccessibilityCases() {
           .getByRole('complementary', { name: 'Application navigation' })
           .getByRole('button', { name: 'New agent', exact: true })
           .click();
+        await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeHidden();
+        await expect(page.getByRole('textbox', { name: 'Your task', exact: true })).toBeFocused();
+        await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
         await assertNewAgentCommandSemantics(page);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeHidden();
@@ -136,5 +139,51 @@ export function registerNewAgentAccessibilityCases() {
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });
+  }
+
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL New agent moves keyboard focus from Agents to the composer at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        const boundary = new LocalStartup();
+        await boundary.route(page, baseURL!);
+        await routePolicy(page);
+        await page.route('**/api/v1/agents/provenance?*', (route) =>
+          route.fulfill({ json: { items: [] } }),
+        );
+        await page.goto('/agents');
+        const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+        await expect(
+          inventory.getByText('No Agents match this scope and these filters.'),
+        ).toBeVisible();
+        await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
+
+        const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+        if (width === 390) {
+          await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
+          await expect(drawer).toBeVisible();
+        }
+        const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+        await sidebar.getByRole('button', { name: 'Hide navigation', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(sidebar.getByRole('button', { name: 'New agent', exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+
+        await expect(page).toHaveURL(new URL('/agent-manager', baseURL).href);
+        await expect(drawer).toHaveCount(0);
+        const composer = page.getByRole('textbox', { name: 'Your task', exact: true });
+        await expect(composer).toBeFocused();
+        await page.keyboard.type('Draft task');
+        await expect(composer).toHaveValue('Draft task');
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+      });
+    }
   }
 }
