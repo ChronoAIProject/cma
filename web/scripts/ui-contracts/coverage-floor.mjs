@@ -4,7 +4,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { contracts, loadInventory, migrated, validateInventory } from './inventory.mjs';
+import {
+  browserConfigs,
+  browserCoordinates,
+  contracts,
+  loadInventory,
+  migrated,
+  validateInventory,
+} from './inventory.mjs';
 import { loadUiDescriptors } from './load.mjs';
 
 export function loadCoverageBaseline(
@@ -94,6 +101,11 @@ export function verifyCoverageFloor(base, current = contracts) {
         );
       }
     }
+  }
+  for (const config of browserConfigs(previous)) {
+    const currentCases = browserCoordinates(config, current);
+    for (const key of browserCoordinates(config, previous).keys())
+      assert.ok(currentCases.has(key), `Removed required browser case: ${key}`);
   }
   const allowances = new Map(previous.exceptions.map((entry) => [entry.id, entry]));
   for (const entry of current.exceptions) {

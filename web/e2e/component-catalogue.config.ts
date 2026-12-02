@@ -10,7 +10,12 @@ export default defineConfig({
   workers: 1,
   forbidOnly: true,
   outputDir: process.env.CMA_CATALOGUE_TEST_OUTPUT ?? 'test-results/component-catalogue',
-  use: { baseURL, browserName: 'chromium', serviceWorkers: 'block' },
+  use: {
+    baseURL,
+    browserName: 'chromium',
+    serviceWorkers: 'block',
+    launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
+  },
   webServer: {
     command: `npm run dev:fixtures -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,

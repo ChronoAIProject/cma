@@ -328,3 +328,121 @@ test("runtime evidence rejects skipped, failed, expected-failure and retried cas
     assert.throws(() => verifyBrowserReport(copy, { root, config, run: true }));
   }
 });
+
+test("requires the shared fixture suites and both Menu motion projects", () => {
+  const suites = [
+    [
+      "e2e/component-catalogue.config.ts",
+      "e2e/component-catalogue.check.ts",
+      "",
+      19,
+    ],
+    ["e2e/form-foundation.config.ts", "e2e/form-foundation.check.ts", "", 3],
+    ["e2e/authorized-query.config.ts", "e2e/authorized-query.check.ts", "", 3],
+    [
+      "e2e/authorized-query.config.ts",
+      "e2e/resource-query-identity.check.ts",
+      "",
+      1,
+    ],
+    [
+      "e2e/structured-validation.config.ts",
+      "e2e/structured-validation.check.ts",
+      "",
+      4,
+    ],
+    [
+      "e2e/migration/s2a-02.config.ts",
+      "e2e/migration/s2a-02.check.ts",
+      "normal-motion",
+      15,
+    ],
+    [
+      "e2e/migration/s2a-02.config.ts",
+      "e2e/migration/s2a-02.check.ts",
+      "reduced-motion",
+      15,
+    ],
+    ["e2e/migration/s2a-03.config.ts", "e2e/migration/s2a-03.check.ts", "", 2],
+    [
+      "e2e/migration/tabs-tooltip-followup.config.ts",
+      "e2e/migration/tabs-tooltip-followup.check.ts",
+      "",
+      3,
+    ],
+  ];
+  for (const [config, spec, project, count] of suites) {
+    const keys = [...browserCoordinates(config).keys()].map((key) =>
+      JSON.parse(key),
+    );
+    assert.ok(
+      keys.filter(([, name, file]) => name === project && file === spec)
+        .length >= count,
+      `Required browser cases: ${config} / ${project} / ${spec}`,
+    );
+  }
+});
+
+test("shared fixture discovery and execution reject missing, disabled and skipped cases", () => {
+  for (const config of new Set(
+    contracts.browserSuites.map((suite) => suite.config),
+  )) {
+    const { report, status } = browserReport(config, false);
+    assert.equal(status, 0);
+    const count = browserCoordinates(config).size;
+    assert.equal(verifyBrowserReport(report, { root, config }), count);
+    const discovered = [];
+    function collect(suite) {
+      for (const spec of suite.specs ?? [])
+        for (const run of spec.tests) discovered.push(run);
+      for (const child of suite.suites ?? []) collect(child);
+    }
+    for (const suite of report.suites) collect(suite);
+    assert.equal(discovered.length, count);
+    for (const run of discovered) run.results = [{ status: "passed" }];
+    assert.equal(
+      verifyBrowserReport(report, { root, config, run: true }),
+      count,
+    );
+    const [first] = discovered;
+    first.results = [];
+    assert.throws(
+      () => verifyBrowserReport(report, { root, config, run: true }),
+      /Expected a single attempt/,
+    );
+    first.results = [{ status: "skipped" }];
+    assert.throws(
+      () => verifyBrowserReport(report, { root, config, run: true }),
+      /Contract failed/,
+    );
+    first.expectedStatus = "skipped";
+    assert.throws(
+      () => verifyBrowserReport(report, { root, config }),
+      /Disabled contract case/,
+    );
+    first.expectedStatus = "passed";
+    report.suites.pop();
+    assert.throws(
+      () => verifyBrowserReport(report, { root, config }),
+      /Missing contract case/,
+    );
+  }
+});
+
+test("the coverage floor protects shared fixture titles and motion projects", () => {
+  for (const mutate of [
+    (data) => data.browserSuites.shift(),
+    (data) => data.browserSuites[0].titles.pop(),
+    (data) =>
+      data.browserSuites
+        .find((suite) => suite.projects.length === 2)
+        .projects.pop(),
+  ]) {
+    const changed = structuredClone(contracts);
+    mutate(changed);
+    assert.throws(
+      () => verifyCoverageFloor(contracts, changed),
+      /Removed required browser case/,
+    );
+  }
+});
