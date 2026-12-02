@@ -2,6 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
+import requireActionHandle, { actionEntries } from './scripts/eslint/require-action-handle.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
@@ -76,7 +77,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep}.tsx'],
+    files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [
         'error',
@@ -90,7 +91,7 @@ export default tseslint.config(
       'no-restricted-syntax': [
         'error',
         {
-          selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice)$/] ${manualFieldAria}`,
+          selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice|Toggle)$/] ${manualFieldAria}`,
           message: fieldBindingMessage,
         },
       ],
@@ -131,5 +132,10 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
     plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
+  },
+  {
+    files: actionEntries.map(({ source }) => source),
+    plugins: { cma: { rules: { 'require-action-handle': requireActionHandle } } },
+    rules: { 'cma/require-action-handle': 'error' },
   },
 );
