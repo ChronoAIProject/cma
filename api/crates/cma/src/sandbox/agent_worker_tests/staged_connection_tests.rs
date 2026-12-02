@@ -2,6 +2,7 @@ use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverBackend, ReceiverEffect};
 use super::*;
 use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
 use mongodb::bson::{doc, Document};
 
 async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBackend>) {
@@ -16,14 +17,20 @@ async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBacke
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn eof_before_publication_commit_keeps_recovery_durable() {
-    let (fixture, ready, receiver) = ready_fixture().await;
+    let (mut scope, receiver) = scoped_receiver().await;
+    let probe = Arc::new(ConnectionLossProbe::default());
+    scope.harness.registry = Arc::new(LiveAgentRegistry::default());
+    assert!(scope
+        .harness
+        .registry
+        .install_connection_loss_handler(probe.clone()));
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let ready = fixture.ready("staged-publication").await;
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
     let harness = &fixture.scope.harness;
     let target = Harness::target(&ready);
     let fence = fixture.settled_fence(&ready.id).await;
-    let probe = Arc::new(ConnectionLossProbe::default());
-    assert!(harness
-        .registry
-        .install_connection_loss_handler(probe.clone()));
     let owner = fixture
         .scope
         .coordinator
@@ -114,15 +121,20 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
         tokio::time::timeout(Duration::from_secs(5), entered.notified())
             .await
             .unwrap();
-        let mut changed = ready.clone();
-        changed.title = Some("updated while reconnecting".into());
-        changed.updated_at = rfc3339_at(SystemTime::now() + Duration::from_secs(5));
-        changed.revision += 1;
-        harness
-            .store
-            .save_agent(ready.revision, changed.clone())
-            .await
-            .unwrap();
+        let title = AgentTitle::new("updated while reconnecting").unwrap();
+        let at = rfc3339_at(SystemTime::now() + Duration::from_secs(5));
+        assert_eq!(
+            harness
+                .store
+                .set_user_agent_title(&ready.id, &title, at.clone())
+                .await
+                .unwrap(),
+            SetAgentTitleOutcome::Set
+        );
+        let changed = harness.stored(&ready.id).await;
+        assert_eq!(changed.title.as_deref(), Some(title.as_str()));
+        assert_eq!(changed.updated_at, at);
+        assert_eq!(changed.revision, ready.revision + 1);
         release.notify_one();
         changed
     });
