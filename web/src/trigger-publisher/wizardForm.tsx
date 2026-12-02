@@ -4,7 +4,6 @@ import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { triggerContent } from '../api-client/trigger-authoring/types';
 import { object, text } from '../api-client/schema';
 import type { TriggerContent, TriggerDocument } from '@cma/client';
-import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { createDraftsStore } from '../state/drafts';
 import { formDraftDefaults, useFormDraft } from '../ui/forms/useFormDraft';
 import { structuredResolver, triggerFormStep } from '../ui/forms/structuredResolver';
@@ -158,7 +157,6 @@ export function useWizardForm(
       draft.clearDraft();
       setScope(`trigger:${document.id}:${document.draft_version}`);
     });
-    releaseNavigationGuard();
   }
 
   function discardDraft() {
@@ -166,7 +164,6 @@ export function useWizardForm(
       form.reset({ content: blankContent(), source: emptySourceDraft });
       draft.clearDraft();
     });
-    releaseNavigationGuard();
   }
 
   return {

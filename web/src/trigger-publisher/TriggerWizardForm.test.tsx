@@ -1,7 +1,11 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { releaseNavigationGuard } from '../routing/navigationGuard';
+import {
+  needsNavigationConfirmation,
+  registerNavigationGuard,
+  releaseNavigationGuard,
+} from '../routing/navigationGuard';
 import { clearPersistedOnSignOut } from '../state/persisted';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
 import { publisherFixture } from './fixtures';
@@ -10,6 +14,16 @@ afterEach(() => {
   releaseNavigationGuard();
   clearPersistedOnSignOut();
 });
+
+const unrelatedDestination = { url: '/docs', state: null };
+const triggerDestination = { url: '/triggers/manage/another', state: null };
+
+function protectUnrelatedEditor() {
+  registerNavigationGuard({
+    leaves: (target) => target.url === unrelatedDestination.url,
+    showConfirmation: vi.fn(),
+  });
+}
 
 it('advances on Enter in a field, keeps invalid indexed rows focused, and retries after editing', async () => {
   const fixture = publisherFixture();
@@ -44,6 +58,7 @@ it('advances on Enter in a field, keeps invalid indexed rows focused, and retrie
 });
 
 it('confirms a same-route new Trigger before discarding the local draft', async () => {
+  protectUnrelatedEditor();
   const fixture = publisherFixture();
   const actor = userEvent.setup();
   render(
@@ -51,6 +66,7 @@ it('confirms a same-route new Trigger before discarding the local draft', async 
   );
   const model = await screen.findByRole('textbox', { name: 'Model' });
   await actor.type(model, 'example-model');
+  expect(needsNavigationConfirmation(triggerDestination)).toBe(true);
   await actor.click(screen.getByRole('button', { name: 'New Trigger' }));
   expect(screen.getByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Stay' }));
@@ -58,5 +74,27 @@ it('confirms a same-route new Trigger before discarding the local draft', async 
   await actor.click(screen.getByRole('button', { name: 'New Trigger' }));
   await actor.click(screen.getByRole('button', { name: 'Leave without saving' }));
   expect(await screen.findByRole('textbox', { name: 'Model' })).toHaveValue('');
+  expect(needsNavigationConfirmation(triggerDestination)).toBe(false);
+  expect(needsNavigationConfirmation(unrelatedDestination)).toBe(true);
   expect(fixture.triggers.create).not.toHaveBeenCalled();
+});
+
+it('releases the saved Trigger’s guard while other drafts still require confirmation', async () => {
+  protectUnrelatedEditor();
+  const fixture = publisherFixture();
+  const actor = userEvent.setup();
+  const navigate = vi.fn();
+  render(
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />,
+  );
+  await actor.type(await screen.findByRole('textbox', { name: 'Model' }), 'example-model{Enter}');
+  await actor.click(screen.getByRole('button', { name: 'Next' }));
+  await actor.type(screen.getByRole('textbox', { name: 'title' }), 'Guarded draft');
+  expect(needsNavigationConfirmation(triggerDestination)).toBe(true);
+
+  await actor.click(screen.getByRole('button', { name: 'Save draft' }));
+  await screen.findByText('Draft version 1 saved');
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(needsNavigationConfirmation(triggerDestination)).toBe(false);
+  expect(needsNavigationConfirmation(unrelatedDestination)).toBe(true);
 });
