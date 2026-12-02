@@ -26,6 +26,10 @@ for (const width of [390, 1600]) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await boundary.route(page, baseURL!);
+        // Keep the public visitor anonymous so the auth check does not remount the preview.
+        await page.route('**/auth/session', (route) =>
+          route.fulfill({ status: 401, json: { authenticated: false } }),
+        );
         await page.route('**/api/v1/triggers/public/public_example', (route) => {
           expect(route.request().method()).toBe('GET');
           reads += 1;
