@@ -30,12 +30,7 @@ pub(super) async fn delete_retired_key(
         if rows.next(&mut *session).await.transpose()?.is_some()
             || row.provider_key_id != key
             || generation != Some(current_generation)
-            || connection_ref.is_some_and(|expected| {
-                row.github_route
-                    .as_ref()
-                    .map(|route| route.service_id.as_str())
-                    != Some(expected)
-            })
+            || !row.matches_connection(connection_ref)
         {
             return Err(retirement_authority_error());
         }
