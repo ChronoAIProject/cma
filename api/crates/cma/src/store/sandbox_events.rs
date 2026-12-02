@@ -125,7 +125,36 @@ pub(super) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
+/// Append a validated grant revision using its scoped usage reader.
+pub(super) async fn append_access_grant_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+) -> Result<SandboxEvent, TransactionEventError> {
+    if !matches!(&kind, SandboxEventKind::ServiceAccessRevised { .. }) {
+        return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+    }
+    let event = append_event(store, session, sandbox_id, appended_at, kind, None).await?;
+    super::sandbox_usage::lifecycle_event_for_access_grant(store, session, &event, None).await?;
+    Ok(event)
+}
+
 pub(super) async fn append_with_receipt(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    receipt: Option<Document>,
+) -> Result<SandboxEvent, TransactionEventError> {
+    let event = append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
+    super::sandbox_usage::lifecycle_event(store, session, &event, None).await?;
+    Ok(event)
+}
+
+async fn append_event(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     sandbox_id: &SandboxId,
@@ -201,7 +230,6 @@ pub(super) async fn append_with_receipt(
                 TransactionEventError::Driver(error)
             }
         })?;
-    super::sandbox_usage::lifecycle_event(store, session, &event, None).await?;
     Ok(event)
 }
 
