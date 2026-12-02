@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { OutboundMediaReview } from './OutboundMediaFields';
 import type { OutboundIntent } from './outboundJournal';
@@ -55,7 +56,9 @@ export function PreviousOutboundDelivery({
       <h4>Previous unconfirmed delivery</h4>
       <p>{intent.draft.body.message.text}</p>
       <OutboundMediaReview items={intent.draft.body.message.native_attachments ?? []} />
-      <p role="status">{status.message}</p>
+      <AsyncStatus as="p" live="polite">
+        {status.message}
+      </AsyncStatus>
       <p className="channel-field-hint">Delivery reference: {receipt.delivery_id}</p>
       {error ? <Alert tone="warning">{error}</Alert> : null}
       {status.check ? (

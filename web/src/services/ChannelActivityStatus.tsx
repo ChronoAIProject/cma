@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Button } from '../ui/Button';
+import { focusElement } from '../ui/focus/focusElement';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { ActivityConsumer, ChannelActivityFeed } from './useChannelActivity';
 
@@ -75,7 +76,7 @@ export function ActivityConnection({
           aria-disabled={pending}
           onClick={() => {
             if (pending) return;
-            if (!refresh) status.current?.focus();
+            if (!refresh) focusElement(status.current);
             retry();
           }}
         >

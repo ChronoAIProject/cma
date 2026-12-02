@@ -1,9 +1,10 @@
+import { tabStorage } from './persisted';
 export const preparationDraftPrefix = 'cma:preparation-draft:v1:';
 const marker = 'cma:preparation-draft-owner';
 let isolated = true;
 let cleanupRequired = false;
 
-export function requirePreparationDraftOwner(owner: string, storage: Storage = sessionStorage) {
+export function requirePreparationDraftOwner(owner: string, storage: Storage = tabStorage()) {
   if (!isolated || !owner || storage.getItem(marker) !== owner)
     throw new Error(
       'Preparation draft storage could not be isolated. Restore browser storage and sign in again.',
@@ -13,7 +14,7 @@ export function requirePreparationDraftOwner(owner: string, storage: Storage = s
 export function retainPreparationDraftOwner(owner?: string) {
   if (!owner) cleanupRequired = true;
   try {
-    const storage = sessionStorage;
+    const storage = tabStorage();
     const previous = storage.getItem(marker);
     cleanupRequired ||= previous !== null && previous !== owner;
     if (owner && previous === owner && !cleanupRequired) {

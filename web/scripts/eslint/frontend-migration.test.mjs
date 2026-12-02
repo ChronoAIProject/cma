@@ -23,7 +23,7 @@ test('enforces alt text in directories that opt in to the accessibility rules', 
     image.replace('<img', '<img alt="Example"'),
     [],
   );
-  await expectDiagnostics('src/bots/LintExample.tsx', image, []);
+  await expectDiagnostics('src/bots/BotDetail.tsx', image, []);
 });
 
 test('checks query-key dependencies in the data layer', async () => {
@@ -47,7 +47,7 @@ test.each([
   ['@tanstack/react-query', 'useQuery'],
 ])('blocks page imports of %s %s', async (source, name) => {
   await expectDiagnostics(
-    'src/bots/nested/lintExample.tsx',
+    'src/bots/BotDetail.tsx',
     `export { ${name} as example } from '${source}';`,
     ['no-restricted-imports'],
   );
@@ -120,7 +120,7 @@ test.each([
   ['react-hook-form', 'src/ui/forms/example.ts'],
 ])('enforces the %s boundary on dynamic imports', async (library, owner) => {
   const code = `export const load = () => import('${library}');`;
-  await expectDiagnostics('src/bots/example.ts', code, [
+  await expectDiagnostics('src/bots/model.ts', code, [
     'ui-contracts/no-restricted-dynamic-imports',
   ]);
   await expectDiagnostics(owner, code, []);
@@ -142,4 +142,40 @@ test('permits only the named Query provider at the application root', async () =
     "export const load = () => import('@tanstack/react-query');",
     ['ui-contracts/no-restricted-dynamic-imports'],
   );
+});
+
+test.each([
+  ['no-local-focus-recovery', 'export const show = (button: HTMLButtonElement) => button.focus();'],
+  ['no-local-status-role', 'export const Status = () => <p role="status">Ready</p>;'],
+  ['no-local-abort-controller', 'export const cancel = () => new AbortController();'],
+  [
+    'no-local-visibility-change',
+    "export const watch = (read: () => void) => document.addEventListener('visibilitychange', read);",
+  ],
+  [
+    'no-direct-browser-storage',
+    "export const read = () => window.sessionStorage.getItem('draft');",
+  ],
+])('rejects %s regressions in a completed directory', async (rule, source) => {
+  await expectDiagnostics('src/documents/DocumentTitle.tsx', source, [`ui-contracts/${rule}`]);
+});
+
+test('locks completed patterns in directories that still have other migration work', async () => {
+  await expectDiagnostics(
+    'src/services/nested/example.ts',
+    "export const read = () => sessionStorage.getItem('draft');",
+    ['ui-contracts/no-direct-browser-storage'],
+  );
+  await expectDiagnostics(
+    'src/connections/ConnectionWizard.tsx',
+    'export const cancel = () => new AbortController();',
+    [],
+  );
+});
+
+test('preserves the transport, storage adapter, and fixture boundaries', async () => {
+  const read = "export const read = () => sessionStorage.getItem('draft');";
+  await expectDiagnostics('src/agent/transport/example.ts', read, []);
+  await expectDiagnostics('src/state/example.ts', read, []);
+  await expectDiagnostics('src/documents/Example.test.tsx', read, []);
 });

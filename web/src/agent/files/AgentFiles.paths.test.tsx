@@ -126,7 +126,9 @@ it.each(['denied', 'missing'] as const)(
     await user.click(await screen.findByRole('button', { name }));
     await user.click(screen.getByRole('button', { name: 'Copy path' }));
     expect(
-      await screen.findByText('Could not copy. Select the full path above and copy it manually.'),
+      await within(screen.getByRole('region', { name: 'File preview' })).findByText(
+        'Could not copy. Select the full path above and copy it manually.',
+      ),
     ).toBeVisible();
     expect(within(screen.getByLabelText('Selected file')).getByText(`/home/${path}`)).toBeVisible();
     expect(files.write).not.toHaveBeenCalled();
