@@ -68,7 +68,6 @@ pub(super) use support::WorkerFailure;
 const DEFAULT_LEASE: Duration = Duration::from_secs(18 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
-const DEFAULT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(17 * 60);
 const CREATE_COMPLETION_ADMISSION_SLOTS: usize = 32;
 const CREATE_COMPLETION_ADMISSION_TIMEOUT: Duration = Duration::from_millis(250);
 
@@ -107,7 +106,6 @@ pub(crate) struct AgentWorkerConfig {
     pub lease_duration: Duration,
     pub retry_delay: Duration,
     pub open_timeout: Duration,
-    pub sign_in_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
     command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
@@ -133,7 +131,6 @@ impl AgentWorkerConfig {
             lease_duration: DEFAULT_LEASE,
             retry_delay: DEFAULT_RETRY,
             open_timeout: DEFAULT_OPEN_TIMEOUT,
-            sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
             parent_readiness: None,
             command_wake: None,
         }
