@@ -153,7 +153,10 @@ pub(in crate::store) async fn activate(
                 {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
             ]},
         },
-        doc! {"$set":{"record.lifecycle.runtime_image_origin": origin}},
+        doc! { "$set": {
+            "document_schema_version": super::work_schema::MANAGED_MACHINE_ORIGIN_VERSION,
+            "record.lifecycle.runtime_image_origin": origin,
+        } },
     )
     .await
     .map_err(|error| match error {
