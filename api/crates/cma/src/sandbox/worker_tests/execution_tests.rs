@@ -13,6 +13,8 @@ use layer3_adapter::RuntimeObservation;
 mod b2_mongo_contracts;
 #[path = "execution_tests/create_receiver.rs"]
 mod create_receiver;
+#[path = "execution_tests/k1_cold.rs"]
+pub(super) mod k1_cold;
 
 #[derive(Clone)]
 struct LoseMutationReply {
