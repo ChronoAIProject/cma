@@ -39,9 +39,7 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             let at = crate::now_rfc3339();
             let release = self.capture_released_runtime();
-            let command = revival(&current, &at);
-            let lease = revival_lease(&current, &at)?;
-            let application = apply_sandbox_lifecycle_command(current, &command, lease)?;
+            let application = plan_revival(current, &at)?;
             let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
                 sandbox,
@@ -100,11 +98,7 @@ pub fn validate_command_revival_transition(
         expected_revision,
         sandbox,
         event: expected_event,
-    } = apply_sandbox_lifecycle_command(
-        current.clone(),
-        &revival(current, at),
-        revival_lease(current, at)?,
-    )?
+    } = plan_revival(current.clone(), at)?
     else {
         return Err(SandboxStoreError::Conflict);
     };
@@ -112,6 +106,26 @@ pub fn validate_command_revival_transition(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+fn plan_revival(
+    current: Sandbox,
+    at: &str,
+) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
+    let command = revival(&current, at);
+    let lease = revival_lease(&current, at)?;
+    let fresh = lease.is_some();
+    let mut application = apply_sandbox_lifecycle_command(current, &command, lease)?;
+    if let (true, SandboxLifecycleCommandApplication::Commit { sandbox, .. }) =
+        (fresh, &mut application)
+    {
+        // The shared retained Revive writer reserves the next runtime generation.
+        let generation = sandbox.lifecycle.runtime_generation_high_water;
+        sandbox.lifecycle.runtime_generation_high_water = generation
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+    }
+    Ok(application)
 }
 
 fn revival(current: &Sandbox, at: &str) -> SandboxLifecycleCommand {

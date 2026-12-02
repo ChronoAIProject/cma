@@ -1,6 +1,6 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
-use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
+use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox, SandboxStatus};
 
 #[path = "sandbox_save/operation_phase.rs"]
 pub(in crate::store) mod operation_phase;
@@ -97,6 +97,21 @@ pub(super) async fn apply(
     let seq = previous
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    let saved_event = SandboxEvent {
+        sandbox_id: sandbox.id.clone(),
+        seq,
+        appended_at: event_at.to_owned(),
+        kind: event.clone(),
+    };
+    if revival_receipt.is_some()
+        && current.status == SandboxStatus::Paused
+        && sandbox.status == SandboxStatus::Reviving
+    {
+        store
+            .stage_command_revive(session, &current, &aggregate, sandbox)
+            .await?;
+        return Ok(Receipt::SaveSandbox(saved_event, revival_receipt, None));
+    }
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -169,19 +184,22 @@ pub(super) async fn apply(
         }
         None => None,
     };
-    let event = SandboxEvent {
-        sandbox_id: sandbox.id.clone(),
-        seq,
-        appended_at: event_at.to_owned(),
-        kind: event.clone(),
-    };
     store
         .sandbox_events
-        .insert_one(event_document(&event).map_err(ApplyError::Domain)?)
+        .insert_one(event_document(&saved_event).map_err(ApplyError::Domain)?)
         .session(&mut *session)
         .await
         .map_err(classify_sequence_write)?;
-    crate::store::sandbox_usage::lifecycle_event(store, session, &event, Some(expected_revision))
-        .await?;
-    Ok(Receipt::SaveSandbox(event, revival_receipt, repair_receipt))
+    crate::store::sandbox_usage::lifecycle_event(
+        store,
+        session,
+        &saved_event,
+        Some(expected_revision),
+    )
+    .await?;
+    Ok(Receipt::SaveSandbox(
+        saved_event,
+        revival_receipt,
+        repair_receipt,
+    ))
 }
