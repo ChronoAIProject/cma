@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { ESLint } from 'eslint';
+import tseslint from 'typescript-eslint';
+import { browserCoordinates, guardConfig, loadInventory } from '../ui-contracts/inventory.mjs';
 import { loadMigrationCoverage, loadUiContracts } from '../ui-contracts/load.mjs';
+import noLocalFocusRecovery from './no-local-focus-recovery.mjs';
+import requireActionHandle from './require-action-handle.mjs';
 
 let root;
 let web;
@@ -68,4 +73,81 @@ test('requires an existing browser check and rejects duplicate contract ownershi
   expect(loadUiContracts(web)).toEqual([entry]);
   write('scripts/ui-contract-inventory.json', [entry]);
   expect(() => loadUiContracts(web)).toThrow('Duplicate UI contract');
+});
+
+test('action and focus descriptors reach the active lint guards and the primitive browser runner', async () => {
+  const source = 'src/bots/Example.tsx';
+  const browserSpec = 'migration/s2b-01.check.ts';
+  const descriptor = 'scripts/ui-contracts/s2b-01.json';
+  const contract = {
+    issue: 1,
+    source,
+    browserSpec,
+    scenario: 'The list refreshes',
+    status: 'migrated',
+  };
+  const central = { version: 2, entries: [], exceptions: [] };
+  write(source, '');
+  write(`e2e/${browserSpec}`, '');
+  write(descriptor, [{ ...contract, primitive: 'useAsyncAction' }]);
+  expect(() => loadInventory(web, central)).toThrow('Invalid UI contract');
+
+  const action = { ...contract, primitive: 'useAsyncAction', entry: 'Refresh' };
+  const focus = { ...contract, primitive: 'useFocusRecovery' };
+  write(descriptor, [action, focus]);
+  expect(() => loadInventory(web, central)).toThrow('Missing migration focus coverage');
+  write('scripts/migration-slices/s2b-01.json', [{ source, rules: ['focus'] }]);
+  const data = loadInventory(web, central);
+  expect(browserCoordinates('e2e/ui-primitives.config.ts', data).size).toBe(1);
+  expect(browserCoordinates('e2e/usage.config.ts', data).size).toBe(0);
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
+      ...guardConfig('action', data),
+      ...guardConfig('focus', data),
+      {
+        files: [source],
+        languageOptions: {
+          parser: tseslint.parser,
+          parserOptions: { projectService: false },
+          globals: { document: 'readonly' },
+        },
+        plugins: {
+          'ui-contracts': {
+            rules: {
+              'require-action-handle': requireActionHandle,
+              'no-local-focus-recovery': noLocalFocusRecovery,
+            },
+          },
+        },
+      },
+    ],
+  });
+  const implementation = `
+    import { ActionButton } from '../ui/actions/ActionButton';
+    import { useAsyncAction } from '../ui/actions/useAsyncAction';
+    import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+    export function Refresh({ read }) {
+      useFocusRecovery({});
+      const handle = useAsyncAction({ execute: () => read() });
+      return <ActionButton action={handle} />;
+    }
+  `;
+  async function diagnostics(candidate) {
+    const [result] = await eslint.lintText(candidate, { filePath: source });
+    expect(result.fatalErrorCount).toBe(0);
+    return result.messages.map(({ messageId }) => messageId);
+  }
+  expect(await diagnostics(implementation)).toEqual([]);
+  expect(
+    await diagnostics(
+      implementation.replace('<ActionButton action={handle} />', '<button onClick={read} />'),
+    ),
+  ).toEqual(expect.arrayContaining(['bypass', 'missing']));
+  expect(
+    await diagnostics(
+      implementation.replace('useFocusRecovery({});', 'document.getElementById("field")?.focus();'),
+    ),
+  ).toEqual(['focus']);
 });

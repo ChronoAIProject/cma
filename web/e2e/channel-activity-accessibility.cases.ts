@@ -133,7 +133,7 @@ export function registerChannelActivityAccessibilityCases() {
           await details.focus();
           resume();
           state.hold = undefined;
-          await expect(history).toHaveText('Earlier activity is unavailable in this view.');
+          await expect(history).toHaveText('The recent activity list is limited.');
           await expect(details).toBeFocused();
           await page.keyboard.press('Enter');
           await expect(details.locator('..')).toHaveAttribute('open', '');

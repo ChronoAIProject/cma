@@ -9,6 +9,7 @@ import { Button } from '../ui/Button';
 import { routePath } from '../routing/routes';
 import { PageHeader, type Crumb } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { can, type Denied, type ServiceSession } from './client';
 import { PageStatus } from './data';
 import { ChannelEditor, type Channel } from './ChannelEditor';
@@ -45,7 +46,7 @@ interface EventGatewayProps {
 export function EventGateway(props: EventGatewayProps) {
   const identity = JSON.stringify([props.session.subject, [...props.session.permissions].sort()]);
   return (
-    <RelayCapabilitiesProvider key={identity} denied={props.denied}>
+    <RelayCapabilitiesProvider key={identity} denied={props.denied} session={props.session}>
       <ChannelRegistry {...props} />
     </RelayCapabilitiesProvider>
   );
@@ -183,10 +184,28 @@ function EventGatewayBody({
   };
   const welcome = !creating && !current;
   const welcomeError = welcome && !channels.value ? channels.error : undefined;
+  const sidebarError = welcomeError ? undefined : channels.error;
+  const contentRoot = useRef<HTMLDivElement>(null);
+  const welcomeHeading = useRef<HTMLHeadingElement>(null);
+  const sidebarRoot = useRef<HTMLElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const welcomeRecovery = useFocusRecovery({
+    rootRef: contentRoot,
+    keys: welcomeError ? ['retry'] : [],
+    fallbackRef: welcomeHeading,
+    active,
+  });
+  const sidebarRecovery = useFocusRecovery({
+    rootRef: sidebarRoot,
+    keys: sidebarError ? ['retry'] : [],
+    fallbackRef: refreshButton,
+    active,
+  });
   const sidebar = (
-    <section className="gateway-sidebar" aria-label="Channels">
+    <section ref={sidebarRoot} className="gateway-sidebar" aria-label="Channels">
       <div className="gateway-sidebar__heading">
         <button
+          ref={refreshButton}
           type="button"
           className="navigation-filters__toggle"
           aria-disabled={channels.busy}
@@ -198,9 +217,12 @@ function EventGatewayBody({
         </button>
       </div>
       <PageStatus
-        error={welcomeError ? undefined : channels.error}
+        busy={channels.busy}
+        showSkeleton={false}
+        error={sidebarError}
         errorRevision={channels.errorRevision}
         retry={requestRefresh}
+        retryRef={sidebarRecovery.itemRef('retry')}
       />
       {channels.value && items.length === 0 ? (
         <AsyncStatus
@@ -259,7 +281,7 @@ function EventGatewayBody({
   );
   const createActive = active && creating;
   const content = (
-    <div className="gateway-content" id={contentId}>
+    <div ref={contentRoot} className="gateway-content" id={contentId}>
       {createStarted ? (
         <section className="gateway-detail gateway-detail--create" hidden={!createActive}>
           <PageHeader
@@ -337,6 +359,7 @@ function EventGatewayBody({
             error={welcomeError}
             errorRevision={channels.errorRevision}
             retry={requestRefresh}
+            retryRef={welcomeRecovery.itemRef('retry')}
           />
         </div>
       ) : welcome ? (
@@ -344,6 +367,7 @@ function EventGatewayBody({
           kind="channel"
           onCreate={canCreate ? startCreate : undefined}
           loading={channels.busy && !channels.value}
+          headingRef={welcomeHeading}
         />
       ) : null}
     </div>

@@ -241,10 +241,9 @@ for (const theme of ['light', 'dark'] as const) {
     }, info) => {
       const boundary = new LocalStartup();
       let requests = 0;
-      let releaseRetry!: () => void;
-      const retryReady = new Promise<void>((resolve) => {
-        releaseRetry = resolve;
-      });
+      let phase: 'failure' | 'success' = 'failure';
+      let releaseRetry = () => {};
+      let retryReady: Promise<void> | undefined;
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -262,12 +261,13 @@ for (const theme of ['light', 'dark'] as const) {
         if (pathname.endsWith('/v1/connections'))
           return route.fulfill({ json: { items: [], next_cursor: null } });
         expect(pathname).toBe('/api/event-gateway/v1/channels');
-        if (++requests === 1)
+        requests++;
+        await retryReady;
+        if (phase === 'failure')
           return route.fulfill({
             status: 503,
             json: { detail: 'Channels are temporarily unavailable.' },
           });
-        await retryReady;
         return route.fulfill({ json: { items: [], next_cursor: null } });
       });
 
@@ -298,11 +298,33 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
 
-        await retry.click();
-        await expect.poll(() => requests).toBe(2);
-        await expect(retry).toBeDisabled();
-        releaseRetry();
+        const announcement = page
+          .locator('[data-live-announcer] [aria-live="assertive"]')
+          .getByRole('img', { name: 'Channels are temporarily unavailable.' });
+        const initialId = await announcement.getAttribute('aria-labelledby');
+        for (const result of ['failure', 'success'] as const) {
+          phase = result;
+          retryReady = new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          });
+          const before = requests;
+          await retry.press('Enter');
+          await expect.poll(() => requests).toBe(before + 1);
+          await expect(retry).toHaveAttribute('aria-disabled', 'true');
+          await expect(retry).toBeFocused();
+          await page.keyboard.press('Enter');
+          await page.keyboard.press('Space');
+          expect(requests).toBe(before + 1);
+          releaseRetry();
+          if (result === 'failure') {
+            await expect(retry).toBeEnabled();
+            await expect(retry).toBeFocused();
+            await expect(announcement).toHaveCount(1);
+            await expect(announcement).not.toHaveAttribute('aria-labelledby', initialId!);
+          }
+        }
         await expect(welcome).toBeVisible();
+        await expect(welcome).toBeFocused();
         await expect(error).toHaveCount(0);
         if (width === 390) await expect(navigation).toBeHidden();
         await page.screenshot({
