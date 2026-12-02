@@ -15,6 +15,7 @@ use crate::sandbox::worker::{
     with_fixture_receiver_scope, SandboxReceiverCustody, SandboxWorker,
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -531,7 +532,7 @@ async fn verify_pause_and_revive_on_updated_image(
         paused.retained_runtime_binding().unwrap().runtime_version,
         TARGET
     );
-    verify_same_image_revive(worker, store, custody, &paused, original, TARGET).await;
+    verify_same_image_revive(worker, store, custody, &paused, original, TARGET, &pause).await;
 }
 
 async fn verify_same_image_revive(
@@ -541,11 +542,19 @@ async fn verify_same_image_revive(
     paused: &Sandbox,
     original: &Agent,
     image: &str,
+    previous: &OperationContext,
 ) {
-    let revive = store.admit_updated_sandbox_revive_fixture(paused).await;
-    let reply = in_fixture_placement(
+    let revive = store
+        .admit_updated_sandbox_revive_fixture(
+            paused,
+            &previous.lease.owner_member,
+            previous.owner_epoch,
+        )
+        .await;
+    let reply = retained_fixture_scope(
         store,
         &revive,
+        "2",
         worker.execute_retained_revive(store, &revive, None, custody),
     )
     .await

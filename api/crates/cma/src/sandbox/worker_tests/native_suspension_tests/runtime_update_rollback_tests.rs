@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::worker::SandboxWorkerConfig;
+use crate::sandbox::worker_tests::runtime_image;
 use crate::store::ImageUpdateEffect;
 use layer2_core::sandbox::SandboxEventKind;
 
@@ -21,15 +23,13 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
     let adapter = Arc::new(UpdateRuntime::new(&original, &agent, false));
     let topology = adapter.topology();
     let worker = retained_worker(store.clone(), adapter.clone()).await;
-    let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
-        .await
-        .credentials;
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let effects = || {
         UpdateEffects(NativeImageUpdate::new(
             store.clone(),
             adapter.clone(),
             Arc::new(NoopFundingAdapter),
-            credentials.clone(),
+            harness.credentials.clone(),
             custody.clone(),
             "test".into(),
         ))
@@ -94,8 +94,17 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
 
     let expired = store.expire_image_update_anchor_fixture(&fencing).await;
     let successor = store.take_over_image_update_fixture(&fencing).await;
-    let restarted_worker = retained_worker(store.clone(), adapter.clone()).await;
+    let restarted_worker = SandboxWorker::new(
+        harness.worker_dependencies(store.clone(), adapter.clone(), harness.credentials.clone()),
+        SandboxWorkerConfig::new(
+            &successor.lease.owner_member,
+            "test",
+            runtime_image(),
+            harness.policy.clone(),
+        ),
+    );
     let restarted_effects = effects();
+    assert_ne!(successor.lease.owner_member, first.lease.owner_member);
     assert_eq!(successor.lease.deadline_at_ms, first.lease.deadline_at_ms);
     assert_eq!(successor.keys(), first.keys());
     assert_eq!(
@@ -241,6 +250,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         &paused,
         &agent,
         &target.original.runtime_version,
+        &successor,
     )
     .await;
     assert_eq!(adapter.topology(), topology);
