@@ -186,10 +186,7 @@ impl MongoSandboxStore {
         )>,
         SandboxStoreError,
     > {
-        use super::agent_control_lineage::read_settled_agent_delete;
-        use super::agent_control_transaction::delete::{log_error, paused_finality};
         use super::agent_log_segments::transaction_scope::TransactionScope;
-        use super::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
 
@@ -223,75 +220,16 @@ impl MongoSandboxStore {
             tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(None);
         };
-        let offline = status == AgentStatus::Deleting
-            && snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
-            && snapshot.sandbox.runtime.is_none();
-        let history = if offline {
-            let result = async {
-                let finality = paused_finality(self, &mut transaction, &snapshot).await?;
-                self.settle_child_delete(
-                    &mut transaction,
-                    &AgentControlTarget::from(&snapshot.agent),
-                    &lease,
-                    finality,
-                    &layer2_core::rfc3339_at(now),
-                )
-                .await
-                .map_err(log_error)
-            }
-            .await;
-            match result {
-                Ok((
-                    cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
-                    Some(history),
-                )) => Some(history),
-                Ok(_) => {
-                    tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                    return Ok(None);
-                }
-                Err(error) => {
-                    tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                    return Err(error);
-                }
-            }
-        } else {
-            None
-        };
-        match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed if offline => Ok(None),
-            CommitOutcome::Committed => Ok(Some((
-                snapshot.agent,
-                snapshot.sandbox,
-                snapshot.workspace,
-                snapshot.worktree,
-                lease,
-                status,
-                owner.epoch,
-            ))),
-            CommitOutcome::Retry(_) => Ok(None),
-            CommitOutcome::Unknown(error) if offline => {
-                let (Some(at), Some(history)) = (tx.operation_time(), history.as_ref()) else {
-                    return Err(scoped_unavailable(error));
-                };
-                let settled = read_settled_agent_delete(
-                    self,
-                    &snapshot.agent,
-                    &lease,
-                    doc! {"agent_delete_finality.kind": "offline"},
-                    at,
-                    history,
-                )
-                .await?;
-                if settled {
-                    Ok(None)
-                } else {
-                    Err(scoped_unavailable(error))
-                }
-            }
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                Err(scoped_unavailable(error))
-            }
-        }
+        super::agent_control_transaction::undispatched::finish_claim(
+            self,
+            transaction,
+            snapshot,
+            lease,
+            status,
+            owner.epoch,
+            now,
+        )
+        .await
     }
 
     pub(in crate::store) async fn stage_scoped_agent_control(

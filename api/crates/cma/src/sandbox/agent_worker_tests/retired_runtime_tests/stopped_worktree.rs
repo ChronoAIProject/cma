@@ -221,3 +221,225 @@ async fn remove_after_retirement(fixture: &ScopedDeleteFixture, stopped: &Agent)
         log
     );
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn bootstrap_without_open_settles_stop_and_delete_locally() {
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{
+        AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+    };
+    use mongodb::bson::doc;
+
+    for (ready, reason) in [
+        (false, AgentStopReason::Owner),
+        (true, AgentStopReason::Owner),
+        (true, AgentStopReason::SandboxRetired),
+    ] {
+        let fixture = ScopedDeleteFixture::new().await;
+        let h = &fixture.harness;
+        let source = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        let mut parent = source
+            .store
+            .get_sandbox(&source.workspace.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let operation = "bootstrap-local-control";
+        parent.origin = SandboxOrigin::Lifecycle {
+            operation_id: operation.into(),
+        };
+        parent.profile.content.workspace_profiles =
+            vec![layer2_core::profiles::WorkspaceProfileRef::new(
+                source.workspace.profile.id.clone(),
+                source.workspace.profile.revision,
+            )];
+        parent.profile.digest =
+            layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
+        let mut provisioning = parent.clone();
+        provisioning.status = SandboxStatus::Provisioning;
+        provisioning.runtime = None;
+        provisioning.lifecycle.home = None;
+        provisioning.lifecycle.runtime_generation_high_water = 0;
+        provisioning.credential.current = None;
+        provisioning.credential.delivered = false;
+        let at = rfc3339_at(h.now);
+        provisioning.work.ready_at.clone_from(&at);
+        h.store
+            .admit_sandbox(
+                SandboxAdmission::new(
+                    provisioning,
+                    SandboxAdmissionName::Exact(parent.name.clone()),
+                    4,
+                    at.clone(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut workspace = source.workspace.clone();
+        workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+        let mut preparing = workspace.clone();
+        preparing.status = WorkspaceStatus::Preparing;
+        preparing.resolved_commit = None;
+        preparing.ready_at = None;
+        preparing.work = WorkspaceWorkState::new(at.clone());
+        h.store.create_workspace(preparing).await.unwrap();
+        let origin = AgentOrigin::Lifecycle {
+            operation_id: operation.into(),
+        };
+        let agent = h
+            .store
+            .admit_agent(AgentAdmission {
+                binding: None,
+                created_by: None,
+                owner: workspace.owner.clone(),
+                workspace_id: workspace.id.clone(),
+                agent_id: AgentId::generate(),
+                worktree_id: WorktreeId::generate(),
+                profile: agent_profile(Vec::new()),
+                capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+                title: None,
+                first_message: None,
+                creation_key: format!(
+                    "lifecycle:{}",
+                    layer2_core::profiles::content_digest(&origin).unwrap()
+                ),
+                origin,
+                event_at: at,
+            })
+            .await
+            .unwrap()
+            .creation()
+            .agent
+            .clone();
+        assert!(agent.has_no_runtime_effects());
+        let authority = fixture
+            .coordinator
+            .acquire(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let bucket = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let scope = WorkScope {
+            member_instance_id: &authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[bucket],
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: bucket,
+            placement_revision: scope.placement_revision,
+        };
+        let claim = || {
+            authority.run(
+                h.store
+                    .claim_in(&scope, &candidate, SystemTime::now(), None),
+            )
+        };
+        assert!(claim().await.unwrap().unwrap().is_none());
+        let startup = if ready {
+            let current = h.store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            parent.revision = current.revision + 1;
+            h.store
+                .save_sandbox(current.revision, parent)
+                .await
+                .unwrap();
+            let current = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+            workspace.next_worktree_number = current.next_worktree_number;
+            workspace.revision = current.revision + 1;
+            h.store
+                .save_workspace(current.revision, workspace)
+                .await
+                .unwrap();
+            let claimed = claim()
+                .await
+                .unwrap()
+                .unwrap()
+                .expect("ready startup claim");
+            assert_eq!(
+                authority
+                    .run(h.store.startup_custody(&claimed, None))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                Some(claimed.lease.clone())
+            );
+            Some(claimed)
+        } else {
+            None
+        };
+        h.backend.record_receiver_observations();
+        let before = h.backend.requests().await.len();
+        let current = h.stored(&agent.id).await;
+        h.store
+            .schedule_agent_stop(AgentStopRequest {
+                target: AgentControlTarget::from(&current),
+                reason: reason.clone(),
+                requested_at: layer2_core::now_rfc3339(),
+            })
+            .await
+            .unwrap();
+        if let Some(claimed) = &startup {
+            assert!(authority
+                .run(h.store.startup_custody(claimed, None))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none());
+        }
+        assert!(claim().await.unwrap().unwrap().is_none());
+        let candidate = fixture.candidate(&agent.id).await;
+        fixture.run(&candidate).await;
+        let stopped = h.stored(&agent.id).await;
+        assert_eq!(stopped.status, AgentStatus::Stopped);
+        assert_eq!(stopped.stop_reason, Some(reason));
+        assert!(stopped.has_no_runtime_effects() && stopped.work.is_settled());
+        assert!(stopped.operation_fence() > current.operation_fence());
+        assert_eq!(
+            fixture
+                .row(&agent.id)
+                .await
+                .get_document("agent_stop_finality")
+                .unwrap(),
+            &doc! {"kind": "undispatched"}
+        );
+        let request = AgentDeleteRequest {
+            target: AgentControlTarget::from(&stopped),
+            requested_at: layer2_core::now_rfc3339(),
+        };
+        h.store
+            .schedule_agent_delete(request.clone())
+            .await
+            .unwrap();
+        let candidate = fixture.candidate(&agent.id).await;
+        fixture.run(&candidate).await;
+        let deleted = h.stored(&agent.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert!(deleted.has_no_runtime_effects() && deleted.work.is_settled());
+        assert_eq!(
+            h.store
+                .get_worktree(&agent.worktree_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorktreeStatus::Removed
+        );
+        fixture
+            .assert_deleted_replay_and_history(request, &stopped, &deleted)
+            .await;
+        let logs = h.store.agent_log(&agent.id, 0, 32).await.unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(entry.kind, AgentLogKind::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(h.backend.requests().await.len(), before);
+        assert!(h.backend.open_agent_complete_observations().is_empty());
+        fixture.database.drop().await.unwrap();
+    }
+}

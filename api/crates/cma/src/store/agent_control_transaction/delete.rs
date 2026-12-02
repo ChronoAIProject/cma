@@ -36,6 +36,7 @@ pub(crate) enum ChildDeleteFinality<'a> {
         request: &'a PurgeAgentSlotRequest,
         response: &'a PurgeAgentSlotResponse,
     },
+    Undispatched,
     Offline {
         sandbox_fence: u64,
         materialization_key: Option<&'a str>,
@@ -44,71 +45,7 @@ pub(crate) enum ChildDeleteFinality<'a> {
 
 pub(in crate::store) use super::super::agent_control_lineage::has_settled_agent_delete;
 
-pub(in crate::store) async fn paused_finality<'a>(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    snapshot: &'a ControlSnapshot,
-) -> Result<ChildDeleteFinality<'a>, SandboxStoreError> {
-    let sandbox = scope
-        .find_projected(
-            &store.sandboxes,
-            doc! {
-                "_id": snapshot.sandbox.id.as_str(),
-                "owner": snapshot.agent.owner.as_str(),
-                "revision": number(snapshot.sandbox.revision, "Sandbox revision")?,
-                "status": "paused",
-            },
-            doc! {"op_lease.op_fence": 1},
-        )
-        .await
-        .map_err(unavailable_store)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let sandbox_fence = sandbox
-        .get_document("op_lease")
-        .ok()
-        .and_then(|lease| match lease.get("op_fence") {
-            Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
-            Some(Bson::Int64(fence)) => Some(*fence),
-            _ => None,
-        })
-        .and_then(|fence| u64::try_from(fence).ok())
-        .filter(|fence| *fence > 0)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let materialization_key = snapshot
-        .row
-        .get_document("startup_ready_receipt")
-        .ok()
-        .and_then(|witness| {
-            let proof = witness.get_document("proof").ok()?;
-            if proof.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || proof.get_str("worktree_path").ok()? != snapshot.worktree.path
-            {
-                return None;
-            }
-            proof.get_str("effect_key").ok()
-        })
-        .or_else(|| {
-            // A preempted startup can have materialized its Worktree before
-            // the controller received Open. Its pinned payload is retained.
-            let payload = snapshot.row.get_document("startup_open_payload").ok()?;
-            let resources = payload.get_document("resources").ok()?;
-            let target = resources.get_document("worktree").ok()?;
-            if resources.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || target.get_str("workspace").ok()? != snapshot.workspace.name
-                || target.get_str("name").ok()? != snapshot.worktree.name
-            {
-                return None;
-            }
-            payload.get_str("rt_op_id").ok()
-        });
-    if materialization_key.is_none() && !snapshot.agent.has_no_runtime_effects() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(ChildDeleteFinality::Offline {
-        sandbox_fence,
-        materialization_key,
-    })
-}
+pub(in crate::store) use super::undispatched::paused_finality;
 
 impl MongoSandboxStore {
     pub(crate) async fn finish_active_agent_delete(
@@ -245,6 +182,16 @@ impl MongoSandboxStore {
                     record_bson(response).map_err(SandboxStoreError::Corrupt)?,
                     None,
                 )
+            }
+            ChildDeleteFinality::Undispatched => {
+                if !super::undispatched::qualifies(&snapshot) {
+                    return Ok((TransitionOutcome::Superseded, None));
+                }
+                predicate.insert(
+                    "$expr",
+                    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                );
+                (Bson::Document(doc! {"kind": "undispatched"}), None)
             }
             ChildDeleteFinality::Offline {
                 sandbox_fence,

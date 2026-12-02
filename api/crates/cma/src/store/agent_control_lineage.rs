@@ -134,6 +134,10 @@ pub(in crate::store) fn has_settled_agent_delete(
     {
         return false;
     }
+    if proof.get_str("kind").ok() == Some("undispatched") {
+        return proof.len() == 1
+            && super::agent_control_transaction::undispatched::no_open_record(row, agent);
+    }
     if proof.get_str("kind").ok() == Some("offline") {
         return proof.len() == 2 && proof.get_i64("sandbox_fence").is_ok_and(|fence| fence > 0);
     }
