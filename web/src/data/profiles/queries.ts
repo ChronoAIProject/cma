@@ -1,15 +1,16 @@
 import { skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { ResourcePage } from '../../api/types';
+import { authorityQueryKey } from '../authorityQueryKey';
 import { useQuerySession } from '../queryIdentity';
-import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
+import { useResourceQueryClient } from '../resourceQuery';
 
 type Read<Value> = (signal: AbortSignal) => Promise<Value>;
 
 export function useProfileScope() {
   const session = useQuerySession();
   const cache = useResourceQueryClient();
-  const ownerKey = ['profiles', session.subject ?? null, session.epoch] as const;
-  const lifetime = resourceScopeId(session.signal);
+  const keyFor = (source: object | undefined, ...key: readonly (string | number)[]) =>
+    authorityQueryKey(session.subject, session.epoch, session.signal, source, 'profiles', ...key);
 
   async function read<Value>(signal: AbortSignal, request: Read<Value>) {
     if (!session.ready) throw new DOMException('Profile authority changed.', 'AbortError');
@@ -20,7 +21,8 @@ export function useProfileScope() {
     return value;
   }
 
-  return { cache, ownerKey, lifetime, ready: session.ready, read };
+  const lists = { queryKey: keyFor(undefined, 'list') };
+  return { cache, keyFor, lists, ready: session.ready, read };
 }
 
 export function useProfileRead<Value>(
@@ -34,7 +36,7 @@ export function useProfileRead<Value>(
     // The source and semantic key identify the request within its session.
     // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
-      queryKey: [...scope.ownerKey, scope.lifetime, resourceScopeId(source), ...key],
+      queryKey: scope.keyFor(source, ...key),
       queryFn: enabled ? ({ signal }) => scope.read(signal, request) : skipToken,
       gcTime: 0,
       retry: false,
@@ -59,7 +61,7 @@ export function useProfilePages<Item extends { readonly id: string }>(
   const scope = useProfileScope();
   const query = useInfiniteQuery(
     {
-      queryKey: [...scope.ownerKey, 'list', scope.lifetime, resourceScopeId(source), ...key],
+      queryKey: scope.keyFor(source, 'list', ...key),
       initialPageParam: [] as readonly string[],
       queryFn: scope.ready
         ? ({ signal, pageParam }) =>

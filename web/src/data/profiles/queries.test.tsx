@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { createQueryClient } from '../queryClient';
 import { QueryAuthorityEpoch } from '../queryIdentity';
-import { useProfileRead, useProfilePages } from './queries';
+import { useProfileRead, useProfilePages, useProfileScope } from './queries';
 
 it('withdraws an earlier profile read immediately when the authority epoch changes', async () => {
   const client = {};
@@ -42,28 +42,53 @@ it('withdraws an earlier profile read immediately when the authority epoch chang
   expect(screen.queryByText('earlier revision')).not.toBeInTheDocument();
 });
 
-it('refreshes an active owner catalogue after its list is invalidated', async () => {
+it('invalidates current profile lists across sources while excluding other epochs and detail reads', async () => {
   const client = {};
+  const secondSource = {};
   const cache = createQueryClient();
   const list = vi
     .fn()
     .mockResolvedValueOnce({ items: [{ id: 'before' }] })
     .mockResolvedValueOnce({ items: [{ id: 'after' }] });
+  const otherList = vi.fn(async () => ({ items: [{ id: 'other source' }] }));
+  const olderList = vi.fn(async () => ({ items: [{ id: 'other epoch' }] }));
+  const read = vi.fn(async () => 'profile detail');
 
   function View() {
+    const scope = useProfileScope();
     const { items } = useProfilePages(client, ['owned', 'agent'], list);
-    return <p>{items.map(({ id }) => id).join(' ')}</p>;
+    const { items: second } = useProfilePages(secondSource, ['owned', 'agent'], otherList);
+    useProfileRead(client, ['detail', 'profile'], read);
+    return (
+      <>
+        <p>{items.map(({ id }) => id).join(' ')}</p>
+        <p>{second.map(({ id }) => id).join(' ')}</p>
+        <button onClick={() => void cache.invalidateQueries(scope.lists)}>Refresh lists</button>
+      </>
+    );
+  }
+
+  function OtherEpoch() {
+    useProfilePages(client, ['owned', 'agent'], olderList);
+    return null;
   }
 
   render(
     <QueryClientProvider client={cache}>
       <View />
+      <QueryAuthorityEpoch value={1}>
+        <OtherEpoch />
+      </QueryAuthorityEpoch>
     </QueryClientProvider>,
   );
   expect(await screen.findByText('before')).toBeInTheDocument();
-  await act(() => cache.invalidateQueries({ queryKey: ['profiles', null, 0, 'list'] }));
+  expect(await screen.findByText('other source')).toBeInTheDocument();
+  act(() => screen.getByRole('button', { name: 'Refresh lists' }).click());
   expect(await screen.findByText('after')).toBeInTheDocument();
   expect(screen.queryByText('before')).not.toBeInTheDocument();
+  expect(otherList).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(olderList).toHaveBeenCalledTimes(1);
 });
 
 it('retains a page during a failed continuation and retries the same cursor', async () => {

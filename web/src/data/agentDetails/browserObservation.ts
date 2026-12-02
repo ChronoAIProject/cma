@@ -2,6 +2,8 @@ import { ApiError, type AgentBrowserClient, type BrowserObservation } from '@cma
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
 import { rateLimitDelay } from '../../agent/transport/readRetry';
+import { authorityQueryKey } from '../authorityQueryKey';
+import { useQuerySession } from '../queryIdentity';
 import { useReadVisible } from '../readScope';
 import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
 import { useAgentDetailRequest } from './request';
@@ -63,6 +65,8 @@ export function useBrowserObservation(
   const client = useQueryClient(useResourceQueryClient());
   const visible = useReadVisible(active);
   const readDetail = useAgentDetailRequest(agentId, viewer);
+  const { subject, epoch, signal } = useQuerySession();
+  const owner = viewer ?? subject;
   const observer = useMemo<Observer>(
     () => ({
       id: crypto.randomUUID(),
@@ -76,8 +80,18 @@ export function useBrowserObservation(
     [api, agentId, incarnation, readDetail],
   );
   const queryKey = useMemo(
-    () => ['browser-observation', agentId, incarnation, resourceScopeId(observer)],
-    [agentId, incarnation, observer],
+    () =>
+      authorityQueryKey(
+        owner,
+        epoch,
+        signal,
+        api,
+        'browser-observation',
+        agentId,
+        incarnation,
+        resourceScopeId(observer),
+      ),
+    [owner, epoch, signal, api, agentId, incarnation, observer],
   );
   const queue = useRef(Promise.resolve());
   const query = useQuery(
