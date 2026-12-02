@@ -5,7 +5,7 @@ import {
   validGithubConnectionApproval,
   type GithubConnectionApproval,
 } from '../agent/accessRequests';
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 
 export interface AccessDecision {
   readonly key: string;
