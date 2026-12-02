@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, raceWithAbortSignal } from '@cma/client';
+import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { prepareHomeRequestImport, type HomeRequestImport } from '../create/taskDraftImport';
+import { useOriginalRequestRead } from '../data/agentAuxiliary/originalRequest';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import type { RetiredAgentIdentity } from './retiredPresentation';
@@ -23,6 +24,7 @@ export function OriginalRequestReuse({
   readonly identity: RetiredAgentIdentity;
   readonly onImported: () => void;
 }) {
+  const source = useOriginalRequestRead(client, identity);
   const identityKey = JSON.stringify(identity);
   const scope = useMemo(() => ({ client, identityKey }), [client, identityKey]);
   const active = useRef<typeof scope | undefined>(undefined);
@@ -83,7 +85,6 @@ export function OriginalRequestReuse({
       (retry.current?.scope === scope && Date.now() < retry.current.at)
     )
       return;
-    const source = client.readAgentOriginalRequest;
     if (!source) {
       publish({ kind: 'unavailable' });
       return;
@@ -97,9 +98,7 @@ export function OriginalRequestReuse({
       operation.abort();
     }, 120_000);
     try {
-      const result = await raceWithAbortSignal(operation.signal, () =>
-        source(identity.agentId, { signal: operation.signal }),
-      );
+      const result = await source(operation.signal);
       if (!current() || operation.signal.aborted) return;
       if (result.agentId !== identity.agentId)
         throw new Error('The original request did not match this Agent.');
