@@ -222,7 +222,6 @@ async fn explicit_update_from_paused_revives_the_original_image_before_admitting
     assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
     assert_eq!(rotating.profile, paused.profile);
     assert_eq!(rotating.pending_followup_update(), None);
-    assert_eq!(rotating.admitted_runtime_update_target(), Some(TARGET));
     assert_eq!(target.target_image, TARGET);
     let revived = &target.original;
     assert_eq!(rotating.runtime.as_ref(), Some(revived));

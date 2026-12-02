@@ -558,9 +558,18 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_followup_recovery()
     assert_eq!(pinned.target_image, target);
     assert_eq!(Some(&pinned.original), active.runtime.as_ref());
     assert_eq!(pinned.generation, revive.runtime_generation + 1);
+    // The idle cohort is parked under Op 8 with its own next Agent fence.
     let parked = store.get_agent(&settled.id).await.unwrap().unwrap();
     assert_eq!(parked.status, AgentStatus::Paused);
-    assert_eq!(parked.operation_lease(), Some(&update.lease));
+    assert_eq!(parked.revision, settled.revision + 1);
+    let child = parked.operation_lease().unwrap();
+    assert_eq!(child.op_id, update.lease.op_id);
+    assert_eq!(child.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(child.phase, OpExecPhase::Executing);
+    assert_eq!(
+        child.op_fence,
+        settled.operation_lease().map_or(0, |prior| prior.op_fence) + 1
+    );
 
     // A repeated pass after admission is a no-op.
     candidate
