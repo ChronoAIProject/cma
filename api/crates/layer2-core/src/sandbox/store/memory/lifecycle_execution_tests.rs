@@ -6,13 +6,14 @@ use layer3_adapter::{
     WriterState,
 };
 
+use super::super::lifecycle_agent_validation::prepare_paused_agent;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
 use crate::sandbox::store::{
     validate_lifecycle_mutation, SandboxCheckpointAgentGuard, SandboxCheckpointMutation,
-    SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
-    SandboxLifecycleMutation, SandboxMutationGuard,
+    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
+    SandboxMutationGuard,
 };
 use crate::sandbox::{
     AgentLogKind, AgentStatus, SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan,
@@ -258,6 +259,7 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
         let parked = store.get_agent(&original.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
         assert_eq!(parked.revision, original.revision + 1);
+        assert_eq!(parked.operation_fence(), original.operation_fence() + 1);
         assert_eq!(
             parked.conversation.last_seq,
             original.conversation.last_seq + 1
@@ -628,24 +630,13 @@ fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycl
     let changes = agents
         .iter()
         .map(|current| {
-            let mut next = current.clone();
-            next.transition(AgentStatus::Paused, NOW.into(), None)
-                .unwrap();
-            next.conversation.last_seq += 1;
-            let log = AgentLogKind::StatusChanged {
-                from: current.status,
-                to: AgentStatus::Paused,
-            };
+            let change = prepare_paused_agent(current, NOW).unwrap();
             events.push(SandboxEventKind::AgentStatusChanged {
                 agent_id: current.id.clone(),
                 from: current.status,
                 to: AgentStatus::Paused,
             });
-            SandboxLifecycleAgentMutation {
-                expected_revision: current.revision,
-                agent: next,
-                logs: vec![log],
-            }
+            change
         })
         .collect();
     SandboxLifecycleMutation {
