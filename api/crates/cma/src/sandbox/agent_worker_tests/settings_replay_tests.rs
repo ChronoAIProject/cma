@@ -7,7 +7,8 @@ use mongodb::bson::{doc, Document};
 use mongodb::Client;
 
 pub(super) async fn exercise_settings_replay() {
-    let fixture = Fixture::new(test_client().await).await;
+    let mut fixture = Fixture::new(test_client().await).await;
+    install_mongo_worker(&mut fixture);
     let harness = &fixture.harness;
     let admitted = harness.admit("settings-replay", Vec::new()).await;
     assert_eq!(
@@ -33,13 +34,14 @@ pub(super) async fn exercise_settings_replay() {
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    operations
-        .update_settings(&caller, &ready.id, settings.clone())
+    let authority = fixture.authority(&ready).await;
+    authority
+        .run(operations.update_settings(&caller, &ready.id, settings.clone()))
         .await
+        .unwrap()
         .unwrap();
     let target = Harness::target(&ready);
     assert!(harness.registry.resolve(&target).is_some());
-    let authority = fixture.authority(&ready).await;
     harness.registry.detach_owner(&authority.token);
     assert!(harness.registry.resolve(&target).is_none());
     assert_eq!(fixture.reconcile_connections().await, 1);
@@ -267,8 +269,7 @@ pub(super) async fn exercise_lost_open_reply() {
 }
 
 pub(super) async fn exercise_unowned_recording() {
-    let client = test_client().await;
-    let mut fixture = Fixture::new(client.clone()).await;
+    let mut fixture = Fixture::new(test_client().await).await;
     let unowned = fixture.harness.admit("unowned-recording", Vec::new()).await;
     let current = fixture.harness.admit("current-recording", Vec::new()).await;
     for agent in [&unowned, &current] {
@@ -342,7 +343,7 @@ pub(super) async fn exercise_unowned_recording() {
     fixture.harness.registry.detach_owner(&unowned_owner.token);
     fixture.harness.registry.detach_owner(&current_owner.token);
     fixture.harness.registry = registry.clone();
-    install_mongo_worker(&mut fixture, client).await;
+    install_mongo_worker(&mut fixture);
 
     assert_eq!(fixture.reconcile_connections().await, 1);
     assert!(registry.owned_target_is_recording(&unowned_target, &unowned_owner.token));
@@ -357,18 +358,11 @@ pub(super) async fn exercise_unowned_recording() {
     fixture.database.drop().await.unwrap();
 }
 
-pub(super) async fn install_mongo_worker(fixture: &mut Fixture, client: Client) {
+pub(super) fn install_mongo_worker(fixture: &mut Fixture) {
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
-    use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
-    use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
-    use crate::store::agent_ownership::MongoAgentOwnership;
 
     let store = fixture.harness.store.clone();
-    let ownership = Arc::new(
-        MongoAgentOwnership::open(&client, fixture.database.name())
-            .await
-            .unwrap(),
-    );
+    let startup_writes = store.scoped_agent_startup_writes().unwrap();
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -387,12 +381,7 @@ pub(super) async fn install_mongo_worker(fixture: &mut Fixture, client: Client) 
                 controls: worker.mongo_controls(store.clone()),
                 connections: worker.scoped_connections(store.clone()),
             },
-            AgentStartupWrites::new(
-                client,
-                fixture.database.collection("agents"),
-                Arc::new(MongoAgentStartupCustody::new(store)),
-                ownership,
-            ),
+            startup_writes,
             layer3_adapter::codex::CodexConfig::default(),
         )
         .unwrap();
@@ -403,9 +392,8 @@ pub(super) async fn exercise_delete_during_open() {
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::AgentControlResult;
 
-    let client = test_client().await;
-    let mut fixture = Fixture::new(client.clone()).await;
-    install_mongo_worker(&mut fixture, client).await;
+    let mut fixture = Fixture::new(test_client().await).await;
+    install_mongo_worker(&mut fixture);
     let harness = &fixture.harness;
     let agent = harness.admit("delete-during-open", Vec::new()).await;
     let startup = fixture.admitted_lease(&agent.id).await;

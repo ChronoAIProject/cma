@@ -90,7 +90,9 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                     .unwrap();
             }
             let mut sandbox = if name == "instances_paused" {
-                instances::paused_sandbox("sbx_route", "owner-a")
+                instances::runtime_update_tests::retained::reopen::paused_with_retained_home(
+                    instances::paused_sandbox("sbx_route", "owner-a"),
+                )
             } else {
                 agents::sandbox("sbx_route", "owner-a")
             };
