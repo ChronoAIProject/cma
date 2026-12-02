@@ -338,7 +338,8 @@ it('uses one bound preparation view and transfers only the follow-up into the mo
   expect(
     await screen.findByRole('heading', { name: 'Getting its cloud computer ready' }),
   ).toBeVisible();
-  expect(screen.getAllByRole('heading', { name: 'New agent' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Untitled task' })).toHaveLength(1);
+  expect(document.title).toBe('Untitled task · CMA');
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(original);
   expect(screen.getByRole('list', { name: 'Agent setup steps' })).toBeVisible();
   expect(screen.getAllByRole('region', { name: 'Agent provisioning progress' })).toHaveLength(1);
