@@ -2,12 +2,14 @@ use super::*;
 use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::store::{
-    agent_log_segments::startup_failure::MongoAgentStartupCustody, MongoSandboxStore,
+    agent_log_segments::startup_failure::MongoAgentStartupCustody, MongoProfileStore,
+    MongoSandboxStore,
 };
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, Authority, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
     PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::AgentStartupClaim;
 use mongodb::Client;
 
@@ -62,7 +64,8 @@ impl ScopedBootstrap {
         )
         .await
         .unwrap();
-        let bootstrap = BootstrapHarness::with_worker_config(store.clone(), |config| {
+        let profiles = MongoProfileStore::open(&client, &name).await.unwrap();
+        let bootstrap = BootstrapHarness::with_worker_config(store.clone(), &profiles, |config| {
             config
                 .with_ownership(Some(coordinator.clone()))
                 .with_parent_readiness(store.agent_parent_ready.clone())

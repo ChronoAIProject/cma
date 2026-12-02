@@ -1,9 +1,10 @@
 use super::cross_interface_tests::{admitted, authenticated, Route};
 use super::*;
+use layer2_core::profiles::{InMemoryProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::agent_io::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
-    AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+    AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult,
+    SandboxAdmissionStore,
 };
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, TypedFailure};
 use layer3_adapter::{PromptResponse, TurnStopReason};
@@ -18,6 +19,7 @@ mod claims;
 pub(in crate::sandbox::agent_worker_tests) use claims::ScopedBootstrap;
 mod execution;
 mod lifecycle_publication;
+mod profile;
 mod retry_hint_capture;
 mod scheduled_wait;
 
@@ -33,25 +35,39 @@ impl BootstrapHarness {
     }
 
     async fn with_readiness(readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
-        Self::with_store(Arc::new(InMemorySandboxStore::default()), readiness).await
+        Self::with_worker_config(
+            Arc::new(InMemorySandboxStore::default()),
+            &InMemoryProfileStore::default(),
+            |config| match readiness {
+                Some(readiness) => config.with_parent_readiness(readiness),
+                None => config,
+            },
+        )
+        .await
     }
 }
 
 impl<S: FixtureStore> BootstrapHarness<S> {
-    async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
-        Self::with_worker_config(store, |config| match readiness {
-            Some(readiness) => config.with_parent_readiness(readiness),
-            None => config,
-        })
-        .await
-    }
-
     async fn with_worker_config(
         store: Arc<S>,
+        profiles: &dyn WorkspaceProfileStore,
         configure: impl FnOnce(AgentWorkerConfig) -> AgentWorkerConfig,
     ) -> Self {
         let now = SystemTime::now();
-        let original = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        let original = Box::pin(Harness::with_store_services_home_and_workspace(
+            Arc::new(InMemorySandboxStore::default()),
+            Arc::new(EmptyAgentSkillResolver),
+            1,
+            None,
+            true,
+            profile::initial_workspace_id,
+        ))
+        .await;
+        let stamp = rfc3339_at(original.now);
+        let mut ready_workspace = original.workspace.clone();
+        ready_workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+        ready_workspace.profile =
+            profile::publish_workspace_profile(profiles, &ready_workspace, &stamp).await;
         let mut ready_parent = original
             .store
             .get_sandbox(&original.workspace.sandbox_id)
@@ -62,53 +78,39 @@ impl<S: FixtureStore> BootstrapHarness<S> {
             operation_id: OPERATION.into(),
         };
         ready_parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
-            original.workspace.profile.id.clone(),
-            original.workspace.profile.revision,
+            ready_workspace.profile.id.clone(),
+            ready_workspace.profile.revision,
         )];
         ready_parent.profile.digest =
             layer2_core::profiles::content_digest(&ready_parent.profile.content).unwrap();
-        let admitted_at_ms = i64::try_from(
-            now.duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-        )
-        .unwrap();
-        let create = ActiveOpLease::successor(
-            None,
-            format!("create:{}", ready_parent.id),
-            MajorOpKind::ProvisionSandbox,
-            "bootstrap-fixture".into(),
-            admitted_at_ms,
-        )
-        .unwrap();
-        // A numbered Create already owns the bound home even while its runtime is unpublished.
-        ready_parent.hydrate_operation_lease(Some(create));
-        let mut ready_workspace = original.workspace.clone();
-        ready_workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
         let mut parent = ready_parent.clone();
+        profile::seed_memory_create_lease(&mut parent, now);
         parent.status = SandboxStatus::Provisioning;
         parent.runtime = None;
         parent.credential.current = None;
         parent.credential.delivered = false;
         parent.lifecycle.runtime_generation_high_water = 0;
-        parent.work.ready_at = rfc3339_at(original.now);
-        store
-            .admit_sandbox(
-                SandboxAdmission::new(
-                    parent.clone(),
-                    SandboxAdmissionName::Exact(parent.name.clone()),
-                    4,
-                    rfc3339_at(original.now),
-                )
-                .unwrap(),
-            )
+        parent.work.ready_at.clone_from(&stamp);
+        let name = SandboxAdmissionName::Exact(parent.name.clone());
+        let result = store
+            .admit_sandbox(SandboxAdmission::new(parent, name, 4, stamp.clone()).unwrap())
             .await
             .unwrap();
+        let SandboxAdmissionResult::Created(parent) = result else {
+            panic!("expected a fresh bootstrap Sandbox");
+        };
+        assert!(parent.accepts_lifecycle_bootstrap(OPERATION));
+        let lease = parent.operation_lease().unwrap();
+        assert_eq!(
+            ready_workspace.id,
+            profile::cold_workspace_id(lease.effect_keys(parent.id.as_str()))
+        );
+        ready_parent.hydrate_operation_lease(Some(lease.clone()));
         let mut workspace = ready_workspace.clone();
         workspace.status = WorkspaceStatus::Preparing;
         workspace.resolved_commit = None;
         workspace.ready_at = None;
-        workspace.work = WorkspaceWorkState::new(rfc3339_at(original.now));
+        workspace.work = WorkspaceWorkState::new(stamp);
         store.create_workspace(workspace.clone()).await.unwrap();
         let registry = Arc::new(LiveAgentRegistry::default());
         let operations = AgentOperationService::new(store.clone(), registry.clone());
