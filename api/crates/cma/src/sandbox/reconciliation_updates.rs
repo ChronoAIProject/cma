@@ -5,6 +5,7 @@ use layer2_core::sandbox::store::{
     InactivityPauseCause, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
     SandboxStoreError,
 };
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{rfc3339_at, SandboxId};
 use std::time::SystemTime;
 
@@ -17,6 +18,29 @@ impl SandboxReconciler {
         let Some(sandbox) = self.store.get_sandbox(id).await? else {
             return Ok(false);
         };
+        // A Paused update finished its original-image Revive but its Op 8
+        // admission was deferred or lost with the process. Continue the
+        // target that Op 7 retained, whether or not a request is queued.
+        if let Some(target) = sandbox
+            .pending_followup_update()
+            .filter(|_| sandbox.status == SandboxStatus::Active)
+        {
+            self.check_current_sandbox(id)?;
+            let outcome = self
+                .store
+                .schedule_image_rotation(SandboxImageRotationRequest {
+                    sandbox_id: id.clone(),
+                    requested_at: rfc3339_at(now),
+                    expected_runtime_version: target.into(),
+                })
+                .await?;
+            tracing::info!(parent: None,
+                sandbox_id = %id,
+                outcome = ?outcome,
+                "image update follow-up continuation"
+            );
+            return Ok(true);
+        }
         let Some(request) = sandbox
             .runtime_update_request()
             .filter(|request| !request.automatic && request.completed_at.is_none())

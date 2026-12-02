@@ -13,9 +13,13 @@ mod admission;
 mod admission_write;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
+mod followup;
+pub(in crate::store) use followup::ImageUpdateFollowup;
 mod ingress;
 #[cfg(test)]
 mod late_target_tests;
+#[cfg(test)]
+mod manual_ingress;
 #[cfg(test)]
 mod mongo_fixture;
 mod permits;
@@ -26,6 +30,8 @@ mod publication;
 pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 mod recovery;
 pub(in crate::store) use recovery::recovery_quiescence_filter;
+#[cfg(test)]
+mod settled;
 mod terminal;
 
 pub(in crate::store) struct PausedImageUpdate<'a> {
