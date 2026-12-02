@@ -17,6 +17,8 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
+use crate::store::startup_open::{StartupSkillFailure, INVALID_SKILL_PIN};
+use layer2_core::sandbox::AgentEffect;
 
 impl From<AdapterError> for AgentOpenError {
     fn from(error: AdapterError) -> Self {
@@ -85,6 +87,19 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let work = &startup.agent.work;
+        if work.resolved_skills.is_none()
+            && (work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.effect == AgentEffect::MaterializeHome)
+                || work
+                    .cleanup_debt
+                    .iter()
+                    .any(|debt| debt.effect == AgentEffect::MaterializeHome))
+        {
+            return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
+        }
         let mut timing = StartupTiming::new(&startup.agent);
         let conversation_generation = startup
             .agent
@@ -105,10 +120,14 @@ impl AgentOperationClaim {
                 let resolver = &worker.dependencies.skills;
                 let resolve_error = |error| match error {
                     AgentSkillResolutionError::Unavailable(_) => {
-                        PhaseBError::RetryAfter(Duration::from_millis(250))
+                        PhaseBError::RetryAfter(Duration::from_millis(250)).into()
                     }
-                    AgentSkillResolutionError::NotFound(_)
-                    | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
+                    AgentSkillResolutionError::NotFound(_) => {
+                        AgentOpenError::Skill(StartupSkillFailure::NotFound)
+                    }
+                    AgentSkillResolutionError::Invalid(_) => {
+                        AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                    }
                 };
                 let resolved = match &startup.agent.work.resolved_skills {
                     Some(material) => material.clone(),
@@ -117,7 +136,16 @@ impl AgentOperationClaim {
                         .await
                         .map_err(resolve_error)?,
                 };
+                crate::sandbox::validate_skill_selection(
+                    &startup.agent.profile.content.skills,
+                    &resolved,
+                )
+                .map_err(resolve_error)?;
                 let skills = resolver.runtime_skills(&resolved).map_err(resolve_error)?;
+                crate::sandbox::agent_worker::support::mapping::validate_runtime_skills(
+                    &resolved, &skills,
+                )
+                .map_err(|_| AgentOpenError::Skill(StartupSkillFailure::Invalid))?;
                 let home = AgentHomeRequest::new(
                     key.as_str(),
                     options.clone(),
@@ -149,6 +177,9 @@ impl AgentOperationClaim {
             )
             .await
             .map_err(|error| match error {
+                SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
+                    AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                }
                 SandboxStoreError::Conflict => error.into(),
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.

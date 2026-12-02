@@ -2,13 +2,14 @@ use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxEvent, SandboxEventKind, TypedFailure,
-    Worktree, WorktreeStatus,
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxEvent, SandboxEventKind, Worktree,
+    WorktreeStatus,
 };
 use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, Document};
 
 use super::{
-    invalid, Failure, OperationContext, RollbackCause, TransactionScope, SETTLED_OPERATION, WITNESS,
+    invalid, Failure, OperationContext, TransactionScope, RESOLVED_SKILLS, SETTLED_OPERATION,
+    SKILL_FAILURE, WITNESS,
 };
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_integrity::AppendCapacity;
@@ -37,19 +38,11 @@ impl FailedProjection {
         agent: &Agent,
         tree: &Worktree,
         failure: &Failure<'_>,
+        reservation: &Document,
     ) -> Result<Self, ApplyError> {
         let at = &failure.appended_at;
         let mut next = agent.clone();
-        let failure = match failure.cause {
-            RollbackCause::Deadline => TypedFailure {
-                class: "agent_startup_deadline".into(),
-                detail: "The admitted Agent startup deadline elapsed".into(),
-            },
-            RollbackCause::EffectRefused => TypedFailure {
-                class: "agent_startup_refused".into(),
-                detail: "The receiver refused the admitted Agent startup".into(),
-            },
-        };
+        let failure = classification::startup_failure(failure.cause, reservation)?;
         next.fail(failure, at.clone()).map_err(invalid)?;
         next.work.settle(at.clone());
         let mut worktree = tree.clone();
@@ -335,9 +328,13 @@ impl Failure<'_> {
                 if digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()) => {}
             _ => return Ok(None),
         }
+        let pinned_skills = recorded_identity.remove(RESOLVED_SKILLS);
+        recorded_identity.remove(SKILL_FAILURE);
         if &recorded_identity != reservation
             || row.contains_key("startup_open_payload")
             || row.contains_key("startup_open_provenance")
+            || row.contains_key(RESOLVED_SKILLS)
+            || row.contains_key(SKILL_FAILURE)
         {
             return Ok(None);
         }
@@ -352,7 +349,7 @@ impl Failure<'_> {
             ..*self
         };
         let persisted = read_agent(&row)?;
-        let starting = super::notice::starting_agent_for_failed_readback(
+        let mut starting = super::notice::starting_agent_for_failed_readback(
             store,
             scope,
             &row,
@@ -361,7 +358,20 @@ impl Failure<'_> {
             bound_reservation,
         )
         .await?;
-        let mut projection = FailedProjection::new(&starting, &claim.worktree, &original)?;
+        if let Some(pinned) = pinned_skills {
+            let material = deserialize_from_bson(pinned).map_err(invalid)?;
+            if starting
+                .work
+                .resolved_skills
+                .as_ref()
+                .is_some_and(|claimed| claimed != &material)
+            {
+                return Ok(None);
+            }
+            starting.work.resolved_skills = Some(material);
+        }
+        let mut projection =
+            FailedProjection::new(&starting, &claim.worktree, &original, bound_reservation)?;
         let mut expected = projection.witness(&original, bound_reservation)?;
         let Some(event) = witness
             .get("sandbox_event")

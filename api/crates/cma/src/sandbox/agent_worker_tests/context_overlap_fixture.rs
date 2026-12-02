@@ -344,7 +344,9 @@ pub(super) async fn exercise_startup_write_readback() {
                 .update_one(
                     row_filter.clone(),
                     doc! {
-                        "$unset": {"startup_open_payload": "", "startup_open_provenance": ""},
+                        "$unset": {"startup_open_payload": "", "startup_open_provenance": "",
+                            (crate::store::startup_open::RESOLVED_SKILLS): "",
+                            (crate::store::startup_open::RECORD_SKILLS): ""},
                     },
                 )
                 .await

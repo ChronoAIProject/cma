@@ -117,6 +117,7 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
     fixture.run(&candidate).await;
     let failed = harness.stored(&agent.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(failed.work.resolved_skills.as_deref(), Some([].as_slice()));
     assert!(failed.failure.is_some());
     assert_eq!(receiver.count(ReceiverEffect::Purge), 1);
     let settled = harness
