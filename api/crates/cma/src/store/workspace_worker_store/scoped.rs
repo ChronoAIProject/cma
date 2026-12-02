@@ -5,10 +5,7 @@ use crate::store::sandbox_mongo::{commit_transaction, signed, start_transaction,
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_publication::workspace::guard_error;
-use crate::store::workspace_admission::{
-    commit::{legacy_initialize_candidate, operation_binding_matches},
-    ApplyError,
-};
+use crate::store::workspace_admission::{commit::operation_binding_matches, ApplyError};
 use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
@@ -275,7 +272,11 @@ async fn claim_operation(
     let has_binding = row.contains_key("workspace_operation_claim");
     let lease = match row.get("op_lease") {
         None => {
-            if has_binding || !legacy_initialize_candidate(workspace) || work.fence != 1 {
+            if has_binding
+                || !workspace.is_initial_preparation()
+                || workspace.work.attempts != 0
+                || work.fence != 1
+            {
                 return Ok(false);
             }
             // A first-ever work claim proves no split preparation was dispatched.
