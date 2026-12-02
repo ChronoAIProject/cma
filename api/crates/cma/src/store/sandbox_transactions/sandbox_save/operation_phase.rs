@@ -9,7 +9,8 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Document};
 use mongodb::{ClientSession, Collection};
 
@@ -146,14 +147,23 @@ impl MongoSandboxPhases<'_> {
             .filters(ctx, OpExecPhase::FencingRollback, true)
             .map_err(ApplyError::Domain)?;
         if let Some(row) = collection
-            .find_one(rollback)
+            .find_one(rollback.clone())
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
         {
-            return Ok(Confirmed::Replayed(
-                Self::cause(&row).map_err(ApplyError::Domain)?,
-            ));
+            let persisted_cause = Self::cause(&row).map_err(ApplyError::Domain)?;
+            let next = if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage {
+                super::super::atomic_update::prepare_rollback_marker(&row, ctx, persisted_cause)?
+            } else {
+                None
+            };
+            if next.is_some() {
+                return self
+                    .write_rollback_marker(ctx, session, rollback, persisted_cause, next)
+                    .await;
+            }
+            return Ok(Confirmed::Replayed(persisted_cause));
         }
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
@@ -169,17 +179,62 @@ impl MongoSandboxPhases<'_> {
                 } }],
             );
         }
+        let next = if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage {
+            let Some(row) = collection
+                .find_one(ready.clone())
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?
+            else {
+                return Ok(Confirmed::Superseded);
+            };
+            super::super::atomic_update::prepare_rollback_marker(&row, ctx, cause)?
+        } else {
+            None
+        };
+        self.write_rollback_marker(ctx, session, ready, cause, next)
+            .await
+    }
+
+    async fn write_rollback_marker(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+        mut predicate: Document,
+        cause: RollbackCause,
+        next: Option<Sandbox>,
+    ) -> Result<Confirmed<RollbackCause>, ApplyError> {
+        let mut fields = match &next {
+            Some(sandbox) => {
+                predicate.insert(
+                    "revision",
+                    signed(sandbox.revision - 1, "rollback revision")
+                        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+                );
+                sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?
+            }
+            None => Document::new(),
+        };
+        fields.insert(
+            "op_lease.phase",
+            value(&OpExecPhase::FencingRollback).map_err(ApplyError::Domain)?,
+        );
+        fields.insert(CAUSE, value(&cause).map_err(ApplyError::Domain)?);
         let result = self
-            .write_phase_where_in_session(
-                ctx,
+            .write_phase_where_in_session(ctx, session, predicate, doc! { "$set": fields })
+            .await?;
+        if let Some(next) = next
+            .as_ref()
+            .filter(|_| matches!(result, Confirmed::Applied(())))
+        {
+            crate::store::sandbox_usage::save::record_saved(
+                self.store,
                 session,
-                ready,
-                doc! { "$set": {
-                    "op_lease.phase": value(&OpExecPhase::FencingRollback).map_err(ApplyError::Domain)?,
-                    CAUSE: value(&cause).map_err(ApplyError::Domain)?,
-                } },
+                next,
+                next.revision - 1,
             )
             .await?;
+        }
         Ok(match result {
             Confirmed::Applied(()) => Confirmed::Applied(cause),
             Confirmed::Replayed(()) => Confirmed::Replayed(cause),

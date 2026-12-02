@@ -197,6 +197,7 @@ impl Sandbox {
     }
 
     /// Record failure under the exact admitted update without moving its deadline.
+    /// A retained rollback marker without failure evidence can also be repaired.
     pub fn park_failed_runtime_update(
         &mut self,
         failure: TypedFailure,
@@ -205,7 +206,10 @@ impl Sandbox {
     ) -> Result<(), SandboxModelError> {
         if self.admitted_runtime_update_target().is_none()
             || self.in_flight_operation() != Some(lease)
-            || lease.phase != OpExecPhase::Executing
+            || (lease.phase == OpExecPhase::FencingRollback
+                && self
+                    .runtime_update_request()
+                    .is_some_and(|request| request.failure.is_some()))
             || crate::seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid());
