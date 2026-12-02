@@ -1,30 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { IconCloseOutline16 } from './icons';
+import { Dialog, Modal as AriaModal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
-import { usePlateFocus } from './plate';
-import { Presence, presenceAttributes, usePresence, usePresenceExiting } from './Presence';
+import { IconCloseOutline16 } from './icons';
+import { useModalFocus } from './plate';
+import { PresenceExitingContext, usePresenceExiting } from './Presence';
 import './Modal.css';
-
-/**
- * The product's one dialog — the shared style contracts
- *
- * Portalled to `document.body`, which is not a detail: an ancestor that
- * establishes a stacking context leaves sticky page chrome floating above the
- * mask, and no z-index on the dialog can reach past it.
- *
- * The focus trap, the return of focus on close and the Escape route are ours
- * rather than the design's — they are the parts nobody notices are missing
- * until a keyboard user is stranded behind a dialog they cannot leave. This
- * repository had two dialog implementations once and one of them trapped
- * nothing, which is why the machinery lives in `plate.ts` and is called from
- * exactly one place now.
- *
- * **No dialog opens over a dialog.** A surface that must ask something while
- * one is open asks in place of the row's own controls — which is what a
- * destructive confirmation does.
- */
+import './OverlayMotion.css';
 
 interface ModalProps {
   readonly open: boolean;
@@ -71,173 +53,98 @@ export function Modal({
   headless = false,
   placement,
   keepMounted = false,
-  recoverFocusOnContentChange,
-  getReturnFocus,
-  layout,
-}: ModalProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  const content = (
-    <ModalBody
-      presentation={presentation}
-      onClose={onClose}
-      title={title}
-      description={description}
-      footer={footer}
-      dismissible={dismissible}
-      headless={headless}
-      placement={placement}
-      layout={layout}
-      recoverFocusOnContentChange={recoverFocusOnContentChange}
-      getReturnFocus={getReturnFocus}
-      panelRef={panelRef}
-    >
-      {children}
-    </ModalBody>
-  );
-  return keepMounted ? (
-    <RetainedModal open={open} content={content} />
-  ) : (
-    <Presence>
-      {open ? (
-        <ModalBody
-          presentation={presentation}
-          onClose={onClose}
-          title={title}
-          description={description}
-          footer={footer}
-          dismissible={dismissible}
-          headless={headless}
-          placement={placement}
-          layout={layout}
-          recoverFocusOnContentChange={recoverFocusOnContentChange}
-          getReturnFocus={getReturnFocus}
-          panelRef={panelRef}
-        >
-          {children}
-        </ModalBody>
-      ) : null}
-    </Presence>
-  );
-}
-
-function RetainedModal({
-  open,
-  content,
-}: {
-  readonly open: boolean;
-  readonly content: React.ReactElement<React.ComponentProps<typeof ModalBody>>;
-}) {
-  const parentExiting = usePresenceExiting();
-  const { present, exiting } = usePresence(open && !parentExiting);
-  return (
-    <ModalBody
-      {...content.props}
-      hidden={!present}
-      data-presence={exiting ? 'exiting' : 'visible'}
-    />
-  );
-}
-
-/**
- * Split from `Modal` so the focus hook runs only while the dialog is open.
- *
- * Hooks cannot be called conditionally, and a trap armed on a closed dialog
- * would steal focus from the page behind it.
- */
-function ModalBody({
-  onClose,
-  presentation,
-  title,
-  description,
-  children,
-  footer,
-  dismissible,
-  headless,
-  placement,
-  panelRef,
-  hidden = false,
   recoverFocusOnContentChange = false,
   getReturnFocus,
   layout,
-  'data-presence': presence,
-}: Omit<ModalProps, 'open' | 'headless' | 'dismissible'> & {
-  readonly headless: boolean;
-  readonly dismissible: boolean;
-  readonly panelRef: React.RefObject<HTMLDivElement | null>;
-  readonly 'data-presence'?: 'visible' | 'exiting';
-  readonly hidden?: boolean;
-}) {
-  const exiting = presence === 'exiting';
+}: ModalProps) {
+  const parentExiting = usePresenceExiting();
+  const active = open && !parentExiting;
+  const [hasOpened, setHasOpened] = useState(active);
+  if (active && !hasOpened) setHasOpened(true);
   const close = () => {
-    if (dismissible && !exiting) onClose();
+    if (active && dismissible) onClose();
   };
-  usePlateFocus(
-    panelRef,
-    close,
-    !exiting && !hidden,
-    getReturnFocus,
-    'modal',
-    recoverFocusOnContentChange,
-  );
 
-  useEffect(() => {
-    if (exiting || hidden) return;
-    /*
-     * The page behind a modal does not scroll. Without this the mask stays
-     * put while the page moves under it, which reads as the dialog sliding.
-     */
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [exiting, hidden]);
-
-  return createPortal(
-    <div
-      className="modal"
+  return (
+    <ModalOverlay
+      ref={(element) => {
+        element?.toggleAttribute('inert', !active);
+        if (active) element?.removeAttribute('aria-hidden');
+        else element?.setAttribute('aria-hidden', 'true');
+      }}
+      isOpen={active}
+      isExiting={keepMounted && !active}
+      isDismissable={dismissible}
+      isKeyboardDismissDisabled={!dismissible}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+      data-unopened={hasOpened ? undefined : ''}
+      data-retained-closed={keepMounted && !active ? '' : undefined}
       data-presentation={presentation}
-      role="presentation"
-      hidden={hidden}
-      {...presenceAttributes(exiting)}
     >
-      <div className="modal__mask" aria-hidden="true" onClick={close} />
-      <div
-        className={['modal__card', placement ?? ''].filter(Boolean).join(' ')}
-        data-layout={layout}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        ref={panelRef}
-      >
-        {headless ? (
-          children
-        ) : (
-          <>
-            <div className="modal__content">
-              <div className="modal__header">
-                <h2 className="modal__title">{title}</h2>
-                <Button
-                  size="sm"
-                  placement="modal__close"
-                  aria-label="Close"
-                  icon={<IconCloseOutline16 size={14} />}
-                  disabled={!dismissible}
-                  onClick={close}
-                />
+      <AriaModal>
+        <ModalPanel
+          active={active}
+          restoreOnClose={keepMounted}
+          getReturnFocus={getReturnFocus}
+          recoverFocusOnContentChange={recoverFocusOnContentChange}
+          title={title}
+          placement={placement}
+          layout={layout}
+        >
+          {headless ? (
+            children
+          ) : (
+            <>
+              <div className="modal__content">
+                <div className="modal__header">
+                  <h2 className="modal__title">{title}</h2>
+                  <Button
+                    size="sm"
+                    placement="modal__close"
+                    aria-label="Close"
+                    icon={<IconCloseOutline16 size={14} />}
+                    disabled={!dismissible}
+                    onClick={close}
+                  />
+                </div>
+                {description ? <p className="modal__description">{description}</p> : null}
+                {children === undefined ? null : <div className="modal__body">{children}</div>}
               </div>
-              {description === undefined || description === '' ? null : (
-                <p className="modal__description">{description}</p>
-              )}
-              {children === undefined ? null : <div className="modal__body">{children}</div>}
-            </div>
-            {footer === undefined ? null : <div className="modal__footer">{footer}</div>}
-          </>
-        )}
-      </div>
-    </div>,
-    document.body,
+              {footer === undefined ? null : <div className="modal__footer">{footer}</div>}
+            </>
+          )}
+        </ModalPanel>
+      </AriaModal>
+    </ModalOverlay>
+  );
+}
+
+function ModalPanel({
+  active,
+  restoreOnClose,
+  getReturnFocus,
+  recoverFocusOnContentChange,
+  title,
+  placement,
+  layout,
+  children,
+}: Pick<ModalProps, 'getReturnFocus' | 'title' | 'placement' | 'layout' | 'children'> & {
+  readonly active: boolean;
+  readonly restoreOnClose: boolean;
+  readonly recoverFocusOnContentChange: boolean;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  useModalFocus(panel, active, restoreOnClose, getReturnFocus, recoverFocusOnContentChange);
+  return (
+    <Dialog
+      ref={panel}
+      aria-label={title}
+      className={placement ? `react-aria-Dialog ${placement}` : 'react-aria-Dialog'}
+      data-layout={layout}
+    >
+      <PresenceExitingContext value={!active}>{children}</PresenceExitingContext>
+    </Dialog>
   );
 }

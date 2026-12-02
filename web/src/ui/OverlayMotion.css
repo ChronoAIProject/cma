@@ -1,0 +1,27 @@
+@media (prefers-reduced-motion: no-preference) {
+  :is(.react-aria-ModalOverlay, .menu-popover)[data-entering] {
+    animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
+  }
+
+  :is(.react-aria-ModalOverlay, .menu-popover)[data-exiting]:not([data-unopened]) {
+    animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
+    pointer-events: none;
+  }
+}
+
+@keyframes overlay-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes overlay-exit {
+  from {
+    visibility: visible;
+    opacity: 1;
+  }
+  to {
+    visibility: visible;
+    opacity: 0;
+  }
+}
