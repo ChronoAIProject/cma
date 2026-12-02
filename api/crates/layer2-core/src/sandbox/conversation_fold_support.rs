@@ -55,6 +55,30 @@ pub(super) fn observe_operation(
     Ok(())
 }
 
+/// Retire the uniquely identified delivered queue entry after terminal prompt evidence.
+pub(super) fn prune_completed_queued_message(agent: &mut Agent, turn: u64) {
+    let Some(operation) = agent.conversation.operation.as_ref() else {
+        return;
+    };
+    let AgentOperationIntent::SendMessage { payload_sha256 } = &operation.intent else {
+        return;
+    };
+    if operation.turn_sequence != turn
+        || operation.state != AgentOperationDelivery::ExecutionObserved
+    {
+        return;
+    }
+    let messages = &mut agent.conversation.queued_messages;
+    let mut matching = messages.iter().enumerate().filter(|(_, message)| {
+        message.state == super::QueuedMessageState::Delivered
+            && &message.payload_sha256 == payload_sha256
+            && message.dispatch_fenced_at.as_deref() == Some(operation.dispatch_fenced_at.as_str())
+    });
+    if let (Some((index, _)), None) = (matching.next(), matching.next()) {
+        messages.remove(index);
+    }
+}
+
 fn matching_queued_dispatch(agent: &Agent) -> Result<Option<usize>, AgentConversationError> {
     let Some(operation) = agent.conversation.operation.as_ref() else {
         return Ok(None);

@@ -77,6 +77,56 @@ async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
 }
 
 #[tokio::test]
+async fn identified_terminal_prompt_prunes_only_its_delivered_queue_item() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+    let service = AgentOperationService::new(store.clone(), registry);
+    let first = queue(&service, &agent, "same payload").await;
+    let second = queue(&service, &agent, "same payload").await;
+    let sandbox = publish_active(&store, sandbox).await;
+    let sent = service
+        .dispatch_lifecycle_queued_message(&sandbox, &agent.id, first, LATER.into())
+        .await
+        .unwrap()
+        .agent;
+    let retained = sent.conversation.queued_messages[1].clone();
+    assert_eq!(retained.sequence, second);
+    let generation = sent.conversation.runtime_generation.unwrap();
+    let prompt_id = layer3_adapter::PromptIdentity::new(
+        sent.conversation.conversation_id.as_deref().unwrap(),
+        generation,
+        sent.conversation.active_turn.unwrap(),
+    );
+    DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &agent.id,
+            generation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEndedForPrompt {
+                prompt_id,
+                response: PromptResponse::new(TurnStopReason::EndTurn),
+            },
+            LATEST.into(),
+        )
+        .await
+        .unwrap();
+    let observed = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(observed.status, AgentStatus::Ready);
+    assert_eq!(observed.conversation.queued_messages, vec![retained]);
+    assert_eq!(
+        observed.conversation.operation.unwrap().state,
+        AgentOperationDelivery::ExecutionObserved
+    );
+    assert!(service
+        .dispatch_lifecycle_queued_message(&sandbox, &agent.id, first, LATEST.into())
+        .await
+        .is_err());
+    assert_eq!(inputs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
     let store = Arc::new(InMemorySandboxStore::default());
     let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
