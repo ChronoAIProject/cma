@@ -235,7 +235,9 @@ pub(in crate::store) async fn trusted_summary_and_tail_at_head(
     }) {
         return Ok(None);
     }
-    read_only_summary_and_tail(store, agent, row, session, false, None).await
+    // A pinned snapshot time requires snapshot read concern on both point reads.
+    let snapshot = session.snapshot_time().is_some();
+    read_only_summary_and_tail(store, agent, row, session, snapshot, None).await
 }
 
 pub(in crate::store) async fn trusted_summary(
