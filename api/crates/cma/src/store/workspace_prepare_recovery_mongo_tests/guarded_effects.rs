@@ -375,8 +375,8 @@ async fn workspace_renewal_refuses_a_newer_numbered_fence_under_same_ordinary_cl
                 .unwrap()
     );
     assert_eq!(
-        after.get_document("workspace_operation_claim"),
-        before.0.get_document("workspace_operation_claim")
+        after.get_document("workspace_operation_claim").unwrap(),
+        before.0.get_document("workspace_operation_claim").unwrap()
     );
     f.drop_database().await;
 }
