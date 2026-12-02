@@ -9,6 +9,7 @@ use mongodb::{
 use crate::{Manifest, Release, Result, Runner};
 
 mod backfill;
+mod capture_hold_release;
 mod convergence;
 mod debts;
 mod schema;
@@ -75,7 +76,7 @@ pub async fn manifest(db: &Database) -> Result<Manifest> {
     Ok(Manifest {
         id: MIGRATION_ID,
         prerequisites: &[],
-        definition: "register outbox and stream sequence indexes; converge legacy creation, credential rotation and revive; backfill CRC-32 shard buckets",
+        definition: "register outbox and stream sequence indexes; converge legacy creation, credential rotation and revive; release predecessor checkpoint holds; backfill CRC-32 shard buckets",
         schema_fingerprint: crate::describe(async {
             schema::register(db).await?;
             crate::schema::record(doc! {
