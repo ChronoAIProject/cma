@@ -187,7 +187,8 @@ impl MongoSandboxStore {
             return Ok(Confirmed::Superseded);
         };
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-        let rollback = read_rollback(&row, &target)?;
+        let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let rollback = read_rollback(&row, &target, &sandbox)?;
         let mut predicate = predicate;
         if let Some(deadline) = effect
             .deadline(ctx, rollback.as_ref())
@@ -207,7 +208,6 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Superseded);
             }
         }
-        let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
         let field = effect.field();
         let stored = read_permit(&row, effect)?;
         validate_permit(
@@ -275,9 +275,7 @@ pub(super) fn validate_permit(
     let generation = match effect {
         ImageUpdateEffect::SuspendOriginal
         | ImageUpdateEffect::SuspendRollbackSource
-        | ImageUpdateEffect::StartTarget => {
-            target.original.provision_generation.ok_or_else(conflict)?
-        }
+        | ImageUpdateEffect::StartTarget => target.original_provider_generation(sandbox)?,
         ImageUpdateEffect::SuspendTarget => target.generation,
         ImageUpdateEffect::StartAnchor => {
             rollback
@@ -357,6 +355,7 @@ pub(super) fn reset_permits() -> Document {
 pub(super) fn read_rollback(
     row: &Document,
     target: &ImageUpdateTarget,
+    sandbox: &layer2_core::sandbox::Sandbox,
 ) -> Result<Option<ImageUpdateRollback>, ApplyError> {
     row.get("op_image_update_rollback")
         .map(|value| {
@@ -364,7 +363,9 @@ pub(super) fn read_rollback(
                 .map_err(|error| corrupt(error.to_string()))?;
             if Some(leg.generation) != target.generation.checked_add(1)
                 || leg.deadline_at_ms <= 0
-                || !leg.target_finality.matches(target)
+                || !leg
+                    .target_finality
+                    .matches(target, target.original_provider_generation(sandbox)?)
                 || !closed_target_launch_matches(row, &leg.target_finality.closed_launch)?
             {
                 return Err(corrupt("invalid image rollback reservation".into()));

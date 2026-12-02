@@ -11,6 +11,7 @@ use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::{doc, Bson, Document};
 
 mod receiver_dispatch;
+mod rollback_marker;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

@@ -15,6 +15,12 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     for _ in 0..WORK_RETRY_EXTERNAL_BUDGET {
         fixture.step(&admitted.id, now, TARGET).await;
     }
+    let (attempt, due) = fixture.retry_state(&admitted.id).await;
+    assert_eq!(attempt, WORK_RETRY_EXTERNAL_BUDGET);
+    let due = due.expect("the last refusal must schedule a retry") + Duration::from_millis(1);
+    if let Ok(wait) = due.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
+    }
     let incumbent = fixture.context(&admitted.id).await;
     let first_ctx = take_over(&fixture, &incumbent, "first-manager").await;
     let first_claim = fixture.stored(&admitted.id).await;
