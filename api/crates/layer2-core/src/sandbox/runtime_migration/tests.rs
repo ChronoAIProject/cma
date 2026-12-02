@@ -386,10 +386,13 @@ async fn supported_admission_is_atomic_fenced_and_replays_after_bundle_removal()
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
             appended_at: at.clone(),
-            events: vec![SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Reviving,
-                to: SandboxStatus::Active,
-            }],
+            events: vec![
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Reviving,
+                    to: SandboxStatus::Active,
+                },
+                SandboxEventKind::Revived,
+            ],
         })
         .await
         .unwrap();
