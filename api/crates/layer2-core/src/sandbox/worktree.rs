@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
+use super::store::AgentSkillResultGuard;
 use super::{SandboxModelError, Workspace, WorkspaceStatus, WorktreeStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +51,7 @@ impl Worktree {
                     workspace.name,
                     self.name
                 )
-            || self.branch != format!("cma/{}", self.name)
+            || !AgentSkillResultGuard::matches_worktree_branch(&self.name, &self.branch)
             || self.base_commit.trim().is_empty()
             || self.revision == 0
         {
@@ -80,5 +81,42 @@ impl Worktree {
         self.status = status;
         self.revision = revision;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{workspace, worktree};
+    use crate::DeterministicKeyTree;
+
+    #[test]
+    fn prerequisites_accept_only_the_worktree_name_and_canonical_open_digest() {
+        let workspace = workspace();
+        let mut worktree = worktree();
+        let effect = DeterministicKeyTree::new("agt_test", "open-operation", 1)
+            .supervisor_operation_key("open_agent_complete");
+        let digest = effect.as_str();
+        worktree.validate_prerequisites(&workspace).unwrap();
+
+        worktree.branch = format!("cma/wt-1-{digest}");
+        worktree.validate_prerequisites(&workspace).unwrap();
+
+        for invalid in [
+            format!("other/wt-1-{digest}"),
+            format!("cma/wt-2-{digest}"),
+            format!("cma/wt-1{digest}"),
+            format!("cma/wt-1-{}", &digest[..63]),
+            format!("cma/wt-1-{digest}0"),
+            format!("cma/wt-1-{}", digest.to_ascii_uppercase()),
+            format!("cma/wt-1-{}g", &digest[..63]),
+            format!("cma/wt-1-{digest}/extra"),
+        ] {
+            worktree.branch = invalid;
+            assert!(
+                worktree.validate_prerequisites(&workspace).is_err(),
+                "accepted an invalid Worktree branch: {}",
+                worktree.branch
+            );
+        }
     }
 }

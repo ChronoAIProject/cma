@@ -106,12 +106,19 @@ impl DurableAgentConnectionLossHandler {
             let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
                 return;
             };
+            // Numbered records retain the last allocated fence after settlement.
+            // Historical records stored the first unused fence instead.
+            let current_fence = match current.operation_fence() {
+                0 => current.work.next_fence.checked_sub(1),
+                fence => Some(fence),
+            };
+            let matches_fence = current_fence.is_some_and(|fence| {
+                fence >= attachment.authority_fence
+                    && next_fence.is_none_or(|expected| fence.checked_add(1) == Some(expected))
+            });
             if candidate.conversation_id != attachment.conversation_id
                 || candidate.runtime_generation != attachment.runtime_generation
-                || current.work.next_fence <= attachment.authority_fence
-                // A newer lifecycle claim owns recovery once the previously
-                // held work completes.
-                || next_fence.is_some_and(|expected| current.work.next_fence != expected)
+                || !matches_fence
             {
                 return;
             }
