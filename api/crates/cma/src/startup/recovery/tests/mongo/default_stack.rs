@@ -9,23 +9,27 @@ use super::{
 
 mod identity;
 
-const CHILD: &str = "CMA_E1_DEFAULT_STACK_CHILD";
-
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn composed_http_create_and_get_use_default_tokio_stack() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .unwrap();
-    if std::env::var_os(CHILD).is_some() {
-        assert!(std::env::var_os("RUST_MIN_STACK").is_none());
-        // Keep both serving and its connection tasks on Tokio workers.
-        let serving = runtime.spawn(Box::pin(crate::startup::serve()));
-        runtime.block_on(serving).unwrap().unwrap();
-    } else {
-        runtime.block_on(Box::pin(exercise_composed_http()));
-    }
+        .unwrap()
+        .block_on(Box::pin(exercise_composed_http()));
+}
+
+fn production_binary() -> std::ffi::OsString {
+    std::env::var_os("CMA_E1_PRODUCTION_BIN")
+        .or_else(|| std::env::var_os("NEXTEST_BIN_EXE_cma"))
+        .unwrap_or_else(|| {
+            // Cargo builds this profile's executable alongside its test targets.
+            let test = std::env::current_exe().unwrap();
+            let profile = test.parent().unwrap().parent().unwrap();
+            profile
+                .join(format!("cma{}", std::env::consts::EXE_SUFFIX))
+                .into_os_string()
+        })
 }
 
 async fn exercise_composed_http() {
@@ -54,13 +58,8 @@ async fn exercise_composed_http() {
     let bind = bind_test_address();
     let origin = format!("http://{bind}");
     let started = Instant::now();
-    let binary = std::env::current_exe().unwrap().into_os_string();
-    let module = module_path!().split_once("::").unwrap().1;
-    let selector = format!("{module}::composed_http_create_and_get_use_default_tokio_stack");
     let mut child = fixture
-        .configured_command(binary, &bind, &inventory_addr, "isolated")
-        .args(["--exact", &selector, "--ignored", "--nocapture"])
-        .env(CHILD, "1")
+        .configured_command(production_binary(), &bind, &inventory_addr, "isolated")
         .env_remove("RUST_MIN_STACK")
         .env("CHRONO_AUTH_MODE", "provider")
         .env("CHRONO_NYXID_BASE_URL", &identity_origin)
