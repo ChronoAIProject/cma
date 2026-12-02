@@ -1,19 +1,3 @@
-:is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-entering] {
-  animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
-}
-
-:is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-exiting]:not([data-unopened]) {
-  animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-entering],
-  :is(.react-aria-ModalOverlay, .menu-popover, .picker__popup)[data-exiting]:not([data-unopened]) {
-    animation: none;
-  }
-}
-
 @keyframes overlay-enter {
   from {
     opacity: 0;
