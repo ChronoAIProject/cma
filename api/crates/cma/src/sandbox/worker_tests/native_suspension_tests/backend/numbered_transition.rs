@@ -1,0 +1,52 @@
+use super::*;
+use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+
+impl NativeBackend {
+    pub(super) async fn prepare_numbered_transition(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> layer3_adapter::Result<RuntimeTransitionPermit> {
+        let rows = self.row.lock().await;
+        let row = rows.as_ref().ok_or_else(absent)?;
+        if row.observation.handle != *handle || row.request != *request {
+            return Err(absent());
+        }
+        let proposed = RuntimeTransitionPermit {
+            runtime: handle.clone(),
+            generation: row.observation.generation,
+            controller_uid: "member-uid".into(),
+            resource_version: self.proof_revision.load(Ordering::SeqCst).to_string(),
+            operation_id: operation_id.to_owned(),
+            action,
+        };
+        let mut permits = self.numbered_permits.lock().unwrap();
+        if let Some((prior, source)) = permits.get(operation_id) {
+            if *prior != proposed || source != request {
+                return Err(absent());
+            }
+            return Ok(prior.clone());
+        }
+        permits.insert(operation_id.to_owned(), (proposed.clone(), request.clone()));
+        Ok(proposed)
+    }
+
+    pub(super) fn verify_numbered_transition(
+        &self,
+        handle: &RuntimeHandle,
+        source: &ProviderSandboxRequest,
+        permit: &RuntimeTransitionPermit,
+        action: RuntimeTransitionAction,
+    ) -> layer3_adapter::Result<()> {
+        let permits = self.numbered_permits.lock().unwrap();
+        if permit.runtime != *handle
+            || permit.action != action
+            || permits.get(&permit.operation_id) != Some(&(permit.clone(), source.clone()))
+        {
+            return Err(absent());
+        }
+        Ok(())
+    }
+}

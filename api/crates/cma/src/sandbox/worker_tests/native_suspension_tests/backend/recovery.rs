@@ -1,5 +1,12 @@
 use super::*;
 impl NativeBackend {
+    pub async fn lose_process(&self) {
+        let mut rows = self.row.lock().await;
+        let row = rows.as_mut().unwrap();
+        let pod = row.pod.take().expect("original process must exist");
+        self.inner.teardown(&pod).await.unwrap();
+    }
+
     pub async fn lose_object(&self) {
         self.row.lock().await.take();
     }
