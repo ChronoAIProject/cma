@@ -40,6 +40,57 @@ test('shared collection examples respond to keyboard and pointer input', async (
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`Popover stays usable near the viewport edge at ${width}px in ${theme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
+      const card = page.getByRole('dialog', { name: 'Example popover' });
+      const done = card.getByRole('button', { name: 'Done', exact: true });
+      const positioner = page.locator('.popover-positioner').filter({ has: card });
+
+      const openAt = async (top: number) => {
+        await trigger.evaluate(async (element, offset) => {
+          element.focus({ preventScroll: true });
+          window.scrollBy({
+            top: element.getBoundingClientRect().top - offset,
+            behavior: 'instant',
+          });
+          // Let the document dispatch the scroll before opening a scroll-dismissable overlay.
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }, top);
+        await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
+        await page.keyboard.press('Enter');
+        await expect(done).toBeFocused();
+      };
+      const expectUsableCard = async (side: 'top' | 'bottom') => {
+        await expect(positioner).toHaveAttribute('data-placement', side);
+        await expect
+          .poll(async () =>
+            done.evaluate((element) => {
+              const bounds = element.getBoundingClientRect();
+              const x = bounds.left + bounds.width / 2;
+              return [bounds.top + 1, bounds.bottom - 1].every((y) =>
+                element.contains(document.elementFromPoint(x, y)),
+              );
+            }),
+          )
+          .toBe(true);
+      };
+
+      await openAt(18);
+      await expectUsableCard('bottom');
+      await page.setViewportSize({ width, height: 640 });
+      await expectUsableCard('bottom');
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await openAt(240);
+      await expectUsableCard('top');
+    });
+
     test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.setViewportSize({ width, height: 900 });
@@ -49,7 +100,8 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const list = page.getByRole('listbox');
+        const popup = page.locator('.picker__popup');
+        const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
@@ -72,10 +124,9 @@ for (const width of [390, 1600]) {
         }
 
         await open();
-        const popup = page.locator('.picker__popup');
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
-        await expect(popup).toHaveCSS('padding-top', '4px');
+        await expect(popup).toHaveCSS('padding-top', '6px');
         const disabled = list.getByRole('option', { name: /Priority/ });
         await expect(disabled).toHaveAttribute('aria-disabled', 'true');
         await expect(disabled).toHaveText('Priority No priorities assigned');

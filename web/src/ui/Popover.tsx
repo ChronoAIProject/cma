@@ -37,6 +37,7 @@ export function Popover({
 }) {
   const root = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const hadCardFocus = useRef(false);
   const pressedInside = useRef<Event | undefined>(undefined);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
@@ -52,7 +53,10 @@ export function Popover({
   useEffect(() => {
     const closing = wasOpen.current && !active;
     wasOpen.current = active;
-    if (!closing || parentExiting) return;
+    if (!closing) return;
+    const ownedFocus = hadCardFocus.current;
+    hadCardFocus.current = false;
+    if (!ownedFocus || parentExiting) return;
     const focused = document.activeElement;
     if (focused === document.body || card.current?.contains(focused)) {
       root.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -106,7 +110,6 @@ export function Popover({
         isNonModal
         shouldCloseOnInteractOutside={(element) => !root.current?.contains(element)}
         placement={side === 'right' ? 'right top' : `${side} ${align}`}
-        shouldFlip={false}
         offset={4}
         containerPadding={12}
         className="popover-positioner"
@@ -121,6 +124,14 @@ export function Popover({
           role="dialog"
           aria-label={label}
           className={cardClassName ? `popover ${cardClassName}` : 'popover'}
+          onFocus={() => {
+            hadCardFocus.current = true;
+          }}
+          onBlur={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+              hadCardFocus.current = false;
+            }
+          }}
         >
           {children}
         </div>
