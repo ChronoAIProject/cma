@@ -258,7 +258,7 @@ pub(super) async fn find_manifest(
 }
 
 pub(super) async fn ensure_indexes(manifests: &Collection<Document>) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(&manifests, manifest_indexes())
+    crate::store::schema::startup_indexes(manifests, manifest_indexes())
         .await
         .map_err(|_| StoreError::Unavailable("checkpoint archive indexes are not usable".into()))?;
     Ok(())

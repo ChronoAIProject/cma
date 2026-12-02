@@ -2,10 +2,12 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceEvidence, QuiescenceProof, RollbackCause,
 };
+#[cfg(test)]
 use crate::store::outbox_debts::{
     DebtResource, DebtWriter, DispatchReservation, GuardRef, Origin, PreparedMintIdentity,
     WriterError,
 };
+#[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
@@ -127,6 +129,7 @@ pub(crate) struct SandboxTerminalWrite {
 impl MongoSandboxPhases<'_> {
     /// Reserve the original create operation's mint before sending its request.
     /// Only a newly reserved result in a confirmed transaction permits dispatch.
+    #[cfg(test)]
     pub(crate) async fn reserve_create_mint(
         &self,
         ctx: &OperationContext,
@@ -386,6 +389,7 @@ impl MongoSandboxPhases<'_> {
         Ok(Confirmed::Replayed(()))
     }
 
+    #[cfg(test)]
     pub(crate) async fn commit_success_phase(
         &self,
         ctx: &OperationContext,
@@ -395,6 +399,7 @@ impl MongoSandboxPhases<'_> {
         self.commit_terminal(&write).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn commit_rollback_phase(
         &self,
         ctx: &OperationContext,
@@ -406,6 +411,7 @@ impl MongoSandboxPhases<'_> {
         self.commit_terminal(&write).await
     }
 
+    #[cfg(test)]
     async fn commit_terminal(
         &self,
         write: &SandboxTerminalWrite,

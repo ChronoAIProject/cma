@@ -74,8 +74,6 @@ mod agent_worktree_recovery;
 mod agent_worktree_recovery_records;
 mod agent_write_coordination;
 pub(crate) use agent_ownership::admission::PUBLISH_CONNECTION_DEADLINE;
-mod member_write_diagnostics;
-pub(crate) use agent_write_coordination::CLEANUP_RETRY_DEADLINE;
 mod agents;
 pub mod auth;
 mod billing_authority;
@@ -86,6 +84,7 @@ pub(crate) mod bots;
 #[cfg(test)]
 mod bots_mongo_integration_tests;
 mod budget;
+mod member_write_diagnostics;
 pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]
 pub(crate) mod budget_test_fixture;

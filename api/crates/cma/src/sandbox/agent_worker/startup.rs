@@ -3,9 +3,9 @@ use layer2_core::sandbox::Agent;
 use layer3_adapter::{AgentOpenRequest, ConversationChannel};
 use tokio::sync::mpsc;
 
-use super::startup_support::{
-    initial_open_request, registry_failure, valid_conversation_id, UPDATE_BUFFER,
-};
+use super::startup_support::UPDATE_BUFFER;
+#[cfg(test)]
+use super::startup_support::{initial_open_request, registry_failure, valid_conversation_id};
 use super::support::{
     adapter_failure, runtime_capabilities, runtime_options, AgentContext, WorkerFailure,
 };

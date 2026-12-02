@@ -13,6 +13,7 @@ pub(crate) use super::live_agent_stopper::DurableAgentControlReceipt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseProofPurpose {
+    #[cfg(test)]
     SettleStop,
     AdmitRestart,
 }
@@ -25,6 +26,7 @@ pub(super) fn parents_permit_close_proof(
     purpose: CloseProofPurpose,
 ) -> bool {
     let workspace_allowed = match purpose {
+        #[cfg(test)]
         CloseProofPurpose::SettleStop => matches!(
             workspace.status,
             WorkspaceStatus::Ready | WorkspaceStatus::Removing

@@ -380,12 +380,12 @@ impl MongoSandboxStore {
         let store = self;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
-        super::sandbox_usage::ensure_indexes(&store).await?;
+        super::sandbox_usage::ensure_indexes(store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;
         super::workspaces::ensure_indexes(&store.workspaces).await?;
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
-        super::agent_access_requests::ensure_indexes(&store).await?;
+        super::agent_access_requests::ensure_indexes(store).await?;
         crate::store::schema::startup_indexes(
             &store.agent_access_tools,
             [mongodb::IndexModel::builder()
@@ -394,7 +394,7 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(|error| unavailable("Agent access tool index", error))?;
-        super::trigger_first_messages::ensure_indexes(&store).await?;
+        super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;
         super::suggestions::ensure_indexes(&store.suggestions).await?;
@@ -402,7 +402,7 @@ impl MongoSandboxStore {
         super::agent_commands::ensure_indexes(&store.agent_commands).await?;
         super::sandbox_controls::ensure_indexes(&store.sandbox_controls).await?;
         super::agent_commands::audit::ensure_indexes(&store.command_authorization_audits).await?;
-        super::resource_access::ensure_indexes(&store).await?;
+        super::resource_access::ensure_indexes(store).await?;
         super::resource_access::ensure_artifact_indexes(&store.agent_artifacts).await?;
         super::sandbox_events::ensure_indexes(&store.sandbox_events).await?;
         super::checkpoints::ensure_indexes(&store.checkpoints).await?;

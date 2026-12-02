@@ -1,6 +1,5 @@
 use layer2_core::sandbox::store::{
     AgentSkillResultGuard, AgentWorkPublicationLineage, AgentWorkPublicationParents,
-    SandboxStoreError,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 #[cfg(test)]
@@ -104,14 +103,6 @@ impl WorkerFailure {
     pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
         self.retryable
     }
-}
-
-pub(super) fn claimed_fence(agent: &Agent, holder: &str) -> Result<u64, SandboxStoreError> {
-    agent
-        .operation_lease()
-        .filter(|lease| lease.owner_member == holder)
-        .map(|lease| lease.op_fence)
-        .ok_or(SandboxStoreError::Conflict)
 }
 
 pub(super) fn validate_lineage(

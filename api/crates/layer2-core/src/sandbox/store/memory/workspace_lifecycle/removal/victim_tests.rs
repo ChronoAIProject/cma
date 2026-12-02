@@ -198,7 +198,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
     );
     assert_eq!(state.workspaces.get(&workspace.id), Some(&workspace));
     assert_eq!(state.worktrees.get(&tree.id), Some(&tree));
-    assert!(state.sandbox_events.get(&parent.id).is_none());
+    assert!(!state.sandbox_events.contains_key(&parent.id));
 
     let mut settled = tree;
     settled.revision += 1;

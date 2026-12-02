@@ -35,7 +35,6 @@ mod connection_retry;
 pub(super) use connection_recovery_progress::same_recovery_observation;
 mod create_completion;
 mod inspection_park;
-mod ledger_retry;
 mod ledger_telemetry;
 mod live_skills;
 mod ownership_pacing;

@@ -109,6 +109,7 @@ pub struct MongoUserDirectoryStore {
 }
 
 impl MongoUserDirectoryStore {
+    #[cfg(test)]
     pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         let database = client.database(database);
         let database = &database;

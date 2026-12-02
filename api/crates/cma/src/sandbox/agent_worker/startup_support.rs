@@ -2,16 +2,23 @@ use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::Agent;
 use layer3_adapter::owner_protocol::TransportAuthority;
-use layer3_adapter::{AdapterError, AgentOpenRequest, AgentProcessAction};
+use layer3_adapter::AdapterError;
+#[cfg(test)]
+use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
-use super::support::{runtime_options, AgentContext, WorkerFailure};
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentRegistryError, LiveAgentTarget};
+use super::support::AgentContext;
+#[cfg(test)]
+use super::support::{runtime_options, WorkerFailure};
+#[cfg(test)]
+use crate::sandbox::live_agents::LiveAgentRegistryError;
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
 
+#[cfg(test)]
 pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
     id.filter(|value| !value.trim().is_empty() && value.len() <= 512)
         .ok_or_else(|| {
@@ -22,6 +29,7 @@ pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, Worker
         })
 }
 
+#[cfg(test)]
 pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
     match error {
         LiveAgentRegistryError::StaleGeneration | LiveAgentRegistryError::NotAttached => {
@@ -33,6 +41,7 @@ pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
     }
 }
 
+#[cfg(test)]
 pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
     AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
