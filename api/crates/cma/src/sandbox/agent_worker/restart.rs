@@ -146,34 +146,6 @@ fn restart_time_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
     Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn restart_retry_cannot_extend_the_original_deadline() {
-        let mut lease = ActiveOpLease::successor(
-            None,
-            "restart".into(),
-            MajorOpKind::RestartAgent,
-            "worker".into(),
-            0,
-        )
-        .unwrap();
-        lease.lease_until_ms = 90_000;
-        assert_eq!(
-            restart_time_remaining(&lease, 44_750),
-            Duration::from_millis(250)
-        );
-        assert!(restart_time_remaining(&lease, 45_000).is_zero());
-        lease.lease_until_ms = 40_000;
-        assert_eq!(
-            restart_time_remaining(&lease, 39_000),
-            Duration::from_secs(1)
-        );
-    }
-}
-
 impl AgentWorker {
     pub(super) async fn run_scoped_restart(
         &self,
@@ -305,5 +277,33 @@ impl AgentWorker {
         };
         self.dependencies.registry.rollback(&attachment);
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_retry_cannot_extend_the_original_deadline() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "restart".into(),
+            MajorOpKind::RestartAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        lease.lease_until_ms = 90_000;
+        assert_eq!(
+            restart_time_remaining(&lease, 44_750),
+            Duration::from_millis(250)
+        );
+        assert!(restart_time_remaining(&lease, 45_000).is_zero());
+        lease.lease_until_ms = 40_000;
+        assert_eq!(
+            restart_time_remaining(&lease, 39_000),
+            Duration::from_secs(1)
+        );
     }
 }

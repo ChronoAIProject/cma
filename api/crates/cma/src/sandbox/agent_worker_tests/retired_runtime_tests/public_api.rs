@@ -141,7 +141,7 @@ async fn public_owner_controls_and_retirement_preserve_provider_finality() {
             .into_iter()
             .find(|value| value.sandbox_id == unrelated_id.as_str())
             .unwrap();
-        let app = router(&harness);
+        let app = router(harness);
         assert_eq!(
             call(&app, &ready, Method::DELETE, "").await,
             StatusCode::CONFLICT
