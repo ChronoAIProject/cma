@@ -9,6 +9,7 @@ use crate::sandbox::workspace_worker::{
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
+    WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult, WorkspaceAdmissionStore,
     WorkspacePreparationCompletion, WorkspaceStore, WorkspaceWorkerStore,
 };
 use layer2_core::sandbox::{Workspace, WorkspaceOrigin, WorkspaceStatus, WorkspaceWorkState};
@@ -124,7 +125,7 @@ async fn owned(
     let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "transfer");
     workspace.id = prepared.workspaces[0].id.clone();
     workspace.profile = prepared.plan.workspaces[0].profile.clone();
-    workspace.origin = WorkspaceOrigin::Manual;
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.name = "workspace".into();
     workspace.path = "/home/cma/workspace".into();
     workspace.source = layer2_core::sandbox::WorkspaceSource::Empty;
@@ -133,11 +134,20 @@ async fn owned(
     workspace.ready_at = None;
     workspace.work = WorkspaceWorkState::new(rfc3339_at(now));
     workspace.work.execution = Some(prepared.plan.execution);
-    harness
+    assert!(workspace.profile_bootstrap_is_ready(&parent));
+    let WorkspaceAdmissionResult::Created(workspace) = harness
         .store
-        .create_workspace(workspace.clone())
+        .admit_workspace(WorkspaceAdmission {
+            binding: None,
+            workspace,
+            kind: WorkspaceAdmissionKind::SandboxProfile,
+            event_at: rfc3339_at(now),
+        })
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected the original prepared Workspace admission");
+    };
     (
         pools,
         parent,
