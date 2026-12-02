@@ -149,3 +149,48 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL keeps unresolved quick message errors at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await expect(page.getByRole('heading', { name: 'What it opens' })).toBeVisible();
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'When someone clicks again' })).toBeFocused();
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'What it says' })).toBeFocused();
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Project notes');
+      await page.getByRole('button', { name: 'Add quick message' }).click();
+      const message = page.getByRole('group', { name: 'Quick message 1' });
+      const name = message.getByLabel('Name', { exact: true });
+      const description = message.getByLabel('Description', { exact: true });
+      const text = message.getByLabel('Message text', { exact: true });
+      await next.press('Enter');
+      await expect(name).toBeFocused();
+      for (const field of [name, description, text])
+        await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await name.fill('First');
+      await expectFieldErrorCleared(name);
+      await expect(description).toHaveAttribute('aria-invalid', 'true');
+      await expect(text).toHaveAttribute('aria-invalid', 'true');
+      await description.fill('Description');
+      await expectFieldErrorCleared(description);
+      await expect(text).toHaveAttribute('aria-invalid', 'true');
+      await text.fill('Message');
+      await expectFieldErrorCleared(text);
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Where it lives' })).toBeFocused();
+      expect(harness.commands).toHaveLength(0);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}

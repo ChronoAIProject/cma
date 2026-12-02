@@ -104,3 +104,34 @@ it('validates the content step independently and reports all fields in the secon
     'quick_messages.1.text': 'Each quick message needs message text within 32,768 bytes.',
   });
 });
+
+it('revalidates dependent quick-message names and keeps unrelated errors', () => {
+  const { result } = renderHook(() => useWizardForm('fixture-owner', undefined, {}, 0));
+  act(() => {
+    result.current.form.setValue('content', {
+      ...blankContent(),
+      quick_messages: [
+        { name: 'Same', description: 'First description', text: 'First text' },
+        { name: 'Same', description: '', text: 'Second text' },
+      ],
+    });
+    expect(result.current.validateCurrentStep(2)).toBe(false);
+  });
+  expect(result.current.errors).toMatchObject({
+    'presentation.title': 'Enter a title of 1 to 120 bytes.',
+    'quick_messages.1.name': 'Give each quick message a different name.',
+  });
+  act(() => {
+    result.current.updateContent((content) => ({
+      ...content,
+      quick_messages: content.quick_messages?.map((message, index) =>
+        index === 0 ? { ...message, name: 'First' } : message,
+      ),
+    }));
+  });
+  expect(result.current.errors['quick_messages.1.name']).toBeUndefined();
+  expect(result.current.errors).toMatchObject({
+    'presentation.title': 'Enter a title of 1 to 120 bytes.',
+    'quick_messages.1.description': 'Each quick message needs a description within 2,000 bytes.',
+  });
+});
