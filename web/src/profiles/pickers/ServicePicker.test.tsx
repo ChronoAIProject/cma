@@ -1,10 +1,13 @@
+import { flushQueryNotificationsInAct } from '../../data/testing/queryNotifications.test-support';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '../../api-client/errors';
 import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
 import { ServicePicker } from './ServicePicker';
+
+beforeEach(flushQueryNotificationsInAct);
 
 const service = { id: 'api-github', name: 'GitHub' };
 const sentinel = '<html>private-catalog-diagnostic</html>';
