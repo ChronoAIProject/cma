@@ -102,7 +102,7 @@ pub struct RelayVerificationCapability {
     pub writes_enabled: bool,
 }
 
-pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
+pub(crate) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
     let platforms = [
         ("telegram", "Telegram"),
         ("lark", "Lark"),

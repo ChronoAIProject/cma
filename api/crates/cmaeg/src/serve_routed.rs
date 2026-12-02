@@ -254,9 +254,11 @@ pub(crate) async fn compose(
         .filter(|provider| provider.paths.recovery.is_some())
         .map(|provider| provider.slug.as_str().to_owned())
         .collect();
+    // Both configured RecordClient backends persist routed records. Creation
+    // checks store availability when it reserves the channel.
     state.custom_durable_execution_enabled = crate::effective_config::effect(
         &crate::effective_config::registry::CUSTOM_DURABLE_EXECUTION,
-        state.records.database().is_some() && !replay_providers.is_empty(),
+        !replay_providers.is_empty(),
     );
     let provider_start = plans.start_measurement.clone();
     let ingress = Arc::new(

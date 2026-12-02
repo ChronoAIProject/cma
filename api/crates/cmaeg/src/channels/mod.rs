@@ -49,6 +49,8 @@ mod lark_effect_gate_tests;
 #[cfg(test)]
 mod create_fence_tests;
 #[cfg(test)]
+mod durable_custom_authoring_tests;
+#[cfg(test)]
 mod mutation_audit_tests;
 #[cfg(test)]
 mod mutation_bounds_tests;

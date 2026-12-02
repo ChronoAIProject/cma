@@ -6,6 +6,7 @@
   "api/crates/cmaeg/src/activity/history/mongo_tests.rs": [["runtime","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",1]],
   "api/crates/cmaeg/src/auth/creator.rs": [["runtime","macro_read","34fa68eb79c4f0d5cd2fad44a2f641b805da4e895a4658082cf5fa1a4bb507a7",1]],
   "api/crates/cmaeg/src/channels/create_fence_tests.rs": [["test","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",1]],
+  "api/crates/cmaeg/src/channels/durable_custom_authoring_tests.rs": [["test","env_read","743fb95b027da4bcf525bbe28dbe17dadb6dfa5575dced033381705bc3cb59c4",1],["test","env_read","beaa82b2a480cf190744231074f5b1fe588d7f20f9b61f03563ba0d063b1213a",1]],
   "api/crates/cmaeg/src/channels/mutation_fixture.rs": [["runtime","env_read","fd9b7176e4d1e8fde7733c5b74203dbc554a6f78160b1f0c8adacad8f00d8bd2",1]],
   "api/crates/cmaeg/src/config.rs": [["runtime","env_import","9e3a67e591cd237dc93f71360a409587b8795e18e5bdef5f6e3958b44ce6d81d",1],["runtime","env_read","3a2fcf652a8e0da934667510403d45c05f9131319822b07729e11e3d50b0c1c9",2],["runtime","env_read","a7ad8b5f4cdec034ac17f246fee0f6224a86068c1ba48b56728b46a5e40bb360",1],["runtime","env_read","dd9af3ca567cefcabdf2e5932a4dc4f22df1c877ba2b5414f9e31fca9e807f3d",1],["runtime","env_read","fa7cd116797a6aca2da9b50cfbfff6eba1c342bb487b1e5f4331b97f72ba58a7",1]],
   "api/crates/cmaeg/src/config/activity_history.rs": [["runtime","env_read","bd9471ce5d40904f08ee5c8eb15e28ff8ba8a8612bb9824dc336ac1571cb713c",1]],

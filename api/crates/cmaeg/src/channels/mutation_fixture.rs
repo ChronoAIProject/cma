@@ -41,6 +41,7 @@ pub(super) struct Peer {
     pub rows: Arc<Mutex<BTreeMap<String, Value>>>,
     /// Lose the acknowledgement after committing this expected revision.
     pub lose_ack: Arc<AtomicU64>,
+    pub refuse_record_writes: Arc<AtomicBool>,
     /// Answer every binding DELETE with this definite refusal.
     pub refuse_delete: Arc<Mutex<Option<(StatusCode, &'static str)>>>,
     pub refuse_bind: Arc<Mutex<Option<StatusCode>>>,
@@ -228,6 +229,9 @@ async fn save(
     Path(id): Path<String>,
     Json(mut body): Json<Value>,
 ) -> Response {
+    if peer.refuse_record_writes.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let mut rows = peer.rows.lock().unwrap();
     let current = rows.get(&id).and_then(|row| row["version"].as_u64());
     if current != body["expected_version"].as_u64() {
