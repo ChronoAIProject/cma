@@ -1,3 +1,4 @@
+import { useProfileViewKey } from '../data/profiles/queries';
 import type { EventWorkerProfiles } from '@cma/client';
 import type { CreationClient } from '../create/client';
 import { ProfileLibrary } from './ProfileLibrary';
@@ -51,18 +52,7 @@ export interface ProfileViewsClient {
   readonly authoring?: ProfileAuthoringClient;
 }
 
-export function ProfileViews({
-  route,
-  client,
-  onNavigate,
-  onUse,
-  bounds,
-  resolver,
-  services,
-  skills,
-  canManage = true,
-  viewerId,
-}: {
+type ProfileViewsProps = {
   readonly route: ProfileRoute;
   readonly client: ProfileViewsClient;
   readonly onNavigate: (route: AppRoute) => void;
@@ -73,7 +63,25 @@ export function ProfileViews({
   readonly skills?: SkillCatalogClient;
   readonly canManage?: boolean;
   readonly viewerId?: string;
-}) {
+};
+
+export function ProfileViews(props: ProfileViewsProps) {
+  const key = useProfileViewKey(props.viewerId);
+  return <ScopedProfileViews key={key} {...props} />;
+}
+
+function ScopedProfileViews({
+  route,
+  client,
+  onNavigate,
+  onUse,
+  bounds,
+  resolver,
+  services,
+  skills,
+  canManage = true,
+  viewerId,
+}: ProfileViewsProps) {
   switch (route.kind) {
     case 'profiles':
       return (
