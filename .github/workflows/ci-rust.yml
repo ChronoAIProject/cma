@@ -488,7 +488,7 @@ jobs:
           TRACK: "${{ inputs.track }}"
         run: "python3 .github/scripts/ci_tracks/children.py rust"
       - name: "Verify all registered failures ran"
-        if: "inputs.track == 'am' || contains(fromJSON(inputs.packages), 'cma') || contains(fromJSON(inputs.packages), '*')"
+        if: "always() && (inputs.track == 'am' || contains(fromJSON(inputs.packages), 'cma') || contains(fromJSON(inputs.packages), '*'))"
         timeout-minutes: 5
         env:
           GH_TOKEN: "${{ github.token }}"

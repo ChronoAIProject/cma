@@ -19,11 +19,15 @@ UNIT_SHARDS = range(1, 4)
 MONGO_SHARDS = range(1, 9)
 
 
-def reconcile(entries, compiled, observed):
+def require_compiled(entries, compiled):
     missing = set(entries) - compiled.keys()
     if missing:
         raise ValueError("Registered tests missing from compiled inventory. "
                          f"Update known-failures: {', '.join(sorted(missing))}")
+
+
+def reconcile(entries, compiled, observed):
+    require_compiled(entries, compiled)
     for profile, test_ids in observed.items():
         expected = {test_id for test_id in entries if compiled[test_id] == (profile == MONGO)}
         counts = Counter(test_ids)
@@ -80,12 +84,6 @@ def verify(directory, identity, entries, unit_enabled, mongo_enabled):
     expected_dirs = set(unit_dirs.values() if unit_enabled else [unit_dirs[1]])
     if mongo_enabled:
         expected_dirs.update(mongo_dirs.values())
-    actual_dirs = set(directory.iterdir())
-    if actual_dirs != expected_dirs:
-        missing = ", ".join(sorted(path.name for path in expected_dirs - actual_dirs))
-        unexpected = ", ".join(sorted(path.name for path in actual_dirs - expected_dirs))
-        raise ValueError(f"Known-failure artifact set mismatch. Missing: {missing or 'none'}. "
-                         f"Unexpected: {unexpected or 'none'}.")
     data = read_evidence(unit_dirs[1] / "inventory.json", identity)
     archive, compiled = data.get("archive"), data.get("compiled")
     if (not isinstance(archive, str) or not re.fullmatch(r"[0-9a-f]{64}", archive)
@@ -94,6 +92,14 @@ def verify(directory, identity, entries, unit_enabled, mongo_enabled):
                 for test_id, ignored in compiled.items()
             )):
         raise ValueError("Invalid compiled known-failure inventory")
+    # A removed test can be diagnosed even if another shard failed to finish.
+    require_compiled(entries, compiled)
+    actual_dirs = set(directory.iterdir())
+    if actual_dirs != expected_dirs:
+        missing = ", ".join(sorted(path.name for path in expected_dirs - actual_dirs))
+        unexpected = ", ".join(sorted(path.name for path in actual_dirs - expected_dirs))
+        raise ValueError(f"Known-failure artifact set mismatch. Missing: {missing or 'none'}. "
+                         f"Unexpected: {unexpected or 'none'}.")
     identity = {**identity, "archive": archive}
     observed = {}
     if unit_enabled:

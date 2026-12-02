@@ -38,12 +38,25 @@ module KnownFailureCIContract
   ].freeze
   RESULT_STEPS = [
     {'env' => {'NEEDS' => '${{ toJSON(needs) }}', 'TRACK' => TRACK}, 'run' => 'python3 .github/scripts/ci_tracks/children.py rust'},
-    {'name' => 'Verify all registered failures ran', 'if' => APPLICABLE, 'timeout-minutes' => 5,
+    {'name' => 'Verify all registered failures ran', 'if' => "always() && (#{APPLICABLE})", 'timeout-minutes' => 5,
      'env' => {'GH_TOKEN' => '${{ github.token }}', 'TRACK' => TRACK, 'TRACK_PACKAGES' => PACKAGES}, 'run' => <<~BASH}
        gh run download "$GITHUB_RUN_ID" --pattern "known-failures-$GITHUB_SHA-$TRACK-*" --dir "$RUNNER_TEMP/known-failure-coverage"
        python3 -B .github/scripts/ci_tracks/known_failure_coverage.py verify "$RUNNER_TEMP/known-failure-coverage"
      BASH
   ].freeze
+
+  def self.mutations
+    result = ->(documents) { documents.fetch('ci-rust').fetch('jobs').fetch('result') }
+    steps = ->(documents) { result.call(documents).fetch('steps') }
+    [
+      ->(d) { steps.call(d).pop },
+      ->(d) { steps.call(d).last['continue-on-error'] = true },
+      ->(d) { steps.call(d).last['if'] = 'false' },
+      ->(d) { steps.call(d).last['if'] = APPLICABLE },
+      ->(d) { steps.call(d)[1]['run'] += ' || true' },
+      ->(d) { result.call(d)['needs'].delete('mongo') }
+    ]
+  end
 
   def self.check(rust)
     tests = rust.fetch('tests')

@@ -92,9 +92,46 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "artifact set mismatch.*unit-2"):
             self.verify()
 
+    def test_missing_junit_file_is_fatal(self):
+        self.write("unit-2/unit.json", profile="default", shard="2", observed=[]).unlink()
+        with self.assertRaisesRegex(OSError, "unit-2/unit.json"):
+            self.verify()
+
+    def test_missing_archive_identity_is_fatal(self):
+        inventory = self.write(
+            "unit-1/inventory.json",
+            compiled={UNIT: False, SECOND_UNIT: False, MONGO: True},
+        )
+        data = json.loads(inventory.read_text(encoding="utf-8"))
+        del data["archive"]
+        inventory.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid compiled known-failure inventory"):
+            self.verify()
+
     def test_missing_mongo_marker_is_fatal_even_when_shard_runs_no_partitions(self):
         self.write("mongo-1/shard.json").unlink()
         with self.assertRaisesRegex(OSError, "mongo-1/shard.json"):
+            self.verify()
+
+    def test_removed_test_is_diagnosed_even_if_mongo_artifact_is_missing(self):
+        marker = self.write("mongo-1/shard.json")
+        marker.unlink()
+        marker.parent.rmdir()
+        self.entries.add(REMOVED)
+        with self.assertRaisesRegex(ValueError, "missing from compiled inventory.*tests::removed"):
+            self.verify()
+
+    def test_complete_inventory_cannot_excuse_missing_mongo_artifact(self):
+        marker = self.write("mongo-1/shard.json")
+        marker.unlink()
+        marker.parent.rmdir()
+        with self.assertRaisesRegex(ValueError, "artifact set mismatch.*mongo-1"):
+            self.verify()
+
+    def test_stale_inventory_cannot_prove_a_test_was_removed(self):
+        self.entries.add(REMOVED)
+        self.write("unit-1/inventory.json", revision="4" * 40, compiled={})
+        with self.assertRaisesRegex(ValueError, "evidence identity mismatch.*unit-1/inventory.json"):
             self.verify()
 
     def test_mismatched_execution_artifact_fails(self):
