@@ -101,7 +101,7 @@ it('does not invent a catalogue before the session reports one, and reacts to re
   rerender(<Composer {...props} availableCommands={undefined} />);
   fireEvent.change(field, { target: { value: '/' } });
   expect(screen.queryAllByRole('option')).toHaveLength(0);
-  expect(screen.getByRole('status')).toHaveTextContent('not reported available commands');
+  expect(screen.getByText(/not reported available commands/)).toBeVisible();
   rerender(<Composer {...props} availableCommands={commands} />);
   expect(screen.getAllByRole('option')).toHaveLength(3);
   rerender(<Composer {...props} availableCommands={[commands[1]!]} />);
