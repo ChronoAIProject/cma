@@ -110,11 +110,15 @@ pub(super) fn recover(
         .and_then(|upgrade| upgrade.previous_receipt.as_ref());
 
     if let Some(receipt) = receipt {
-        if displaced.as_ref().is_some_and(|directory| {
-            tree::read_receipt(directory).ok().flatten().as_ref() == Some(receipt)
-        }) {
-            // A matching candidate still under the staging name contradicts exchange.
-            return Err(recovery_conflict());
+        if let Some(directory) = &displaced {
+            let staged_receipt = tree::read_receipt(directory).map_err(|_| recovery_conflict())?;
+            if staged_receipt
+                .as_ref()
+                .is_some_and(|staged| Some(staged) != previous)
+            {
+                // This includes the matching receipt still under the staging name.
+                return Err(recovery_conflict());
+            }
         }
         let installed_matches = digest_matches(installed, Some(receipt), &proof.new_tree);
         let displaced_matches = displaced
@@ -203,6 +207,7 @@ fn reclaimable_stage(stage: &File, receipt: &AgentSkillInstallReceipt, proof: &P
 #[serde(deny_unknown_fields)]
 struct StageIsolation {
     identity: DirectoryIdentity,
+    name: String,
     reclaim: bool,
     isolated: bool,
 }
@@ -218,6 +223,7 @@ fn retire_stage(
     let path = stage.parent().expect("skill stage parent");
     let parent = tree::directory(path).map_err(|_| recovery_conflict())?;
     let saved = read_isolation_record(isolation)?;
+    let prefix = format!("{request}-interrupted");
     let mut saved = match (saved, staged) {
         (Some(saved), None) => saved,
         (Some(saved), Some(staged))
@@ -228,6 +234,7 @@ fn retire_stage(
         (None, Some(staged)) => {
             let saved = StageIsolation {
                 identity: DirectoryIdentity::from_file(staged)?,
+                name: vacant_isolation_name(&parent, &prefix)?,
                 reclaim: false,
                 isolated: false,
             };
@@ -239,17 +246,32 @@ fn retire_stage(
         }
         _ => return Err(recovery_conflict()),
     };
-    let retained = format!("{request}-interrupted");
+    let valid_name = saved.name == prefix
+        || saved
+            .name
+            .strip_prefix(&prefix)
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .and_then(|suffix| suffix.parse::<usize>().ok())
+            .is_some_and(|index| {
+                crate::agent_attachment::staging_name(&prefix, index) == saved.name
+            });
+    if !valid_name {
+        return Err(recovery_conflict());
+    }
     // Legacy preparation never recorded child identities. Isolate its data
     // intact outside the active name, including any owner additions.
     if let Some(staged) = staged {
         tree::require_child(&parent, request, staged).map_err(|_| recovery_conflict())?;
-        if !isolate(&parent, request, &parent, &retained, saved.identity)? {
+        if child_present(&parent, &saved.name)? {
+            saved.name = vacant_isolation_name(&parent, &prefix)?;
+            save_isolation_record(isolation, &saved)?;
+        }
+        if !isolate(&parent, request, &parent, &saved.name, saved.identity)? {
             return Err(recovery_conflict());
         }
     }
-    let isolated = child_present(&parent, &retained)?
-        .then(|| tree::child_directory(&parent, &retained))
+    let isolated = child_present(&parent, &saved.name)?
+        .then(|| tree::child_directory(&parent, &saved.name))
         .transpose()
         .map_err(|_| recovery_conflict())?;
     if child_present(&parent, request)? {
@@ -262,24 +284,34 @@ fn retire_stage(
         if !saved.isolated {
             parent.sync_all().map_err(io)?;
             saved.isolated = true;
-            crate::agent_skill_install::replace_record(
-                isolation,
-                &serde_json::to_vec(&saved).expect("serializable stage isolation"),
-            )?;
+            save_isolation_record(isolation, &saved)?;
         }
         point(config, "predecessor_stage_isolated")?;
         if reclaimable(&isolated) {
             saved.reclaim = true;
-            crate::agent_skill_install::replace_record(
-                isolation,
-                &serde_json::to_vec(&saved).expect("serializable stage isolation"),
-            )?;
-            queue_tree(&config.home, path, &parent, &retained, &isolated, request)?;
+            save_isolation_record(isolation, &saved)?;
+            queue_tree(&config.home, path, &parent, &saved.name, &isolated, request)?;
         }
     } else if !saved.isolated || !saved.reclaim {
         return Err(recovery_conflict());
     }
     Ok(())
+}
+
+fn vacant_isolation_name(parent: &File, prefix: &str) -> Result<String> {
+    for name in crate::agent_attachment::staging_names(prefix.to_owned()) {
+        if !child_present(parent, &name)? {
+            return Ok(name);
+        }
+    }
+    Err(crate::agent_attachment::staging_exhausted())
+}
+
+fn save_isolation_record(path: &Path, record: &StageIsolation) -> Result<()> {
+    crate::agent_skill_install::replace_record(
+        path,
+        &serde_json::to_vec(record).expect("serializable stage isolation"),
+    )
 }
 
 fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {

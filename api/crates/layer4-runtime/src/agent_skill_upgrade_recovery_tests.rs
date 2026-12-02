@@ -92,6 +92,7 @@ async fn predecessor_indeterminate_exchange_keeps_evidence() {
         "missing_proof",
         "missing_attempt",
         "copied_receipt",
+        "malformed_staged_receipt",
         "installed_edit_without_stage",
         "unexplained_missing_stage",
     ] {
@@ -101,7 +102,11 @@ async fn predecessor_indeterminate_exchange_keeps_evidence() {
 
 #[tokio::test]
 async fn predecessor_interrupted_preparation_remains_started_across_restarts() {
-    for case in ["interrupted", "interrupted_with_owner_edit"] {
+    for case in [
+        "interrupted",
+        "interrupted_with_owner_edit",
+        "interrupted_with_collision",
+    ] {
         assert_predecessor_recovery(case, false).await;
     }
 }
@@ -119,8 +124,11 @@ async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
             | "unexplained_missing_stage"
     );
     let interrupted = case.starts_with("interrupted");
-    let exchanged =
-        !(interrupted || matches!(case, "copied_receipt" | "unexplained_missing_stage"));
+    let exchanged = !(interrupted
+        || matches!(
+            case,
+            "copied_receipt" | "malformed_staged_receipt" | "unexplained_missing_stage"
+        ));
     let completed = matches!(
         case,
         "retained" | "reclaimed" | "installed_edit" | "displaced_edit" | "missing_stage"
@@ -181,7 +189,8 @@ async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
     let refused = install(&config, &archives, &request).await.unwrap_err();
     assert_eq!(refused.code, "agent_skill_upgrade_recovery_conflict");
     tree::require_child(&staged, "new", &candidate).unwrap();
-    if case != "copied_receipt" {
+    let copied_receipt = matches!(case, "copied_receipt" | "malformed_staged_receipt");
+    if !copied_receipt {
         std::fs::remove_file(target.join(MARKER)).unwrap();
         std::fs::write(&target_skill, original_skill).unwrap();
         if retain_previous {
@@ -191,6 +200,9 @@ async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
             )
             .unwrap();
         }
+    }
+    if case == "malformed_staged_receipt" {
+        std::fs::write(stage.join("new").join(MARKER), b"damaged receipt").unwrap();
     }
 
     let operation = Operation::install_agent_skill(&request);
@@ -290,7 +302,7 @@ async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
     }
     assert_eq!(
         tree::receipt_matches(&target, &receipt).unwrap(),
-        exchanged || case == "copied_receipt"
+        exchanged || copied_receipt
     );
     let (installed, displaced) = if exchanged {
         (&candidate, &installed)
@@ -344,7 +356,18 @@ async fn assert_predecessor_preparation_retry(
     target: &Path,
 ) {
     let client = reqwest::Client::new();
-    let retained = stage.with_file_name(format!("{}-interrupted", request.request_sha256));
+    let occupied = stage.with_file_name(format!("{}-interrupted", request.request_sha256));
+    let retained = if case == "interrupted_with_collision" {
+        std::fs::create_dir(&occupied).unwrap();
+        std::fs::write(
+            occupied.join("owner-note"),
+            b"owner's existing isolation name",
+        )
+        .unwrap();
+        stage.with_file_name(format!("{}-interrupted-1", request.request_sha256))
+    } else {
+        occupied.clone()
+    };
     let isolation = proof.with_extension("interrupted-stage");
     let original_proof = std::fs::read(proof).unwrap();
     let original_stage = tree::directory(stage).unwrap();
@@ -383,6 +406,12 @@ async fn assert_predecessor_preparation_retry(
         assert!(!target.join(MARKER).exists());
         assert!(!stage.exists());
         assert!(!Stage::evidence(config, request).exists());
+        if case == "interrupted_with_collision" {
+            assert_eq!(
+                std::fs::read(occupied.join("owner-note")).unwrap(),
+                b"owner's existing isolation name"
+            );
+        }
         if crash {
             assert_eq!(error.code, "injected_crash");
             assert_eq!(std::fs::read(proof).unwrap(), original_proof);
