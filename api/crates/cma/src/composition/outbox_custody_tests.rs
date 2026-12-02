@@ -69,6 +69,7 @@ impl Sealed {
             provider_identity: issuer,
             provider_key_id: key_id.into(),
         };
+        let target = mongodb::bson::serialize_to_bson(&target).unwrap();
         doc! {
             "_id": &key, "debt_key": &key,
             "kind": CompensationDebtKind::CredentialRevoke.as_str(),
@@ -76,7 +77,18 @@ impl Sealed {
             "sandbox_id": sandbox, "owner_id": owner,
             "op_id": self.receipt.op_id.as_str(), "op_fence": op_fence,
             "shard_id": i32::from(sandbox_shard_id(sandbox)), "source_guard": Bson::Null,
-            "payload": {"targets": [mongodb::bson::serialize_to_bson(&target).unwrap()]},
+            "payload": {"targets": [&target]},
+            "credential_issuance_authority": {
+                "owner_id": owner, "sandbox_id": sandbox,
+                "targets": [{
+                    "target": &target,
+                    "issuance": {
+                        "mint_op_id": "mint_00000000-0000-4000-8000-000000000037",
+                        "request_digest": "d".repeat(64),
+                        "generation": 2_i64,
+                    },
+                }],
+            },
             "retirement_credential_supplement": identity,
             "status": "pending", "created_at_ms": 1_i64, "next_attempt_at_ms": 1_i64,
             "attempts": 0_i64,
