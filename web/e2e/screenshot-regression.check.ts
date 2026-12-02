@@ -20,9 +20,10 @@ test.beforeEach(async ({ page, colorScheme, baseURL }, { config }) => {
   await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
 });
 
-test('component catalogue', async ({ page }) => {
-  await page.goto('/component-catalogue');
+test('component catalogue', async ({ page, colorScheme }) => {
+  await page.goto(`/_dev/components?theme=${colorScheme}`);
   await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme ?? 'light');
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await expect(page).toHaveScreenshot('component-catalogue.png', { fullPage: true });
 });
