@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { selectAgentAction } from './agentActionDispatch';
 import { RuntimeAttentionDisclosure } from './RuntimeAttentionDisclosure';
 import { runtimeAttention } from './runtimeAttention';
@@ -245,9 +246,9 @@ export function PersonalAgentTree({
   };
   return (
     <>
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" live="polite" className="sr-only" aria-atomic="true">
         {filterStatus}
-      </p>
+      </AsyncStatus>
       <div className="agent-navigation">
         <RuntimeAttentionDisclosure
           attention={observedAttention}

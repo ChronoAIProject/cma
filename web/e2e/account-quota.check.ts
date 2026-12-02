@@ -107,10 +107,14 @@ test('LOCAL account limits preserve Retry focus and load fresh limits after reop
     }
   });
 
-  await page.goto('/agent-manager');
-  await page.getByRole('button', { name: /Account menu for/ }).click();
-  await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
+  await page.goto('/usage');
   const usage = page.getByRole('dialog', { name: 'Your usage' });
+  await expect(usage).toBeVisible();
+  // Seed the same-document background entry used by Usage navigation.
+  await page.evaluate(() => {
+    window.history.replaceState(null, '', '/agent-manager');
+    window.history.pushState({ usageBackground: '/agent-manager' }, '', '/usage');
+  });
   const disclosure = usage.getByRole('button', { name: 'Account limits' });
   await disclosure.press('Enter');
   const quota = usage.getByRole('region', { name: 'Account limits' });
@@ -130,7 +134,9 @@ test('LOCAL account limits preserve Retry focus and load fresh limits after reop
 
   await page.keyboard.press('Escape');
   await expect(usage).toBeHidden();
+  await expect(page).toHaveURL(/\/agent-manager$/);
   await page.goForward();
+  await expect(page).toHaveURL(/\/usage$/);
   await expect.poll(() => reads).toBe(3);
   await expect(quota.getByRole('status')).toHaveText('Loading account limits…');
   await expect(quota.getByText('7 of 7 used')).toHaveCount(0);

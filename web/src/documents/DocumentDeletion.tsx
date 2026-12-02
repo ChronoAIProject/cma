@@ -9,7 +9,11 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
-import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 
 type DeleteIntent = { id: string; title: string; revision: number; key: string };
 
@@ -28,7 +32,7 @@ export function DocumentDeletion({
 }) {
   const [open, setOpen] = useState(false);
   const [intent, setIntent] = useState<DeleteIntent>();
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [error, setError] = useState<string>();
   const [refused, setRefused] = useState(false);
   const request = useDocumentRequest(client, document.id);
@@ -48,35 +52,36 @@ export function DocumentDeletion({
     }
     const current = request.begin();
     if (!current) return;
-    setBusy(true);
     setError(undefined);
-    try {
-      await runDelete(
-        (options) => client.delete(intent.id, intent.revision, options),
-        current.signal,
-        intent.key,
-      );
-      if (!current.signal.aborted) {
-        setOpen(false);
-        setIntent(undefined);
-        onDeleted();
-      }
-    } catch (cause) {
-      if (!current.signal.aborted) {
-        const status = cause instanceof DocumentError ? cause.status : undefined;
-        const definitive = status !== undefined && [400, 401, 403, 404, 409, 422].includes(status);
-        console.warn('Document deletion could not be confirmed.', { status });
-        setRefused(definitive);
-        setError(
-          definitive
-            ? 'Deletion was not confirmed. Reload the document before trying again.'
-            : 'Deletion has not been confirmed. Retry the same request.',
+    await perform(async () => {
+      try {
+        await runDelete(
+          (options) => client.delete(intent.id, intent.revision, options),
+          current.signal,
+          intent.key,
         );
+        if (!current.signal.aborted) {
+          setOpen(false);
+          setIntent(undefined);
+          onDeleted();
+        }
+      } catch (cause) {
+        if (!current.signal.aborted) {
+          const status = cause instanceof DocumentError ? cause.status : undefined;
+          const definitive =
+            status !== undefined && [400, 401, 403, 404, 409, 422].includes(status);
+          console.warn('Document deletion could not be confirmed.', { status });
+          setRefused(definitive);
+          setError(
+            definitive
+              ? 'Deletion was not confirmed. Reload the document before trying again.'
+              : 'Deletion has not been confirmed. Retry the same request.',
+          );
+        }
+      } finally {
+        current.finish();
       }
-    } finally {
-      current.finish();
-      if (!current.signal.aborted) setBusy(false);
-    }
+    });
   };
 
   return (

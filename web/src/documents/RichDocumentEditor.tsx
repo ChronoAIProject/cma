@@ -3,6 +3,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import type { EditorView } from '@tiptap/pm/view';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
 import { Button } from '../ui/Button';
+import { focusEditor } from '../ui/focus/focusEditor';
 import { Menu } from '../ui/Menu';
 import { Picker } from '../ui/Picker';
 import { Modal } from '../ui/Modal';
@@ -32,7 +33,7 @@ function uploadImage(file: File, editor: Editor, failure: (message: string) => v
       typeof reader.result === 'string' &&
       safeDocumentImage(reader.result)
     )
-      editor.chain().focus().setImage({ src: reader.result, alt: file.name }).run();
+      focusEditor(editor).setImage({ src: reader.result, alt: file.name }).run();
   };
   reader.onerror = () => failure('The image could not be read. Try again.');
   reader.readAsDataURL(file);
@@ -138,14 +139,12 @@ export default function RichDocumentEditor({
     setInsertOpen(false);
     if (!editor || !editable) return;
     if (kind === 'image') {
-      // The dialog should return focus to the toolbar, even when opened from a menu item.
-      insertTrigger.current?.focus();
       setImageUrl('');
       setImageAlt('');
       setImageOpen(true);
       return;
     }
-    const chain = editor.chain().focus();
+    const chain = focusEditor(editor);
     switch (kind) {
       case 'table':
         chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
@@ -230,13 +229,12 @@ export default function RichDocumentEditor({
                 { value: 'h3', label: 'Heading 3' },
               ]}
               onChange={(value) =>
-                value === 'paragraph'
-                  ? editor?.chain().focus().setParagraph().run()
-                  : editor
-                      ?.chain()
-                      .focus()
+                editor &&
+                (value === 'paragraph'
+                  ? focusEditor(editor).setParagraph().run()
+                  : focusEditor(editor)
                       .setHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 })
-                      .run()
+                      .run())
               }
             />
             <Picker
@@ -249,7 +247,7 @@ export default function RichDocumentEditor({
                 { value: 'mono', label: 'Mono' },
               ]}
               onChange={(value) =>
-                editor?.chain().focus().setMark('documentFont', { family: value }).run()
+                editor && focusEditor(editor).setMark('documentFont', { family: value }).run()
               }
             />
             <span className="document-editor__separator" aria-hidden="true" />
@@ -258,7 +256,7 @@ export default function RichDocumentEditor({
               variant="ghost"
               aria-label="Bold"
               aria-pressed={selected?.bold}
-              onClick={() => editor?.chain().focus().toggleBold().run()}
+              onClick={() => editor && focusEditor(editor).toggleBold().run()}
             >
               <strong>B</strong>
             </Button>
@@ -267,7 +265,7 @@ export default function RichDocumentEditor({
               variant="ghost"
               aria-label="Italic"
               aria-pressed={selected?.italic}
-              onClick={() => editor?.chain().focus().toggleItalic().run()}
+              onClick={() => editor && focusEditor(editor).toggleItalic().run()}
             >
               <em>I</em>
             </Button>
@@ -276,7 +274,7 @@ export default function RichDocumentEditor({
               variant="ghost"
               aria-label="Underline"
               aria-pressed={selected?.underline}
-              onClick={() => editor?.chain().focus().toggleUnderline().run()}
+              onClick={() => editor && focusEditor(editor).toggleUnderline().run()}
             >
               <u>U</u>
             </Button>
@@ -375,6 +373,7 @@ export default function RichDocumentEditor({
       </div>
       <Modal
         open={imageOpen}
+        getReturnFocus={() => insertTrigger.current}
         title="Insert image"
         onClose={() => setImageOpen(false)}
         footer={

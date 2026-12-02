@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 import type { ResourceRevocationStatus } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -61,7 +62,7 @@ export function RevocationStatus({
   }, [client, owner, kind, id, expected, intent, onEffective, retry]);
   return (
     <div aria-label="Revocation status">
-      <p role="status">
+      <AsyncStatus as="p" live="polite">
         {status?.state === 'effective'
           ? expected?.revoked === false
             ? 'Access change confirmed.'
@@ -77,7 +78,7 @@ export function RevocationStatus({
               : expected?.revoked === false
                 ? 'Access change pending. Waiting for in-flight work to stop.'
                 : 'Revocation pending. Waiting for in-flight work to stop.'}
-      </p>
+      </AsyncStatus>
       {status === undefined || status.unresolved_effects > 0 ? (
         <p>Previously submitted external requests may still complete.</p>
       ) : null}
