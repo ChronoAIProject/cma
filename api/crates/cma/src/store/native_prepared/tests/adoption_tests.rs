@@ -42,6 +42,10 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
         (created_b, b)
     };
     assert_eq!(warm.id, record.payload.id);
+    let warm_fence = ready_receiver_token(&record).get_i64("fence").unwrap() as u64;
+    let owned_lease = warm.operation_lease().expect("prepared Create authority");
+    assert_eq!(owned_lease.op_fence, warm_fence + 1);
+    assert_eq!(owned_lease.originating_fence(), owned_lease.op_fence);
     assert_eq!(warm.owner, request.sandbox.owner);
     assert_eq!(warm.profile, request.sandbox.profile);
     assert!(!warm.credential.delivered);

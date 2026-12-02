@@ -257,27 +257,30 @@ where
         .record_origin(store, &mut sandbox, session)
         .await?;
     sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
-    let prepared_outcome = if let canary::ImageAdmission::Canary(lease) = image_admission {
-        canary::bind(&database, &lease, &sandbox.id, session).await?;
-        "miss_runtime_canary_cold_only"
-    } else if admission.binding.is_none() {
-        use super::native_prepared::ClaimOutcome;
-        // The transaction snapshot already exists. Observe now, so a health
-        // completion visible in this snapshot cannot postdate our lease clock.
-        let observed_at = observe();
-        match super::native_prepared::claim_ready(store, &mut sandbox, &observed_at, session)
-            .await?
-        {
-            ClaimOutcome::Claimed => "hit",
-            ClaimOutcome::Busy if wait_for_prepared_lease => {
-                return Err(AdmissionError::PreparedLeaseBusy);
+    let (prepared_outcome, warm_receiver_fence) =
+        if let canary::ImageAdmission::Canary(lease) = image_admission {
+            canary::bind(&database, &lease, &sandbox.id, session).await?;
+            ("miss_runtime_canary_cold_only", None)
+        } else if admission.binding.is_none() {
+            use super::native_prepared::ClaimOutcome;
+            // The transaction snapshot already exists. Observe now, so a health
+            // completion visible in this snapshot cannot postdate our lease clock.
+            let observed_at = observe();
+            match super::native_prepared::claim_ready(store, &mut sandbox, &observed_at, session)
+                .await?
+            {
+                ClaimOutcome::Claimed {
+                    warm_receiver_fence,
+                } => ("hit", Some(warm_receiver_fence)),
+                ClaimOutcome::Busy if wait_for_prepared_lease => {
+                    return Err(AdmissionError::PreparedLeaseBusy);
+                }
+                ClaimOutcome::Busy => ("miss_health_lease_timeout", None),
+                ClaimOutcome::Miss(reason) => (reason, None),
             }
-            ClaimOutcome::Busy => "miss_health_lease_timeout",
-            ClaimOutcome::Miss(reason) => reason,
-        }
-    } else {
-        "miss_bound_creation"
-    };
+        } else {
+            ("miss_bound_creation", None)
+        };
     if let Some(lease) = admission
         .lifecycle_lease()
         .filter(|_| store.fresh_machine_image_origin_enabled)
@@ -300,8 +303,14 @@ where
     )
     .map_err(AdmissionError::Domain)?;
     let admitted_at = DateTime::now();
-    let ctx = create_admission_context(store, &sandbox, prepared_outcome == "hit", admitted_at)
-        .map_err(AdmissionError::Domain)?;
+    let ctx = create_admission_context(
+        store,
+        &sandbox,
+        prepared_outcome == "hit",
+        warm_receiver_fence,
+        admitted_at,
+    )
+    .map_err(AdmissionError::Domain)?;
     if prepared_outcome != "hit" {
         store
             .pin_cold_create_workspace(
@@ -319,6 +328,7 @@ where
         &sandbox,
         &ctx,
         parent,
+        warm_receiver_fence,
         admitted_at.timestamp_millis(),
     )
     .await

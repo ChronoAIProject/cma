@@ -34,6 +34,7 @@ pub(in crate::store) fn create_admission_context(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     prepared: bool,
+    warm_receiver_fence: Option<u64>,
     admitted_at: DateTime,
 ) -> Result<OperationContext, SandboxStoreError> {
     let bucket = sandbox_shard_id(sandbox.id.as_str());
@@ -52,13 +53,20 @@ pub(in crate::store) fn create_admission_context(
     } else {
         MajorOpKind::ProvisionSandbox
     };
-    initial_create_context(sandbox, kind, member, admitted_at.timestamp_millis())
+    initial_create_context(
+        sandbox,
+        kind,
+        member,
+        warm_receiver_fence,
+        admitted_at.timestamp_millis(),
+    )
 }
 
 fn initial_create_context(
     sandbox: &Sandbox,
     kind: MajorOpKind,
     member: String,
+    warm_receiver_fence: Option<u64>,
     admitted_at_ms: i64,
 ) -> Result<OperationContext, SandboxStoreError> {
     let (runtime_generation, claim) = match kind {
@@ -88,7 +96,7 @@ fn initial_create_context(
         MajorOpKind::ProvisionSandbox if sandbox.runtime.is_none() => (1, None),
         _ => return Err(SandboxStoreError::Conflict),
     };
-    let lease = ActiveOpLease::successor(
+    let mut lease = ActiveOpLease::successor(
         None,
         format!("create:{}", sandbox.id),
         kind,
@@ -96,6 +104,15 @@ fn initial_create_context(
         admitted_at_ms,
     )
     .ok_or(SandboxStoreError::Conflict)?;
+    if let Some(warm_fence) = warm_receiver_fence {
+        if kind != MajorOpKind::ClaimPreparedSandbox || warm_fence == 0 {
+            return Err(SandboxStoreError::Conflict);
+        }
+        lease.op_fence = warm_fence
+            .checked_add(1)
+            .filter(|fence| *fence < i64::MAX as u64)
+            .ok_or(SandboxStoreError::Conflict)?;
+    }
     Ok(OperationContext {
         sandbox_id: sandbox.id.clone(),
         resource: OperationResource::Sandbox,
@@ -115,6 +132,7 @@ fn validate_initial_create_context(
     sandbox: &Sandbox,
     ctx: &OperationContext,
     parent: &Document,
+    warm_receiver_fence: Option<u64>,
     admitted_at_ms: i64,
 ) -> Result<(), SandboxStoreError> {
     let invalid = || SandboxStoreError::InvalidTransaction(INVALID_CREATE_AUTHORITY);
@@ -123,6 +141,7 @@ fn validate_initial_create_context(
         sandbox,
         lease.op_kind,
         lease.owner_member.clone(),
+        warm_receiver_fence,
         admitted_at_ms,
     )
     .map_err(|_| invalid())?;
@@ -145,9 +164,10 @@ pub(in crate::store) async fn insert_create_with_guard(
     sandbox: &Sandbox,
     ctx: &OperationContext,
     mut parent: Document,
+    warm_receiver_fence: Option<u64>,
     admitted_at_ms: i64,
 ) -> Result<Option<GuardRef>, ApplyError> {
-    validate_initial_create_context(sandbox, ctx, &parent, admitted_at_ms)
+    validate_initial_create_context(sandbox, ctx, &parent, warm_receiver_fence, admitted_at_ms)
         .map_err(ApplyError::Domain)?;
     let invalid = || {
         ApplyError::Domain(SandboxStoreError::InvalidTransaction(
@@ -389,7 +409,7 @@ mod terminal;
 pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
     cold_allocation_dispatch, cold_home_dispatch, create_publication_at, matches_prepared_agent,
-    matches_prepared_workspace, matches_unpublished_prepared_agent,
+    matches_prepared_workspace, matches_unpublished_prepared_agent, prepared_workspace_predecessor,
     read_prepared_publication_agent, settle_create_work,
 };
 
@@ -406,6 +426,7 @@ mod admission_context_tests {
             &sandbox,
             MajorOpKind::ProvisionSandbox,
             "fixture-member".into(),
+            None,
             admitted_at_ms,
         )
         .unwrap();
@@ -416,7 +437,7 @@ mod admission_context_tests {
         };
         assert_eq!(context.lease.op_fence, 1);
         assert_eq!(context.lease.deadline_at_ms, admitted_at_ms + 120_000);
-        validate_initial_create_context(&sandbox, &context, &row, admitted_at_ms).unwrap();
+        validate_initial_create_context(&sandbox, &context, &row, None, admitted_at_ms).unwrap();
 
         let mut wrong_operation = context.clone();
         wrong_operation.lease.op_id = "fixture-other-operation".into();
@@ -440,7 +461,7 @@ mod admission_context_tests {
             wrong_target,
         ] {
             assert!(matches!(
-                validate_initial_create_context(&sandbox, &invalid, &row, admitted_at_ms),
+                validate_initial_create_context(&sandbox, &invalid, &row, None, admitted_at_ms),
                 Err(SandboxStoreError::InvalidTransaction(_))
             ));
         }

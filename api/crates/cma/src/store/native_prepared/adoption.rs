@@ -161,6 +161,7 @@ fn prepared_create_lineage(record: Record) -> Result<PreparedCreateLineage, Sand
         ownership_operation: owned.operation_id,
         workspace_profile: owned.workspace,
         agent_profile: owned.agent.ok_or(SandboxStoreError::Conflict)?,
+        warm_receiver_fence: owned.warm_receiver_fence,
     })
 }
 

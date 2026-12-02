@@ -7,7 +7,6 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_admission::AdmissionError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
-use futures_util::TryStreamExt;
 use layer2_core::profiles::{WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::binding::ProviderBinding;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -57,6 +56,9 @@ pub(super) fn require_cold_workspace_pin(
 
 #[path = "cold_workspace.rs"]
 mod cold_workspace;
+#[path = "admission_ready.rs"]
+mod ready;
+use ready::{ready_candidate, Candidate, ReadyCandidate};
 #[path = "admission_transfer.rs"]
 mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
@@ -266,7 +268,7 @@ impl MongoSandboxStore {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::store) enum ClaimOutcome {
-    Claimed,
+    Claimed { warm_receiver_fence: u64 },
     Miss(&'static str),
     Busy,
 }
@@ -388,7 +390,12 @@ pub(in crate::store) async fn claim_ready(
     ) {
         return Ok(ClaimOutcome::Miss("miss_profile_mismatch"));
     }
-    let (candidate, mut record) = match ready_candidate(store, &desired, at, session).await? {
+    let ReadyCandidate {
+        mut record,
+        row: candidate,
+        warm_token,
+        warm_receiver_fence,
+    } = match ready_candidate(store, &desired, at, session).await? {
         Candidate::Ready(candidate) => *candidate,
         Candidate::Unavailable(outcome) => return Ok(outcome),
     };
@@ -422,6 +429,7 @@ pub(in crate::store) async fn claim_ready(
         workspace,
         agent_content: agent,
         agent: None,
+        warm_receiver_fence: Some(warm_receiver_fence),
     };
     // Reuse the domain's guarded ownership transfer with its immutable preparation
     // snapshot, then retain the caller's actual private profile on the owned row.
@@ -439,84 +447,15 @@ pub(in crate::store) async fn claim_ready(
     record.ownership = Some(ownership);
     let mut replacement = document(&record).map_err(domain)?;
     super::workspace_proof::retain(&mut replacement, &candidate, &record).map_err(domain)?;
-    let result=store.native_prepared.replace_one(doc!{"_id":record.payload.id.as_str(),"state":"ready","revision":candidate.get("revision").cloned(),"lease_until":{"$lte":at}},replacement)
+    let result=store.native_prepared.replace_one(doc!{"_id":record.payload.id.as_str(),"state":"ready","revision":candidate.get("revision").cloned(),"lease_token":warm_token,"lease_until":{"$lte":at}},replacement)
         .session(&mut *session).await.map_err(AdmissionError::Driver)?;
     if result.matched_count != 1 {
         return Err(domain(SandboxStoreError::Conflict));
     }
     *sandbox = projected;
-    Ok(ClaimOutcome::Claimed)
-}
-
-enum Candidate {
-    Ready(Box<(Document, Record)>),
-    Unavailable(ClaimOutcome),
-}
-
-async fn ready_candidate(
-    store: &MongoSandboxStore,
-    desired: &NativePreparedPlan,
-    observed_at: &str,
-    session: &mut mongodb::ClientSession,
-) -> Result<Candidate, AdmissionError> {
-    let now = layer2_core::seconds_from_rfc3339(observed_at)
-        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-    // Each class has a cap of two. Check both before declaring a busy miss:
-    // one health probe must not hide another exact, available reservation.
-    let channel = if desired.machine() {
-        Bson::Boolean(true)
-    } else {
-        doc! {"$ne":true}.into()
-    };
-    let mut cursor = store
-        .native_prepared
-        .find(doc! {"kind":"reservation","state":"ready","machine":channel})
-        .sort(doc! {"_id":1})
-        .limit(2)
-        .session(&mut *session)
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let candidates = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let mut reason = "miss_no_ready_capacity";
-    let mut busy = false;
-    for candidate in candidates {
-        let record = read(&candidate).map_err(domain)?;
-        if record.plan != *desired {
-            reason = "miss_reservation_plan_mismatch";
-            continue;
-        }
-        let updated = layer2_core::seconds_from_rfc3339(&record.payload.updated_at)
-            .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-        let created = layer2_core::seconds_from_rfc3339(&record.payload.created_at)
-            .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-        if updated > now || now.saturating_sub(updated) > 45 {
-            reason = "miss_stale_ready_proof";
-            continue;
-        }
-        if now.saturating_sub(created) >= super::planning::MAX_AGE_SECONDS {
-            reason = "miss_expired_reservation";
-            continue;
-        }
-        let until = candidate
-            .get_str("lease_until")
-            .ok()
-            .and_then(layer2_core::seconds_from_rfc3339)
-            .ok_or_else(|| domain(super::model::corrupt("prepared lease timestamp is invalid")))?;
-        if until > now {
-            busy = true;
-            continue;
-        }
-        return Ok(Candidate::Ready(Box::new((candidate, record))));
-    }
-    Ok(Candidate::Unavailable(if busy {
-        ClaimOutcome::Busy
-    } else {
-        ClaimOutcome::Miss(reason)
-    }))
+    Ok(ClaimOutcome::Claimed {
+        warm_receiver_fence,
+    })
 }
 
 fn domain(error: SandboxStoreError) -> AdmissionError {

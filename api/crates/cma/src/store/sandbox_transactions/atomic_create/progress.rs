@@ -16,7 +16,7 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};
 
         let admitted_at = mongodb::bson::DateTime::now();
-        let ctx = create_admission_context(self, parent, true, admitted_at).unwrap();
+        let ctx = create_admission_context(self, parent, true, None, admitted_at).unwrap();
         let name = SandboxAdmissionName::Allocate(parent.name.clone());
         let input = SandboxAdmission::new(parent.clone(), name.clone(), 1, at.to_owned()).unwrap();
         let row = crate::store::sandboxes::admitted_sandbox_document(
@@ -34,6 +34,7 @@ impl MongoSandboxStore {
             parent,
             &ctx,
             row,
+            None,
             admitted_at.timestamp_millis()
         )
         .await
@@ -334,15 +335,20 @@ pub(in crate::store) fn matches_prepared_workspace(
     ctx: &OperationContext,
     lease: &ActiveOpLease,
 ) -> bool {
+    let expected_fence = prepared_workspace_predecessor(ctx);
     lease.op_id
         == ctx
             .keys()
             .supervisor_operation_key("prepared-workspace")
             .as_str()
         && lease.op_kind == MajorOpKind::CreateWorkspace
-        && lease.op_fence == 1
-        && lease.originating_fence() == 1
+        && lease.op_fence == expected_fence
+        && lease.originating_fence() == expected_fence
         && lease.phase == OpExecPhase::Executing
+}
+
+pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
+    ctx.lease.originating_fence().saturating_sub(1).max(1)
 }
 
 pub(in crate::store) fn matches_prepared_agent(
