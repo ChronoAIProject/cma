@@ -69,8 +69,25 @@ export function loadMigrationCoverage(web) {
 
 export function loadUiContracts(web) {
   const legacy = readJson(new URL('scripts/ui-contract-inventory.json', web));
-  const entries = [...legacy];
-  const identities = new Set(entries.map(({ source, primitive }) => `${source}:${primitive}`));
+  const entries = Array.isArray(legacy)
+    ? [...legacy]
+    : legacy.entries.flatMap((entry) =>
+        entry.browser.length
+          ? entry.browser.map(({ config, spec, title }) => ({
+              ...entry,
+              browserConfig: config,
+              browserSpec: spec.slice('e2e/'.length),
+              scenario: title,
+            }))
+          : [entry],
+      );
+  return [...entries, ...loadUiDescriptors(web, entries)];
+}
+
+export function loadUiDescriptors(web, baseline = []) {
+  const entries = [];
+  const coverage = loadMigrationCoverage(web);
+  const identities = new Set(baseline.map(({ source, primitive }) => `${source}:${primitive}`));
   for (const [slice, rows] of descriptors(web, 'ui-contracts')) {
     if (!Array.isArray(rows) || !rows.length) throw new Error(`Missing UI contracts: ${slice}`);
     for (const row of rows) {
@@ -83,7 +100,10 @@ export function loadUiContracts(web) {
         !['data', 'state', 'form', 'useFocusRecovery', 'useAsyncAction'].includes(primitive) ||
         !['planned', 'migrated'].includes(status) ||
         typeof scenario !== 'string' ||
-        !scenario.trim()
+        !scenario.trim() ||
+        (primitive === 'useAsyncAction' &&
+          status === 'migrated' &&
+          (typeof row.entry !== 'string' || !/^[$A-Z_a-z][$\w]*$/.test(row.entry)))
       )
         throw new Error(`Invalid UI contract in ${slice}`);
       if (
@@ -93,6 +113,12 @@ export function loadUiContracts(web) {
           !statSync(new URL(`e2e/${browserSpec}`, web), { throwIfNoEntry: false })?.isFile())
       )
         throw new Error(`Missing migration browser check for ${source}`);
+      if (
+        status === 'migrated' &&
+        primitive === 'useFocusRecovery' &&
+        !coverage.some((scope) => contains(scope.source, source) && scope.rules.includes('focus'))
+      )
+        throw new Error(`Missing migration focus coverage for ${source}`);
       const identity = `${source}:${primitive}`;
       if (identities.has(identity)) throw new Error(`Duplicate UI contract: ${identity}`);
       identities.add(identity);

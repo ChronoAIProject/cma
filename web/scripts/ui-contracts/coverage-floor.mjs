@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { contracts, migrated, validateInventory } from './inventory.mjs';
+
+export function verifyCoverageFloor(base, current = contracts) {
+  if (Array.isArray(base)) {
+    // Bootstrap from the pre-versioned inventory. Runtime and ESLint consume v2 exclusively.
+    for (const old of base.filter(({ status }) => status === 'migrated')) {
+      assert.ok(
+        migrated(current).some(
+          (entry) =>
+            entry.issue === old.issue &&
+            entry.source === old.source &&
+            entry.primitive === old.primitive &&
+            entry.browser.some(
+              (ref) => ref.spec === `e2e/${old.browserSpec}` && ref.title === old.scenario,
+            ),
+        ),
+        `Removed original contract for ${old.issue} in ${old.source}`,
+      );
+    }
+    return;
+  }
+  const previous = validateInventory(base);
+  const newer = new Map(migrated(current).map((entry) => [entry.id, entry]));
+  for (const entry of migrated(previous)) {
+    const retained = newer.get(entry.id);
+    assert.ok(retained, `Removed or demoted migrated contract ${entry.id}`);
+    for (const field of ['source', 'entry', 'primitive', 'owner', 'issue'])
+      assert.equal(retained[field], entry[field], `Changed ${field} of ${entry.id}`);
+    for (const check of entry.checks)
+      assert.ok(retained.checks.includes(check), `Removed check ${check} from ${entry.id}`);
+    for (const ref of entry.browser) {
+      const match = retained.browser.find(
+        (next) => next.config === ref.config && next.spec === ref.spec && next.title === ref.title,
+      );
+      assert.ok(match, `Removed browser scenario from ${entry.id}`);
+      for (const cell of ref.cases) {
+        assert.ok(
+          match.cases.some((next) => next.project === cell.project && next.suffix === cell.suffix),
+          `Removed browser matrix case from ${entry.id}`,
+        );
+      }
+    }
+  }
+  const allowances = new Map(previous.exceptions.map((entry) => [entry.id, entry]));
+  for (const entry of current.exceptions) {
+    const old = allowances.get(entry.id);
+    assert.ok(
+      old && old.rule === entry.rule && old.source === entry.source && old.entry === entry.entry,
+      `New exception scope requires an explicit baseline change: ${entry.id}`,
+    );
+    for (const { symbol, count } of entry.sites)
+      assert.ok(
+        old.sites.some((site) => site.symbol === symbol && site.count >= count),
+        `Expanded guard exception ${entry.id}`,
+      );
+  }
+}

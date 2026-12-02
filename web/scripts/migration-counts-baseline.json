@@ -192,10 +192,10 @@
     "focus": 21,
     "statusRole": 37,
     "busyState": 13,
-    "abortController": 12,
+    "abortController": 6,
     "visibilityListener": 0,
     "storage": 1,
-    "widgetRole": 2
+    "widgetRole": 1
   },
   "shell": {
     "focus": 8,
