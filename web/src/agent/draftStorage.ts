@@ -46,7 +46,7 @@ function keys(storage: DraftStorage) {
     (key): key is string => key?.startsWith(agentDraftPrefix) === true,
   );
 }
-function parse(raw: string, owner: string, agentId: string): DraftValue {
+export function parseAgentDraft(raw: string, owner: string, agentId: string): DraftValue {
   if (bytes(raw) > draftStorageLimit) throw new Error(draftReadError);
   const row = JSON.parse(raw) as StoredDraft | null;
   if (
@@ -76,7 +76,7 @@ export function readAgentDraft(
   storage: DraftStorage = sessionStorage,
 ): DraftValue {
   const raw = storage.getItem(agentDraftKey(owner, agentId));
-  return raw === null ? emptyDraft : parse(raw, owner, agentId);
+  return raw === null ? emptyDraft : parseAgentDraft(raw, owner, agentId);
 }
 export function saveAgentDraft(
   owner: string,
@@ -100,7 +100,7 @@ export function saveAgentDraft(
     ...(value.commandKey === undefined ? {} : { commandKey: value.commandKey }),
   };
   const raw = JSON.stringify(record);
-  parse(raw, owner, agentId);
+  parseAgentDraft(raw, owner, agentId);
   const other = keys(storage).filter((entry) => entry !== key);
   const total = other.reduce(
     (size, entry) => size + bytes(entry) + bytes(storage.getItem(entry) ?? ''),
