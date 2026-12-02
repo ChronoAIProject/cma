@@ -9,7 +9,7 @@ use crate::sandbox::worker_tests::{lifecycle_queue_tests, lifecycle_recovery_tes
 use crate::store::outbox_debts::ClaimOutcome;
 use crate::store::MongoSandboxStore;
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore};
+use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
 use layer2_core::sandbox::{AgentStatus, AgentStopReason, SandboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
 use std::sync::Arc;
