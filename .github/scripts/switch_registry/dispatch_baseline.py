@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "3cf414f9944da52317e332d53c9d50adbe67106e05185a004b42a82158084021"
+LEGACY_SCOPE_DIGEST = "f6f7b69e0cd086ea22ab3a5489d1f3cb15a49cbecf6eb1785856856bf6e7c458"
 
 ADAPTERS = {
     (
@@ -189,7 +189,7 @@ ADAPTERS = {
         "api/crates/cma/src/producer_token.rs",
         "token",
         "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",
-    ): "cce8183b77675dadc1631d4da05e3f7883c78dbe6f772486601d07132502d586",
+    ): "21355cc6aa2f84dcb18a9f2faadf0fcd7fe1a4c463528cb8b15635d8a31a94e4",
     (
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
