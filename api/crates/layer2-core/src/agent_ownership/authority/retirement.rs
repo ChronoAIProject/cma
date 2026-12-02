@@ -37,6 +37,10 @@ impl Authority {
         }
     }
 
+    pub fn is_retiring(&self) -> bool {
+        self.retiring.load(Ordering::Acquire)
+    }
+
     pub fn retirement_pending(&self) -> bool {
         matches!(
             self.observe_validity(),

@@ -13,8 +13,9 @@ const prefix = 'cma-terminal:';
 const maxMarks = 128;
 const scheduledMarks = new Map<string, number>();
 
-export function terminalTimingEnabled() {
-  return import.meta.env.VITE_TERMINAL_OBSERVATION_ENABLED === 'true';
+function terminalTimingEnabled() {
+  // An operator can opt in on the running build for this document only.
+  return window.__CMA_TERMINAL_OBSERVATION__ === true;
 }
 
 function terminal(frame: V2AgentStreamFrame) {
@@ -34,6 +35,7 @@ function terminal(frame: V2AgentStreamFrame) {
 }
 
 function mark(name: string, position: { id: string; sequence: number }, generation?: number) {
+  if (!terminalTimingEnabled()) return;
   const fullName = prefix + name;
   const scheduled = scheduledMarks.get(fullName) ?? 0;
   if (!globalThis.crypto?.subtle || scheduled >= maxMarks) return;
@@ -49,6 +51,7 @@ function mark(name: string, position: { id: string; sequence: number }, generati
   view.setBigUint64(domain.length + 8 + id.length, BigInt(position.sequence));
   void crypto.subtle.digest('SHA-256', message).then(
     (data) => {
+      if (!terminalTimingEnabled()) return;
       const durableCursor = Array.from(new Uint8Array(data), (byte) =>
         byte.toString(16).padStart(2, '0'),
       ).join('');
@@ -83,10 +86,11 @@ export function noteTerminalProjection(
 }
 
 export function retainTerminalProjections(previous: ConversationState, next: ConversationState) {
-  if (previous === next || previous.agentIncarnation !== next.agentIncarnation) return;
+  if (previous === next) return;
   const pending = projections.get(previous);
   if (!pending) return;
   projections.delete(previous);
+  if (!terminalTimingEnabled() || previous.agentIncarnation !== next.agentIncarnation) return;
   // React may commit several consecutive replay frames in a single render.
   const retained = pending.filter(
     ({ turn, sequence }) =>

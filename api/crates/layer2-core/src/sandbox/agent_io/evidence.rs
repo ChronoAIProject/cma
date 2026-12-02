@@ -26,6 +26,7 @@ pub struct CommandEvidence {
     status: AgentResponseStatus,
     failure: Option<CommandFailure>,
     approvals: BTreeSet<String>,
+    closed_approval_scope: bool,
     prewrite_marker: Option<(u64, String)>,
     deferred_expected: Option<String>,
     deferred: Option<(u64, String)>,
@@ -90,6 +91,7 @@ impl CommandEvidence {
             status: AgentResponseStatus::InProgress,
             failure: None,
             approvals: BTreeSet::new(),
+            closed_approval_scope: false,
         })
     }
 
@@ -324,6 +326,23 @@ impl CommandEvidence {
         Ok(self.status)
     }
 
+    /// Verify a persisted terminal receipt against the dispatch's durable events.
+    pub fn matches_terminal_observation(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        let status = self.verified_status(command, agent)?;
+        Ok(status.is_terminal()
+            && status == command.status
+            && command.work.failure == self.failure
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.delivery == self.delivery))
+    }
+
     /// Apply only after the snapshot's entire log was validated. Clear exactly
     /// this command's lease; a newer command may already own the Agent lane.
     pub fn apply(
@@ -357,10 +376,12 @@ impl CommandEvidence {
         {
             return Err(CommandLedgerError::Corrupt);
         }
-        if !self.status.is_terminal()
-            && (!agent.status.is_live()
-                || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation))
-        {
+        let runtime_lost = !agent.status.is_live()
+            || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation);
+        if self.closed_approval_scope && !runtime_lost {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        if !self.status.is_terminal() && runtime_lost {
             self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {

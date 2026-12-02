@@ -1,0 +1,1220 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "runtime-switch-environment",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_environment",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "values": {
+            "CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED": false,
+            "CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED": false,
+            "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
+            "CHRONO_OBSERVATION_OPEN_TRACE_ENABLED": false,
+            "CHRONO_READ_FRAME_BUDGET_ENABLED": false,
+            "CHRONO_SANDBOX_AGENT_PROJECTION_ENABLED": false,
+            "CHRONO_SANDBOX_BINDING_HOLD_METRICS_ENABLED": false,
+            "CHRONO_SANDBOX_DETAIL_ENRICHMENT_CONCURRENT_ENABLED": false,
+            "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED": true,
+            "CHRONO_SILENT_SIGN_IN_ENABLED": false,
+            "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
+            "CMAEG_CONTEXT_RETRY_ENABLED": false,
+            "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": true
+          },
+          "overrides": null,
+          "version": null,
+          "source": "environment",
+          "freshness": "environment",
+          "source_age_ms": null,
+          "editable": false,
+          "registry": [
+            {
+              "key": "CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Sample successful operational reads.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Measure Agent file reads.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Record Agent Manager context diagnostics.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_OBSERVATION_OPEN_TRACE_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Trace observation startup.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_READ_FRAME_BUDGET_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Apply bounded read frame admission.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_SANDBOX_AGENT_PROJECTION_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Read Sandbox Agent detail through the projection.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_SANDBOX_BINDING_HOLD_METRICS_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Report Sandbox binding hold metrics.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_SANDBOX_DETAIL_ENRICHMENT_CONCURRENT_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Run independent Sandbox detail reads concurrently.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED",
+              "service": "agent_manager",
+              "default": true,
+              "description": "Measure Sandbox detail phases.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CHRONO_SILENT_SIGN_IN_ENABLED",
+              "service": "agent_manager",
+              "default": false,
+              "description": "Offer silent sign-in when permitted.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+              "service": "event_gateway",
+              "default": false,
+              "description": "Record Event Gateway context diagnostics.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CMAEG_CONTEXT_RETRY_ENABLED",
+              "service": "event_gateway",
+              "default": false,
+              "description": "Retry eligible context reads within the existing budget.",
+              "failure_policy": "hold_last_valid"
+            },
+            {
+              "key": "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+              "service": "event_gateway",
+              "default": true,
+              "description": "Admit new outbound messages.",
+              "failure_policy": "deny_new_when_stale"
+            }
+          ]
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-read-anonymous",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-read-forbidden",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_forbidden",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-forbidden",
+          "title": "runtime switch forbidden",
+          "status": 403,
+          "detail": "forbidden",
+          "code": "runtime_switch_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-read-unavailable",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-unavailable",
+          "title": "runtime switch unavailable",
+          "status": 503,
+          "detail": "runtime switch storage is temporarily unavailable",
+          "code": "runtime_switch_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-read-incompatible",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_malformed",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-incompatible",
+          "title": "runtime switch incompatible",
+          "status": 503,
+          "detail": "runtime switch data or storage schema is incompatible",
+          "code": "runtime_switch_incompatible"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-read-uninitialized",
+      "operation": "GET /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_uninitialized",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-uninitialized",
+          "title": "runtime switch uninitialized",
+          "status": 503,
+          "detail": "runtime switch source is not initialized",
+          "code": "runtime_switch_uninitialized"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "epoch": "00000000-0000-0000-0000-000000000001",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "version": {
+            "epoch": "00000000-0000-0000-0000-000000000001",
+            "revision": "1",
+            "document_schema_version": 1,
+            "registry_version": 1,
+            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+          },
+          "actor": "operator-fixture",
+          "committed_at_ms": 0,
+          "reason_code": "configure",
+          "issue_number": null,
+          "diff": [
+            {
+              "key": "CHRONO_SILENT_SIGN_IN_ENABLED",
+              "before_override": null,
+              "after_override": true,
+              "before_effective": false,
+              "after_effective": true
+            }
+          ],
+          "desired": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "status": "saved",
+          "propagation": "applying"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-revision-conflict",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000003",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-version-conflict",
+          "title": "runtime switch version conflict",
+          "status": 409,
+          "detail": "runtime switch version changed",
+          "code": "runtime_switch_version_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-operation-conflict",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "rollback"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-operation-conflict",
+          "title": "runtime switch operation conflict",
+          "status": 409,
+          "detail": "operation ID already recorded a different request",
+          "code": "runtime_switch_operation_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-disabled",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_environment",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-writes-disabled",
+          "title": "runtime switch writes disabled",
+          "status": 503,
+          "detail": "runtime switch editing is disabled",
+          "code": "runtime_switch_writes_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-anonymous",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_anonymous",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-delegated",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_delegated",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-forbidden",
+          "title": "runtime switch forbidden",
+          "status": 403,
+          "detail": "forbidden",
+          "code": "runtime_switch_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-invalid",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_operator",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure",
+          "actor": "spoof"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-invalid-change",
+          "title": "runtime switch invalid change",
+          "status": 422,
+          "detail": "invalid runtime switch change",
+          "code": "runtime_switch_invalid_change"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-oversize",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_operator",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": " ",
+        "rawBodyRepeat": 4097
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-request-too-large",
+          "title": "runtime switch request too large",
+          "status": 413,
+          "detail": "The request exceeds 4096 bytes.",
+          "code": "runtime_switch_request_too_large"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-uncertain",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_unknown",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-outcome-unknown",
+          "title": "runtime switch outcome unknown",
+          "status": 503,
+          "detail": "the runtime switch change is not yet confirmed",
+          "code": "runtime_switch_outcome_unknown",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "epoch": "00000000-0000-0000-0000-000000000001"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-unavailable",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_unavailable",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-unavailable",
+          "title": "runtime switch unavailable",
+          "status": 503,
+          "detail": "runtime switch storage is temporarily unavailable",
+          "code": "runtime_switch_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-incompatible",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_malformed",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-incompatible",
+          "title": "runtime switch incompatible",
+          "status": 503,
+          "detail": "runtime switch data or storage schema is incompatible",
+          "code": "runtime_switch_incompatible"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-change-uninitialized",
+      "operation": "PATCH /api/v1/admin/settings/runtime-switches",
+      "scenario": "runtime_switches_uninitialized",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/settings/runtime-switches",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_epoch": "00000000-0000-0000-0000-000000000001",
+          "expected_revision": "0",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "set": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "reset_keys": [],
+          "reason_code": "configure"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-uninitialized",
+          "title": "runtime switch uninitialized",
+          "status": 503,
+          "detail": "runtime switch source is not initialized",
+          "code": "runtime_switch_uninitialized"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "epoch": "00000000-0000-0000-0000-000000000001",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "version": {
+            "epoch": "00000000-0000-0000-0000-000000000001",
+            "revision": "1",
+            "document_schema_version": 1,
+            "registry_version": 1,
+            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+          },
+          "actor": "operator-fixture",
+          "committed_at_ms": 0,
+          "reason_code": "configure",
+          "issue_number": null,
+          "diff": [
+            {
+              "key": "CHRONO_SILENT_SIGN_IN_ENABLED",
+              "before_override": null,
+              "after_override": true,
+              "before_effective": false,
+              "after_effective": true
+            }
+          ],
+          "desired": {
+            "CHRONO_SILENT_SIGN_IN_ENABLED": true
+          },
+          "status": "saved",
+          "propagation": "applying"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-anonymous",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-forbidden",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_forbidden",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-forbidden",
+          "title": "runtime switch forbidden",
+          "status": 403,
+          "detail": "forbidden",
+          "code": "runtime_switch_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-invalid",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_operator",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/invalid?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-invalid-change",
+          "title": "runtime switch invalid change",
+          "status": 422,
+          "detail": "invalid runtime switch change",
+          "code": "runtime_switch_invalid_change"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-unconfirmed",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_unknown",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-receipt-unconfirmed",
+          "title": "runtime switch receipt unconfirmed",
+          "status": 404,
+          "detail": "No confirmed receipt is visible for this operation.",
+          "code": "runtime_switch_receipt_unconfirmed",
+          "operation_id": "00000000-0000-0000-0000-000000000002",
+          "epoch": "00000000-0000-0000-0000-000000000001"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-unavailable",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-unavailable",
+          "title": "runtime switch unavailable",
+          "status": 503,
+          "detail": "runtime switch storage is temporarily unavailable",
+          "code": "runtime_switch_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-receipt-incompatible",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+      "scenario": "runtime_switches_malformed",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes/00000000-0000-0000-0000-000000000002?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-incompatible",
+          "title": "runtime switch incompatible",
+          "status": 503,
+          "detail": "runtime switch data or storage schema is incompatible",
+          "code": "runtime_switch_incompatible"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": [
+          {
+            "epoch": "00000000-0000-0000-0000-000000000001",
+            "operation_id": "00000000-0000-0000-0000-000000000002",
+            "version": {
+              "epoch": "00000000-0000-0000-0000-000000000001",
+              "revision": "1",
+              "document_schema_version": 1,
+              "registry_version": 1,
+              "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+            },
+            "actor": "operator-fixture",
+            "committed_at_ms": 0,
+            "reason_code": "configure",
+            "issue_number": null,
+            "diff": [
+              {
+                "key": "CHRONO_SILENT_SIGN_IN_ENABLED",
+                "before_override": null,
+                "after_override": true,
+                "before_effective": false,
+                "after_effective": true
+              }
+            ],
+            "desired": {
+              "CHRONO_SILENT_SIGN_IN_ENABLED": true
+            },
+            "status": "saved",
+            "propagation": "applying"
+          }
+        ],
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history-anonymous",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history-forbidden",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_operator",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-forbidden",
+          "title": "runtime switch forbidden",
+          "status": 403,
+          "detail": "forbidden",
+          "code": "runtime_switch_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history-invalid",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_auditor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001&limit=101",
+        "headers": {}
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-invalid-change",
+          "title": "runtime switch invalid change",
+          "status": 422,
+          "detail": "invalid runtime switch change",
+          "code": "runtime_switch_invalid_change"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history-unavailable",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_unavailable_auditor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-unavailable",
+          "title": "runtime switch unavailable",
+          "status": 503,
+          "detail": "runtime switch storage is temporarily unavailable",
+          "code": "runtime_switch_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-history-incompatible",
+      "operation": "GET /api/v1/admin/settings/runtime-switches/changes",
+      "scenario": "runtime_switches_malformed_auditor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/settings/runtime-switches/changes?epoch=00000000-0000-0000-0000-000000000001",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-incompatible",
+          "title": "runtime switch incompatible",
+          "status": 503,
+          "detail": "runtime switch data or storage schema is incompatible",
+          "code": "runtime_switch_incompatible"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-projection",
+      "operation": "GET /api/v1/cmaeg/platform-runtime-switches",
+      "scenario": "runtime_switches_gateway",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/cmaeg/platform-runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "version": {
+            "epoch": "00000000-0000-0000-0000-000000000001",
+            "revision": "0",
+            "document_schema_version": 999,
+            "registry_version": 999,
+            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+          },
+          "scope": "event_gateway",
+          "values": {
+            "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
+            "CMAEG_CONTEXT_RETRY_ENABLED": false,
+            "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": true
+          },
+          "digest": "bbf808736b04951470fab29034f0a4e5a5bc6f95f6509b670efb84df514efa6d",
+          "source_age_ms": 999,
+          "stale": false
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "RUNTIME_SOURCE_AGE": "/source_age_ms"
+      }
+    },
+    {
+      "id": "runtime-switch-projection-anonymous",
+      "operation": "GET /api/v1/cmaeg/platform-runtime-switches",
+      "scenario": "runtime_switches_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/cmaeg/platform-runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-auth-required",
+          "title": "runtime switch auth required",
+          "status": 401,
+          "detail": "Gateway service authentication is required.",
+          "code": "runtime_switch_auth_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "runtime-switch-projection-uninitialized",
+      "operation": "GET /api/v1/cmaeg/platform-runtime-switches",
+      "scenario": "runtime_switches_environment",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/cmaeg/platform-runtime-switches",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/runtime-switch-uninitialized",
+          "title": "runtime switch uninitialized",
+          "status": 503,
+          "detail": "runtime switch source is not initialized",
+          "code": "runtime_switch_uninitialized"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

@@ -2,68 +2,12 @@ use super::*;
 
 #[path = "provider_failure_http.rs"]
 mod provider_failure;
+#[path = "review_http.rs"]
+mod review;
 
-struct BindingStore {
-    inner: Arc<InMemorySandboxStore>,
-    bind_after_response_reads: usize,
-    bound: AtomicBool,
-    response_reads: AtomicUsize,
-}
-
-impl BindingStore {
-    fn record(&self, mut record: AdmittedAgentCommand) -> AdmittedAgentCommand {
-        if !self.bound.load(Ordering::SeqCst) {
-            return record;
-        }
-        record.status = AgentResponseStatus::InProgress;
-        record.work.dispatch = Some(CommandDispatch {
-            claim: CommandClaim {
-                agent_id: record.receipt.envelope.agent_id.clone(),
-                command_id: record.receipt.envelope.command_id.clone(),
-                holder: "indexed-test".into(),
-                fence: 1,
-            },
-            operation_sequence: 1,
-            turn_sequence: 3,
-            runtime_generation: 1,
-            fenced_at: AT.into(),
-            delivery: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
-        });
-        record
-    }
-}
-
-#[async_trait]
-impl AgentCommandStore for BindingStore {
-    async fn reserve_command(
-        &self,
-        request: CommandReservation,
-    ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.inner.reserve_command(request).await
-    }
-
-    async fn get_command(
-        &self,
-        id: &layer2_core::ids::AgentCommandId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let record = self.inner.get_command(id).await?;
-        Ok(record.map(|record| self.record(record)))
-    }
-
-    async fn get_response_command(
-        &self,
-        id: &layer2_core::ids::AgentResponseId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let record = self.inner.get_response_command(id).await?;
-        if record.is_some()
-            && self.response_reads.fetch_add(1, Ordering::SeqCst) + 1
-                >= self.bind_after_response_reads
-        {
-            self.bound.store(true, Ordering::SeqCst);
-        }
-        Ok(record.map(|record| self.record(record)))
-    }
-}
+#[path = "binding_store.rs"]
+mod binding_store;
+use binding_store::BindingStore;
 
 #[tokio::test]
 async fn legacy_http_pages_oversized_output_without_truncating_the_response() {
@@ -194,6 +138,7 @@ async fn unbound_submit_switches_to_indexed_output_after_binding() {
         inner: data.store.clone(),
         bind_after_response_reads: 2,
         bound: AtomicBool::new(false),
+        review_required: AtomicBool::new(false),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
@@ -262,6 +207,7 @@ async fn unbound_submit_can_bind_before_first_snapshot_without_source_probe() {
         inner: data.store.clone(),
         bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
+        review_required: AtomicBool::new(false),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
@@ -338,6 +284,7 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
         inner: data.store.clone(),
         bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
+        review_required: AtomicBool::new(false),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(

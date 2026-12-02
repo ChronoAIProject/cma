@@ -59,7 +59,7 @@ async fn mongo_identity_terminal_preserves_receipt_and_predecessor_shape() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: source(1, &"a".repeat(64)),
                 update: None,
             },
@@ -77,7 +77,7 @@ async fn mongo_identity_terminal_preserves_receipt_and_predecessor_shape() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: source(2, &"b".repeat(64)),
                 update: Some(
                     Box::new(ConversationUpdate::TurnEndedForPrompt {

@@ -128,6 +128,8 @@ impl MongoNativeWarmPools {
         }
         let mut row = mongodb::bson::serialize_to_document(candidate).map_err(unavailable)?;
         row.insert("preparation", marker);
+        self.fence_target_publication(&candidate.plan, session)
+            .await?;
         rows.insert_one(row)
             .session(session)
             .await
@@ -353,6 +355,8 @@ impl MongoNativeWarmPools {
         let mut dates = doc! {"activated_at": true};
         if target.machine {
             dates.insert("machine_plan_activated_at", true);
+        } else {
+            dates.insert("agent_plan_activated_at", true);
         }
         self.check_fenced_write(
             rows.update_one(

@@ -1,5 +1,7 @@
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 
+export { downloadDocumentFile as downloadSavedDocument } from './documentDownload';
+
 export interface SavedDocumentDownload {
   readonly blob: Blob;
   readonly filename: string;
@@ -122,19 +124,4 @@ export async function prepareSavedDocumentExport(
     }),
     filename: `document-${name || 'untitled'}-r${document.source_revision}.json`,
   };
-}
-
-export function downloadSavedDocument({ blob, filename }: SavedDocumentDownload): void {
-  const anchor = document.createElement('a');
-  const url = URL.createObjectURL(blob);
-  try {
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.append(anchor);
-    anchor.click();
-  } finally {
-    anchor.remove();
-    // Let the browser consume the download before releasing its backing object.
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
 }

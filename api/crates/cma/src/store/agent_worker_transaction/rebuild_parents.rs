@@ -67,12 +67,19 @@ pub(super) async fn fence(
     ] {
         let revision = signed(revision, "publication parent revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-        let mut filter = doc! {
+        let filter = doc! {
             "_id": id, "owner": owner,
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "revision": revision,
             "channel_reuse_cleanup_execution": { "$exists": false },
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
+        };
+        let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
+            && mutation.agent.work.step == AgentWorkStep::PublishStopped
+        {
+            crate::store::work_schema::for_collection(collection, filter)
+        } else {
+            filter
         };
         let result = scope
             .update_one(

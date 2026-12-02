@@ -9,6 +9,7 @@ import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
 import { createTransportPreparation } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
+import { StopRetryObservation } from './stopRetryObservation';
 import {
   createIdentityGate,
   createIdentityHandoff,
@@ -36,6 +37,7 @@ export class AgentV2Session {
 
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
+  readonly stopRetry = new StopRetryObservation();
   private entryHandoff?: () => boolean;
   private readonly admittedInputs = new Map<
     string,
@@ -180,19 +182,28 @@ export class AgentV2Session {
     });
   }
 
-  async recover(onAccepted: (receipt: V2ResponseReceipt) => void, signal?: AbortSignal) {
+  async recover(
+    onAccepted: (receipt: V2ResponseReceipt) => void,
+    signal?: AbortSignal,
+    retryAborted = false,
+  ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
       const input = this.journal.read()?.input;
-      return recoverAgentInput(this.sdk, this.journal, {
-        onAccepted: (receipt) => {
-          if (input !== undefined) this.recordAcceptedInput(receipt, input);
-          onAccepted(receipt);
+      return recoverAgentInput(
+        this.sdk,
+        this.journal,
+        {
+          onAccepted: (receipt) => {
+            if (input !== undefined) this.recordAcceptedInput(receipt, input);
+            onAccepted(receipt);
+          },
+          signal: recovery.signal,
+          recovery,
+          authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
         },
-        signal: recovery.signal,
-        recovery,
-        authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
-      });
+        retryAborted,
+      );
     });
   }
 

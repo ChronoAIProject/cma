@@ -6,7 +6,8 @@ use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, ConversationChannel, Wo
 use tokio::sync::mpsc;
 
 use super::startup_support::{
-    live_target, registry_failure, valid_conversation_id, valid_worktree_receipt,
+    initial_open_request, live_target, registry_failure, valid_conversation_id,
+    valid_worktree_receipt,
 };
 use super::support::{
     adapter_failure, claimed_fence, request_evidence, runtime_capabilities, runtime_options,
@@ -274,11 +275,7 @@ impl AgentWorker {
                 )
                 .await;
         }
-        let request = AgentOpenRequest::new(
-            format!("agent:{}:open:v1", agent.id),
-            runtime_options(&agent, &context.sandbox, &context.worktree),
-            None,
-        );
+        let request = initial_open_request(&agent, &context);
         let evidence = request_evidence(
             AgentWorkStep::OpenConversation,
             &request.operation_id,

@@ -292,35 +292,62 @@ it('queues an explicit navigation check behind a background read without overlap
   expect(screen.getByText('checking')).toBeInTheDocument();
 });
 
-it('clears private drafts before calling the navigation-producing sign-out provider', async () => {
+it('hides private content immediately and clears saved drafts after confirmation before navigation', async () => {
   sessionStorage.setItem('cma:task-viewer', 'owner-a');
   sessionStorage.setItem('cma:task-draft:owner-a', 'private input');
   sessionStorage.setItem('cma:agent-creation:owner-a', 'private command');
   sessionStorage.setItem('cma:agent-recovery:owner-a', 'private recovery');
-  let finish = () => {};
-  const signOut = vi.fn(() => {
+  const navigate = vi.fn(() => {
     expect(sessionStorage.getItem('cma:task-draft:owner-a')).toBeNull();
     expect(sessionStorage.getItem('cma:agent-creation:owner-a')).toBeNull();
     expect(sessionStorage.getItem('cma:agent-recovery:owner-a')).toBeNull();
     expect(sessionStorage.getItem('cma:task-viewer')).toBeNull();
-    return new Promise<void>((resolve) => {
-      finish = resolve;
+  });
+  let finish = () => {};
+  const signOut = vi.fn(() => {
+    expect(screen.queryByText('private content')).not.toBeInTheDocument();
+    expect(sessionStorage.getItem('cma:task-draft:owner-a')).toBe('private input');
+    expect(sessionStorage.getItem('cma:agent-creation:owner-a')).toBe('private command');
+    expect(sessionStorage.getItem('cma:agent-recovery:owner-a')).toBe('private recovery');
+    return new Promise<() => void>((resolve) => {
+      finish = () => resolve(navigate);
     });
   });
   function SignOut() {
     const auth = useAuth();
-    return <button onClick={() => void auth.signOut()}>Sign out</button>;
+    return auth.state.status === 'authenticated' ? (
+      <>
+        <p>private content</p>
+        <button onClick={() => void auth.signOut()}>Sign out</button>
+      </>
+    ) : (
+      <p>{auth.state.status}</p>
+    );
   }
   render(
-    <AuthContextProvider provider={{ ...provider(), signOut }}>
+    <AuthContextProvider
+      provider={{
+        ...provider(),
+        signOut,
+        current: async () => ({
+          status: 'authenticated',
+          user: { id: 'owner-a', handle: 'Owner', capabilities: [], visitor: false },
+        }),
+      }}
+    >
       <SignOut />
     </AuthContextProvider>,
   );
+  const button = await screen.findByRole('button', { name: 'Sign out' });
   await act(async () => {
-    screen.getByRole('button').click();
+    button.click();
   });
   expect(signOut).toHaveBeenCalledTimes(1);
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.getByText('checking')).toBeVisible();
   await act(async () => {
     finish();
   });
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(screen.getByText('anonymous')).toBeVisible();
 });

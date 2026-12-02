@@ -27,6 +27,10 @@ impl DefaultPoolHolds {
 }
 
 impl NativeWarmPools {
+    pub(crate) fn hold_default_lane(&self, image: &str, machine: bool) {
+        self.default_holds.hold(machine, image.into());
+    }
+
     pub(crate) fn with_default_pool_holds(
         mut self: Arc<Self>,
         holds: Arc<DefaultPoolHolds>,

@@ -1,8 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { SandboxTabs } from './SandboxTabs';
 import type { SandboxTab } from './sandboxTabRoute';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function Lazy({ onMount }: { readonly onMount: () => void }) {
   onMount();
@@ -81,4 +87,95 @@ it('renders a lazy panel only once it is first opened, then keeps it', () => {
   expect(screen.getByText('Activity content')).toBeVisible();
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(screen.getByText('Activity content')).not.toBeVisible();
+});
+
+it('reveals the selected tab on external selection, keyboard navigation, and narrow resize', () => {
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const layout = stubHorizontalStripLayout({
+    containerSelector: '.sandbox-tabs__list',
+    left: 16,
+    clientWidth: 333,
+    itemWidths: {
+      Overview: 95,
+      Workspaces: 112,
+      Access: 80,
+      Activity: 85,
+    },
+  });
+  try {
+    const tabs = [
+      { id: 'overview' as const, label: 'Overview', content: <p>Overview content</p> },
+      { id: 'workspaces' as const, label: 'Workspaces', content: <p>Workspaces content</p> },
+      { id: 'access' as const, label: 'Access', content: <p>Access content</p> },
+      { id: 'activity' as const, label: 'Activity', content: <p>Activity content</p> },
+    ];
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <SandboxTabs label="Sandbox sections" selected="overview" onSelect={onSelect} tabs={tabs} />,
+    );
+    const list = screen.getByRole('tablist', { name: 'Sandbox sections' });
+    const activity = screen.getByRole('tab', { name: 'Activity' });
+    const overview = screen.getByRole('tab', { name: 'Overview' });
+    expect(list.scrollLeft).toBe(0);
+    expect(activity.getBoundingClientRect().right).toBeGreaterThan(
+      list.getBoundingClientRect().right,
+    );
+
+    // External selection (e.g. View progress) reveals Activity without vertical scrolling.
+    rerender(
+      <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
+    );
+    expect(list.scrollLeft).toBe(39);
+    expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
+      list.getBoundingClientRect().right,
+    );
+    expect(activity.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      list.getBoundingClientRect().left,
+    );
+
+    // Keyboard Home wraps back to Overview and reveals the left edge.
+    fireEvent.keyDown(activity, { key: 'Home' });
+    expect(onSelect).toHaveBeenCalledWith('overview');
+    rerender(
+      <SandboxTabs label="Sandbox sections" selected="overview" onSelect={onSelect} tabs={tabs} />,
+    );
+    expect(list.scrollLeft).toBe(0);
+    expect(overview.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      list.getBoundingClientRect().left,
+    );
+
+    // Keyboard End jumps to Activity and reveals it again.
+    fireEvent.keyDown(overview, { key: 'End' });
+    rerender(
+      <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
+    );
+    expect(list.scrollLeft).toBe(39);
+
+    // Widening then narrowing via ResizeObserver keeps the selected tab revealed.
+    layout.setClientWidth(500);
+    list.scrollLeft = 0;
+    act(() => {
+      for (const callback of observers) callback([], {} as ResizeObserver);
+    });
+    expect(list.scrollLeft).toBe(0);
+
+    layout.setClientWidth(333);
+    act(() => {
+      for (const callback of observers) callback([], {} as ResizeObserver);
+    });
+    expect(list.scrollLeft).toBe(39);
+  } finally {
+    layout.restore();
+  }
 });

@@ -141,6 +141,9 @@ impl ScheduledTiming {
             Some(ScheduleOutcome::Idle) => "idle",
             Some(ScheduleOutcome::Completed) => "completed",
             Some(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
+            Some(ScheduleOutcome::WorkspaceWaitRetrySuperseded) => {
+                "workspace_wait_retry_superseded"
+            }
             None => "error",
         };
         // The scheduled total encloses pacing, continuation reads and each work attempt.

@@ -68,6 +68,65 @@ function gap(): Extract<V2AgentStreamFrame, { type: 'cma.agent.live_gap' }> {
   };
 }
 
+it('preserves the received suffix and caret until the recorded reply restores Markdown', () => {
+  const reconnect = gap();
+  const suffix = '    9. const λ = "你好";\n```\n[plain](https://example.test)';
+  const code = '    8. const α = "start";\n    9. const λ = "你好";\n';
+  let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
+  current = foldV2Frame(
+    current,
+    { ...reconnect, data: { ...reconnect.data, reason: 'reconnected', frames: null } },
+    agent,
+  );
+  expect(current.recovery).toEqual([]);
+  current = foldV2Frame(current, live(suffix), agent);
+  const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
+  const row = view.getByRole('article', { name: 'Chrono Agent' });
+  expect(view.getByText('Partial reply · The beginning may be missing.')).toBeVisible();
+  expect(row.querySelector('.agent-content')?.textContent).toBe(suffix);
+  expect(row.querySelector('.agent-content pre, .agent-content ol, .agent-content a')).toBeNull();
+  const caret = row.querySelector('.agent-content p')?.lastElementChild;
+  expect(caret).toHaveAttribute('data-streaming-caret');
+  expect(caret).toHaveAttribute('aria-hidden', 'true');
+
+  current = foldV2Item(
+    current,
+    durable(2, {
+      type: 'message',
+      role: 'assistant',
+      content: `\`\`\`text\n${code}\`\`\`\n\n8. Done`,
+    }).data,
+  );
+  current = foldV2Item(current, durable(3, { type: 'turn_completed', turn_sequence: 1 }).data);
+  view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+  expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+  expect(row.querySelector('pre code')?.textContent).toBe(code);
+  expect(row.querySelector('ol')).toHaveAttribute('start', '8');
+  expect(row.querySelector('[data-streaming-caret]')).toBeNull();
+  expect(view.queryByText(/Partial reply/)).toBeNull();
+});
+
+it('keeps a new turn fully formatted after a previous turn was observed mid-stream', () => {
+  let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
+  const reconnect = gap();
+  current = foldV2Frame(
+    current,
+    { ...reconnect, data: { ...reconnect.data, reason: 'reconnected', frames: null } },
+    agent,
+  );
+  current = foldV2Item(current, durable(2, { type: 'turn_cancelled', turn_sequence: 1 }).data);
+  current = foldV2Item(current, durable(3, { type: 'turn_started', turn_sequence: 3 }).data);
+  const next = live('```text\nContiguous reply\n```');
+  current = foldV2Frame(
+    current,
+    { ...next, data: { ...next.data, turn_sequence: 3, after_sequence: 3 } },
+    agent,
+  );
+  const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
+  expect(view.queryByText(/Partial reply/)).toBeNull();
+  expect(view.container.querySelector('pre code')).toHaveTextContent('Contiguous reply');
+});
+
 it('keeps visible streaming text monotonic and ignores every post-gap fragment', () => {
   let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
   const lengths: number[] = [];

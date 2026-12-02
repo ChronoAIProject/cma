@@ -70,6 +70,7 @@ export function SandboxRuntimeFacts({
   runtimeVersion,
   update,
   target = update?.targetVersion,
+  recoveryRequestId,
   copyable = false,
   sandboxStatus,
 }: {
@@ -77,6 +78,7 @@ export function SandboxRuntimeFacts({
   readonly runtimeVersion?: string;
   readonly update?: SandboxRuntimeUpdate;
   readonly target?: string;
+  readonly recoveryRequestId?: string;
   readonly copyable?: boolean;
   readonly sandboxStatus?: SandboxDetail['status'];
 }) {
@@ -95,6 +97,7 @@ export function SandboxRuntimeFacts({
           ],
         ]),
     ...(target && target !== update?.latestVersion ? [['Requested runtime', target]] : []),
+    ...(recoveryRequestId ? [['Recovery request ID', recoveryRequestId]] : []),
     ...(update === undefined
       ? []
       : [['Automatic updates', automaticUpdatesText(update, sandboxStatus)]]),
@@ -129,7 +132,7 @@ function automaticUpdatesText(
 ): string {
   if (status === 'failed') return 'Unavailable while the Sandbox needs attention';
   if (update.currentVersionConfirmed === false) {
-    return 'The current Desktop runtime could not be confirmed';
+    return 'Unavailable until the runtime version is confirmed';
   }
   if (update.automaticUpdateEligible !== true) {
     return (

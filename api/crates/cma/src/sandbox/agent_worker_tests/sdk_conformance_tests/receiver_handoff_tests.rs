@@ -53,6 +53,99 @@ async fn claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
 }
 
 #[tokio::test]
+async fn queued_message_recovers_closed_writer_without_binding_twice() {
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+
+    let coordinator = OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::default()),
+        member("closed-writer-manager"),
+    )
+    .await
+    .unwrap();
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
+    let admitted_agent = harness.admit("closed-writer", vec![]).await;
+    harness.registry.install_ownership(coordinator.clone());
+    let owner = coordinator
+        .acquire(&admitted_agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let agent = owner
+        .run(harness.drive_ready(&admitted_agent.id))
+        .await
+        .unwrap();
+    let target = Harness::target(&agent);
+    let writer = ConversationInputSender::spawn(1, |_| async {
+        Err(AdapterError::Unavailable("closed writer fixture".into()))
+    });
+    harness.registry.detach_owner(&owner.token);
+    let _updates_open = owner
+        .run(async { harness.replace_input(&agent, agent.work.next_fence - 1, writer.clone()) })
+        .await
+        .unwrap();
+    assert!(harness.registry.target_is_attached(&target));
+    assert!(writer.send(ConversationInput::Cancel).await.is_err());
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !writer.is_closed() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let probe = runtime_tests::RuntimeProbe::gated();
+    let (router, worker) = conversation_router_with_probe(
+        &harness,
+        Some(probe.clone()),
+        "closed-writer-command-worker",
+    )
+    .await;
+    let worker = worker.with_ownership(Some(coordinator.clone()));
+    let router = authenticated(router, &harness);
+    let request = Route::ResponsesV2.request(&agent.id, "Service access was updated");
+    let pending = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+    let command = admitted(&harness).await;
+    let id = &command.receipt.envelope.command_id;
+
+    worker.run_scheduled(id).await.unwrap();
+    let queued = harness.store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(queued.status, AgentResponseStatus::Queued);
+    assert_eq!(queued.receipt, command.receipt);
+    assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
+    assert!(probe.inputs().is_empty());
+    let recovering = harness.stored(&agent.id).await;
+    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(recovering.conversation, agent.conversation);
+
+    owner
+        .run(harness.run(&agent.id, SystemTime::now()))
+        .await
+        .unwrap();
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert_eq!(Harness::target(&ready), target);
+    assert!(harness.registry.target_is_attached(&target));
+
+    worker.run_scheduled(id).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), pending)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.headers()["x-cma-command-id"], id.as_str());
+    drop(response);
+    let dispatched = harness.store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, command.receipt);
+    assert!(dispatched.work.dispatch.is_some());
+    assert_eq!(probe.inputs().len(), 1);
+
+    probe.release_reply();
+    worker.run_scheduled(id).await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    assert_eq!(probe.inputs().len(), 1);
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn segmented_claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();

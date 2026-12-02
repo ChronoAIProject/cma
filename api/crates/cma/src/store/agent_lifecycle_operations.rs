@@ -444,6 +444,7 @@ impl LifecycleRecord {
 }
 
 fn driver(error: Error) -> StoreError {
+    crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 

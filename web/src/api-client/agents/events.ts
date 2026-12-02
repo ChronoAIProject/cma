@@ -11,6 +11,7 @@ import {
   nullable,
   object,
   optional,
+  signedInt32,
   tagged,
   text,
   variant,
@@ -98,6 +99,10 @@ export const agentEventKind = tagged({
     call_id: text,
     output: object({ text, truncated: boolean }),
   }),
+  tool_exit_code_reported: variant('tool_exit_code_reported', {
+    call_id: text,
+    exit_code: signedInt32,
+  }),
   approval_requested: variant('approval_requested', {
     approval_id: text,
     action: optional(text),
@@ -157,11 +162,13 @@ export const agentEvent = object({
 });
 export type AgentEvent = Output<typeof agentEvent>;
 
-export function readAgentEvents(
-  config: ResolvedConfig,
-  id: string,
-  options: EventOptions & { readonly toolOutput?: boolean },
-) {
+export type AgentEventOptions = EventOptions & {
+  readonly toolOutput?: boolean;
+  readonly toolExitCodes?: boolean;
+  readonly cache?: 'no-store';
+};
+
+export function readAgentEvents(config: ResolvedConfig, id: string, options: AgentEventOptions) {
   return read(
     config,
     query(`/api/v1/agents/${segment(id)}/events`, {
@@ -170,6 +177,6 @@ export function readAgentEvents(
       tool_output: options.toolOutput ? 'true' : undefined,
     }),
     object({ items: array(agentEvent), next: optional(integer) }),
-    options,
+    { ...options, headers: options.toolExitCodes ? { Prefer: 'cma-tool-exit-codes' } : undefined },
   );
 }

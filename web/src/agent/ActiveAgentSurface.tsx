@@ -8,6 +8,7 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
@@ -15,7 +16,8 @@ import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { agentBreadcrumb, agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
-import { AgentStatusPanel } from './AgentStatusPanel';
+import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
+import { ownerTurnAvailability, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -29,10 +31,11 @@ import { setupEnvironmentRoute } from './setupEnvironment';
 import { agentOriginEntries, useAgentSource } from './source';
 import { useAgentProvenance, useOwnerCreationLabel } from './provenance';
 import { AgentInputQueue } from './AgentInputQueue';
-import type { AgentTransportJournal } from './transport/journal';
+import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
+import { conversationMedia } from './mediaSources';
 import { AgentAccessRequests } from './AccessRequestDialog';
-import { useAgentConnectionReadiness } from './connectionReadiness';
+import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
 import { agentDisplayTitle } from './presentation';
@@ -42,10 +45,9 @@ import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
-
+import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
-
 export function ActiveAgentSurface({
   lifecycleFeedback,
   computerObservation,
@@ -72,6 +74,7 @@ export function ActiveAgentSurface({
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [steeringMode, setSteeringMode] = useState<SteeringMode>('queue');
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
       ? { status: 'loading' }
@@ -84,36 +87,23 @@ export function ActiveAgentSurface({
   const readOnly =
     accessUncertain ||
     (viewerId !== undefined && sandboxOwner !== undefined && viewerId !== sandboxOwner);
-  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && state.status === 'ready');
-
+  const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
+  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && cursor !== undefined, cursor);
   const connection = useAgentConnectionReadiness(
     agentId,
     viewerId,
     lifecycleClient,
     !readOnly && (state.status === 'ready' || (accessAuthorized && state.status !== 'error')),
   );
-  const verified = connection.verified;
-  // A settled draft is local to this owner and Agent. Connection readiness
-  // governs message admission, while the journal's current epoch governs the
-  // display of the already saved local text.
-  let draftJournal: AgentTransportJournal | undefined;
-  if (
-    accessAuthorized &&
-    !connection.ownerMismatch &&
-    !readOnly &&
-    viewerId !== undefined &&
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    state.v2?.owner === viewerId &&
-    state.v2.journal.agentId === agentId
-  ) {
-    try {
-      if (state.v2.journal.selected() === 'responses_v2') draftJournal = state.v2.journal;
-    } catch {
-      // An unavailable or superseded journal cannot supply a visible draft.
-    }
-  }
-  const connectionError = connection.error;
+  const { verified, error: connectionError, discardPrepared } = connection;
+  const draftJournal = visibleDraftJournal({
+    accessAuthorized,
+    ownerMismatch: connection.ownerMismatch,
+    readOnly,
+    viewerId,
+    state,
+    agentId,
+  });
   const connections = useConnectionGate(!readOnly, connection.scope);
   const optimistic = useOptimisticMessages(
     connection.scope,
@@ -124,7 +114,6 @@ export function ActiveAgentSurface({
       : undefined,
     controller.readSuggestionRequest,
   );
-  const discardPrepared = connection.discardPrepared;
   const editing = useAgentSuggestions({
     conversation: state.status === 'ready' ? state.conversation : undefined,
     viewerId: viewerId ?? verified?.owner ?? '',
@@ -156,16 +145,19 @@ export function ActiveAgentSurface({
     discardPrepared();
   }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
-
   useEffect(() => {
     if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
   }, [agentId, state.status]);
-
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
-    return <AgentUnavailable state={state} headingRef={headingRef} onRetry={controller.reload} />;
-
+    return (
+      <AgentUnavailable
+        state={state}
+        onRetry={controller.reload}
+        onBack={() => onNavigate({ kind: 'inventory' })}
+      />
+    );
   const { detail, conversation } = state;
   const inputAvailability = composerInputAvailability(
     controller.inputAvailability,
@@ -181,9 +173,10 @@ export function ActiveAgentSurface({
   const status = detail.status;
   const title = agentDisplayTitle(detail);
   const running = conversation.activeRunId !== undefined;
-  const stopping = controller.pending === 'interrupt';
+  const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
+  const settingsPending = controller.pending !== undefined || historyIncomplete;
   const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
   const submitMessage = messageSubmission({
     controller,
@@ -205,6 +198,8 @@ export function ActiveAgentSurface({
     controller.controlsUnavailable === true;
   const historyIssue = agentHistoryIssue(state);
   const streamIssue = status === 'failed' ? undefined : controller.streamError;
+  const recoveryNotice =
+    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
   const issue = state.workspaceUnavailable
     ? WORKSPACE_READ_RECONNECTING
     : (streamIssue ??
@@ -223,6 +218,17 @@ export function ActiveAgentSurface({
   const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
   const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
   const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
+  const preparation = agentPreparation(detail, state.sandboxEvents);
+  const turnAvailability = ownerTurnAvailability(
+    parentSandbox,
+    status,
+    preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
+    recoveryNotice || accessUncertain || observed?.stale === true,
+  );
+  const stopRetry =
+    !readOnly && turnStatus(conversation, turnAvailability) !== 'covered'
+      ? controller.stopRetry
+      : undefined;
   const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
@@ -231,6 +237,7 @@ export function ActiveAgentSurface({
   });
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
+  const canReadFiles = accessAuthorized && !readOnly;
   const uploadAttachment = agentAttachmentUploader(
     agentId,
     readOnly || verified === undefined ? undefined : lifecycleClient,
@@ -238,7 +245,7 @@ export function ActiveAgentSurface({
   const commandPending = actionsBusy || controller.pending !== undefined;
   return (
     <ComputerContext value={computerObservation}>
-      <section className="agent-surface">
+      <section className="agent-surface" data-active-conversation="" ref={surfaceRef}>
         {connections.dialog}
         <OwnerAgentHeader
           onViewDeletionStatus={onViewDeletionStatus}
@@ -271,15 +278,7 @@ export function ActiveAgentSurface({
             ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
           ]}
           onMenuSelect={(id) => {
-            if (id === SIGN_IN_AGAIN)
-              connections.run(
-                { type: 'agent', id: agentId },
-                () => {
-                  controller.clearActionError();
-                  controller.reload();
-                },
-                true,
-              );
+            if (id === SIGN_IN_AGAIN) reconnectAgentSubscription(connections, agentId, controller);
           }}
           moreActions={headerMenu}
           onReviewEnvironment={reviewEnvironment}
@@ -304,18 +303,17 @@ export function ActiveAgentSurface({
           />
           <AgentSurfaceIssue
             issue={issue}
+            restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={controller.pendingMessage !== undefined || controller.pendingControl}
-            historyIncomplete={
-              historyIncomplete || state.workspaceUnavailable === true || streamIssue !== undefined
-            }
+            historyIncomplete={recoveryNotice}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
+            retryScheduled={connection.retryScheduled}
             onDismiss={() => {
               connection.clearError();
               connections.clearError();
               controller.clearActionError();
             }}
           />
-
           {lifecycleFeedback}
         </div>
         <div className="agent-surface__conversation">
@@ -329,15 +327,14 @@ export function ActiveAgentSurface({
             feedback={feedback}
             user={user}
             viewPosition={viewPosition}
+            historyLoading={historyIncomplete}
             conversation={conversation}
-            stopping={stopping}
-            turnPresentation={
-              historyIncomplete || starting || firstSendContext === undefined
-                ? undefined
-                : { status, authEpoch: firstSendContext.authEpoch, sandbox: parentSandbox }
-            }
+            stopping={!readOnly && stopping}
+            stopPresentation={readOnly ? undefined : (stopRetry ?? controller.stopPresentation)}
+            turnAvailability={turnAvailability}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
+            pendingInput={controller.pending === 'send' || messageQueue.items.length > 0}
             arrivalsEnabled={!accessUncertain}
             approvalBusy={approvalBusy}
             approvalReadOnly={readOnly}
@@ -358,15 +355,11 @@ export function ActiveAgentSurface({
               controller={controller}
               unavailable={readOnly || !controlReady}
               starting={status === 'starting'}
+              stopRetry={stopRetry}
             />
-            <AgentStatusPanel
-              detail={detail}
-              parentSandbox={parentSandbox}
-              events={state.sandboxEvents}
-              observation={observed}
-              running={running && state.activityStatus !== 'waiting_approval'}
-              historyIncomplete={historyIncomplete}
-            />
+            {preparation && (
+              <AgentStatusPanel detail={detail} preparation={preparation} observation={observed} />
+            )}
             {suggestions && !readOnly && verified && !historyIncomplete ? (
               <SuggestedReplies
                 onEdit={editing.admissionAllowed ? editing.edit : undefined}
@@ -422,7 +415,7 @@ export function ActiveAgentSurface({
                   viewerId={viewerId}
                   active={!accessUncertain}
                   runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  busy={status !== 'ready' || controller.pending !== undefined || historyIncomplete}
+                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
                 />
               )
             }
@@ -456,7 +449,12 @@ export function ActiveAgentSurface({
                     ? 'checking'
                     : controller.responseControls
             }
-            responseStopState={{ turn: conversation.activeRunId, request: controller.stopRequest }}
+            responseStopState={{
+              turn: conversation.activeRunId,
+              request: controller.stopRequest,
+              statusInConversation:
+                stopping || (stopRetry ?? controller.stopPresentation) !== undefined,
+            }}
             inputCoolingDown={controller.inputCoolingDown}
             requestPending={
               controller.pendingMessage !== undefined || controller.pendingControl === true
@@ -465,6 +463,7 @@ export function ActiveAgentSurface({
             acceptedSteeringMessage={controller.acceptedSteeringMessage}
             acceptedInterruptionMessage={controller.acceptedInterruptionMessage}
             uploadAttachment={uploadAttachment}
+            attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
             inputAvailability={
               readOnly || !verified

@@ -57,6 +57,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_workspace_retry(false).await
+    }
+
+    async fn with_workspace_retry(enabled: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("a disposable replica set is required");
         let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -168,7 +172,12 @@ impl Fixture {
             _ => {}
         }));
         let client = Client::with_options(options).unwrap();
-        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let store = Arc::new(
+            MongoSandboxStore::open(&client, &database)
+                .await
+                .unwrap()
+                .with_workspace_authority_retry(enabled),
+        );
         let bootstrap = BootstrapHarness::with_store(store, None).await;
         Self {
             admin,

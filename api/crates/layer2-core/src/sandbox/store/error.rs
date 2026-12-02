@@ -27,6 +27,8 @@ pub enum SandboxStoreError {
     SequenceConflict,
     #[error("Agent output capture advanced")]
     CaptureAdvanced,
+    #[error("captured output does not match the command dispatch")]
+    CommandOutputMismatch,
     #[error("agent log capacity exceeded")]
     AgentLogCapacityExceeded,
     #[error("sandbox limit reached: {live} of {limit}")]
@@ -39,6 +41,8 @@ pub enum SandboxStoreError {
     GlobalCapacityReached,
     #[error("sandbox is not ready for workspace admission")]
     SandboxNotReady,
+    #[error("Resume the Sandbox, then retry Delete workspace.")]
+    WorkspaceRemovalSandboxPaused,
     #[error("workspace name is already live in the sandbox")]
     WorkspaceNameConflict,
     #[error("workspace limit reached: {live} of {limit}")]
@@ -65,6 +69,8 @@ pub enum SandboxStoreError {
     InvalidTransaction(&'static str),
     #[error("sandbox store unavailable: {0}")]
     Unavailable(String),
+    #[error("agent message update was not published: {0}")]
+    AgentMessageUpdateUnpublished(String),
     #[error("stored sandbox data is not usable: {0}")]
     Corrupt(String),
 }

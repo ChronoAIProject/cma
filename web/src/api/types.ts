@@ -132,6 +132,7 @@ export interface SandboxRuntimeUpdate {
   readonly canUpdate: boolean;
   readonly blockedReason?: string;
   readonly targetVersion?: string;
+  readonly retryTargetVersion?: string;
   readonly requestedAt?: string;
   readonly startedAt?: string;
   readonly completedAt?: string;
@@ -302,6 +303,7 @@ export interface AgentDetail {
 
 export interface AgentTranscriptMessage {
   readonly sequence: number;
+  readonly commandId?: string;
   readonly role: 'user' | 'assistant';
   readonly content: string;
   readonly appendedAt: string;

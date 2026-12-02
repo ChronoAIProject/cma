@@ -454,7 +454,14 @@ fn identity(state: &TransportState, handle: &RuntimeHandle) -> NativeRuntimeIden
     }
 }
 
-/// Independent state for one revoke after the original link state is gone.
+pub(super) fn state_matches_endpoint(state: &TransportState, endpoint: &RuntimeEndpoint) -> bool {
+    match (endpoint.native_binding(), endpoint.native_identity()) {
+        (Some((handle, _)), Some(expected)) => identity(state, handle) == *expected,
+        _ => true,
+    }
+}
+
+/// Independent state for one revoke after the original link state is gone or rebound.
 /// It carries only the endpoint's captured identity, so the slot identity
 /// check and the Pod open fences still bind the request to that incarnation.
 pub(super) fn revoke_state(endpoint: &RuntimeEndpoint) -> Option<TransportState> {

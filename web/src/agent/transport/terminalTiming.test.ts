@@ -23,7 +23,6 @@ const frame: V2AgentStreamFrame = {
 };
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   performance.clearMarks();
@@ -36,8 +35,39 @@ it('keeps browser terminal measurements off by default', () => {
   expect(mark).not.toHaveBeenCalled();
 });
 
+it('requires an explicit boolean opt-in and can stop sampling in the same document', () => {
+  const mark = vi.spyOn(performance, 'mark');
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', 'true');
+  noteReplayWait(1, 'eof', 250);
+  expect(mark).not.toHaveBeenCalled();
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', true);
+  noteReplayWait(2, 'eof', 250);
+  expect(mark).toHaveBeenCalledTimes(1);
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', false);
+  noteReplayWait(3, 'eof', 250);
+  expect(mark).toHaveBeenCalledTimes(1);
+});
+
+it('drops an in-flight digest and a late cursor confirmation when sampling stops', async () => {
+  let resolveDigest!: (data: ArrayBuffer) => void;
+  const digest = new Promise<ArrayBuffer>((resolve) => {
+    resolveDigest = resolve;
+  });
+  vi.stubGlobal('crypto', { subtle: { digest: vi.fn(() => digest) } });
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', true);
+  const mark = vi.spyOn(performance, 'mark');
+  const confirm = terminalFrameTiming(frame, 1);
+  expect(confirm).toBeTypeOf('function');
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', false);
+  confirm?.(cursor(2));
+  resolveDigest(new ArrayBuffer(32));
+  await digest;
+  expect(crypto.subtle.digest).toHaveBeenCalledTimes(1);
+  expect(mark).not.toHaveBeenCalled();
+});
+
 it('bounds reconnect observations and retains the selected retry deadline', () => {
-  vi.stubEnv('VITE_TERMINAL_OBSERVATION_ENABLED', 'true');
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', true);
   for (let generation = 1; generation <= 150; generation += 1) {
     noteReplayWait(generation, 'error', 3000, 2500);
   }
@@ -55,7 +85,7 @@ it('bounds reconnect observations and retains the selected retry deadline', () =
 });
 
 it('measures the exact cursor and only a committed, current view', async () => {
-  vi.stubEnv('VITE_TERMINAL_OBSERVATION_ENABLED', 'true');
+  vi.stubGlobal('__CMA_TERMINAL_OBSERVATION__', true);
   vi.stubGlobal('crypto', webcrypto);
   const mark = vi.spyOn(performance, 'mark');
   const abort = new AbortController();

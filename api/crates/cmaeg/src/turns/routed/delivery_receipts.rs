@@ -9,15 +9,30 @@ use super::{
     ExecutionError, FrozenTurn, Lease, ReplayEffect, RoutedDelivery, ToolReplyStatus,
 };
 use crate::delivery::{
-    intents::{DeliveryOutcome, IntentReceipt},
+    intents::{DeliveryOutcome, IntentReceipt, ReplySource},
     retained_receipt::{StoredReceipt, INLINE_LIMIT},
 };
 
 use crate::{
     ingress::routing_store::{AdmittedPlan, EventIdentity, StoredTarget},
     providers::{OutputItem, RecoveryEvent, ResponsesEvent},
+    telemetry::external_outcome::{Attempt, AttemptResult, Observation, Scope, Stage},
     turns::observer::{DeliveryStep, Destination},
 };
+
+pub(super) fn reply_source(
+    frame: &RecoveryEvent,
+    answer_response_id: Option<&str>,
+) -> (ReplySource, Option<String>) {
+    if matches!(
+        frame.event,
+        ResponsesEvent::Failed { .. } | ResponsesEvent::Incomplete { .. }
+    ) {
+        (ReplySource::Failure, None)
+    } else {
+        (ReplySource::Stream, answer_response_id.map(str::to_owned))
+    }
+}
 
 pub(super) fn answer_response_id<'a>(
     frame: &'a RecoveryEvent,
@@ -42,7 +57,63 @@ pub(super) fn answer_response_id<'a>(
 }
 
 impl RoutedDelivery {
-    pub(super) async fn recover_automatic_receipt(
+    pub(super) async fn reconcile_automatic_receipt(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        lease: &mut Lease,
+        operation: &FrameOperation,
+    ) -> Result<DeliveryStatus, ExecutionError> {
+        let scope = Scope {
+            stage: Stage::Delivery,
+            operation: &operation.id,
+            target: &target.id,
+            admitted_at: plan.admitted_at,
+        };
+        self.journal
+            .observe_external(&scope, Observation::ReadingReceipt, None);
+        let result = self
+            .recover_automatic_receipt(plan, target, lease, operation)
+            .await;
+        let result = match result {
+            Ok(None) => self
+                .record(lease, DeliveryStatus::Unknown)
+                .await
+                .map(|()| None),
+            result => result,
+        };
+        let (observation, outcome) = match &result {
+            Ok(Some(DeliveryStatus::Settled {
+                receipt: Some(receipt),
+            })) if receipt.requires_reconciliation() => {
+                (Observation::ReceiptUnconfirmed, AttemptResult::StillUnknown)
+            }
+            Ok(Some(DeliveryStatus::Settled {
+                receipt: Some(receipt),
+            })) => (
+                if matches!(receipt.delivery, DeliveryOutcome::Confirmed { .. }) {
+                    Observation::Confirmed
+                } else {
+                    Observation::Rejected
+                },
+                AttemptResult::Recovered,
+            ),
+            Ok(Some(DeliveryStatus::Partial { .. })) => {
+                (Observation::Partial, AttemptResult::StillUnknown)
+            }
+            Ok(Some(_)) => (Observation::ReceiptUnconfirmed, AttemptResult::StillUnknown),
+            Ok(None) => (Observation::ReceiptMissing, AttemptResult::StillUnknown),
+            Err(ExecutionError::Unavailable | ExecutionError::Uncertain) => {
+                (Observation::StorageUnavailable, AttemptResult::Unavailable)
+            }
+            Err(_) => (Observation::RecoveryRefused, AttemptResult::Refused),
+        };
+        self.journal
+            .observe_external(&scope, observation, Some(Attempt::ReadReceipt(outcome)));
+        result.map(|status| status.unwrap_or(DeliveryStatus::Unknown))
+    }
+
+    async fn recover_automatic_receipt(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
@@ -193,6 +264,50 @@ impl RoutedDelivery {
         let settled = status.settled();
         self.record(lease, status).await?;
         Ok(settled)
+    }
+
+    pub(super) async fn persist_frame_receipt(
+        &self,
+        lease: &mut Lease,
+        scope: &Scope<'_>,
+        automatic: Option<&ReplyClaim>,
+        receipt: Option<&IntentReceipt>,
+        dispatch: AnswerDispatch,
+    ) -> Result<bool, ExecutionError> {
+        let result = super::live_scope::receipt(self.record_receipt(
+            lease,
+            scope.operation,
+            automatic,
+            receipt,
+            dispatch,
+        ))
+        .await;
+        if dispatch == AnswerDispatch::Attempted {
+            let observation = match &result {
+                Err(ExecutionError::Unavailable | ExecutionError::Uncertain) => {
+                    Some(Observation::WriteUnconfirmed)
+                }
+                Err(
+                    ExecutionError::LostLease
+                    | ExecutionError::AuthorityChanged
+                    | ExecutionError::Corrupt,
+                ) => Some(Observation::RecoveryRefused),
+                Ok(false) => match lease
+                    .state
+                    .delivery
+                    .as_ref()
+                    .map(|checkpoint| &checkpoint.status)
+                {
+                    Some(DeliveryStatus::Partial { .. }) => Some(Observation::Partial),
+                    _ => Some(Observation::ReceiptUnconfirmed),
+                },
+                _ => None,
+            };
+            if let Some(observation) = observation {
+                self.journal.observe_external(scope, observation, None);
+            }
+        }
+        result
     }
 }
 

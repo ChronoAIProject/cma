@@ -172,6 +172,7 @@ impl Fixture {
         };
         reply.message_id = "om_confirmed".into();
         let consumer = self.channel.consumer(self.event.consumer.as_ref()).unwrap();
+        let confirmed_at = now();
         Receipt {
             kind: "native_lark_receipt_v1".into(),
             original: EventIdentity {
@@ -188,8 +189,8 @@ impl Fixture {
             provider: consumer.provider.clone(),
             partition_key: self.event.partition_key.clone(),
             conversation_id: self.event.conversation_id.clone(),
-            confirmed_at: now(),
-            retained_until: now() + RETENTION,
+            confirmed_at,
+            retained_until: confirmed_at + RETENTION,
         }
     }
     pub async fn card(&self, form: bool, bound: bool) -> PreparedCard {

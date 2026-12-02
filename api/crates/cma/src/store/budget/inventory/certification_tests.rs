@@ -1,5 +1,5 @@
 use super::{
-    projection,
+    super::parent_view,
     tests::{agent, document, saved},
 };
 use crate::store::budget::{decode, save, ApplyError, MongoSandboxStore, TurnRecord};
@@ -11,6 +11,8 @@ use mongodb::{
 };
 
 const KEY: &str = "turn:agent:2";
+
+mod v2;
 
 fn legacy_row() -> Document {
     let mut parent = saved(&agent("agent"));
@@ -56,7 +58,7 @@ fn inventory_validates_original_debit_source_amount_and_date() {
             final_units - 6,
             true,
         );
-        assert_eq!(projection::turn(&row).is_ok(), expected, "{row:?}");
+        assert_eq!(parent_view::read(&row).is_ok(), expected, "{row:?}");
         assert!(decode::<TurnRecord>(&row).is_err());
     }
 }
@@ -64,7 +66,7 @@ fn inventory_validates_original_debit_source_amount_and_date() {
 #[test]
 fn inventory_validates_pending_and_conflict_states_strictly() {
     let pending = fixture(doc! {"state":"pending_terminal"}, 4, false);
-    assert!(projection::turn(&pending).is_ok());
+    assert!(parent_view::read(&pending).is_ok());
     for (settled, debit, expected) in [
         (false, None, true),
         (true, None, false),
@@ -79,7 +81,7 @@ fn inventory_validates_pending_and_conflict_states_strictly() {
             );
         }
         assert_eq!(
-            projection::turn(&fixture(outcome, 0, settled)).is_ok(),
+            parent_view::read(&fixture(outcome, 0, settled)).is_ok(),
             expected
         );
     }
@@ -96,15 +98,15 @@ fn inventory_validates_pending_and_conflict_states_strictly() {
             .get_document_mut("certification")
             .unwrap()
             .extend(alteration);
-        assert!(projection::turn(&invalid).is_err(), "{invalid:?}");
+        assert!(parent_view::read(&invalid).is_err(), "{invalid:?}");
     }
     let mut invalid = pending;
     invalid.insert("_id", "turn:agent:5");
-    assert!(projection::turn(&invalid).is_err());
+    assert!(parent_view::read(&invalid).is_err());
     invalid.insert("_id", KEY);
     let record = invalid.get_document_mut("record").unwrap();
     record.insert("certification", Bson::Null);
-    assert!(projection::turn(&invalid).is_err());
+    assert!(parent_view::read(&invalid).is_err());
 }
 
 #[tokio::test]
@@ -131,7 +133,7 @@ async fn certification_blocks_existing_whole_record_replacement() {
     let _ = session.abort_guarded().await;
     let retained = rows.find_one(doc! {"_id":KEY}).await.unwrap().unwrap();
     assert_eq!(retained, pending);
-    let certified = projection::turn(&retained).unwrap();
+    let certified = parent_view::read(&retained).unwrap();
     let error = save(&store, "turn:agent:4", &certified, &mut session)
         .await
         .unwrap_err();

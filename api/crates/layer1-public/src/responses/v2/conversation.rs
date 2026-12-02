@@ -31,7 +31,14 @@ pub(super) async fn retrieve(
     })
     .into_response()
 }
-#[utoipa::path(get, path = "/api/v2/conversations/{conversation_id}/items", tag = "responses v2", params(("conversation_id" = String, Path), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("limit" = Option<u16>, Query), ("order" = Option<String>, Query)), responses((status = 200, body = Value)))]
+#[utoipa::path(
+    get, path = "/api/v2/conversations/{conversation_id}/items", tag = "responses v2",
+    params(("conversation_id" = String, Path), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("limit" = Option<u16>, Query), ("order" = Option<String>, Query)),
+    responses(
+        (status = 200, body = Value),
+        (status = 422, description = "Invalid items query, including unsupported order (invalid_items_order)", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn items(
     State(state): State<ResponsesV2State>,
     auth: Auth,

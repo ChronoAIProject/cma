@@ -47,6 +47,7 @@ impl BindingComposition {
                     .map(|base| format!("{}/mcp", base.trim_end_matches('/')))
                     .collect::<Vec<_>>(),
                 gateway.binding_preparation_enabled,
+                gateway.conversation_reset_enabled,
             )?,
             None => rest::binding_router(self.service.clone()),
         };
@@ -120,7 +121,9 @@ pub(super) fn responses(
             .with_bindings(layer2_core::sandbox::binding::BindingAccessService::new(
                 stores.sandbox_model.clone(),
             ))
-            .with_retained_context_lookup(features.retained_context_lookup);
+            .with_retained_context_lookup(features.retained_context_lookup)
+            .with_read_only_input_receipts(features.read_only_input_receipts)
+            .with_control_receipt_lookup(features.control_receipt_lookup);
     if let Some(gateway) = gateway {
         state = state.with_event_router(super::event_routing::CmaEventRouter::new(
             stores.sandbox_model.clone(),

@@ -1,6 +1,6 @@
 //! A private Unix socket for one pinned qualification plan per process.
 
-use super::{Registry, MAX_LIFETIME};
+use super::{Registry, RevokeCase, MAX_LIFETIME};
 mod session;
 use layer2_core::{
     agent_ownership::{OwnershipCoordinator, OwnershipStore},
@@ -13,7 +13,7 @@ use std::{
     io::{self, Read},
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
     time::Duration,
 };
 use tokio::{
@@ -36,6 +36,7 @@ struct PlanDocument {
     lifetime_ms: u64,
     #[serde(default)]
     mode: Mode,
+    invalid_agent_digest: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -45,13 +46,18 @@ enum Mode {
     Control,
     ControlWithOwner,
     Renewal,
+    ReceiverRevoke,
 }
 
+#[derive(Clone)]
 pub struct Plan {
     digest: [u8; 32],
     context: ControlContext,
     lifetime: Duration,
     mode: Mode,
+    used: Arc<AtomicBool>,
+    invalid_agent_digest: Option<[u8; 32]>,
+    revoke_used: Arc<[AtomicBool; 2]>,
 }
 
 impl Plan {
@@ -91,15 +97,30 @@ impl Plan {
         if lifetime.is_zero() || lifetime > MAX_LIFETIME {
             return Err(refusal("qualification plan lifetime refused"));
         }
+        match (plan.mode, plan.invalid_agent_digest) {
+            (Mode::ReceiverRevoke, Some(invalid)) if invalid != plan.agent_digest => {}
+            (mode, None) if mode != Mode::ReceiverRevoke => {}
+            _ => return Err(refusal("qualification revoke Agent selectors refused")),
+        }
         Ok(Self {
             digest: Sha256::digest(bytes).into(),
             context: ControlContext::from_digests(plan.request_digest, plan.agent_digest),
             lifetime,
             mode: plan.mode,
+            used: Arc::new(AtomicBool::new(false)),
+            invalid_agent_digest: plan.invalid_agent_digest,
+            revoke_used: Arc::default(),
         })
     }
     pub fn needs_renewal_store(&self) -> bool {
         self.mode == Mode::Renewal
+    }
+
+    fn revoke_agent(&self, case: RevokeCase) -> Option<[u8; 32]> {
+        match case {
+            RevokeCase::Stale => Some(self.context.agent_digest()),
+            RevokeCase::Invalid => self.invalid_agent_digest,
+        }
     }
 }
 
@@ -109,6 +130,14 @@ pub struct ControlServer {
 }
 
 impl ControlServer {
+    pub async fn stop(mut self) -> Result<(), tokio::task::JoinError> {
+        self.task.abort();
+        match (&mut self.task).await {
+            Err(error) if error.is_cancelled() => Ok(()),
+            result => result,
+        }
+    }
+
     pub fn bind(
         path: PathBuf,
         plan: Plan,
@@ -127,7 +156,6 @@ impl ControlServer {
         let socket = SocketPath::own(path)?;
         fs::set_permissions(&socket.path, fs::Permissions::from_mode(0o600))?;
         let task = tokio::spawn(async move {
-            let mut used = false;
             while let Ok((stream, _)) = listener.accept().await {
                 if stream
                     .peer_cred()
@@ -139,7 +167,6 @@ impl ControlServer {
                         &registry,
                         coordinator.as_deref(),
                         isolated_renewal_store.as_ref(),
-                        &mut used,
                     )
                     .await;
                 }
@@ -225,11 +252,14 @@ struct Request {
     plan_digest: [u8; 32],
     action: Action,
     owner_digest: Option<[u8; 32]>,
+    receiver_digest: Option<[u8; 32]>,
+    revoke_case: Option<RevokeCase>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Action {
+    InspectRevoke,
     Arm,
     Wait,
     CancelOwner,
@@ -250,6 +280,12 @@ enum Reply {
         started: bool,
         result: Option<super::RenewalOutcome>,
         caller_dropped: bool,
+    },
+    ReceiverRevoke {
+        attempts: u8,
+    },
+    ConfirmedReceiver {
+        receiver_digest: [u8; 32],
     },
     Refused,
 }

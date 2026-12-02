@@ -1,12 +1,18 @@
 use layer2_core::{sandbox::agent_io::AgentCommand, AgentId};
 use serde_json::json;
 
+#[path = "openapi_contract_tests.rs"]
+mod openapi_contract_tests;
 #[path = "page_tests.rs"]
 mod page_tests;
+#[path = "read_concealment_tests.rs"]
+mod read_concealment_tests;
 #[path = "replay_tests.rs"]
 mod replay_tests;
 #[path = "shared_tests.rs"]
 mod shared_tests;
+#[path = "submission_admission_tests.rs"]
+mod submission_admission_tests;
 #[path = "submission_tests.rs"]
 mod submission_tests;
 
@@ -87,6 +93,16 @@ pub(crate) fn context(subject: &str) -> CallerContext {
 }
 #[async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(context, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         context: &CallerContext,
@@ -149,6 +165,10 @@ pub(crate) struct Fixture {
 pub(crate) async fn fixture() -> Fixture {
     fixture_with_events(None, false).await
 }
+
+pub(crate) async fn paged_fixture() -> Fixture {
+    fixture_with_events(None, true).await
+}
 async fn fixture_with_events(
     reader: Option<Arc<dyn layer2_core::sandbox::store::AgentResponseLogStore>>,
     paged_events: bool,
@@ -165,6 +185,7 @@ async fn fixture_mode(
         paged_events,
         shared,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await
     .0
@@ -172,15 +193,54 @@ async fn fixture_mode(
 pub(crate) async fn fixture_with_standing(
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
 ) -> Fixture {
-    fixture_with_events_and_standing(None, false, false, standing)
+    fixture_with_events_and_standing(None, false, false, standing, false)
         .await
         .0
 }
+
+pub(super) async fn fixture_with_control_receipt() -> Fixture {
+    fixture_with_events_and_standing(
+        None,
+        false,
+        false,
+        Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        true,
+    )
+    .await
+    .0
+}
+
 async fn fixture_with_events_and_standing(
     reader: Option<Arc<dyn layer2_core::sandbox::store::AgentResponseLogStore>>,
     paged_events: bool,
     shared: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    control_receipt: bool,
+) -> (
+    Fixture,
+    Option<(
+        Arc<layer2_core::sandbox::agent_observation::AgentObservationAuthority>,
+        Arc<shared_tests::Facts>,
+    )>,
+) {
+    fixture_with_read_dependencies(
+        reader,
+        paged_events,
+        shared,
+        standing,
+        Arc::new(Authority),
+        control_receipt,
+    )
+    .await
+}
+
+async fn fixture_with_read_dependencies(
+    reader: Option<Arc<dyn layer2_core::sandbox::store::AgentResponseLogStore>>,
+    paged_events: bool,
+    shared: bool,
+    standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    organizations: Arc<dyn OrganizationAuthority>,
+    control_receipt: bool,
 ) -> (
     Fixture,
     Option<(
@@ -195,12 +255,10 @@ async fn fixture_with_events_and_standing(
         vec![],
     )
     .await;
-    let authority = Arc::new(Authority);
     let access = Arc::new(
-        ResourceAccessService::new(store.clone(), authority.clone())
-            .with_account_standing(standing),
+        ResourceAccessService::new(store.clone(), organizations).with_account_standing(standing),
     );
-    let commands = AgentCommandService::new(store.clone(), access.clone(), authority);
+    let commands = AgentCommandService::new(store.clone(), access.clone(), Arc::new(Authority));
     let reads = state
         .reads
         .with_resource_access(access.clone())
@@ -216,10 +274,11 @@ async fn fixture_with_events_and_standing(
     } else {
         (reads, None)
     };
-    let router = super::router(
+    let state =
         super::ResponsesV2State::new(crate::agent_page::AgentPageOrigin::test(), commands, reads)
-            .with_paged_events(paged_events),
-    );
+            .with_paged_events(paged_events)
+            .with_control_receipt_lookup(control_receipt);
+    let router = super::router(state);
     let router = match observer.as_ref().map(|(custody, _)| custody.clone()) {
         Some(custody) => router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {

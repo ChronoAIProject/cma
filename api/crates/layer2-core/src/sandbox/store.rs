@@ -24,11 +24,13 @@ pub use service_traits::*;
 mod agent;
 pub use agent::AgentStore;
 mod agent_log;
-pub use agent_log::{AgentLogFinalAnswer, AgentLogStore};
+pub use agent_log::{breaks_answer_turn, AgentLogFinalAnswer, AgentLogStore};
 #[cfg(any(test, feature = "test-support"))]
 pub mod agent_log_contract;
 mod agent_response_log;
-pub use agent_response_log::{indexed, AgentResponseLogStore, AgentResponseLogWindow};
+pub use agent_response_log::{
+    indexed, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
+};
 mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
@@ -48,7 +50,8 @@ mod agent_control;
 mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
-    AgentRestartTeardown, AgentRestartTeardownPublication, AgentRestartWork,
+    AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
+    AgentRestartWork,
 };
 mod background_checkpoint;
 pub use agent_control::{
@@ -56,13 +59,14 @@ pub use agent_control::{
     AgentDeleteRequest, AgentStopRequest,
 };
 mod agent_reads;
-pub use agent_reads::AgentReadQueryStore;
+pub use agent_reads::{AgentReadQueryStore, AgentRetainedOutputCapture};
 mod reconciliation;
 pub use reconciliation::{
-    apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
-    retirement_debt_is_local, validate_sandbox_runtime_loss_request, ReconciliationSandbox,
-    SandboxReconciliationStore, SandboxRuntimeLossAgentMutation, SandboxRuntimeLossApplication,
-    SandboxRuntimeLossMutation, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+    apply_sandbox_runtime_loss, is_native_retirement_sandbox, precheck_runtime_loss_agents,
+    precheck_sandbox_runtime_loss, retirement_debt_is_local, validate_sandbox_runtime_loss_request,
+    ReconciliationHomeReservation, ReconciliationSandbox, SandboxReconciliationStore,
+    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossApplication, SandboxRuntimeLossMutation,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
 };
 mod channel_usage;
 pub use channel_usage::{
@@ -74,7 +78,9 @@ pub use provenance::{
     AgentProvenanceBackfillStore, AgentProvenanceSnapshot, AgentProvenanceStore,
     ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };
-pub use provenance_inventory::AgentProvenanceInventoryStore;
+pub use provenance_inventory::{
+    AgentProvenanceInventoryStore, AgentProvenanceOmission, PersonalAgentProvenanceScan,
+};
 mod agent_admission;
 pub use agent_admission::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentCreation,
@@ -133,12 +139,18 @@ mod agent_work_identity;
 mod agent_work_transition_validation;
 mod agent_work_validation;
 mod agent_worktree_validation;
+mod missing_runtime_stop;
+mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
-    retired_failed_worktree_cleanup_is_absent, retired_sandbox_cleanup_is_absent,
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
     retiring_sandbox_process_is_absent, validate_agent_work_mutation,
     validate_agent_work_mutation_with_sandbox, validate_agent_workspace_binding,
+};
+pub use retired_cleanup::{
+    retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+    RetiredCleanupRefusal,
 };
 mod sandbox_admission;
 pub use sandbox_admission::{
@@ -332,9 +344,43 @@ pub enum SandboxTransaction {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxTransactionOutcome {
+    Applied,
+    /// The last Agent stopped under this claim and the save made retirement due.
+    RetirementMadeDue,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SandboxTransactionError {
+    #[error("sandbox transaction did not commit: {0}")]
+    Aborted(String),
+    #[error("sandbox transaction commit is unresolved: {0}")]
+    Unresolved(String),
+    #[error(transparent)]
+    Store(#[from] SandboxStoreError),
+}
+
+impl From<SandboxTransactionError> for SandboxStoreError {
+    fn from(error: SandboxTransactionError) -> Self {
+        match error {
+            SandboxTransactionError::Store(error) => error,
+            error => Self::Unavailable(error.to_string()),
+        }
+    }
+}
+
 #[async_trait]
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
+
+    async fn commit_with_outcome(
+        &self,
+        transaction: SandboxTransaction,
+    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
+        self.commit(transaction).await?;
+        Ok(SandboxTransactionOutcome::Applied)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -344,8 +390,8 @@ pub struct InMemorySandboxStore {
     #[cfg(test)]
     artifact_body_reads: Arc<std::sync::atomic::AtomicUsize>,
     managed_runtime_version: Option<String>,
-    #[cfg(test)]
     managed_machine_runtime_version: Option<String>,
+    machine_runtime_update_scope_blocked: bool,
     #[cfg(test)]
     desktop_runtime_version: Option<String>,
     state: Arc<Mutex<State>>,
@@ -389,6 +435,8 @@ struct State {
     held_runtime_target: Option<String>,
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
+    admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
+    runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     worktrees: HashMap<WorktreeId, Worktree>,

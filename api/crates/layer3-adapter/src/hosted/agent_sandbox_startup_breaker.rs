@@ -12,7 +12,8 @@ use tokio::time::Instant;
 
 const MAX_RECORDS: usize = 1024;
 const THRESHOLD: u32 = 3;
-const FAST: Duration = Duration::from_secs(60);
+// Exceeds the 90s extended desktop startup budget in layer4-runtime with margin.
+const FAST: Duration = Duration::from_secs(120);
 const FIRST_PROBE: Duration = Duration::from_secs(15 * 60);
 const MAX_PROBE: Duration = Duration::from_secs(60 * 60);
 
@@ -142,6 +143,43 @@ impl StartupBreaker {
             && (current.process != delivery.incarnation.process
                 || current.restart > delivery.incarnation.restart))
             .then(|| delivery.clone())
+    }
+
+    pub(super) fn has_uninspected_delivery(&self, handle: &RuntimeHandle) -> bool {
+        self.entries
+            .lock()
+            .unwrap()
+            .get(handle)
+            .and_then(|record| record.last_delivery.as_ref())
+            .is_some_and(|delivery| !delivery.inspected)
+    }
+
+    pub(super) fn observe_waiting(
+        &self,
+        handle: &RuntimeHandle,
+        boot: &str,
+        evidence: Option<StartupTermination>,
+    ) {
+        let Some(evidence) = evidence else {
+            return;
+        };
+        let delivered = {
+            let entries = self.entries.lock().unwrap();
+            let Some(record) = entries.get(handle) else {
+                return;
+            };
+            let Some(delivery) = record.last_delivery.as_ref() else {
+                return;
+            };
+            if record.boot != boot
+                || delivery.inspected
+                || evidence.process != delivery.incarnation.process
+            {
+                return;
+            }
+            delivery.clone()
+        };
+        self.observe(handle, &delivered, Some(evidence));
     }
 
     pub(super) fn observe(

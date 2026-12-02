@@ -1,5 +1,6 @@
 use cmaeg::{
     channels::audit_routing::RoutingAuditMode,
+    effective_config::{mongo_database, mongo_uri},
     media::transform::{
         argv::{MEDIA_JOB_FLAG as MEDIA_JOB, SANDBOX_CHECK_FLAG as SANDBOX_CHECK},
         self_test::SELF_TEST_FLAG as SELF_TEST,
@@ -89,10 +90,8 @@ fn main() {
         [command, ..] if command.starts_with("--migration-") => {
             let runtime = audit_runtime();
             if let Err(error) = runtime.block_on(async {
-                let database = std::env::var(cmaeg::CMAEG_MONGODB_DATABASE)
-                    .map_err(|_| "database name unavailable")?;
-                let uri = std::env::var(cmaeg::CMAEG_MONGODB_URI)
-                    .map_err(|_| "database URI unavailable")?;
+                let database = mongo_database().map_err(|_| "database name unavailable")?;
+                let uri = mongo_uri().map_err(|_| "database URI unavailable")?;
                 let client = mongodb::Client::with_uri_str(uri)
                     .await
                     .map_err(|_| "database client unavailable")?;
@@ -184,7 +183,7 @@ fn usage() -> ! {
 }
 
 fn serve() {
-    cmaeg::init_logging();
+    let capture = cmaeg::init_logging();
     cmaeg::install_panic_hook();
     // Both failures exit through `process::exit`: threads a failed prewarm
     // left parked on its barrier end with the process, before any listener binds.
@@ -199,7 +198,7 @@ fn serve() {
             std::process::exit(1);
         }
     };
-    if let Err(error) = runtime.block_on(cmaeg::run()) {
+    if let Err(error) = runtime.block_on(cmaeg::run_configured(capture)) {
         tracing::error!(%error, "CMAEG stopped");
         std::process::exit(1);
     }
@@ -276,8 +275,8 @@ fn run_database_command(command: &str) {
         .build()
         .unwrap_or_else(|_| fail("cannot initialize database command runtime"));
     if let Err(error) = runtime.block_on(async {
-        let database = std::env::var(cmaeg::CMAEG_MONGODB_DATABASE)
-            .map_err(|_| "CMAEG_MONGODB_DATABASE is missing or not valid UTF-8")?;
+        let database =
+            mongo_database().map_err(|_| "CMAEG_MONGODB_DATABASE is missing or not valid UTF-8")?;
         if command == "--print-migration-operator-role" {
             println!(
                 "{}",
@@ -355,8 +354,7 @@ fn run_database_command(command: &str) {
             println!("{role}");
             return Ok::<(), &'static str>(());
         }
-        let uri = std::env::var(cmaeg::CMAEG_MONGODB_URI)
-            .map_err(|_| "CMAEG_MONGODB_URI is missing or not valid UTF-8")?;
+        let uri = mongo_uri().map_err(|_| "CMAEG_MONGODB_URI is missing or not valid UTF-8")?;
         let client = mongodb::Client::with_uri_str(uri)
             .await
             .map_err(|_| "Gateway database client configuration failed; details withheld")?;
@@ -373,10 +371,9 @@ fn run_import(path: &str) {
         .build()
         .unwrap_or_else(|_| fail("cannot initialize database command runtime"));
     if let Err(error) = runtime.block_on(async {
-        let database = std::env::var(cmaeg::CMAEG_MONGODB_DATABASE)
-            .map_err(|_| "CMAEG_MONGODB_DATABASE is missing or not valid UTF-8")?;
-        let uri = std::env::var(cmaeg::CMAEG_MONGODB_URI)
-            .map_err(|_| "CMAEG_MONGODB_URI is missing or not valid UTF-8")?;
+        let database =
+            mongo_database().map_err(|_| "CMAEG_MONGODB_DATABASE is missing or not valid UTF-8")?;
+        let uri = mongo_uri().map_err(|_| "CMAEG_MONGODB_URI is missing or not valid UTF-8")?;
         let client = mongodb::Client::with_uri_str(uri)
             .await
             .map_err(|_| "Gateway database client configuration failed; details withheld")?;
@@ -404,17 +401,6 @@ fn import_failure(error: cmaeg::records::RecordError) -> &'static str {
         RecordError::Rejected(reason) if reason == "record export is unreadable" => {
             "record export is unreadable"
         }
-        // Fixed policy text, never record bytes: the operator must see which
-        // gate refused the row and that the flag or key ring decides it.
-        RecordError::Rejected(reason) if reason == cmaeg::records::GITHUB_IMPORT_DISABLED => {
-            cmaeg::records::GITHUB_IMPORT_DISABLED
-        }
-        RecordError::Rejected(reason) if reason == cmaeg::records::GITHUB_IMPORT_KEYS_REQUIRED => {
-            cmaeg::records::GITHUB_IMPORT_KEYS_REQUIRED
-        }
-        RecordError::Rejected(reason) if reason == cmaeg::records::GITHUB_IMPORT_UNREADABLE => {
-            cmaeg::records::GITHUB_IMPORT_UNREADABLE
-        }
         RecordError::Rejected(_) => {
             "Gateway record import rejected; check export or target records"
         }
@@ -432,8 +418,8 @@ fn run_owner_key_cutover(release: &str) {
         .unwrap_or_else(|_| fail("cannot initialize cutover command runtime"));
     if runtime
         .block_on(async {
-            let name = std::env::var(cmaeg::CMAEG_MONGODB_DATABASE).map_err(|_| ())?;
-            let uri = std::env::var(cmaeg::CMAEG_MONGODB_URI).map_err(|_| ())?;
+            let name = mongo_database().map_err(|_| ())?;
+            let uri = mongo_uri().map_err(|_| ())?;
             let client = mongodb::Client::with_uri_str(uri).await.map_err(|_| ())?;
             let receipt =
                 cmaeg::worker_credentials::cutover::attest(&client.database(&name), release, true)

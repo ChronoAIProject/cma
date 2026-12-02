@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
+import { PERMISSION_CHOICES } from '../agent/permissionModes';
+import { EFFORT_STOPS } from '../agent/settingsChoices';
 import type {
   AgentProfileContent,
   ProfileDocument,
@@ -148,13 +150,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
             <ChoiceGroup
               label="Thinking effort"
               value={draft.content.thinkingEffort}
-              options={[
-                { value: 'minimal', label: 'Minimal' },
-                { value: 'low', label: 'Low' },
-                { value: 'medium', label: 'Medium' },
-                { value: 'high', label: 'High' },
-                { value: 'x_high', label: 'Very high' },
-              ]}
+              options={EFFORT_STOPS}
               disabled={locked}
               describedBy="profile-thinking-help"
               onChange={(thinkingEffort) => content({ thinkingEffort })}
@@ -171,17 +167,18 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
             <ChoiceGroup
               label="How freely it acts"
               value={draft.content.permissionLevel}
-              options={[
-                { value: 'guarded', label: 'Guarded' },
-                { value: 'autonomous', label: 'Autonomous' },
-              ]}
+              options={PERMISSION_CHOICES}
               disabled={locked}
               describedBy="profile-permission-help"
               onChange={(permissionLevel) => content({ permissionLevel })}
             />
             <p id="profile-permission-help" className="profile-field__help">
-              Guarded asks before sensitive actions; Autonomous allows the agent to act without
-              routine approval.
+              {PERMISSION_CHOICES.map(({ value, label, description }, index) => (
+                <span key={value}>
+                  {index > 0 ? ' ' : null}
+                  {label} — {description}
+                </span>
+              ))}
             </p>
             {errors.permissionLevel === undefined ? null : (
               <p className="profile-field__error">{errors.permissionLevel}</p>

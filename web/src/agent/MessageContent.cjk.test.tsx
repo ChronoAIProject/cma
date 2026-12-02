@@ -76,9 +76,12 @@ it('uses the same CJK boundaries for partial, live and completed messages', () =
   rerender(<MessageContent content={content} streaming />);
   expect(container.querySelector('strong')?.textContent).toBe('检查日期：');
   expect(container.querySelector('p')?.textContent).toBe('检查日期：2026 年');
-  const live = container.querySelector('.agent-content')!.innerHTML;
+  const live = container.querySelector('.agent-content')!.cloneNode(true);
+  expect(live).toBeInstanceOf(HTMLElement);
+  if (!(live instanceof HTMLElement)) throw new Error('Expected rendered content');
+  live.querySelector('[data-streaming-caret]')?.remove();
   rerender(<MessageContent content={content} />);
-  expect(container.querySelector('.agent-content')!.innerHTML).toBe(live);
+  expect(container.querySelector('.agent-content')!.innerHTML).toBe(live.innerHTML);
   expect(container.querySelectorAll('strong')).toHaveLength(1);
   expect(container.querySelector('.agent-content')).not.toHaveAttribute('data-streaming');
 });

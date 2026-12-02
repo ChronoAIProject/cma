@@ -43,6 +43,7 @@ function ToolCallLine({
           <span className="tool-call__literal" title={title}>
             {screen.description}
           </span>
+          {tool.exitCode === undefined ? null : <span>Exit code {tool.exitCode}</span>}
           {duration ? (
             <span className="tool-call__duration" title="Recorded tool interval">
               {duration}
@@ -113,6 +114,7 @@ function ToolCallLine({
       {open ? (
         <div id={detailsId} className="tool-call__details">
           <pre>{tool.detail ?? title}</pre>
+          {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
           {tool.output ? (
             <>
               <pre aria-label={category === 'edit' ? 'Recorded diff' : 'Recorded output'}>

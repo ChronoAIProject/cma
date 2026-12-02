@@ -96,8 +96,8 @@ impl WorkerCredentials {
             return Ok(None);
         }
         let key_spec = crate::config::secrets::read(
-            crate::config::CMAEG_MASTER_KEYS,
-            crate::CMAEG_MASTER_KEYS_FILE,
+            &crate::effective_config::registry::CMAEG_MASTER_KEYS,
+            &crate::effective_config::registry::CMAEG_MASTER_KEYS_FILE,
         )
         .map_err(|_| {
             RecordError::Rejected("worker tracking requires the gateway key ring".into())

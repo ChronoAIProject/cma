@@ -13,11 +13,15 @@ import { queueObservationRevision } from './queueObservationRevision';
 import { ReadinessWake } from './readinessWait';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage, retainHistoryOnFailure } from './controllerError';
+import {
+  agentReadFailure,
+  agentReadRetryAt,
+  errorMessage,
+  retainHistoryOnFailure,
+} from './controllerError';
 import { loadAgent, transientReadFailure, type AgentLoadLineage } from './loadAgent';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
-import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import type { AgentLiveEvent } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
@@ -74,11 +78,10 @@ export function useAgentController(
         ? state.v2 !== undefined
         : lineage !== undefined),
   );
-  const activeTurn =
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    state.conversation.activeRunId !== undefined;
-  const responseTarget = activeTurn ? state.conversation.responseBinding : undefined;
+  const conversation =
+    state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
+  const activeTurn = conversation?.activeRunId !== undefined;
+  const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
   const [pending, setPending] = useState<AgentCommand>();
   const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const [streamError, setStreamError] = useState<string>();
@@ -121,6 +124,7 @@ export function useAgentController(
     [agentId, setState],
   );
   const reload = useAgentReload(
+    client,
     agentId,
     stateRef,
     setState,
@@ -227,14 +231,7 @@ export function useAgentController(
               actionAbortRef.current?.abort();
               replayAbortRef.current?.abort();
               hydration.current.reset();
-              setState({
-                status: 'error',
-                message: errorMessage(error),
-                ...(error instanceof WorkspaceReadUnavailable
-                  ? { workspaceUnavailable: true }
-                  : {}),
-                ...(schedule ? { retryAt: Date.now() + schedule.next } : {}),
-              });
+              setState(agentReadFailure(error, schedule ? Date.now() + schedule.next : undefined));
               return schedule;
             }
           });
@@ -254,7 +251,6 @@ export function useAgentController(
     suspended,
     metadataVersion,
   ]);
-
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -268,6 +264,8 @@ export function useAgentController(
     responseTarget,
     stateRef,
     onIdentityChange,
+    reload,
+    pending,
   );
   useHistoryRetry({
     agentId,
@@ -291,7 +289,6 @@ export function useAgentController(
       ? state.replayReady === true || !historyIncomplete
       : state.conversation.agentCursor !== undefined) &&
     (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-
   const provisioning =
     !suspended &&
     state.status === 'ready' &&
@@ -300,7 +297,7 @@ export function useAgentController(
     (state.detail.status === 'starting' ||
       (state.detail.firstMessage !== undefined &&
         !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  usePreparationProgress({
+  const setupAuthority = usePreparationProgress({
     agentId,
     client,
     pending,
@@ -312,6 +309,7 @@ export function useAgentController(
     hierarchyChanged,
     onIdentityChange,
     wake: readinessWake,
+    authority: options,
   });
   useEffect(() => {
     if (!replayEnabled || agentId === undefined) return;
@@ -382,7 +380,6 @@ export function useAgentController(
     readinessWake,
     stop,
   ]);
-
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
@@ -441,17 +438,15 @@ export function useAgentController(
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
     requestRevision,
-    state.status === 'ready' && state.detail.id === agentId
-      ? state.conversation.messages
-      : undefined,
+    conversation?.messages,
+    responseTarget,
   );
   const lifecycle = lifecycleCommands(client, command);
   return {
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice: controlStatus.notice,
-    stopRequest: controlStatus.stopRequest,
+    ...controlStatus,
     controlBaselineReady: controlReady,
     responseControls,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
@@ -462,6 +457,7 @@ export function useAgentController(
       ? { state: 'unavailable', notice: 'Agent access is being checked. Live resources are held.' }
       : resourceAvailability,
     progressObservation,
+    setupAuthority,
     pending,
     initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? streamError,

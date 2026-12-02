@@ -2,8 +2,13 @@ use super::*;
 use serde_json::json;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
 };
+
+mod recheck;
 
 fn observed(uid: &str, restarts: i32, ready: bool, crash: bool) -> Sample {
     let (member, pod) = resources(uid, restarts, ready, crash);
@@ -61,7 +66,7 @@ fn stale_member_generation_and_incomplete_pod_readiness_are_pending() {
         }
         let observed = sample(&member, &pod).unwrap();
         assert!(observed.binding.is_none(), "{change}");
-        assert!(!observed.crash_loop, "{change}");
+        assert!(observed.waiting_failure.is_none(), "{change}");
     }
 }
 
@@ -245,6 +250,96 @@ async fn pending_readiness_and_stalled_api_read_are_bounded() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn initial_home_recheck_uses_one_fresh_observation_after_timeout() {
+    let timed_out = AdapterError::NativeClaimNotReady(NativeClaimGuardReason::TimedOut);
+    let pending = AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending);
+    let timeout = HOME_RECHECK_BUDGET + BUDGET;
+    for (recheck, expected, elapsed) in [
+        (Some(Ok(observed("pod-uid", 3, true, false))), None, BUDGET),
+        (
+            Some(Ok(observed("pod-uid", 3, false, false))),
+            Some(pending),
+            BUDGET,
+        ),
+        (
+            Some(Err(AdapterError::Unavailable("transport".into()))),
+            Some(timed_out.clone()),
+            BUDGET,
+        ),
+        (
+            Some(Err(AdapterError::AtCapacity("throttled".into()))),
+            Some(timed_out.clone()),
+            BUDGET,
+        ),
+        (
+            Some(Err(AdapterError::Rejected("Claim changed".into()))),
+            Some(AdapterError::Rejected("Claim changed".into())),
+            BUDGET,
+        ),
+        (None, Some(timed_out), timeout),
+    ] {
+        let reads = AtomicUsize::new(0);
+        let recheck = Mutex::new(recheck);
+        let start = Instant::now();
+        let result = with_initial_native_home_readiness_recheck(
+            Some(start + timeout + POLL),
+            wait_home(|| {
+                let read = reads.fetch_add(1, Ordering::Relaxed);
+                let result = if read == 2 {
+                    recheck.lock().unwrap().take()
+                } else {
+                    None
+                };
+                async move {
+                    match (read, result) {
+                        (0, _) => Ok(observed("pod-uid", 3, false, false)),
+                        (_, Some(result)) => result,
+                        _ => std::future::pending().await,
+                    }
+                }
+            }),
+        )
+        .await;
+        match expected {
+            Some(error) => assert_eq!(result.unwrap_err(), error),
+            None => assert_eq!(result.unwrap().pod_uid, "pod-uid"),
+        }
+        assert_eq!(reads.load(Ordering::Relaxed), 3);
+        assert_eq!(start.elapsed(), elapsed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_home_recheck_preserves_restart_history_and_lease_deadline() {
+    for (window, expected_reads, reason) in [
+        (Duration::ZERO, 2, NativeClaimGuardReason::TimedOut),
+        (POLL, 3, NativeClaimGuardReason::TimedOut),
+        (POLL * 2, 3, NativeClaimGuardReason::Restarting),
+    ] {
+        let reads = AtomicUsize::new(0);
+        let start = Instant::now();
+        let error = with_initial_native_home_readiness_recheck(
+            Some(start + BUDGET + window),
+            wait_home(|| async {
+                match reads.fetch_add(1, Ordering::Relaxed) {
+                    0 => Ok(observed("pod-uid", 3, false, false)),
+                    1 => std::future::pending().await,
+                    _ => {
+                        tokio::time::sleep(POLL).await;
+                        Ok(observed("pod-uid", 4, true, false))
+                    }
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, AdapterError::NativeClaimNotReady(reason));
+        assert_eq!(reads.load(Ordering::Relaxed), expected_reads);
+        assert_eq!(start.elapsed(), BUDGET + window.min(POLL));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn prior_pending_cannot_expedite_a_stalled_or_unavailable_observation() {
     for prior_pending in [false, true] {
         for stalled in [false, true] {
@@ -333,4 +428,42 @@ async fn metrics_are_bounded_and_include_cancellation() {
     }
     assert!(rendered.contains("cma_native_claim_guard_seconds_count"));
     assert!(!rendered.contains("private-pod"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn blocked_image_and_config_waiting_reasons_exit_immediately() {
+    for reason in [
+        "ImagePullBackOff",
+        "ErrImagePull",
+        "CreateContainerConfigError",
+        "InvalidImageName",
+    ] {
+        let (member, mut pod) = resources("pod-uid", 0, false, false);
+        pod.status
+            .as_mut()
+            .unwrap()
+            .container_statuses
+            .as_mut()
+            .unwrap()[0]
+            .state = Some(serde_json::from_value(json!({"waiting": {"reason": reason}})).unwrap());
+        let observed = sample(&member, &pod).unwrap();
+        let samples = Mutex::new(VecDeque::from([observed]));
+        let start = tokio::time::Instant::now();
+        let error = wait("bind", || async {
+            Ok(samples.lock().unwrap().pop_front().unwrap())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::NativeClaimNotReady(NativeClaimGuardReason::ContainerBlocked),
+            "{reason}"
+        );
+        assert_eq!(start.elapsed(), Duration::ZERO, "{reason}");
+
+        // A terminating Pod does not report a startup waiting failure.
+        pod.metadata.deletion_timestamp =
+            Some(serde_json::from_value(json!("2026-11-26T12:00:00Z")).unwrap());
+        assert!(sample(&member, &pod).unwrap().waiting_failure.is_none());
+    }
 }

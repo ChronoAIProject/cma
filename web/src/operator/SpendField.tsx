@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Input } from '../ui/Input';
 import type { Amount } from './spendBudget';
 
@@ -18,16 +18,21 @@ export function SpendField({
   readonly onChange: (value: string) => void;
 }) {
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(error ?? '');
+  }, [error]);
   return (
     <label className="operator-field">
       <span>{label}</span>
       <Input
+        ref={inputRef}
         aria-label={label}
         type="text"
         inputMode={numeric ? 'numeric' : undefined}
         value={value}
         disabled={disabled}
-        required
+        aria-required="true"
         aria-invalid={!!error}
         aria-describedby={error ? id : undefined}
         onChange={(event) => onChange(event.target.value)}

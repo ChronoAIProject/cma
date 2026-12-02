@@ -366,12 +366,12 @@ impl MongoSandboxStore {
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            .map_err(super::super::mongo_request_unavailable)?;
         let mut items = Vec::new();
         while let Some(document) = cursor
             .try_next()
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::super::mongo_request_unavailable)?
         {
             items.push(read_sandbox(&document)?);
         }

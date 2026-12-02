@@ -26,15 +26,32 @@ impl ScheduledWork {
             match &task.kind {
                 TaskKind::Due => self.polling = false,
                 TaskKind::Reconcile => self.reconciling = false,
+                TaskKind::ClaimRetryReap => self.claim_retries.reaping = false,
                 TaskKind::Agent(id) => {
                     self.in_flight.remove(id);
+                    if admitted.is_some() {
+                        if let Ok((_, Err(error))) = &result {
+                            if let Some(revision) = error.workspace_wait_retry_revision {
+                                self.claim_retries.submit(id, revision, task.attempt.id());
+                            }
+                        }
+                    }
                     let (slot_result, wake, hint_id) = match &result {
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::RediscoverDueWait)))) => {
+                            self.claim_retries.finish(id);
                             let (wake, hint_id) = self.submit_rediscovery(&task.attempt, admitted);
                             ("rediscover_due_wait", wake, hint_id)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Completed)))) => {
+                            self.claim_retries.finish(id);
                             ("completed", "none", None)
+                        }
+                        Ok((
+                            _,
+                            Ok(TaskOutput::Agent(ScheduleOutcome::WorkspaceWaitRetrySuperseded)),
+                        )) => {
+                            self.claim_retries.finish(id);
+                            ("workspace_wait_retry_superseded", "none", None)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Idle)))) => {
                             ("idle", "none", None)
@@ -46,10 +63,14 @@ impl ScheduledWork {
             }
         }
         match result {
+            Ok((_, Ok(TaskOutput::ReapedClaimRetries(superseded)))) => {
+                self.claim_retries.finish_reap(superseded);
+            }
             Ok((_, Ok(TaskOutput::Reconciled(complete)))) => {
                 self.reconciliation_pending = !complete;
             }
             Ok((_, Ok(TaskOutput::Due(ids)))) => {
+                self.discovery_empty = ids.is_empty();
                 self.enqueued_at = Instant::now();
                 self.queued_discovery_id = metadata.as_ref().map(|task| task.attempt.id());
                 self.queued = ids

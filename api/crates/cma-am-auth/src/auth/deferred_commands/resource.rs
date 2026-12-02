@@ -22,8 +22,8 @@ impl AuthState {
                 .authorize_command_revival(&context, "", command)
                 .await?);
         }
-        let state = self.retained_command_state(envelope).await?;
-        let request = self.verify_command_custody(&state).await?;
+        let mut state = self.retained_command_state(envelope).await?;
+        let request = self.verify_command_custody(&mut state).await?;
         let mut context = self.resource_request_context(&request);
         context.actor = envelope.actor.clone();
         let credential = request
@@ -116,8 +116,8 @@ impl AuthState {
                 .authorize_command_execution(&context, "", envelope)
                 .await?);
         }
-        let state = self.retained_command_state(envelope).await?;
-        let request = self.verify_command_custody(&state).await?;
+        let mut state = self.retained_command_state(envelope).await?;
+        let request = self.verify_command_custody(&mut state).await?;
         let mut context = self.resource_request_context(&request);
         // Authentication proved the actual subject. Preserve the admitted human
         // or API attribution without projecting the resource owner as a caller.

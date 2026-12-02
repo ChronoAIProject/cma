@@ -1,4 +1,4 @@
-import type { CmaWebClient } from '../api/client';
+import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import type { AppRoute } from '../routing/routes';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
@@ -16,6 +16,8 @@ export interface AgentSurfaceProps {
   readonly onViewDeletionStatus?: () => void;
   readonly suggestedReplies?: SuggestedReplySet | null;
   readonly lifecycleClient?: CmaWebClient;
+  /** Last confirmed setup from Task Home while this exact Agent is opening. */
+  readonly openingSetupOperation?: AgentLifecycleOperationView;
   readonly accessUncertain?: boolean;
   /** Current personal access was checked for this exact Agent before mounting. */
   readonly accessAuthorized?: boolean;

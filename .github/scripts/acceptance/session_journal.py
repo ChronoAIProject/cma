@@ -85,7 +85,17 @@ def revoke_cma(p, actor):
             if (fingerprint(session.get("subject", "")) != p.approval["actors"][actor]["subject_sha256"]
                     or set(session.get("capabilities", [])) != set(p.approval["capabilities"])):
                 raise Refusal("cleanup_cma_cookie_identity_mismatch")
-            response = p.http.request(CMA_ORIGIN, "/auth/logout", headers={"Cookie": cookie})
+            response = p.http.request(
+                CMA_ORIGIN,
+                "/auth/logout",
+                "POST",
+                headers={
+                    "Cookie": cookie,
+                    "Origin": CMA_ORIGIN,
+                    "X-CMA-Logout": "1",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
             if response[0] != 303:
                 raise Refusal("cma_cookie_logout_pending")
             response = p.http.request(CMA_ORIGIN, "/auth/session", headers={"Cookie": cookie})

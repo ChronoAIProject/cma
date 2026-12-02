@@ -1,3 +1,4 @@
+import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
@@ -235,9 +236,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await expect(
       page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
     ).toHaveCount(0);
-    await expect(
-      page.getByRole('status').filter({ hasText: /^Waiting for a response$/ }),
-    ).toBeVisible();
+    await expect(page.locator('.thinking').getByRole('status')).toHaveText('Stopping…');
     expect(fixture.writes).toHaveLength(3);
     expect(fixture.writes[2]).toEqual(fixture.writes[0]);
     expect(fixture.writes[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_1/controls');
@@ -253,6 +252,12 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
+    expect(fixture.controlReceiptReads).toEqual(
+      [fixture.writes[0], fixture.writes[0]].map((write) => ({
+        ...write,
+        path: `${write!.path}/lookup`,
+      })),
+    );
     clean(fixture);
   } finally {
     await fixture.close(page);

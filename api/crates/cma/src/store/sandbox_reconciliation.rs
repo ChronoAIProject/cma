@@ -3,9 +3,9 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{
-    validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationSandbox,
-    SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
-    SandboxStoreError, MAX_PAGE_SIZE,
+    validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationHomeReservation,
+    ReconciliationSandbox, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
+    SandboxRuntimeLossRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::doc;
@@ -32,6 +32,32 @@ mod reconciliation;
 mod telemetry;
 mod transaction;
 
+pub(super) const RUNTIME_LOSS_IMAGE: &str = "runtime_loss_image";
+
+pub(super) async fn runtime_loss_image(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+) -> Result<Option<String>, SandboxStoreError> {
+    let Some(operation) = &sandbox.lifecycle.operation else {
+        return Ok(None);
+    };
+    let row = store.sandboxes.find_one(doc! {
+            "_id": sandbox.id.as_str(),
+            "revision": super::sandbox_mongo::signed(sandbox.revision, "runtime-loss Sandbox revision").map_err(|_| SandboxStoreError::Conflict)?,
+        })
+        .projection(doc! {RUNTIME_LOSS_IMAGE: 1})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let Some(evidence) = row.get_document(RUNTIME_LOSS_IMAGE).ok() else {
+        return Ok(None);
+    };
+    if evidence.get_str("operation_id").ok() != Some(operation.authority().operation_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(evidence.get_str("image").ok().map(str::to_owned))
+}
+
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for MongoSandboxStore {
     async fn reconciliation_sandbox(
@@ -43,6 +69,18 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             .find_one(doc! { "_id": id.as_str() })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        if self.startup_document_containment {
+            let Some(row) = row else {
+                return Ok(ReconciliationSandbox::Missing);
+            };
+            return super::sandbox_quarantine::retained(&self.sandboxes, row)
+                .await
+                .map(|sandbox| match sandbox {
+                    Some(sandbox) => ReconciliationSandbox::Present(Box::new(sandbox)),
+                    None => ReconciliationSandbox::Quarantined,
+                })
+                .map_err(SandboxStoreError::Unavailable);
+        }
         match row.as_ref() {
             None => Ok(ReconciliationSandbox::Missing),
             Some(row) if super::sandbox_quarantine::contains(row) => {
@@ -57,8 +95,22 @@ impl SandboxReconciliationStore for MongoSandboxStore {
     async fn unowned_home_reservation(
         &self,
         id: &layer2_core::SandboxId,
-    ) -> Result<Option<layer2_core::sandbox::SandboxHome>, SandboxStoreError> {
-        self.native_prepared_home_reservation(id).await
+    ) -> Result<ReconciliationHomeReservation, SandboxStoreError> {
+        match self.native_prepared_home_reservation(id).await {
+            Ok(Some(home)) => Ok(ReconciliationHomeReservation::Present(Box::new(home))),
+            Ok(None) if self.startup_document_containment => match self.warm_sandbox(id).await {
+                Ok(_) => Ok(ReconciliationHomeReservation::Missing),
+                Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
+                    Ok(ReconciliationHomeReservation::Held)
+                }
+                Err(error) => Err(error),
+            },
+            Ok(None) => Ok(ReconciliationHomeReservation::Missing),
+            Err(error) if self.hold_corrupt_reservation(&self.native_prepared, id, &error) => {
+                Ok(ReconciliationHomeReservation::Held)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn unowned_home_authority(
@@ -89,11 +141,14 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         {
             return Ok(true);
         }
-        let Some(reservation) = self
-            .warm_sandbox(&layer2_core::SandboxId(request.sandbox_id.clone()))
-            .await?
-        else {
-            return Ok(false);
+        let id = layer2_core::SandboxId(request.sandbox_id.clone());
+        let reservation = match self.warm_sandbox(&id).await {
+            Ok(Some(reservation)) => reservation,
+            Ok(None) => return Ok(false),
+            Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, &id, &error) => {
+                return Ok(true)
+            }
+            Err(error) => return Err(error),
         };
         reservation.validate()?;
         Ok(reservation.state.owns_runtime()
@@ -128,8 +183,13 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         {
             return Ok(true);
         }
-        let Some(reservation) = self.warm_sandbox(id).await? else {
-            return Ok(false);
+        let reservation = match self.warm_sandbox(id).await {
+            Ok(Some(reservation)) => reservation,
+            Ok(None) => return Ok(false),
+            Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
+                return Ok(true)
+            }
+            Err(error) => return Err(error),
         };
         Ok(reservation.state.owns_runtime()
             && generation == 1
@@ -156,7 +216,11 @@ impl SandboxReconciliationStore for MongoSandboxStore {
                 crate::store::work_schema::query(filter),
             ))
             .sort(doc! { "_id": 1 })
-            .limit(i64::from(page.limit) + 1)
+            .limit(if self.startup_document_containment {
+                0
+            } else {
+                i64::from(page.limit) + 1
+            })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut items = Vec::new();
@@ -165,7 +229,20 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
         {
-            items.push(read_sandbox(&document)?);
+            if self.startup_document_containment {
+                if let Some(sandbox) =
+                    super::sandbox_quarantine::retained(&self.sandboxes, document)
+                        .await
+                        .map_err(SandboxStoreError::Unavailable)?
+                {
+                    items.push(sandbox);
+                    if items.len() > usize::from(page.limit) {
+                        break;
+                    }
+                }
+            } else {
+                items.push(read_sandbox(&document)?);
+            }
         }
         let has_more = items.len() > usize::from(page.limit);
         if has_more {
@@ -186,7 +263,15 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None).await
+        recover(self, request, None, false).await
+    }
+
+    async fn recover_startup_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        validate_sandbox_runtime_loss_request(&request)?;
+        recover(self, request, None, self.startup_document_containment).await
     }
 }
 
@@ -194,6 +279,7 @@ async fn recover(
     store: &MongoSandboxStore,
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
+    contain_event_gap: bool,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -214,6 +300,19 @@ async fn recover(
                 return Ok(outcome);
             }
             Ok(RecoveryApplication::Persist(receipt)) => receipt,
+            Err(ApplyError::EventSequenceConflict) => {
+                let aborted = session.abort_guarded().await;
+                if !contain_event_gap {
+                    return Err(SandboxStoreError::SequenceConflict);
+                }
+                aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                if super::sandbox_quarantine::event_gap(store, &request).await? {
+                    return Err(SandboxStoreError::Corrupt(
+                        "Sandbox event history is quarantined".into(),
+                    ));
+                }
+                return Err(SandboxStoreError::Conflict);
+            }
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 return Err(error);
@@ -316,7 +415,7 @@ impl MongoSandboxStore {
         action: &RetirementAction,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, Some(action)).await
+        recover(self, request, Some(action), false).await
     }
 
     pub(crate) fn with_runtime_loss_bounded_proof(mut self, enabled: bool) -> Self {

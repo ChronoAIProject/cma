@@ -93,7 +93,7 @@ async fn nonfast_missing_and_wrong_process_evidence_reset_the_sequence() {
         assert!(breaker.failure(&handle).is_some());
         delivered(&breaker, &handle, 3);
         match kind {
-            "slow" => fail(&breaker, &handle, 3, 61, true),
+            "slow" => fail(&breaker, &handle, 3, 121, true),
             "success" => fail(&breaker, &handle, 3, 1, false),
             _ => {
                 let pending = breaker.evidence_needed(&handle, &identity(4)).unwrap();
@@ -192,4 +192,88 @@ fn concurrent_observations_and_late_duplicate_acknowledgements_count_one_failed_
         identity(2)
     );
     assert_eq!(entries[&handle].failure.consecutive, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn desktop_budget_85s_crash_trips_and_maintains_breaker_instead_of_clearing() {
+    let breaker = StartupBreaker::default();
+    let handle = RuntimeHandle("desktop-runtime".into());
+    for n in 0..3 {
+        assert!(breaker.admit(&handle).is_ok());
+        delivered(&breaker, &handle, n);
+        fail(&breaker, &handle, n, 85, true);
+        assert_eq!(breaker.failure(&handle).is_some(), n == 2);
+    }
+    let failure = breaker.failure(&handle).unwrap();
+    assert_eq!(failure.consecutive, 3);
+    assert!(breaker.hold_before_wait(&handle).is_some());
+
+    // Subsequent 85s crash during a probe retains the open breaker instead of clearing it.
+    tokio::time::advance(FIRST_PROBE).await;
+    assert!(breaker.admit(&handle).is_ok());
+    delivered(&breaker, &handle, 3);
+    fail(&breaker, &handle, 3, 85, true);
+    let maintained = breaker.failure(&handle).unwrap();
+    assert_eq!(maintained.consecutive, 4);
+    assert!(breaker.hold_before_wait(&handle).is_some());
+
+    // Cold recovery history of 85s also qualifies under the 120s FAST window.
+    let recovered = StartupBreaker::default();
+    recovered.recover(
+        &handle,
+        &identity(3),
+        "sbx_one".into(),
+        7,
+        StartupHistory {
+            class: RuntimeStartupFailureClass::ExitedBeforeServing,
+            duration: Duration::from_secs(85),
+        },
+    );
+    delivered(&recovered, &handle, 3);
+    fail(&recovered, &handle, 3, 85, true);
+    assert!(recovered.failure(&handle).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_crash_evidence_opens_breaker_only_for_matching_uninspected_process() {
+    let breaker = StartupBreaker::default();
+    let handle = RuntimeHandle("waiting-runtime".into());
+    for n in 0..2 {
+        delivered(&breaker, &handle, n);
+        fail(&breaker, &handle, n, 10, true);
+    }
+    delivered(&breaker, &handle, 2);
+    assert!(breaker.has_uninspected_delivery(&handle));
+
+    // Absent or mismatched process evidence leaves the breaker intact.
+    breaker.observe_waiting(&handle, "boot-one", None);
+    breaker.observe_waiting(
+        &handle,
+        "boot-one",
+        Some(StartupTermination {
+            process: identity(1).process,
+            failed: true,
+            class: RuntimeStartupFailureClass::ExitedBeforeServing,
+            finished_at: SystemTime::UNIX_EPOCH + Duration::from_secs(110),
+        }),
+    );
+    assert!(breaker.failure(&handle).is_none());
+    assert!(breaker.has_uninspected_delivery(&handle));
+
+    // Exact matching termination opens the breaker without requiring a Ready restart.
+    breaker.observe_waiting(
+        &handle,
+        "boot-one",
+        Some(StartupTermination {
+            process: identity(2).process,
+            failed: true,
+            class: RuntimeStartupFailureClass::OutOfMemory,
+            finished_at: SystemTime::UNIX_EPOCH + Duration::from_secs(185),
+        }),
+    );
+    let opened = breaker.failure(&handle).unwrap();
+    assert_eq!(opened.consecutive, 3);
+    assert_eq!(opened.class, RuntimeStartupFailureClass::OutOfMemory);
+    assert!(!breaker.has_uninspected_delivery(&handle));
+    assert!(breaker.hold_before_wait(&handle).is_some());
 }

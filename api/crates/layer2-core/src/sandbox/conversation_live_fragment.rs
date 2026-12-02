@@ -1,4 +1,6 @@
-use super::live::{AgentLiveFragment, AgentLiveFragmentKind};
+#[cfg(any(test, feature = "test-support"))]
+use super::live::AgentLiveFragment;
+use super::live::AgentLiveFragmentKind;
 use super::AgentMessageAssembly;
 use crate::AgentId;
 

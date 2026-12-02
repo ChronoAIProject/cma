@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentActionOptions } from './actionOptions';
-import type { InputErrorOwner } from './actionError';
+import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
 import { ApiError, type AnswerContext } from '@cma/client';
 import { DraftBindingError } from './draftDelivery';
@@ -39,6 +39,12 @@ export function useAgentActions({
   onIdentityChange,
   options,
 }: AgentActionOptions) {
+  const reportFailure = useActionFailureReporter({
+    v2,
+    onIdentityChange,
+    errorMessage,
+    setActionError,
+  });
   const [initialSend, setInitialSend] = useState(false);
   const context = useMemo(
     () => ({
@@ -158,7 +164,7 @@ export function useAgentActions({
               currentContext.current === context
             ) {
               onRefused?.();
-              setActionError(inputRateLimited);
+              setActionError(inputRateLimited(session.journal));
             }
           };
           if (approving) {
@@ -403,8 +409,7 @@ export function useAgentActions({
         else if (name === 'stop' && v2 !== undefined) refreshDetail();
         else if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();
       } catch (error: unknown) {
-        if (!controller.signal.aborted && !onIdentityChange(error))
-          setActionError(errorMessage(error));
+        reportFailure(error, controller.signal);
         if (requireStop) throw error;
       } finally {
         if (actionAbortRef.current === controller) {
@@ -429,8 +434,7 @@ export function useAgentActions({
       v2,
       actionAbortRef,
       actionKindRef,
-      errorMessage,
-      onIdentityChange,
+      reportFailure,
       setActionError,
       setPending,
       setReplayRevision,
@@ -479,8 +483,7 @@ export function useAgentActions({
         );
       }
     } catch (error) {
-      if (!controller.signal.aborted && !onIdentityChange(error))
-        setActionError(errorMessage(error));
+      reportFailure(error, controller.signal);
     } finally {
       if (actionAbortRef.current === controller) {
         actionAbortRef.current = undefined;

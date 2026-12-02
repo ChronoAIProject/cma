@@ -1,9 +1,10 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
 import { FilePath } from './FilePaths';
+import { absoluteFilePath } from './filePath';
 
 export function FileExplorerFrame({
   panel,
@@ -88,18 +89,24 @@ export function FileExplorerFrame({
 
 export function FileExplorerAlerts({
   error,
+  renameRefreshFailed,
   notice,
   downloading,
   confirm,
+  errorRef,
+  noticeRef,
   onDismissError,
   onDismissNotice,
   onCancel,
   onConfirm,
 }: {
   readonly error?: string;
+  readonly renameRefreshFailed: boolean;
   readonly notice?: string;
   readonly downloading: boolean;
   readonly confirm?: string;
+  readonly errorRef: Ref<HTMLDivElement>;
+  readonly noticeRef: Ref<HTMLDivElement>;
   readonly onDismissError: () => void;
   readonly onDismissNotice: () => void;
   readonly onCancel: () => void;
@@ -109,6 +116,7 @@ export function FileExplorerAlerts({
     <>
       {error ? (
         <Alert
+          ref={errorRef}
           tone="error"
           actions={
             <Button size="sm" onClick={onDismissError}>
@@ -121,6 +129,7 @@ export function FileExplorerAlerts({
       ) : null}
       {notice ? (
         <Alert
+          ref={noticeRef}
           tone="success"
           actions={
             <Button size="sm" onClick={onDismissNotice}>
@@ -130,6 +139,9 @@ export function FileExplorerAlerts({
         >
           {notice}
         </Alert>
+      ) : null}
+      {renameRefreshFailed ? (
+        <Alert tone="error">Directory refresh failed. Use Refresh files to try again.</Alert>
       ) : null}
       {downloading ? <p role="status">Downloading file…</p> : null}
       {confirm ? (
@@ -150,6 +162,36 @@ export function FileExplorerAlerts({
         </Alert>
       ) : null}
     </>
+  );
+}
+
+export function UploadRecoveryAlert({
+  directory,
+  onCheck,
+  onDismiss,
+}: {
+  readonly directory: string;
+  readonly onCheck: () => void;
+  readonly onDismiss: () => void;
+}) {
+  return (
+    <Alert
+      tone="warning"
+      title="Upload could not be confirmed"
+      actions={
+        <>
+          <Button size="sm" onClick={onCheck}>
+            Check destination
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </>
+      }
+    >
+      Check <code>{absoluteFilePath(directory)}</code> before retrying. Select the local files again
+      to upload any missing files.
+    </Alert>
   );
 }
 

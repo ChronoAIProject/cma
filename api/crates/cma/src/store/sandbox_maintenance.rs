@@ -24,6 +24,7 @@ mod consented;
 mod custom_runtime;
 mod desktop_custody;
 mod evidence;
+mod fast_ineligible;
 #[cfg(test)]
 pub(crate) mod mongo_integration_tests;
 mod policy_fence;
@@ -97,17 +98,21 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         let prepare = request.auto_pause_enabled
             && request.expected_policy_revision.is_none()
             && request.cause == layer2_core::sandbox::store::InactivityPauseCause::Inactivity;
-        let result = schedule_receipt(self, MaintenanceRequest::Inactivity(request)).await;
-        if prepare {
-            if let Some(agent) = result
-                .as_ref()
-                .ok()
-                .and_then(|receipt| receipt.next_legacy_proof.as_deref())
-            {
-                evidence::certified_legacy::prepare_next(self, agent).await;
+        let result = if fast_ineligible::is_fast_ineligible(self, &request).await {
+            Ok(SandboxMaintenanceOutcome::NotEligible)
+        } else {
+            let receipt = schedule_receipt(self, MaintenanceRequest::Inactivity(request)).await;
+            if prepare {
+                if let Some(agent) = receipt
+                    .as_ref()
+                    .ok()
+                    .and_then(|receipt| receipt.next_legacy_proof.as_deref())
+                {
+                    evidence::certified_legacy::prepare_next(self, agent).await;
+                }
             }
-        }
-        let result = result.map(|receipt| receipt.outcome);
+            receipt.map(|receipt| receipt.outcome)
+        };
         let outcome = match &result {
             Ok(SandboxMaintenanceOutcome::Scheduled) => "scheduled",
             Ok(SandboxMaintenanceOutcome::AlreadyScheduled) => "already_scheduled",

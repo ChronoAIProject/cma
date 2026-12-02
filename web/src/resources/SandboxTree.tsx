@@ -1,5 +1,5 @@
-import { useAccessSummaries } from './useAccessSummaries';
-import { useCallback, useMemo, useState } from 'react';
+import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
@@ -114,6 +114,11 @@ function SandboxTreePage({
             </p>
           ) : (
             <div>
+              {accessSummaries.pending ? (
+                <p className="sr-only" role="status">
+                  Checking Sandbox access…
+                </p>
+              ) : null}
               {groups.map(({ id, label, items }) => (
                 <SandboxGroup
                   key={id}
@@ -173,11 +178,12 @@ function SandboxGroup({
   readonly items: readonly AccessibleSandboxSummary[];
   readonly client: ResourceViewsClient;
   readonly route: AppRoute;
-  readonly accessSummaries: ReadonlyMap<string, import('./accessSummary').AccessSummary>;
+  readonly accessSummaries: AccessSummaries;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged: () => void;
   readonly statusFilter: string;
 }) {
+  const groupId = useId();
   const node = `group:${label}`;
   const open = !expansion.collapsed.has(node);
   return (
@@ -186,6 +192,7 @@ function SandboxGroup({
         type="button"
         className="resource-tree__heading"
         aria-expanded={open}
+        aria-controls={groupId}
         aria-label={`${open ? 'Collapse' : 'Expand'} ${label} sandboxes`}
         onClick={() => expansion.toggle(node)}
       >
@@ -193,29 +200,36 @@ function SandboxGroup({
         <span>{label}</span>
         <span className="resource-tree__count">{items.length}</span>
       </button>
-      {open ? (
-        <div role="tree" aria-label={`${label} sandboxes`} onKeyDown={keyboardNavigation}>
-          {items.map((sandbox) => (
-            <SandboxBranch
-              key={sandbox.id}
-              client={client}
-              sandbox={sandbox}
-              expansion={expansion}
-              route={route}
-              accessSummary={accessSummaries.get(sandbox.id)}
-              onNavigate={onNavigate}
-              onAccessChanged={onAccessChanged}
-            />
-          ))}
-          {items.length === 0 ? (
-            <p className="resource-tree__empty">
-              {statusFilter === 'all'
-                ? `No ${label.toLowerCase()} sandboxes on this page.`
-                : sandboxFilterEmpty(statusFilter, true)}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <div id={groupId} hidden={!open}>
+        {open ? (
+          <div
+            role="tree"
+            aria-label={`${label} sandboxes`}
+            aria-busy={accessSummaries.pending || undefined}
+            onKeyDown={keyboardNavigation}
+          >
+            {items.map((sandbox) => (
+              <SandboxBranch
+                key={sandbox.id}
+                client={client}
+                sandbox={sandbox}
+                expansion={expansion}
+                route={route}
+                accessSummary={accessSummaries.get(sandbox.id)}
+                onNavigate={onNavigate}
+                onAccessChanged={onAccessChanged}
+              />
+            ))}
+            {items.length === 0 ? (
+              <p className="resource-tree__empty">
+                {statusFilter === 'all'
+                  ? `No ${label.toLowerCase()} sandboxes on this page.`
+                  : sandboxFilterEmpty(statusFilter, true)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

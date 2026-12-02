@@ -36,6 +36,17 @@ export const integer: Parser<number> = (value) => {
   return value;
 };
 
+export function isSignedInt32(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31
+  );
+}
+
+export const signedInt32: Parser<number> = (value) => {
+  if (!isSignedInt32(value)) throw new ProtocolError('expected a signed 32-bit integer');
+  return value;
+};
+
 export const positiveInteger: Parser<number> = (value) => {
   const parsed = integer(value);
   if (parsed === 0) throw new ProtocolError('expected a positive safe integer');

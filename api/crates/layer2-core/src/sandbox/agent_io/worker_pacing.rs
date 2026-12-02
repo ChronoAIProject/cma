@@ -3,6 +3,8 @@ use super::{
     AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
 };
 
+pub(super) const SCOPE_RECHECK_DELAY: Duration = Duration::from_secs(2);
+
 pub(super) fn is_channel_message(command: &AdmittedAgentCommand) -> bool {
     matches!(command.receipt.envelope.actor, AgentActor::Channel { .. })
         && command.receipt.envelope.source.kind == AgentSourceKind::Channel
@@ -29,21 +31,29 @@ pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duratio
     }
 }
 
-/// An already authorized API message may be waiting only for startup or the
-/// first prompt. Recheck promptly for a bounded age without changing its lane,
-/// receipt, queue deadline, or authorization requirements on the next attempt.
+/// Transient ownership contention or handoff should recheck promptly instead
+/// of waiting the full 15s unclaimed interval.
+pub(super) fn scope_recheck_delay(command: &AdmittedAgentCommand) -> Duration {
+    unclaimed_recheck_delay(command).min(SCOPE_RECHECK_DELAY)
+}
+
+/// An already authorized interactive (API or UI) message may be waiting only
+/// for startup, connection publication, or the first prompt. Recheck promptly
+/// for a bounded age without changing its lane, receipt, queue deadline, or
+/// authorization requirements on the next attempt.
 pub(super) fn api_message_recheck_delay(
     envelope: &AgentCommandEnvelope,
     admitted_at: &str,
     deadline: &str,
     now: &str,
 ) -> Duration {
-    if envelope.source.kind != AgentSourceKind::Api
-        || !matches!(
-            envelope.actor,
-            AgentActor::Human { .. } | AgentActor::Api { .. }
-        )
-        || !matches!(envelope.command, AgentCommand::Message { .. })
+    if !matches!(
+        envelope.source.kind,
+        AgentSourceKind::Api | AgentSourceKind::UserInterface
+    ) || !matches!(
+        envelope.actor,
+        AgentActor::Human { .. } | AgentActor::Api { .. }
+    ) || !matches!(envelope.command, AgentCommand::Message { .. })
     {
         return UNCLAIMED_RECHECK_DELAY;
     }

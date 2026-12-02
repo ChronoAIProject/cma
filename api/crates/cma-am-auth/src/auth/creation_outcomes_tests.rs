@@ -182,9 +182,9 @@ async fn browser_owner_is_required_at_entry_and_before_releasing_evidence() {
 }
 
 #[tokio::test]
-async fn signed_proxy_read_keeps_the_grant_ceiling_and_accepts_fresh_assertions() {
+async fn signed_proxy_receipt_respects_the_ceiling_and_request_proof_policy() {
     let standing = Arc::new(Standing::default());
-    let (mut auth, _, provider) = owner_auth(standing.clone()).await;
+    let (mut auth, owner, provider) = owner_auth(standing.clone()).await;
     let signer = jwt::Signer::primary();
     let jwks = json!({"keys":[signer.key("fixture-key")]});
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -210,7 +210,7 @@ async fn signed_proxy_read_keeps_the_grant_ceiling_and_accepts_fresh_assertions(
         })
         .unwrap(),
     );
-    let app = router(auth, standing);
+    let app = router(auth.clone(), standing.clone());
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -266,6 +266,35 @@ async fn signed_proxy_read_keeps_the_grant_ceiling_and_accepts_fresh_assertions(
         app.oneshot(request).await.unwrap().status(),
         StatusCode::FORBIDDEN
     );
+
+    provider.reduced.store(false, Ordering::SeqCst);
+    let auth = auth.with_proxy_require_request_proof(true);
+    let session = auth.issue_browser_login(owner).await.unwrap();
+    let app = router(auth, standing);
+    let claims = json!({"sub":"fixture-owner","iss":issuer,"aud":audience,"jti":"strict",
+        "iat":now,"exp":now+60,"nyx_service_id":service,"permissions":["cma:sandbox:use"]});
+    let cookie = format!("{AUTH_COOKIE}={session}");
+    for cookie in [None, Some(cookie.as_str())] {
+        let mut request =
+            Request::post(LOOKUP_PATH).header(jwt::HEADER, signer.token(&claims, "fixture-key"));
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let browser_request = Request::post(LOOKUP_PATH)
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(browser_request).await.unwrap().status(),
+        StatusCode::OK
+    );
     server.abort();
 }
 
@@ -309,6 +338,35 @@ async fn receipt_requires_live_provider_permissions_and_the_same_credential_at_r
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn logout_during_final_standing_read_prevents_browser_receipt_release() {
+    let standing = Arc::new(Standing {
+        final_read: Some(StandingGate::default()),
+        ..Standing::default()
+    });
+    let (auth, owner, _provider) = owner_auth(standing.clone()).await;
+    let session = auth.issue_browser_login(owner).await.unwrap();
+    let app = router(auth.clone(), standing.clone());
+    let request = Request::post(LOOKUP_PATH)
+        .header("cookie", format!("{AUTH_COOKIE}={session}"))
+        .body(Body::empty())
+        .unwrap();
+    let lookup = tokio::spawn(app.oneshot(request));
+    let gate = standing.final_read.as_ref().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+        .await
+        .expect("the final verification reached the standing read");
+    auth.revoke_browser_login(&session).await.unwrap();
+    gate.release.notify_one();
+
+    let response = lookup.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(response.into_body(), 2048)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains("fixture-proof"));
 }
 
 #[tokio::test]

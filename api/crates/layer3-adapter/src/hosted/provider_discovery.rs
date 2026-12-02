@@ -117,11 +117,16 @@ impl ProviderHostedControlTransport {
             }
             RuntimeDiscovery::AgentSandbox(client) => {
                 let (identity, cached) = self.native_endpoint_state(handle).await;
-                let binding = match cached {
-                    Some(binding) if self.native_transport != NativeRuntimeTransport::Direct => {
-                        binding
-                    }
-                    _ => client.pod_binding(handle).await?,
+                let hint = match self.native_transport {
+                    NativeRuntimeTransport::Direct => None,
+                    // Initial status is pinned to the acknowledged incarnation.
+                    // HTTP checkout proves any change from the cached slot.
+                    _ => crate::agent_sandbox::relay_readiness_retry::acknowledged_pod(handle)
+                        .or(cached),
+                };
+                let binding = match hint {
+                    Some(binding) => binding,
+                    None => client.pod_binding(handle).await?,
                 };
                 let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
                 let endpoint =

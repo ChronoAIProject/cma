@@ -13,13 +13,18 @@ import { v2ResponseFrames } from './responses-v2/stream.js';
 import { submitResponseStream, type V2RecoveryNotice } from './responses-v2/recovery.js';
 export type { V2RecoveryNotice } from './responses-v2/recovery.js';
 import * as controls from './responses-v2/controls.js';
+import { readCommandReviews } from './responses-v2/command-review.js';
 import * as interruption from './responses-v2/interruption.js';
 import type { V2ResponseInterruptionRequest } from './responses-v2/interruption.js';
 import * as queuedCancellation from './responses-v2/queued-cancellation.js';
 import * as queuedInput from './responses-v2/queued-input.js';
 import type { V2QueuedInputRequest } from './responses-v2/queued-input-types.js';
 import type { V2QueuedCancellationRequest } from './responses-v2/queued-cancellation-types.js';
-import { v2CommandStatus, type V2ResponseControlRequest } from './responses-v2/controls-types.js';
+import {
+  v2CommandStatus,
+  type V2ControlReceiptRequest,
+  type V2ResponseControlRequest,
+} from './responses-v2/controls-types.js';
 import type { CommandOptions } from './resources.js';
 import {
   v2Capabilities,
@@ -84,6 +89,15 @@ export class ResponsesV2 {
   ) {
     return controls.submitControl(this.config, agentId, responseId, body, options);
   }
+  /** Observe the receipt for the original cancellation. A miss is indeterminate. */
+  lookupControlReceipt(
+    agentId: string,
+    responseId: string,
+    body: V2ControlReceiptRequest,
+    options: CommandOptions,
+  ) {
+    return controls.lookupControlReceipt(this.config, agentId, responseId, body, options);
+  }
   /** Cancel the exact active turn and admit a distinct next response atomically. */
   interruptWithInput(
     agentId: string,
@@ -92,6 +106,13 @@ export class ResponsesV2 {
     options: CommandOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
+  }
+  /** Owner-only parked Responses discovery, independent of turn history. */
+  listCommandReviews(
+    agentId: string,
+    options: OperationOptions & { readonly after?: string } = {},
+  ) {
+    return readCommandReviews(this.config, agentId, options);
   }
   /** One safe command-status poll. Completed control means delivery; inspect the target outcome separately. */
   readCommand(commandId: string, options: OperationOptions = {}) {

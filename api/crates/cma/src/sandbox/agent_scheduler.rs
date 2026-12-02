@@ -15,12 +15,15 @@ use super::agent_worker::{AgentWorker, ConnectionSweep, ScheduleOutcome};
 use super::lifecycle_failure::{
     LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_BATCH, DISCOVERY_DEADLINE,
 };
+#[path = "agent_scheduler_claim_retry.rs"]
+mod claim_retry;
 #[path = "agent_scheduler_completion.rs"]
 mod completion;
 #[path = "agent_scheduler_diagnostics.rs"]
 mod diagnostics;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+const PACED_RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
 const RECONCILIATION_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_AGENTS: usize = 50;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
@@ -33,7 +36,10 @@ pub(crate) struct AgentScheduler {
     drain_timeout: Duration,
     admitted: Arc<Notify>,
     parent_ready: Arc<Notify>,
+    ownership_acquired: Arc<Notify>,
     event_driven_reconciliation: bool,
+    pace_idle_reconciliation: bool,
+    pace_idle_discovery: bool,
     resume_reconciliation: bool,
 }
 
@@ -44,6 +50,9 @@ trait AgentScheduleWork: Send + Sync {
     }
 
     async fn due(&self, now: SystemTime, limit: u16) -> Result<Vec<AgentId>, SandboxStoreError>;
+    async fn workspace_wait_retry_superseded(&self, _id: &AgentId, _revision: u64) -> bool {
+        false
+    }
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError>;
     async fn reconcile_slice(
         &self,
@@ -68,6 +77,10 @@ impl AgentScheduleWork for AgentWorker {
         layer2_core::diagnostic_context::DiagnosticContext::background("scheduler")
             .scope(self.due_work(now, limit))
             .await
+    }
+
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        AgentWorker::workspace_wait_retry_superseded(self, id, revision).await
     }
 
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
@@ -104,9 +117,17 @@ impl AgentScheduler {
             drain_timeout: DRAIN_TIMEOUT,
             admitted,
             parent_ready: Arc::new(Notify::new()),
+            ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
+            pace_idle_reconciliation: false,
+            pace_idle_discovery: false,
             resume_reconciliation: false,
         }
+    }
+
+    pub(crate) fn with_ownership_acquired_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.ownership_acquired = wake;
+        self
     }
 
     pub(crate) fn with_event_driven_reconciliation(
@@ -116,6 +137,16 @@ impl AgentScheduler {
     ) -> Self {
         self.parent_ready = parent_ready;
         self.event_driven_reconciliation = enabled;
+        self
+    }
+
+    pub(crate) fn with_idle_reconciliation_pacing(mut self, enabled: bool) -> Self {
+        self.pace_idle_reconciliation = enabled;
+        self
+    }
+
+    pub(crate) fn with_idle_discovery_pacing(mut self, enabled: bool) -> Self {
+        self.pace_idle_discovery = enabled;
         self
     }
 
@@ -141,7 +172,15 @@ impl AgentScheduler {
         let drain_timeout = self.drain_timeout;
         let admitted = self.admitted;
         let parent_ready = self.parent_ready;
-        let event_driven_reconciliation = self.event_driven_reconciliation;
+        let ownership_acquired = self.ownership_acquired;
+        let pace_idle_discovery = self.pace_idle_discovery;
+        let separate_reconciliation =
+            self.event_driven_reconciliation || self.pace_idle_reconciliation;
+        let reconciliation_interval = if self.event_driven_reconciliation {
+            RECONCILIATION_FALLBACK_INTERVAL
+        } else {
+            PACED_RECONCILIATION_INTERVAL
+        };
         let mut work = ScheduledWork::new(self.worker, self.concurrency, self.budget);
         if self.resume_reconciliation {
             work.reconciliation_sweep = Some(Arc::new(AsyncMutex::default()));
@@ -153,13 +192,14 @@ impl AgentScheduler {
             move |work, activity, mut shutdown| {
                 let admitted = admitted.clone();
                 let parent_ready = parent_ready.clone();
+                let ownership_acquired = ownership_acquired.clone();
                 Box::pin(async move {
                     work.activity = Some(activity.clone());
                     let telemetry = crate::telemetry::worker::Worker::start("agents");
                     let mut ticker = tokio::time::interval(interval);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    let mut reconciliation_ticker =
-                        tokio::time::interval(RECONCILIATION_FALLBACK_INTERVAL);
+                    let mut idle_discovery = crate::worker_supervision::idle_discovery_ticker();
+                    let mut reconciliation_ticker = tokio::time::interval(reconciliation_interval);
                     reconciliation_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     loop {
                         activity.waiting(
@@ -178,6 +218,10 @@ impl AgentScheduler {
                             break;
                         }
                         let startup_probe = work.worker.next_startup_probe();
+                        let claim_retry = work
+                            .has_execution_slot()
+                            .then(|| work.claim_retries.next())
+                            .flatten();
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() {
@@ -189,11 +233,23 @@ impl AgentScheduler {
                                     work.completed(result, (!*shutdown.borrow()).then_some(admitted.as_ref()));
                                 }
                             }
-                            _ = ticker.tick() => work.poll(!event_driven_reconciliation),
-                            _ = reconciliation_ticker.tick(), if event_driven_reconciliation => {
+                            _ = ticker.tick() => {
+                                if !separate_reconciliation {
+                                    work.reconcile();
+                                }
+                                if !pace_idle_discovery || !work.discovery_empty {
+                                    work.discover();
+                                }
+                                work.reap_claim_retries();
+                            }
+                            _ = idle_discovery.tick(), if pace_idle_discovery && work.discovery_empty => work.discover(),
+                            _ = reconciliation_ticker.tick(), if separate_reconciliation => {
                                 work.reconcile();
                             }
-                            _ = parent_ready.notified(), if event_driven_reconciliation => {
+                            _ = parent_ready.notified(), if separate_reconciliation => {
+                                work.reconcile();
+                            }
+                            _ = ownership_acquired.notified(), if !work.reconciling => {
                                 work.reconcile();
                             }
                             // Resume at the shared budget's next admission time,
@@ -203,7 +259,8 @@ impl AgentScheduler {
                             // Keep one coalesced hint through a full queue, full capacity,
                             // or an in-progress discovery that may predate the admission.
                             _ = admitted.notified(), if work.can_discover() => work.discover(),
-                            _ = startup_probe_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(claim_retry), if claim_retry.is_some() => {},
                         }
                         if !*shutdown.borrow() {
                             work.fill_slots();
@@ -234,7 +291,7 @@ impl AgentScheduler {
     }
 }
 
-async fn startup_probe_wake(deadline: Option<Instant>) {
+async fn deadline_wake(deadline: Option<Instant>) {
     if let Some(deadline) = deadline {
         tokio::time::sleep_until(deadline).await;
     }
@@ -243,6 +300,7 @@ async fn startup_probe_wake(deadline: Option<Instant>) {
 enum TaskKind {
     Due,
     Reconcile,
+    ClaimRetryReap,
     Agent(AgentId),
 }
 
@@ -251,6 +309,7 @@ enum TaskOutput {
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
+    ReapedClaimRetries(Vec<claim_retry::SpentRetry>),
 }
 
 type TaskResult = Result<TaskOutput, LifecycleTaskFailure>;
@@ -264,7 +323,7 @@ impl TaskMetadata {
     fn new(kind: TaskKind) -> Self {
         let (phase, agent) = match &kind {
             TaskKind::Due => (Phase::Discovery, None),
-            TaskKind::Reconcile => (Phase::Reconciliation, None),
+            TaskKind::Reconcile | TaskKind::ClaimRetryReap => (Phase::Reconciliation, None),
             TaskKind::Agent(id) => (Phase::Execution, Some(id)),
         };
         Self {
@@ -294,7 +353,9 @@ struct ScheduledWork {
     enqueued_at: Instant,
     queued_discovery_id: Option<Uuid>,
     pending_rediscovery: Option<RediscoveryHint>,
+    claim_retries: claim_retry::ClaimRetries,
     polling: bool,
+    discovery_empty: bool,
     reconciling: bool,
 }
 
@@ -323,16 +384,11 @@ impl ScheduledWork {
             enqueued_at: Instant::now(),
             queued_discovery_id: None,
             pending_rediscovery: None,
+            claim_retries: claim_retry::ClaimRetries::default(),
             polling: false,
+            discovery_empty: false,
             reconciling: false,
         }
-    }
-
-    fn poll(&mut self, reconcile: bool) {
-        if reconcile {
-            self.reconcile();
-        }
-        self.discover();
     }
 
     fn reconcile(&mut self) {
@@ -362,7 +418,10 @@ impl ScheduledWork {
                         worker.reconcile(SystemTime::now()).await
                     })
                     .await
-                    .map(|completed| TaskOutput::Completed(completed.unwrap_or(0)))
+                    .map(|completed| match completed {
+                        Some(count) => TaskOutput::Completed(count),
+                        None => TaskOutput::Reconciled(false),
+                    })
                     .map_err(|error| attempt.store(Origin::Reconciliation, error))
             });
             self.kinds.insert(task.id(), metadata);
@@ -370,8 +429,12 @@ impl ScheduledWork {
         }
     }
 
+    fn has_execution_slot(&self) -> bool {
+        self.in_flight.len() < self.concurrency
+    }
+
     fn can_discover(&self) -> bool {
-        !self.polling && self.queued.is_empty() && self.in_flight.len() < self.concurrency
+        !self.polling && self.queued.is_empty() && self.has_execution_slot()
     }
 
     fn discover(&mut self) {
@@ -404,34 +467,7 @@ impl ScheduledWork {
                 }));
             self.kinds.insert(task.id(), metadata);
             self.polling = true;
-        }
-    }
-
-    fn fill_slots(&mut self) {
-        while self.in_flight.len() < self.concurrency {
-            let Some(id) = self.queued.pop_front() else {
-                break;
-            };
-            if !self.in_flight.insert(id.clone()) {
-                continue;
-            }
-            let worker = Arc::clone(&self.worker);
-            let priority = self.reconciliation.clone();
-            let work_id = id.clone();
-            let metadata = TaskMetadata::new(TaskKind::Agent(id));
-            let attempt = metadata.attempt.clone();
-            let enqueued_at = self.enqueued_at;
-            let discovery_id = self.queued_discovery_id;
-            let task = self.tasks.spawn(async move {
-                diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
-                let _priority = priority.foreground();
-                // The query and local queue confer no authority; claim using fresh time.
-                worker
-                    .run_one(&work_id, SystemTime::now(), &attempt)
-                    .await
-                    .map(TaskOutput::Agent)
-            });
-            self.kinds.insert(task.id(), metadata);
+            self.discovery_empty = false;
         }
     }
 }
@@ -445,3 +481,7 @@ mod tests;
 mod diagnostic_tests;
 #[cfg(test)]
 pub(super) use diagnostic_tests::Output as DiagnosticOutput;
+
+#[cfg(test)]
+#[path = "agent_scheduler_claim_retry_tests.rs"]
+mod claim_retry_tests;

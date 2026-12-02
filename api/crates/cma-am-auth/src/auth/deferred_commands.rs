@@ -21,16 +21,54 @@ mod binding;
 mod computer_recovery;
 mod custody;
 mod delegated;
+mod human_verification;
+#[cfg(test)]
+mod human_verification_tests;
+#[cfg(test)]
+mod input_receipt_custody_tests;
 mod owner_service_access;
 mod personal_owner;
+mod receipt;
 mod resource;
+#[cfg(test)]
+mod responses_receipt_fixture;
+#[cfg(test)]
+mod responses_receipt_tests;
 mod sandbox_controls;
+#[cfg(test)]
+mod test_fixture;
 
 const POLICY_REVISION: u64 = 1;
 const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for AuthState {
+    async fn input_receipt_authority(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        if !matches!(
+            context.credential_source,
+            layer2_core::resource_access::CredentialSource::Independent { .. }
+        ) {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        self.read_receipt_authority(context, credential, owner)
+            .await
+    }
+
+    async fn control_receipt_authority(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.read_receipt_authority(context, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         context: &layer2_core::resource_access::CallerContext,
@@ -137,7 +175,7 @@ impl PersonalCommandAdmissionAuthority for AuthState {
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         self.require_command_account(&caller.subject).await?;
         tokio::time::timeout(VERIFICATION_TIMEOUT, async {
-            let state = self
+            let mut state = self
                 .store
                 .subject(&caller.subject)
                 .await
@@ -146,13 +184,25 @@ impl PersonalCommandAdmissionAuthority for AuthState {
             if state.subject != caller.subject
                 || !state.tokens.as_ref().is_some_and(|tokens| {
                     tokens.access_token.expose() == credential
-                        && tokens.expires_at > SystemTime::now()
+                        && super::bearer::permits_personal_authority(credential)
                 })
             {
                 return Err(CommandAuthorizationError::Revoked);
             }
+            let initial_generation = state.token_generation;
             let authority = self.command_authority_revision(&state)?;
-            self.verify_human_state(state).await?;
+            // The worker renews this custody before its first use. Resolve a
+            // due renewal through the request login before creating work.
+            if super::refresh::due(&state) {
+                return Err(CommandAuthorizationError::RenewalRequired);
+            }
+            self.verify_human_state(&mut state).await?;
+            if self.command_authority_revision(&state)? != authority {
+                return Err(CommandAuthorizationError::Revoked);
+            }
+            if state.token_generation != initial_generation && super::refresh::due(&state) {
+                return Err(CommandAuthorizationError::RenewalRequired);
+            }
             Ok(authority)
         })
         .await
@@ -185,28 +235,6 @@ impl AuthState {
             grant_revision: None,
         })
     }
-
-    async fn verify_human_state(
-        &self,
-        state: SubjectAuthState,
-    ) -> Result<RequestAuth, CommandAuthorizationError> {
-        if state.tokens.as_ref().is_some_and(|tokens| {
-            !super::bearer::permits_personal_authority(tokens.access_token.expose())
-        }) {
-            return Err(CommandAuthorizationError::Revoked);
-        }
-        let subject = state.subject.clone();
-        let request = cookie_authorization::request_for_browser_cookie(self, &subject, state)
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?
-            .ok_or(CommandAuthorizationError::Revoked)?;
-        if request.delegated_credential.is_none()
-            || !request.authorization.allows(Capability::UseOwnSandboxes)
-        {
-            return Err(CommandAuthorizationError::Revoked);
-        }
-        Ok(request)
-    }
 }
 
 #[async_trait::async_trait]
@@ -234,8 +262,8 @@ impl AgentCommandAuthorizer for AuthState {
             if owner != subject {
                 return Err(CommandAuthorizationError::Revoked);
             }
-            let state = self.retained_command_state(envelope).await?;
-            let request = self.verify_command_custody(&state).await?;
+            let mut state = self.retained_command_state(envelope).await?;
+            let request = self.verify_command_custody(&mut state).await?;
             if !request.authorization.allows(Capability::UseOwnSandboxes) {
                 return Err(CommandAuthorizationError::Revoked);
             }

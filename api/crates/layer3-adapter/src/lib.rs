@@ -62,6 +62,8 @@ mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
+#[doc(hidden)]
+pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
 mod runtime;
 pub mod runtime_bootstrap;
@@ -132,14 +134,15 @@ pub use checkpoint::{
     RestoreBootstrapRequest, RestoreRequest, WriterState,
 };
 pub use conversation::{
-    has_reported_initial_output, reported_tool_call_text, reported_tool_text, AvailableCommand,
-    AvailableCommandsUpdate, ContentBlock, ContentChunk, ConversationChannel, ConversationId,
-    ConversationInput, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
-    ConversationSettingsSupport, ConversationUpdate, MessageId, PermissionDecision,
-    PermissionLocator, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    PermissionRequest, PromptResponse, RequestPermissionRequest, SessionUpdate, ToolCall,
-    ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    TurnEvidence, TurnScopedEvidence, TurnStopReason, TurnUsage, UsageUpdate,
+    has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
+    reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
+    ConversationChannel, ConversationId, ConversationInput, ConversationInputGuard,
+    ConversationInputSender, ConversationSendOutcome, ConversationSettingsSupport,
+    ConversationUpdate, MessageId, PermissionDecision, PermissionLocator, PermissionOption,
+    PermissionOptionId, PermissionOptionKind, PermissionRequest, PromptResponse,
+    RequestPermissionRequest, SessionUpdate, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind, TurnEvidence, TurnScopedEvidence,
+    TurnStopReason, TurnUsage, UsageUpdate,
 };
 pub use error::RuntimeCapacityKind;
 pub use error::{AdapterError, Result, RuntimeContractMismatch};
@@ -194,8 +197,8 @@ pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;
 pub use runtime_recovery::{
     NonexecutingRecoveryVerification, RecoveryConversation, RecoveryConversationHistory,
-    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionRequest,
-    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
+    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
+    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 pub use runtime_startup_policy::{
@@ -228,13 +231,14 @@ pub use agent_filesystem::{
     valid_identity as valid_agent_filesystem_identity, valid_path as valid_agent_file_path,
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
-    AgentFileWriteReceipt, AgentFileWriteRequest, MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    AgentFileRenameReceipt, AgentFileRenameRequest, AgentFileWriteReceipt, AgentFileWriteRequest,
+    MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
 pub mod owner_control;
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;
-pub use runtime_retirement::{RetirementPod, RuntimeRetirement};
+pub use runtime_retirement::{RetirementPod, RetirementReceiverProbe, RuntimeRetirement};
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.

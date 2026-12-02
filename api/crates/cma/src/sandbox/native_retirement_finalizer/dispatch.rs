@@ -11,10 +11,33 @@ impl NativeRetirementFinalizer {
         after_graceful_stop: bool,
     ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
         if !after_graceful_stop {
+            let child = if self.probe_unreachable && action.phase == RetirementPhase::Admitted {
+                let id = layer2_core::AgentId(action.observation.receiver.owner.agent_id.clone());
+                match self.store.get_agent(&id).await {
+                    Ok(child) => child,
+                    Err(error) => {
+                        tracing::debug!(agent_id = %id, %error, "Close retry child could not be read");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             match probe(provider, request, action).await {
                 Some(true) => {}
                 Some(false) if action.phase == RetirementPhase::Admitted => {
-                    self.records.transition(parent, action, None).await?;
+                    if self.probe_unreachable {
+                        self.records
+                            .resume_close_retry(
+                                parent,
+                                Some(action),
+                                child.as_ref(),
+                                &rfc3339_at((self.clock)()),
+                            )
+                            .await?;
+                    } else {
+                        self.records.transition(parent, action, None).await?;
+                    }
                     return Ok(Some(RetirementOutcome::GracefulPending));
                 }
                 Some(false) => {

@@ -43,16 +43,68 @@ impl ActivityDoc {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "runtime composition is provided by the dependent refresh slice"
+    )
+)]
+pub(super) async fn insert_runtime_switch_activity(
+    database: &mongodb::Database,
+    record: &ActivityRecord,
+    committed_at_ms: i64,
+) -> Result<(), layer2_core::runtime_switches::SwitchFailure> {
+    let entries = majority_collection::<ActivityDoc>(database, ACTIVITY);
+    let mut entry = ActivityDoc::from_record(record);
+    entry.recorded_at = DateTime::from_millis(committed_at_ms);
+    match entries.insert_one(entry).await {
+        Ok(_) => Ok(()),
+        Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+            // Another projector may have inserted the deterministic ID. Verify
+            // majority visibility before allowing its checkpoint to advance.
+            match entries.find_one(doc! {"_id": &record.id.0}).await {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err(layer2_core::runtime_switches::SwitchFailure::Unavailable),
+                Err(error) => Err(super::runtime_switches::unavailable(
+                    "activity_replay_read",
+                    &error,
+                )),
+            }
+        }
+        Err(error) => Err(super::runtime_switches::unavailable(
+            "activity_project",
+            &error,
+        )),
+    }
+}
+
 impl<T> ActivityDoc<T> {
     fn cursor(&self) -> String {
         format!("{}:{}", self.recorded_at.timestamp_millis(), self.id)
     }
+
+    fn into_page_item(mut self) -> Result<T, StoreError>
+    where
+        T: ActivityPageItem,
+    {
+        let recorded_at = self
+            .recorded_at
+            .try_to_rfc3339_string()
+            .map_err(|_| StoreError::Malformed("invalid Activity recorded time".into()))?;
+        self.record.set_recorded_at(recorded_at);
+        Ok(self.record)
+    }
 }
+
+mod page_item;
+use page_item::ActivityPageItem;
 
 /// Durable activity adapter with bounded, cursor-based reads.
 pub struct MongoActivityStore {
     entries: Collection<ActivityDoc>,
     indexes: schema::PageIndexes,
+    retention: Duration,
 }
 
 impl MongoActivityStore {
@@ -78,7 +130,6 @@ impl MongoActivityStore {
         observer: &mut StartupObserver,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        document_schema::verify_existing_collections(&database, &[ACTIVITY]).await?;
         let assessment = observer
             .assess(Contract::Activity, schema::inspect(&database, retention))
             .await?;
@@ -90,12 +141,17 @@ impl MongoActivityStore {
         Ok(Self {
             entries: majority_collection(&database, ACTIVITY),
             indexes: assessment.capability,
+            retention,
         })
     }
 }
 
 #[async_trait::async_trait]
 impl ActivityStore for MongoActivityStore {
+    fn retention_policy(&self) -> Option<Duration> {
+        Some(self.retention)
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
@@ -108,8 +164,12 @@ impl ActivityStore for MongoActivityStore {
         self.entries
             .find_one(doc! {"_id": &id.0})
             .await
-            .map(|document| document.map(|entry| entry.record))
-            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
+            .map(|entry| {
+                document_schema::require_current(entry.document_schema_version)?;
+                Ok(entry.record)
+            })
+            .transpose()
     }
 
     async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
@@ -184,6 +244,8 @@ impl ActivityStore for MongoActivityStore {
 
 fn open_attempt(id: &ActivityId) -> Document {
     doc! {"_id": &id.0, "record.outcome.status": "failed",
+    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+    "$expr": {"$in": [{"$type":"$document_schema_version"}, ["int", "long"]]},
     "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
 }
 
@@ -213,7 +275,7 @@ impl MongoActivityStore {
         }
     }
 
-    async fn read_page<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn read_page<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -231,7 +293,7 @@ impl MongoActivityStore {
         result
     }
 
-    async fn read_page_inner<T: serde::de::DeserializeOwned + Send + Sync + Unpin>(
+    async fn read_page_inner<T: ActivityPageItem>(
         &self,
         query: &ActivityQuery,
         projection: Option<Document>,
@@ -366,7 +428,9 @@ impl MongoActivityStore {
                 .cursor()
         });
         Ok(Page::new(
-            rows.into_iter().map(|row| row.record).collect(),
+            rows.into_iter()
+                .map(ActivityDoc::into_page_item)
+                .collect::<Result<_, _>>()?,
             next_cursor,
         ))
     }

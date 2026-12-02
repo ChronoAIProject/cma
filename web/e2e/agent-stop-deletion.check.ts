@@ -49,7 +49,7 @@ for (const source of ['header', 'task row'] as const) {
       );
     }).toPass({ timeout: 10_000 });
     await expect(remove).toHaveAttribute('aria-disabled', 'true');
-    const recovery = page.getByRole('menuitem', { name: 'Open Sandbox to resume', exact: true });
+    const recovery = page.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     await expect(recovery).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     await recovery.press('Enter');
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);
@@ -455,13 +455,12 @@ for (const { combined, uncertain, sharedDesktop } of [
     await expect(page.locator('.tree-row[data-node-id="agent:agt_sibling"]')).toBeVisible();
     expect(boundary.sandbox.status).toBe('active');
     if (sharedDesktop) {
-      const preservedSandbox = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/v1/sandboxes/${boundary.sandbox.id}` &&
-          response.ok(),
-      );
-      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-      expect(await (await preservedSandbox).json()).toMatchObject({
+      const sandboxPath = `/sandboxes/${boundary.sandbox.id}`;
+      const [preservedSandbox] = await Promise.all([
+        boundary.waitForReadBody(page, new URL(`/api/v1${sandboxPath}`, baseURL!)),
+        page.goto(sandboxPath),
+      ]);
+      expect(preservedSandbox).toMatchObject({
         id: boundary.sandbox.id,
         status: 'active',
         workspaces: [expect.objectContaining({ id: boundary.workspace.id, status: 'ready' })],
@@ -470,13 +469,14 @@ for (const { combined, uncertain, sharedDesktop } of [
       const workspaceLink = page
         .locator('.sandbox-page')
         .locator(`a[href="/workspaces/${boundary.workspace.id}"]`);
-      const preservedWorkspace = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/v1/workspaces/${boundary.workspace.id}` &&
-          response.ok(),
-      );
-      await workspaceLink.click();
-      expect(await (await preservedWorkspace).json()).toMatchObject({
+      const [preservedWorkspace] = await Promise.all([
+        boundary.waitForReadBody(
+          page,
+          new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL!),
+        ),
+        workspaceLink.click(),
+      ]);
+      expect(preservedWorkspace).toMatchObject({
         id: boundary.workspace.id,
         sandbox_id: boundary.sandbox.id,
         status: 'ready',

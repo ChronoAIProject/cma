@@ -187,6 +187,13 @@ impl SandboxCredentialController for MemoryCredentials {
     ) -> Result<(), CredentialError> {
         if self.uses_retirement_reauthorization(sandbox) {
             let current = *self.retirement_authority.lock().unwrap();
+            if let (Some(recovery), Some(authority)) =
+                (sandbox.work.retirement_credential_recovery, current)
+            {
+                if recovery.replacement_admission(authority).is_some() {
+                    return Err(CredentialError::RetirementAuthorityReplaced(authority));
+                }
+            }
             if current.is_none()
                 || sandbox
                     .work

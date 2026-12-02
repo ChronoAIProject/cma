@@ -156,7 +156,7 @@ async fn an_unbudgeted_owners_turns_and_requests_meet_the_stop() {
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

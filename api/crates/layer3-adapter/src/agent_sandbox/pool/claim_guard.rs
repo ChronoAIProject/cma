@@ -10,7 +10,7 @@ impl AgentSandboxPools {
         {
             return Ok(());
         }
-        claim_guard::wait("home", || async {
+        claim_guard::wait_home(|| async {
             let current = self.observe_claim(original).await?;
             let name = current
                 .sandbox_name

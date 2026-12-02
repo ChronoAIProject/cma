@@ -165,3 +165,41 @@ fn credential_proxies_require_nonzero_loopback_bindings() {
         "127.0.0.2:9091".parse().unwrap()
     );
 }
+
+#[test]
+fn omarchy_image_defaults_to_extended_desktop_startup_with_explicit_override() {
+    let mut environment = runtime_environment();
+    assert!(
+        !RuntimeConfig::from_values(environment.clone())
+            .unwrap()
+            .extended_desktop_startup
+    );
+    environment.insert("OMARCHY_PATH".into(), "/custom/omarchy".into());
+    assert!(
+        !RuntimeConfig::from_values(environment.clone())
+            .unwrap()
+            .extended_desktop_startup
+    );
+    environment.insert("OMARCHY_PATH".into(), "/usr/share/omarchy".into());
+    assert!(
+        RuntimeConfig::from_values(environment.clone())
+            .unwrap()
+            .extended_desktop_startup
+    );
+    for (raw, expected) in [("0", false), ("false", false), ("1", true), ("true", true)] {
+        let mut overridden = environment.clone();
+        overridden.insert(DESKTOP_STARTUP_FLAG.into(), raw.into());
+        assert_eq!(
+            RuntimeConfig::from_values(overridden)
+                .unwrap()
+                .extended_desktop_startup,
+            expected
+        );
+    }
+    let mut invalid = environment;
+    invalid.insert(DESKTOP_STARTUP_FLAG.into(), "yes".into());
+    assert_eq!(
+        RuntimeConfig::from_values(invalid).unwrap_err(),
+        format!("{DESKTOP_STARTUP_FLAG} must be 0, 1, false or true")
+    );
+}

@@ -118,6 +118,27 @@ impl PoolTargetStore for Targets {
         }
         Ok(row.clone())
     }
+    async fn request_reconcile(
+        &self,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        let now = mongodb::bson::DateTime::now();
+        let now_ms = now.timestamp_millis();
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|row| row.id == id)
+            .ok_or(WarmPoolError::NotFound)?;
+        if row.revision as u64 != expected_revision || row.retired || row.lease_until > now {
+            return Err(WarmPoolError::Conflict);
+        }
+        row.reconcile_after = mongodb::bson::DateTime::from_millis(0);
+        if let Some(failure) = row.reconciliation_failure.as_mut() {
+            failure.retry_after_ms = now_ms;
+        }
+        Ok(row.clone())
+    }
     async fn latest_machine_operator_replicas(
         &self,
     ) -> Result<Option<OperatorReplicas>, WarmPoolError> {

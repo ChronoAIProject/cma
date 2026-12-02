@@ -2,10 +2,13 @@
 use super::{
     activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
     agent_log_segments, agent_log_source_keys, agent_owner_index, binding_indexes,
-    collection_indexes, command_cohort_index, measured_batches, measured_custody, measured_index,
-    opening_index, sandbox_usage_capture, turn_policy_index, usage_projections, Result,
+    collection_indexes, command_cohort_index, command_review_index, legacy_answer_proofs,
+    measured_batches, measured_custody, measured_index, opening_index, runtime_switches,
+    sandbox_usage_capture, turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
+
+use crate::store::schema::floor_indexes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
@@ -19,22 +22,28 @@ pub(super) enum Step {
     AgentLogSegments,
     AgentLogSourceKeys,
     AgentLogActiveProofs,
+    LegacyAnswerProofs,
     BindingIndexes,
     CommandCohort,
+    CommandReview,
     SandboxUsageCapture,
+    PlatformRuntimeSwitches,
     MeasuredCustody,
     UsageProjections,
     MeasuredBatches,
     MeasuredIndex,
+    StartupFloorIndexes,
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 17] = [
+    pub(super) const ALL: [Self; 21] = [
         Self::AgentLogActiveProofs,
+        Self::LegacyAnswerProofs,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
         Self::MeasuredCustody,
         Self::SandboxUsageCapture,
+        Self::PlatformRuntimeSwitches,
         Self::Activity,
         Self::ActivityPage,
         Self::ActivityAudit,
@@ -46,7 +55,9 @@ impl Step {
         Self::AgentLogSourceKeys,
         Self::BindingIndexes,
         Self::CommandCohort,
+        Self::CommandReview,
         Self::UsageProjections,
+        Self::StartupFloorIndexes,
     ];
     pub(super) fn parse(id: &str) -> Result<Self> {
         Self::ALL
@@ -56,12 +67,15 @@ impl Step {
     }
     pub(super) fn id(self) -> &'static str {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::MIGRATION,
             Self::CommandCohort => command_cohort_index::ID,
+            Self::CommandReview => command_review_index::ID,
             Self::MeasuredCustody => measured_custody::ID,
             Self::UsageProjections => usage_projections::ID,
             Self::MeasuredBatches => measured_batches::ID,
             Self::MeasuredIndex => measured_index::ID,
             Self::SandboxUsageCapture => sandbox_usage_capture::ID,
+            Self::PlatformRuntimeSwitches => runtime_switches::ID,
             Self::BindingIndexes => binding_indexes::ID,
             Self::Activity => activity_indexes::ID,
             Self::ActivityPage => activity_page_index::ID,
@@ -73,16 +87,20 @@ impl Step {
             Self::AgentLogSegments => agent_log_segments::ID,
             Self::AgentLogSourceKeys => agent_log_source_keys::ID,
             Self::AgentLogActiveProofs => agent_log_active_proofs::ID,
+            Self::LegacyAnswerProofs => legacy_answer_proofs::ID,
         }
     }
     pub(super) fn checksum(self) -> String {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::checksum(),
             Self::CommandCohort => command_cohort_index::checksum(),
+            Self::CommandReview => command_review_index::checksum(),
             Self::MeasuredCustody => measured_custody::checksum(),
             Self::UsageProjections => usage_projections::checksum(),
             Self::MeasuredBatches => measured_batches::checksum(),
             Self::MeasuredIndex => measured_index::checksum(),
             Self::SandboxUsageCapture => sandbox_usage_capture::checksum(),
+            Self::PlatformRuntimeSwitches => runtime_switches::checksum(),
             Self::BindingIndexes => binding_indexes::checksum(),
             Self::Activity => activity_indexes::checksum(),
             Self::ActivityPage => activity_page_index::checksum(),
@@ -94,6 +112,7 @@ impl Step {
             Self::AgentLogSegments => agent_log_segments::checksum(),
             Self::AgentLogSourceKeys => agent_log_source_keys::checksum(),
             Self::AgentLogActiveProofs => agent_log_active_proofs::checksum(),
+            Self::LegacyAnswerProofs => legacy_answer_proofs::checksum(),
         }
     }
     pub(super) fn manifest(self) -> String {
@@ -101,11 +120,16 @@ impl Step {
     }
     pub(super) fn max_changes(self) -> i64 {
         match self {
-            Self::CommandCohort => 1,
-            Self::MeasuredCustody | Self::MeasuredBatches | Self::AgentLogActiveProofs => 1,
+            Self::StartupFloorIndexes => 5,
+            Self::CommandCohort | Self::CommandReview => 1,
+            Self::MeasuredCustody
+            | Self::MeasuredBatches
+            | Self::AgentLogActiveProofs
+            | Self::LegacyAnswerProofs => 1,
             Self::MeasuredIndex => 5,
             Self::UsageProjections => usage_projections::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
+            Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
             Self::BindingIndexes => 11,
             Self::Activity => 2,
             Self::ActivityPage | Self::ActivityAudit => 1,
@@ -119,6 +143,7 @@ impl Step {
     }
     pub(super) fn collections(self) -> &'static [&'static str] {
         match self {
+            Self::StartupFloorIndexes => &floor_indexes::COLLECTIONS,
             Self::MeasuredCustody => &[measured_custody::COLLECTION],
             Self::UsageProjections => &[usage_projections::COLLECTION],
             Self::MeasuredBatches => &[measured_batches::COLLECTION],
@@ -128,12 +153,14 @@ impl Step {
                 measured_index::BATCHES,
             ],
             Self::AgentLogActiveProofs => &[agent_log_active_proofs::COLLECTION],
+            Self::LegacyAnswerProofs => &[legacy_answer_proofs::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
+            Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
             Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,
             Self::AgentOpening => &opening_index::COLLECTIONS,
-            Self::CommandCohort => &["agent_commands"],
+            Self::CommandCohort | Self::CommandReview => &["agent_commands"],
             Self::AgentOwnerPage | Self::TurnPolicyDue => &["agents"],
             Self::AgentLogSourceKeys => &["agent_log"],
             Self::AgentLogSegments => crate::store::agent_log_segments::COLLECTIONS,
@@ -141,7 +168,9 @@ impl Step {
     }
     pub(super) fn effect_field(self) -> &'static str {
         match self {
-            Self::AgentLogSegments | Self::SandboxUsageCapture => "applied_schema_steps",
+            Self::AgentLogSegments | Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
+                "applied_schema_steps"
+            }
             Self::Activity
             | Self::ActivityPage
             | Self::ActivityAudit
@@ -151,11 +180,14 @@ impl Step {
             | Self::TurnPolicyDue
             | Self::AgentLogSourceKeys
             | Self::CommandCohort
+            | Self::CommandReview
             | Self::MeasuredCustody
             | Self::UsageProjections
             | Self::MeasuredBatches
             | Self::MeasuredIndex
             | Self::AgentLogActiveProofs
+            | Self::LegacyAnswerProofs
+            | Self::StartupFloorIndexes
             | Self::BindingIndexes => "created_indexes",
         }
     }
@@ -164,6 +196,12 @@ impl Step {
         database: &mongodb::Database,
     ) -> Result<Vec<(&'static str, Document)>> {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::inspect(database).await,
+            Self::CommandReview => Ok(command_review_index::inspect(database)
+                .await?
+                .into_iter()
+                .map(|index| ("agent_commands", index))
+                .collect()),
             Self::CommandCohort => Ok(command_cohort_index::inspect(database)
                 .await?
                 .into_iter()
@@ -174,7 +212,10 @@ impl Step {
             Self::MeasuredBatches => measured_batches::inspect(database).await,
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
-            Self::SandboxUsageCapture => Err("usage migration requires schema-unit inspection"),
+            Self::LegacyAnswerProofs => legacy_answer_proofs::inspect(database).await,
+            Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
+                Err("migration requires schema-unit inspection")
+            }
             Self::BindingIndexes => binding_indexes::inspect(database).await,
             Self::Activity => Ok(activity_indexes::inspect(database)
                 .await?
@@ -218,6 +259,10 @@ impl Step {
         index: Document,
     ) -> Result<bool> {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::create(database, collection, index).await,
+            Self::CommandReview if collection == "agent_commands" => {
+                command_review_index::create(database, index).await
+            }
             Self::CommandCohort if collection == "agent_commands" => {
                 command_cohort_index::create(database, index).await
             }
@@ -227,6 +272,9 @@ impl Step {
             }
             Self::AgentLogActiveProofs if collection == agent_log_active_proofs::COLLECTION => {
                 agent_log_active_proofs::create(database, index).await
+            }
+            Self::LegacyAnswerProofs if collection == legacy_answer_proofs::COLLECTION => {
+                legacy_answer_proofs::create(database, index).await
             }
             Self::MeasuredCustody if collection == measured_custody::COLLECTION => {
                 measured_custody::create(database, index).await

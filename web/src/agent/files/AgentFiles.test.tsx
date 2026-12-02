@@ -287,6 +287,9 @@ it('clears file data and mutations after access revocation', async () => {
   expect(screen.queryByRole('button', { name: 'hello.txt' })).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: /Contents/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+  expect(screen.getByText('Access unavailable')).toBeVisible();
+  expect(screen.queryByText('View only')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh files' })).toBeDisabled();
 });
 it('uploads a selected file without overwriting an existing version', async () => {
   const { client } = fixture();
@@ -386,6 +389,48 @@ it('clears a failed listing alert once refreshing that folder succeeds', async (
   await userEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
   await screen.findByRole('button', { name: 'hello.txt' });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'New file' })).toBeEnabled();
+});
+
+it('blocks file mutations when the runtime is unavailable and restores them after refresh succeeds', async () => {
+  let unavailable = true;
+  const nested = { ...file, path: 'project/hello.txt' };
+  const client: AgentFilesClient = {
+    list: vi.fn(async () => {
+      if (unavailable)
+        throw new AgentFileError('The Agent runtime is not ready.', 409, 'file_runtime_not_ready');
+      return [nested];
+    }),
+    read: vi.fn(async () => ({ ...original, path: nested.path })),
+    download: vi.fn(async () => new Blob(['hello'])),
+    write: vi.fn(async () => ({ path: nested.path, size_bytes: 5, sha256: 'b'.repeat(64) })),
+    remove: vi.fn(async () => {}),
+  };
+  render(
+    <FileExplorer
+      client={client}
+      agentId="agent-one"
+      initialDirectory="project"
+      readOnly={false}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('The Agent runtime is not ready.');
+  expect(screen.getByText('Runtime unavailable')).toBeVisible();
+  expect(screen.queryByText('View only')).not.toBeInTheDocument();
+  expect(screen.queryByText('Access unavailable')).not.toBeInTheDocument();
+  for (const label of ['New file', 'New folder', 'Upload', 'Save', 'Delete file', 'Delete folder'])
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh files' })).toBeEnabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.getByText('Runtime unavailable')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument();
+  unavailable = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
+  await screen.findByRole('button', { name: 'hello.txt' });
+  expect(screen.queryByText('Runtime unavailable')).not.toBeInTheDocument();
+  for (const label of ['New file', 'New folder', 'Upload', 'Delete folder'])
+    expect(screen.getByRole('button', { name: label })).toBeEnabled();
 });
 it('keeps a save failure visible when an unrelated folder refresh succeeds', async () => {
   const write = vi

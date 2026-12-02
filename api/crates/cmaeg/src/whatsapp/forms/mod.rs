@@ -42,3 +42,6 @@ mod management_tests;
 
 #[cfg(test)]
 pub(crate) mod durable_tests;
+
+#[cfg(test)]
+mod recovery_reads_tests;

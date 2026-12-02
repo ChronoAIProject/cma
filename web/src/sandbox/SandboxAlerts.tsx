@@ -1,9 +1,10 @@
+import { useCallback, type RefObject } from 'react';
 import type { SandboxDetail } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import { sandboxUnavailableNotice } from './lifecycle';
+import { sandboxPauseWaitExceeded, sandboxUnavailableNotice } from './lifecycle';
 import { SandboxRecoveryNotice, sandboxRecoveryFailed } from './SandboxRecoveryNotice';
 import { sandboxVisual } from './sandboxVisual';
 
@@ -15,14 +16,31 @@ export function SandboxAlerts({
   pollError,
   stale,
   onViewProgress,
+  heading,
 }: {
   readonly sandbox: SandboxDetail;
   readonly pollError: boolean;
   readonly stale: boolean;
+  readonly heading: RefObject<HTMLHeadingElement | null>;
   /** Opens the Activity tab; omitted while it is already open. */
   readonly onViewProgress?: () => void;
 }) {
+  const progressButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (button === null) return;
+      return () => {
+        // Refresh can remove the action while the user is on it.
+        if (document.activeElement !== button) return;
+        queueMicrotask(() => {
+          if (document.activeElement === document.body)
+            heading.current?.focus({ preventScroll: true });
+        });
+      };
+    },
+    [heading],
+  );
   const failed = sandbox.status === 'failed';
+  const pauseTimeout = sandboxPauseWaitExceeded(sandbox);
   const visual = sandboxVisual(sandbox, stale);
   // A failure gets its own error alert, so the generic state line would only repeat it.
   const notice = failed ? undefined : sandboxUnavailableNotice(sandbox);
@@ -48,16 +66,21 @@ export function SandboxAlerts({
         ) : null}
         {notice === undefined ? null : (
           <Alert
-            tone="info"
+            tone={pauseTimeout === undefined ? 'info' : 'warning'}
+            title={pauseTimeout === undefined ? undefined : 'Pause reached its wait limit'}
             actions={
               onViewProgress === undefined ? null : (
-                <Button size="sm" onClick={onViewProgress}>
+                <Button ref={progressButton} size="sm" onClick={onViewProgress}>
                   View progress
                 </Button>
               )
             }
           >
-            {notice}
+            {pauseTimeout === undefined
+              ? notice
+              : pauseTimeout.continuing
+                ? 'The pause is still running in the background.'
+                : 'The pause is no longer running.'}
           </Alert>
         )}
       </div>

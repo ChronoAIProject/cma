@@ -71,6 +71,14 @@ impl ContainedHandoffs {
         }
     }
 
+    pub(super) fn contains(&self, authority: &Arc<Authority>) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .get(&authority.token.agent_id)
+            .is_some_and(|current| Arc::ptr_eq(current, authority))
+    }
+
     #[cfg(test)]
     pub(super) fn pending(&self) -> usize {
         self.pending.lock().unwrap().len()

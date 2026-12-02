@@ -145,78 +145,6 @@ async fn creation_refresh_retains_request_identity_order_and_queue_expiry() {
     }
 }
 
-#[tokio::test]
-async fn creation_refresh_never_retries_ambiguous_commit_or_other_refusals() {
-    for prepared in [false, true] {
-        for refusal in [
-            None,
-            Some(CommandLedgerError::Conflict),
-            Some(CommandLedgerError::NotAdmissible),
-            Some(CommandLedgerError::StaleClaim),
-            Some(CommandLedgerError::QueueFull),
-            Some(CommandLedgerError::Unavailable),
-        ] {
-            let (store, authority, _) = fixture(prepared).await;
-            let lost_reply = refusal.is_none();
-            let recorded = Arc::new(RecordedReservations {
-                refusal: refusal.clone(),
-                lost_reply,
-                ..RecordedReservations::new(store.clone())
-            });
-            let service = AgentCommandService::new(
-                recorded.clone(),
-                Arc::new(ResourceAccessService::new(store.clone(), authority.clone())),
-                authority.clone(),
-            );
-            let error = service
-                .admit(
-                    &context("owner"),
-                    "selected-credential",
-                    CommandSubmissionSource::Api,
-                    submission("uncertain"),
-                )
-                .await
-                .unwrap_err();
-            let CommandAdmissionError::Ledger(error) = error else {
-                panic!("expected ledger refusal");
-            };
-            assert_eq!(error, refusal.unwrap_or(CommandLedgerError::Unavailable));
-            assert_eq!(recorded.requests.lock().unwrap().len(), 1);
-            assert_eq!(authority.calls.load(Ordering::SeqCst), 1);
-            let recovered = service
-                .lookup_admitted(
-                    &context("owner"),
-                    "selected-credential",
-                    CommandSubmissionSource::Api,
-                    submission("uncertain"),
-                )
-                .await
-                .unwrap();
-            let commands = store
-                .command_work_page(&PageRequest::default())
-                .await
-                .unwrap()
-                .items;
-            assert_eq!(commands.len(), usize::from(lost_reply));
-            if lost_reply {
-                let original = recorded.requests.lock().unwrap()[0].clone();
-                assert_eq!(
-                    commands[0].receipt.envelope.command_id,
-                    original.envelope.command_id
-                );
-                assert_eq!(commands[0].receipt.response_id, original.response_id);
-                assert!(commands[0].work.dispatch.is_none());
-                let recovered = recovered.expect("same key must recover the committed receipt");
-                assert_eq!(recovered.receipt.command_id, original.envelope.command_id);
-                assert_eq!(recovered.receipt.response_id, original.response_id);
-            } else {
-                assert_eq!(recovered, None);
-            }
-            assert_eq!(recorded.requests.lock().unwrap().len(), 1);
-        }
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn creation_refresh_cannot_extend_time_budget_or_change_idempotency_scope() {
     for prepared in [false, true] {
@@ -562,3 +490,6 @@ async fn cancelling_funded_ready_refresh_releases_the_known_aborted_participant(
         .items
         .is_empty());
 }
+
+#[path = "command_bootstrap_ambiguous_results_tests.rs"]
+mod ambiguous_results;

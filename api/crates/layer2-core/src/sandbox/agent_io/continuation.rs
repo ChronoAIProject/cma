@@ -168,6 +168,7 @@ impl AgentCommandService {
             return Err(CommandLedgerError::Corrupt.into());
         };
         Ok(AgentResponseReading {
+            output_binding: super::CommandOutputBinding::from_record(&record),
             deferred_failure_detail: None,
             command: CommandStatusView::from_record(&record),
             metadata: record.receipt.envelope.response_metadata(),

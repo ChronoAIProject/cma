@@ -89,7 +89,7 @@ for (const state of states) {
       render(
         <>
           <section aria-label="Report coverage">
-            <AllocationHistory value={period} />
+            <AllocationHistory scope="sandboxes" value={period} />
           </section>
           <InteractiveAllocationChart
             {...props}
@@ -134,7 +134,9 @@ for (const state of states) {
         } else expect(view).not.toHaveTextContent('(estimated)');
       }
       await actor.click(within(views[0]!).getByText('How this is calculated'));
-      expect(within(views[0]!).getByText('Missing intervals').nextElementSibling).toHaveTextContent(
+      expect(
+        within(views[0]!).getByText('Missing intervals across Sandboxes').nextElementSibling,
+      ).toHaveTextContent(
         state.label === 'Coverage unverified'
           ? 'None confirmed'
           : state.unknown_seconds === '0'
@@ -164,6 +166,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
     <>
       <section aria-label="Report coverage">
         <AllocationHistory
+          scope="sandboxes"
           value={{
             ...metricRow.allocated_period,
             complete: false,
@@ -312,7 +315,7 @@ it.each(['CPU', 'Disk'] as const)(
     await actor.click(screen.getByRole('menuitemradio', { name: resource }));
     const report = screen.getByRole('note', { name: 'Report allocation coverage' });
     expect(report).toHaveTextContent('Missing intervals confirmed');
-    expect(report).toHaveTextContent('Confirmed missing duration: 1h');
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
     await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
     await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
     const owners = await screen.findByRole('note', { name: 'Selected owners coverage' });
@@ -320,6 +323,6 @@ it.each(['CPU', 'Disk'] as const)(
     expect(owners).toHaveTextContent('Missing-interval durations are unavailable for this scope');
     expect(owners).not.toHaveTextContent('No missing interval has been established');
     expect(report).toBeVisible();
-    expect(report).toHaveTextContent('Confirmed missing duration: 1h');
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
   },
 );

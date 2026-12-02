@@ -9,6 +9,7 @@ use layer2_core::sandbox::{
     WorkspaceWorkStep,
 };
 use layer2_core::{WorkspaceId, WorkspaceProfileId};
+use mongodb::event::command::CommandEvent;
 
 fn workspace(parent: &Sandbox) -> Workspace {
     Workspace {
@@ -47,16 +48,22 @@ fn workspace(parent: &Sandbox) -> Workspace {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn workspace_initial_renewal_survives_a_known_transaction_abort() {
-    workspace_renewal_after_abort(false).await;
+    workspace_renewal_after_abort(false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn workspace_initial_renewal_stops_before_effect_after_parent_replacement() {
-    workspace_renewal_after_abort(true).await;
+    workspace_renewal_after_abort(true, false).await;
 }
 
-async fn workspace_renewal_after_abort(replace_parent: bool) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn workspace_reused_renewal_fences_again_after_known_abort() {
+    workspace_renewal_after_abort(false, true).await;
+}
+
+async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_fence: bool) {
     let f = Fixture::new().await;
     let parent = sandbox("sbx_workspace_renewal");
     f.independent.create_sandbox(parent.clone()).await.unwrap();
@@ -75,7 +82,14 @@ async fn workspace_renewal_after_abort(replace_parent: bool) {
     .with_parent(parent.clone())
     .unwrap();
 
-    let store = f.store.clone().with_workspace_authority_retry(true);
+    let mut store = f.store.clone().with_workspace_authority_retry(true);
+    let fail_command = if abort_after_reused_fence {
+        store = store.with_workspace_renewal_fence_reuse(true);
+        // Fail the child CAS after the first transaction has written both fences.
+        "findAndModify"
+    } else {
+        "find"
+    };
     if replace_parent {
         f.independent
             .sandboxes
@@ -87,7 +101,7 @@ async fn workspace_renewal_after_abort(replace_parent: bool) {
             .await
             .unwrap();
     }
-    f.fail("find", 1, false).await;
+    f.fail(fail_command, 1, false).await;
     let mut executed = false;
     let result = crate::store::work_publication::scope(
         &store,
@@ -110,6 +124,20 @@ async fn workspace_renewal_after_abort(replace_parent: bool) {
     f.drop_database().await;
 
     assert_fresh_transactions(&starts, 2);
+    if abort_after_reused_fence {
+        let events = f.events.lock().unwrap();
+        for start in &starts {
+            let fence_writes = events.iter().filter(|event| {
+                let CommandEvent::Started(event) = event else {
+                    return false;
+                };
+                event.command.get_str("update").ok() == Some("sandboxes")
+                    && event.command.get("lsid") == start.get("lsid")
+                    && event.command.get("txnNumber") == start.get("txnNumber")
+            });
+            assert_eq!(fence_writes.count(), 1);
+        }
+    }
     let stored = stored.unwrap();
     if replace_parent {
         assert_eq!(result, Err(SandboxStoreError::Conflict));
@@ -193,12 +221,15 @@ async fn workspace_pin_fault(fault: PinFault) {
     .await;
     f.clear().await;
     let starts = f.starts();
-    let stored = f
-        .independent
-        .get_workspace(&child.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let stored = if matches!(fault, PinFault::UnknownApplied) {
+        read_workspace_after_commit_reply(&f, &child.id).await
+    } else {
+        f.independent
+            .get_workspace(&child.id)
+            .await
+            .unwrap()
+            .unwrap()
+    };
     f.drop_database().await;
 
     match fault {
@@ -230,6 +261,44 @@ async fn workspace_pin_fault(fault: PinFault) {
             ));
         }
     }
+}
+
+async fn read_workspace_after_commit_reply(f: &Fixture, id: &WorkspaceId) -> Workspace {
+    // The injected write concern error leaves the commit's majority visibility
+    // uncertain. Anchor the independent read to the server's commit reply.
+    let operation_time = f
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match event {
+            CommandEvent::Succeeded(event)
+                if event.command_name == "commitTransaction"
+                    && event.reply.contains_key("writeConcernError") =>
+            {
+                event.reply.get_timestamp("operationTime").ok()
+            }
+            _ => None,
+        })
+        .max()
+        .expect("applied commit reply must carry an operation time");
+    let mut session = f
+        .admin
+        .start_session()
+        .causal_consistency(true)
+        .await
+        .unwrap();
+    session.advance_operation_time(operation_time);
+    let row = f
+        .independent
+        .workspaces
+        .find_one(doc! {"_id":id.as_str()})
+        .max_time(Duration::from_secs(5))
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::store::workspaces::read_workspace(&row).unwrap()
 }
 
 async fn workspace_parent_read_and_write_abort_preserve_fresh_transaction_retry_case(
@@ -384,6 +453,9 @@ async fn nested_child_claim_retries_aborted_original_parent_authority_case(scope
         "parent-worker"
     );
 }
+
+#[path = "workspace_fence_reuse.rs"]
+mod fence_reuse;
 
 #[path = "workspace_cases.rs"]
 mod cases;

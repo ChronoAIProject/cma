@@ -1,18 +1,18 @@
 //! Current command records are batched only while requests are pending. Results
 //! are immutable receipt/state observations, never cached permission decisions.
 use super::*;
-use crate::{ids::AgentResponseId, sandbox::agent_io::AdmittedAgentCommand};
+use crate::ids::AgentResponseId;
 
 pub(super) struct Request {
     pub id: AgentResponseId,
-    pub reply: oneshot::Sender<Result<Arc<AdmittedAgentCommand>, AgentReadError>>,
+    pub reply: oneshot::Sender<Result<Arc<ObservedCommand>, AgentReadError>>,
 }
 impl AgentObservationService {
     pub(in crate::sandbox) async fn command(
         &self,
         authorization: &AgentEventStreamAuthorization,
         id: &AgentResponseId,
-    ) -> Result<Arc<AdmittedAgentCommand>, AgentReadError> {
+    ) -> Result<Arc<ObservedCommand>, AgentReadError> {
         if id.as_str().is_empty() || id.as_str().len() > 256 {
             return Err(AgentReadError::NotFound);
         }

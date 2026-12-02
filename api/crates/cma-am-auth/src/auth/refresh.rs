@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use bson::DateTime;
 use layer2_core::StoreError;
 use serde::Deserialize;
 
@@ -80,7 +81,7 @@ pub async fn refresh_if_needed(
     }
 }
 
-fn due(state: &SubjectAuthState) -> bool {
+pub(super) fn due(state: &SubjectAuthState) -> bool {
     let Some(tokens) = state.tokens.as_ref() else {
         return false;
     };
@@ -176,14 +177,23 @@ async fn exchange(
         .refresh_token
         .map(SecretValue::new)
         .or_else(|| state.tokens.as_ref()?.refresh_token.clone());
-    let expires_at = SystemTime::now()
-        .checked_add(Duration::from_secs(
-            body.expires_in.unwrap_or(DEFAULT_TOKEN_LIFETIME.as_secs()),
-        ))
-        .ok_or_else(|| StoreError::Malformed("provider refresh lifetime is out of range".into()))?;
+    let expires_at = refreshed_expiry(SystemTime::now(), body.expires_in)?;
     Ok(Some(DurableSubjectTokens {
         access_token: SecretValue::new(body.access_token),
         refresh_token: retained_refresh,
         expires_at,
     }))
 }
+
+fn refreshed_expiry(now: SystemTime, expires_in: Option<u64>) -> Result<SystemTime, StoreError> {
+    let expires_at = now
+        .checked_add(expires_in.map_or(DEFAULT_TOKEN_LIFETIME, Duration::from_secs))
+        .ok_or_else(|| StoreError::Malformed("provider refresh lifetime is out of range".into()))?;
+    // The refresh returns this state before the next durable read. Use the
+    // same millisecond expiry that the BSON subject document will retain.
+    Ok(DateTime::from_system_time(expires_at).to_system_time())
+}
+
+#[cfg(test)]
+#[path = "refresh_tests.rs"]
+mod tests;

@@ -19,7 +19,7 @@ export function UsageAllocationOverview({
 }: {
   readonly value: UsageMetricRow['allocated_period'] | null;
 }) {
-  const history = value ? allocationCoverage(value) : undefined;
+  const history = value ? allocationCoverage(value, 'sandboxes') : undefined;
   const verified = history?.coverage === 'complete';
   const missing = history?.coverage === 'missing';
   return (
@@ -42,7 +42,7 @@ export function UsageAllocationOverview({
             {!history
               ? 'Allocation history is unavailable for this report. Unavailable usage is not zero.'
               : missing || verified
-                ? history.description
+                ? `${history.description}${missing ? ' The sum can exceed the report period.' : ''}`
                 : 'We can’t yet confirm this history is complete. That doesn’t mean anything is missing, and a gap is never counted as zero.'}
           </p>
         </div>
@@ -59,7 +59,7 @@ export function UsageAllocationOverview({
           </dd>
         </div>
         <div className="usage-allocation-overview__card">
-          <dt>Known gaps</dt>
+          <dt>Known gaps across Sandboxes</dt>
           <dd className="usage-allocation-overview__gap">
             {history?.missingDuration ?? 'Unavailable'}
           </dd>

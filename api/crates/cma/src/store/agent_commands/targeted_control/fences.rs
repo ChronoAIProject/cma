@@ -19,21 +19,28 @@ pub(super) async fn current(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     session: &mut ClientSession,
-) -> Result<(Agent, Sandbox), ApplyError> {
+) -> Result<(Agent, Sandbox, Option<u64>), ApplyError> {
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
         .await?;
-    let agent = store
+    let agent_row = store
         .agents
         .find_one(doc! { "_id": request.command.envelope.agent_id.as_str() })
         .session(&mut *session)
         .await?
-        .as_ref()
-        .map(read_agent)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
+    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
+    let output_floor = request
+        .permits_cancel_output_advance()
+        .then(|| {
+            crate::store::cancel_output_revisions::floor(
+                &agent_row,
+                &agent,
+                request.target.turn_sequence,
+            )
+        })
+        .flatten();
     let parent = store
         .sandboxes
         .find_one(doc! { "_id": agent.sandbox_id.as_str() })
@@ -44,7 +51,13 @@ pub(super) async fn current(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
-    request.validate_current(&agent, &parent)?;
+    request.validate_current_with_output_advance(
+        &agent,
+        &parent,
+        output_floor.is_some_and(|floor| {
+            (floor..agent.revision).contains(&request.observed_agent_revision)
+        }),
+    )?;
     let policy = store
         .resource_policies
         .find_one(doc! { "_id": parent.id.as_str() })
@@ -55,7 +68,7 @@ pub(super) async fn current(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok((agent, parent))
+    Ok((agent, parent, output_floor))
 }
 
 pub(super) async fn resources(

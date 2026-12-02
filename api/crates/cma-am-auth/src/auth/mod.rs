@@ -62,6 +62,7 @@ mod sandbox_prerequisite;
 pub mod service_authorization;
 pub mod service_portal;
 pub mod session_routes;
+mod sign_in_subject;
 mod signup_options;
 mod silent_preference;
 #[cfg(any(test, feature = "test-support"))]
@@ -81,7 +82,7 @@ pub use middleware::attach_subject;
 pub use records::SignInRecords;
 pub use tokens::ProviderMetadata;
 
-use persistence::{AuthStore, DurableSubjectTokens, SecretDigest, SubjectAuthState};
+use persistence::{AuthStore, SecretDigest, SubjectAuthState};
 use profile::Profile;
 
 pub const AUTH_COOKIE: &str = "cma_session";
@@ -135,6 +136,7 @@ impl std::fmt::Debug for AuthMode {
 
 pub struct AuthState {
     creation_outcomes_enabled: bool,
+    create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,
@@ -143,12 +145,15 @@ pub struct AuthState {
     bot_father_username: Option<String>,
     agent_key_service_id: Option<String>,
     oauth_api_resource: Option<String>,
+    runtime_switch_reader: Option<worker_credentials::RuntimeSwitchReaderBinding>,
     resource_request_enabled: bool,
     proxy_require_request_proof: bool,
     silent_sign_in_enabled: bool,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     browser_session_join_enabled: bool,
     service_authorization: Option<Arc<dyn service_authorization::GrantAuthority>>,
+    retirement_wake: Option<Arc<dyn service_authorization::RetirementWake>>,
     #[cfg(test)]
     preference_clock: fn() -> SystemTime,
     identity_proxy: Option<nyxid_proxy::jwt::Verifier>,
@@ -212,12 +217,15 @@ impl AuthState {
             bindings: None,
             agent_key_service_id: None,
             oauth_api_resource: None,
+            runtime_switch_reader: None,
             resource_request_enabled: false,
             proxy_require_request_proof: false,
             silent_sign_in_enabled: false,
+            runtime_policy: None,
             legal_terms: None,
             browser_session_join_enabled: false,
             service_authorization: None,
+            retirement_wake: None,
             #[cfg(test)]
             preference_clock: SystemTime::now,
             identity_proxy: None,
@@ -242,6 +250,7 @@ impl AuthState {
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),
             creation_outcomes_enabled: false,
+            create_refusal_evidence_enabled: false,
         })
     }
 
@@ -250,6 +259,28 @@ impl AuthState {
             .expect("auth configured before sharing")
             .silent_sign_in_enabled = enabled;
         self
+    }
+
+    pub fn with_runtime_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("auth configured before sharing")
+            .runtime_policy = Some(policy);
+        self
+    }
+
+    fn allows_silent_sign_in(&self) -> bool {
+        use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
+        self.runtime_policy
+            .as_ref()
+            .map_or(self.silent_sign_in_enabled, |policy| {
+                policy
+                    .for_operation(std::time::Instant::now())
+                    .enabled(RuntimeSwitchKey::SilentSignIn)
+                    == Some(true)
+            })
     }
 
     pub fn requires_credential(&self) -> bool {
@@ -299,7 +330,7 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None)
+        self.resolve_request_with_proxy_inventory(headers, false, None, false)
             .await
     }
 
@@ -308,6 +339,7 @@ impl AuthState {
         headers: &HeaderMap,
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -358,7 +390,7 @@ impl AuthState {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
                         return self
-                            .resolve_browser_session(id, login, state, browser_proof)
+                            .resolve_browser_session(id, login, state, browser_proof, read_only)
                             .await;
                     }
                 }
@@ -368,48 +400,6 @@ impl AuthState {
                 identity::request_for_bearer(self, token).await
             }
         }
-    }
-
-    pub async fn store_sign_in(
-        &self,
-        subject: SubjectId,
-        tokens: DurableSubjectTokens,
-        authorization: Authorization,
-        profile: Profile,
-    ) -> Result<(), StoreError> {
-        self.identity_store.clear();
-        for _ in 0..32 {
-            let mut next = SubjectAuthState::new(
-                subject.clone(),
-                authorization.clone(),
-                profile.clone(),
-                Some(tokens.clone()),
-            );
-            let current = match self.store.subject(&subject).await {
-                Ok(current) => current,
-                Err(error) => {
-                    if self.store.replace_unfenced_subject(next).await? {
-                        return Ok(());
-                    }
-                    return Err(error);
-                }
-            };
-            let stored = if let Some(current) = current {
-                next.revision = persistence::next_auth_counter(current.revision)?;
-                next.token_generation = persistence::next_auth_counter(current.token_generation)?;
-                self.store
-                    .replace_subject(&current.incarnation, current.revision, next)
-                    .await?
-            } else {
-                self.store.insert_subject(next).await?
-            };
-            if stored {
-                return Ok(());
-            }
-        }
-        Err(StoreError::Unavailable(
-            "subject sign-in remained contended".into(),
-        ))
     }
 }
 

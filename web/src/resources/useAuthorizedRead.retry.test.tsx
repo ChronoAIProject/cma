@@ -50,7 +50,11 @@ it('refuses a permanent authorization error without automatic retry', async () =
   const read = vi.fn().mockRejectedValue(new ApiError(403, 'Forbidden'));
   const hook = renderHook(() => useAuthorizedRead(read));
   await act(async () => {});
-  expect(hook.result.current.state).toEqual({ status: 'error', message: 'Forbidden' });
+  expect(hook.result.current.state).toEqual({
+    status: 'error',
+    message: 'Forbidden',
+    httpStatus: 403,
+  });
   await act(() => vi.advanceTimersByTimeAsync(29_999));
   expect(read).toHaveBeenCalledTimes(1);
   hook.unmount();

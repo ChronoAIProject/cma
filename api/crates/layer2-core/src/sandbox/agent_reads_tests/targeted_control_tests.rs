@@ -9,6 +9,8 @@ mod cancel_wake;
 mod commit;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
+#[path = "targeted_control_receipt_tests.rs"]
+mod receipt;
 
 struct Runtime(ConversationInputSender);
 #[async_trait]

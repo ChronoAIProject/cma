@@ -191,6 +191,14 @@ pub(in crate::store) async fn claimed_pause_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> (Sandbox, Vec<Agent>) {
+    claimed_pause_fixture_at(store, suffix, NOW).await
+}
+
+pub(in crate::store) async fn claimed_pause_fixture_at(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    at: &str,
+) -> (Sandbox, Vec<Agent>) {
     let mut value = sandbox(&format!("sbx_lifecycle_{suffix}"));
     value.name = format!("lifecycle-{suffix}");
     value.runtime = Some(RuntimeBinding {
@@ -214,13 +222,13 @@ pub(in crate::store) async fn claimed_pause_fixture(
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
             value.id.clone(),
             value.owner,
-            NOW.into(),
+            at.into(),
             None,
         ))
         .await
         .unwrap();
     let claimed = store
-        .claim_sandbox_work(&value.id, "worker", NOW.into(), work_lease_deadline())
+        .claim_sandbox_work(&value.id, "worker", at.into(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();
@@ -247,6 +255,14 @@ pub(in crate::store) fn checkpoint_for_agents(
     agents: &[Agent],
     epoch: u64,
 ) -> SandboxCheckpointRef {
+    checkpoint_for_agents_at(agents, epoch, NOW)
+}
+
+pub(in crate::store) fn checkpoint_for_agents_at(
+    agents: &[Agent],
+    epoch: u64,
+    at: &str,
+) -> SandboxCheckpointRef {
     let captures = agents
         .iter()
         .map(|agent| {
@@ -272,7 +288,7 @@ pub(in crate::store) fn checkpoint_for_agents(
             writers: WriterState::Held,
         },
         &captures,
-        NOW,
+        at,
     )
     .unwrap()
 }
@@ -281,6 +297,15 @@ pub(in crate::store) fn checkpoint_mutation(
     claimed: &Sandbox,
     agents: &[Agent],
     checkpoint: SandboxCheckpointRef,
+) -> SandboxCheckpointMutation {
+    checkpoint_mutation_at(claimed, agents, checkpoint, NOW)
+}
+
+pub(in crate::store) fn checkpoint_mutation_at(
+    claimed: &Sandbox,
+    agents: &[Agent],
+    checkpoint: SandboxCheckpointRef,
+    at: &str,
 ) -> SandboxCheckpointMutation {
     let mut next = claimed.clone();
     next.lifecycle
@@ -303,11 +328,11 @@ pub(in crate::store) fn checkpoint_mutation(
             &lease.holder,
             lease.fence,
             SandboxWorkStep::RunLifecycleOperation,
-            NOW.into(),
+            at.into(),
         )
         .unwrap();
     next.revision += 1;
-    next.updated_at = NOW.into();
+    next.updated_at = at.into();
     SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(claimed),
         agents: agents
@@ -317,7 +342,7 @@ pub(in crate::store) fn checkpoint_mutation(
         nonblocking: false,
         checkpoint,
         sandbox: next,
-        appended_at: NOW.into(),
+        appended_at: at.into(),
     }
 }
 

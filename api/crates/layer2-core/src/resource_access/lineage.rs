@@ -13,6 +13,34 @@ pub struct ResourceLineage {
 }
 
 impl ResourceLineage {
+    /// Validate the retained child records before an inventory can describe an
+    /// Agent whose exact Sandbox is absent.
+    pub fn validate_agent_parent_records(
+        agent: &Agent,
+        workspace: &Workspace,
+        worktree: &Worktree,
+    ) -> Result<(), ResourceAccessStoreError> {
+        if agent.workspace_id != workspace.id
+            || agent.worktree_id != worktree.id
+            || workspace.owner != agent.owner
+            || worktree.owner != agent.owner
+            || workspace.sandbox_id != agent.sandbox_id
+            || worktree.sandbox_id != agent.sandbox_id
+            || worktree.workspace_id != workspace.id
+            || worktree.agent_id.as_ref() != Some(&agent.id)
+            || agent.owner.as_str().trim().is_empty()
+            || agent.sandbox_id.as_str().trim().is_empty()
+            || agent.revision == 0
+            || worktree.revision == 0
+            || workspace.revision == 0
+        {
+            return Err(ResourceAccessStoreError::Corrupt);
+        }
+        agent
+            .validate_conversation()
+            .map_err(|_| ResourceAccessStoreError::Corrupt)
+    }
+
     /// Verify an assigned Agent in the same store snapshot without widening the
     /// Worktree policy target to an Agent grant or exposing foreign identifiers.
     pub fn validate_worktree_agent(&self, agent: &Agent) -> Result<(), ResourceAccessStoreError> {

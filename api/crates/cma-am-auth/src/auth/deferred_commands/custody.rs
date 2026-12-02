@@ -70,10 +70,10 @@ impl AuthState {
 
     pub(super) async fn verify_command_custody(
         &self,
-        custody: &CommandCustody,
+        custody: &mut CommandCustody,
     ) -> Result<RequestAuth, CommandAuthorizationError> {
         match custody {
-            CommandCustody::Personal(state) => self.verify_human_state(state.clone()).await,
+            CommandCustody::Personal(state) => self.verify_human_state(state).await,
             CommandCustody::Api(record) => self.verify_api_custody(record).await,
             CommandCustody::Delegated(custody) => self.verify_delegated_custody(custody).await,
             CommandCustody::Proxy(custody) => self.verify_proxy_custody(custody).await,

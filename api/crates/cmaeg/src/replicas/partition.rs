@@ -13,9 +13,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::{Arc, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, RwLock,
+    },
 };
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 
 #[derive(Clone)]
 pub(crate) struct Partitions {
@@ -26,6 +29,9 @@ pub(crate) struct Partitions {
     pub(super) local: Arc<RwLock<HashMap<String, PartitionLease>>>,
     pub(super) snapshot: super::partition_discovery::Cache,
     pub(super) isolation: Arc<std::sync::Mutex<super::diagnostics::Isolation>>,
+    pub(super) wake_discovery: Arc<Notify>,
+    pub(super) wake_repair: Arc<Notify>,
+    pub(super) snapshot_epoch: Arc<AtomicU64>,
 }
 
 /// Intentionally opaque; Clone retains the deadline captured before an await.
@@ -104,7 +110,27 @@ impl Partitions {
             local: Arc::new(RwLock::new(HashMap::new())),
             snapshot: Default::default(),
             isolation: Default::default(),
+            wake_discovery: Arc::new(Notify::new()),
+            wake_repair: Arc::new(Notify::new()),
+            snapshot_epoch: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn notify_discovery(&self) {
+        self.snapshot_epoch.fetch_add(1, Ordering::Release);
+        self.wake_discovery.notify_one();
+    }
+
+    pub(crate) fn notify_repair(&self) {
+        self.wake_repair.notify_one();
+    }
+
+    pub(crate) fn discovery_wake(&self) -> Arc<Notify> {
+        Arc::clone(&self.wake_discovery)
+    }
+
+    pub(crate) fn repair_wake(&self) -> Arc<Notify> {
+        Arc::clone(&self.wake_repair)
     }
 
     pub(super) fn projection(&self, active: bool) -> ReplicaProjection {
@@ -192,6 +218,7 @@ impl Partitions {
             until_ms: clock.millis + LEASE.as_millis() as i64,
         };
         head.authority = Some(token.clone());
+        self.membership.check_admission()?;
         self.store
             .write(
                 &id,
@@ -364,8 +391,9 @@ impl Partitions {
                 },
             )
             .await?;
-        self.forget(lease)?;
-        Ok(())
+        let forgotten = self.forget(lease);
+        self.notify_discovery();
+        forgotten
     }
 
     pub(super) fn forget(&self, lease: &PartitionLease) -> Result<(), Error> {

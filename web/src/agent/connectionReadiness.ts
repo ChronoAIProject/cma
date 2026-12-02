@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectionReport } from '../connections/client';
 import { createPreparedConnectionHandoff, readAgentConnections } from '../connections/preparation';
+import { connectionReadWait } from '../connections/readCooldown';
+import type { useConnectionGate } from '../connections/useConnectionGate';
+import type { AgentController } from './controllerTypes';
 
 /** Readiness can overlap loading, but belongs only to this authorized view generation. */
 export function useAgentConnectionReadiness(
@@ -15,6 +18,8 @@ export function useAgentConnectionReadiness(
     () => ({ ...identityScope, identityScope, enabled, revision }),
     [identityScope, enabled, revision],
   );
+  const readContext = context ?? identityScope;
+  const [retryScope, setRetryScope] = useState<typeof scope>();
   const contradicted = useRef<typeof identityScope | undefined>(undefined);
   const [ownerMismatch, setOwnerMismatch] = useState<typeof identityScope>();
   const active = useRef<typeof scope | undefined>(undefined);
@@ -64,6 +69,7 @@ export function useAgentConnectionReadiness(
     (report: ConnectionReport) => {
       if (!enabled || active.current !== scope) return;
       prepared.current = undefined;
+      setRetryScope(undefined);
       if (owner !== undefined && report.owner !== owner) {
         contradicted.current = identityScope;
         setOwnerMismatch(identityScope);
@@ -88,7 +94,7 @@ export function useAgentConnectionReadiness(
     if (!enabled) return;
     const abort = new AbortController();
     const epoch = visibilityEpoch.current;
-    void readAgentConnections(context, agentId, owner, abort.signal)
+    void readAgentConnections(readContext, agentId, owner, abort.signal)
       .then((observation) => {
         if (abort.signal.aborted || active.current !== scope) return;
         const { report } = observation;
@@ -112,8 +118,25 @@ export function useAgentConnectionReadiness(
           });
       });
     return () => abort.abort();
-  }, [accept, agentId, context, enabled, owner, scope]);
+  }, [accept, agentId, enabled, owner, readContext, scope]);
   const current = result?.scope === scope && enabled ? result : undefined;
+  const retryScheduled = retryScope === scope && current?.error !== undefined;
+  useEffect(() => {
+    if (!retryScheduled) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const checkDeadline = () => {
+      if (active.current !== scope) return;
+      // Another read in this scope may have extended the shared deadline.
+      const wait = connectionReadWait(readContext, owner);
+      if (wait > 0) timer = setTimeout(checkDeadline, wait);
+      else {
+        setRetryScope(undefined);
+        setRevision((value) => value + 1);
+      }
+    };
+    timer = setTimeout(checkDeadline, connectionReadWait(readContext, owner));
+    return () => clearTimeout(timer);
+  }, [owner, readContext, retryScheduled, scope]);
   return {
     scope,
     verified: current?.verified,
@@ -121,6 +144,7 @@ export function useAgentConnectionReadiness(
     ownerIdentityCurrent,
     needed: current?.needed === true,
     error: current?.error,
+    retryScheduled,
     accept,
     discardPrepared,
     takePrepared: () => {
@@ -137,9 +161,30 @@ export function useAgentConnectionReadiness(
       return value.take();
     },
     clearError: () => {
-      if (active.current === scope)
+      if (active.current === scope) {
+        setRetryScope(undefined);
         setResult((value) => (value?.scope === scope ? { ...value, error: undefined } : value));
+      }
     },
-    retry: () => setRevision((value) => value + 1),
+    retry: () => {
+      if (!enabled || active.current !== scope || retryScheduled) return;
+      if (connectionReadWait(readContext, owner) > 0) setRetryScope(scope);
+      else setRevision((value) => value + 1);
+    },
   };
+}
+
+export function reconnectAgentSubscription(
+  connections: Pick<ReturnType<typeof useConnectionGate>, 'run'>,
+  agentId: string,
+  controller: Pick<AgentController, 'clearActionError' | 'reload'>,
+) {
+  connections.run(
+    { type: 'agent', id: agentId },
+    () => {
+      controller.clearActionError();
+      controller.reload();
+    },
+    true,
+  );
 }

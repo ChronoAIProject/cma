@@ -8,15 +8,18 @@ use axum::{
     Router,
 };
 use cma_am_auth::request_audit::{self, Credential, VerifiedActor};
-use layer1_public::{rest::admin, AuthenticatedSubject};
+use layer1_public::{rest::admin, AuthenticatedCaller, AuthenticatedSubject};
 use layer2_core::{
     profiles::store::InMemoryProfileStore,
     sandbox::{store::InMemorySandboxStore, SandboxOperatorService, StoredSandboxRetirement},
-    ActivityService, Authorization, Capability, PlatformSettingsService,
+    ActivityService, Authorization, Caller, Capability, PlatformSettingsService,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
+
+mod agent_lifecycle;
+mod recorded_time;
 
 const SETTINGS_PATH: &str = "/api/v1/admin/settings";
 const ACTIVITY_PATH: &str = "/api/v1/admin/activity";
@@ -50,15 +53,20 @@ async fn fixture_identity(mut request: Request, next: Next) -> Response {
     .expect("fixture identity can be bound");
     request
         .extensions_mut()
-        .insert(AuthenticatedSubject(subject));
-    request.extensions_mut().insert(Authorization::new([
+        .insert(AuthenticatedSubject(subject.clone()));
+    let authorization = Authorization::new([
         Capability::ConfigurePlatform,
         Capability::ReadActivityLog,
-    ]));
+        Capability::UseOwnSandboxes,
+    ]);
+    request.extensions_mut().insert(authorization.clone());
+    request
+        .extensions_mut()
+        .insert(AuthenticatedCaller(Caller::new(subject, authorization)));
     next.run(request).await
 }
 
-async fn fixture(client: &Client, name: &str) -> Router {
+async fn fixture(client: &Client, name: &str, public_routes: Router) -> Router {
     let activity_store = MongoActivityStore::open(client, name, Duration::from_secs(86400))
         .await
         .unwrap();
@@ -79,6 +87,7 @@ async fn fixture(client: &Client, name: &str) -> Router {
     ));
     let recorder = crate::activity::ActivityRecorder::new(activity.clone());
     admin::router(admin::AdminState::new(settings, operators, activity))
+        .merge(public_routes)
         .layer(middleware::from_fn(fixture_identity))
         .layer(middleware::from_fn_with_state(
             crate::activity::ingress::Admission::new(&recorder, None),
@@ -124,7 +133,7 @@ async fn request(
 #[ignore = "requires disposable MongoDB"]
 async fn web_and_api_settings_requests_share_the_activity_cursor_contract() {
     let (client, name) = database().await;
-    let app = fixture(&client, &name).await;
+    let app = fixture(&client, &name, Router::new()).await;
     let (status, _, settings) = request(&app, "GET", SETTINGS_PATH, true, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let mut body =

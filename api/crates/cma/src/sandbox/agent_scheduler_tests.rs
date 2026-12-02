@@ -7,11 +7,13 @@ use tokio::sync::Notify;
 use super::*;
 
 #[derive(Clone)]
-enum Behavior {
+pub(super) enum Behavior {
     Complete,
     DeferDue(Arc<Notify>),
     Wait(Arc<Notify>),
     Fail,
+    ClaimExhausted,
+    RecoverOnClaimRetry,
     Panic,
     Unclaimed,
 }
@@ -20,7 +22,7 @@ enum Behavior {
 pub(super) struct Probe {
     jobs: Mutex<BTreeMap<AgentId, Behavior>>,
     calls: Mutex<Vec<(AgentId, SystemTime)>>,
-    completed: Mutex<BTreeSet<AgentId>>,
+    pub(super) completed: Mutex<BTreeSet<AgentId>>,
     active: AtomicUsize,
     peak: AtomicUsize,
     dropped: AtomicUsize,
@@ -32,17 +34,19 @@ pub(super) struct Probe {
     block_poll: AtomicBool,
     block_reconcile: AtomicBool,
     fail_reconcile: AtomicBool,
+    pub(super) observed_retry_revisions: Mutex<BTreeMap<AgentId, Option<u64>>>,
+    pub(super) retry_revision_reads: AtomicUsize,
     poll_release: Mutex<Option<Arc<Notify>>>,
 }
 
 impl Probe {
-    fn put(&self, name: &str, behavior: Behavior) -> AgentId {
+    pub(super) fn put(&self, name: &str, behavior: Behavior) -> AgentId {
         let id = AgentId(name.into());
         self.jobs.lock().unwrap().insert(id.clone(), behavior);
         id
     }
 
-    fn calls(&self, id: &AgentId) -> usize {
+    pub(super) fn calls(&self, id: &AgentId) -> usize {
         self.calls
             .lock()
             .unwrap()
@@ -51,7 +55,7 @@ impl Probe {
             .count()
     }
 
-    fn scheduler(self: &Arc<Self>, concurrency: usize) -> AgentScheduler {
+    pub(super) fn scheduler(self: &Arc<Self>, concurrency: usize) -> AgentScheduler {
         AgentScheduler {
             budget: crate::background::BackgroundBudget::new(),
             worker: self.clone(),
@@ -60,7 +64,10 @@ impl Probe {
             drain_timeout: Duration::from_secs(5),
             admitted: Arc::new(Notify::new()),
             parent_ready: Arc::new(Notify::new()),
+            ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
+            pace_idle_reconciliation: false,
+            pace_idle_discovery: false,
             resume_reconciliation: false,
         }
     }
@@ -99,6 +106,15 @@ impl AgentScheduleWork for Probe {
             release.notified().await;
         }
         Ok(ids)
+    }
+
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        self.retry_revision_reads.fetch_add(1, Ordering::SeqCst);
+        self.observed_retry_revisions
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|current| current.is_none_or(|current| current > revision))
     }
 
     async fn reconcile(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {
@@ -149,6 +165,25 @@ impl AgentScheduleWork for Probe {
                     SandboxStoreError::Unavailable("probe work failed".into()),
                 ))
             }
+            Behavior::ClaimExhausted | Behavior::RecoverOnClaimRetry => {
+                if matches!(behavior, Behavior::RecoverOnClaimRetry) {
+                    if attempt.workspace_wait_revision() == Some(7) {
+                        self.block_poll.store(false, Ordering::SeqCst);
+                        self.jobs.lock().unwrap().remove(id);
+                        self.completed.lock().unwrap().insert(id.clone());
+                        return Ok(ScheduleOutcome::Completed);
+                    }
+                    self.block_poll.store(true, Ordering::SeqCst);
+                }
+                return Err(attempt.claim(
+                    layer2_core::sandbox::store::AgentWorkClaimError::with_detail(
+                        SandboxStoreError::Unavailable("synthetic contention".into()),
+                        layer2_core::sandbox::store::AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted {
+                            revision: 7,
+                        },
+                    ),
+                ));
+            }
             Behavior::Panic => panic!("probe work panicked"),
             Behavior::Unclaimed => return Ok(ScheduleOutcome::Idle),
             Behavior::Complete => {}
@@ -159,7 +194,7 @@ impl AgentScheduleWork for Probe {
     }
 }
 
-async fn settle() {
+pub(super) async fn settle() {
     for _ in 0..30 {
         tokio::task::yield_now().await;
     }

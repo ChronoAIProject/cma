@@ -142,7 +142,8 @@ pub(super) async fn initial_task_environment(
     } else {
         None
     };
-    let connection = RepositoryConnection::new();
+    let delay_initial_renewal = source_failure.is_some_and(|failure| failure.delay_initial_renewal);
+    let connection = RepositoryConnection::new(delay_initial_renewal);
     let (service, lifecycle) = fixture_with_support(
         harness.store.clone(),
         harness.registry.clone(),
@@ -159,7 +160,9 @@ pub(super) async fn initial_task_environment(
     )
     .await;
     let lifecycle_drain = lifecycle.drain_handle();
-    lifecycle.resume_pending();
+    if !delay_initial_renewal {
+        lifecycle.resume_pending();
+    }
     let (provider, provider_task) = identity_provider().await;
     let credentials = ManagedSandboxCredentials::new(
         Arc::new(KeyIssuer::new(
@@ -244,17 +247,19 @@ pub(super) async fn initial_task_environment(
         assert_eq!(status, StatusCode::ACCEPTED, "{receipt}");
         (key.to_owned(), receipt)
     };
-    let operation_path = format!(
-        "/api/v1/agent-lifecycle/{}",
-        receipt["id"].as_str().unwrap()
-    );
+    let operation_id = receipt["id"].as_str().unwrap();
+    let operation_path = format!("/api/v1/agent-lifecycle/{operation_id}");
+    if let Some(marker) = marker.as_ref().filter(|_| delay_initial_renewal) {
+        marker
+            .expire_initial_claim(&database, &lifecycle, operation_id)
+            .await;
+    }
     if repository.is_some() {
         connection
             .allow_after_blocked_states(&service, &harness, &input, &receipt, &operation_path)
             .await;
     }
     if let Some(marker) = marker {
-        let operation_id = receipt["id"].as_str().unwrap();
         let refusal = source_failure.unwrap();
         let sandbox = marker
             .fail_before_marker(

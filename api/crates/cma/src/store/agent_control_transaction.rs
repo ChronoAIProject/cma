@@ -141,7 +141,7 @@ async fn schedule_control(
                 .await
                 .map_err(ApplyError::from)
             {
-                Ok(current) => match operation.request.plan(current.agent.clone()) {
+                Ok(current) => match operation.request.plan_with_lineage(&current) {
                     Ok(AgentControlResult::Scheduled(_))
                         if current.sandbox.status
                             == layer2_core::sandbox::SandboxStatus::Rotating =>

@@ -26,6 +26,8 @@ const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 mod interval_admission;
 #[path = "ledger/period.rs"]
 mod period;
+#[path = "ledger/receipt.rs"]
+mod receipt;
 pub(crate) use period::{ExactPeriodReadRequest, PeriodReadRequest, SelectedWindow};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,7 +201,7 @@ impl MeasuredLedger {
         scope: &EvidenceScope,
         session: &mut ClientSession,
     ) -> Result<(Vec<FrozenEvidence>, usize), CaptureError> {
-        self.history_at(stream_id, scope, session, true)
+        self.history_at(stream_id, scope, session, true, self.indexed.is_some())
             .await
             .map_err(super::indexed::store_error)
     }
@@ -210,6 +212,7 @@ impl MeasuredLedger {
         scope: &EvidenceScope,
         session: &mut ClientSession,
         snapshot: bool,
+        include_indexed: bool,
     ) -> Result<(Vec<FrozenEvidence>, usize), super::TransactionError> {
         let mut history = Vec::new();
         let mut bytes = 0;
@@ -218,7 +221,7 @@ impl MeasuredLedger {
             &self.database,
             crate::store::migrations::measured_index::BATCHES,
         );
-        if self.indexed.is_some() {
+        if include_indexed {
             collections.push((&indexed, 2));
         }
         for (rows, version) in collections {

@@ -12,7 +12,7 @@ import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
-import { TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
+import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer } from './TaskComposer';
@@ -62,6 +62,7 @@ function TaskHomeContent({
   client,
   viewerId,
   workspaceId,
+  workspaceLabel,
   sandboxId,
   canCreateSandbox,
   onCreated,
@@ -112,6 +113,9 @@ function TaskHomeContent({
   );
   const { supported, repositorySupported } = useTaskCreationSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
+  const contextLabel = workspaceId
+    ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
+    : `Sandbox ${sandboxId}`;
   const capacityUnavailable =
     !contextual && (!capacity.value || Boolean(capacity.error) || capacity.value.available === 0);
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
@@ -165,8 +169,9 @@ function TaskHomeContent({
     if (!lifecycle.bindAgent(agent.id)) return;
     opened.current = operation.id;
     handoff();
+    home?.onSetupHandoff?.(operation);
     onCreated({ kind: 'agent', agentId: agent.id });
-  }, [agent, handoff, lifecycle, onCreated, operation, preparationDraft]);
+  }, [agent, handoff, home, lifecycle, onCreated, operation, preparationDraft]);
   const submission = taskSubmission(
     { ...draft, template },
     {
@@ -207,7 +212,7 @@ function TaskHomeContent({
       titleId={titleId}
       home={home}
       contextual={contextual}
-      contextLabel={workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
+      contextLabel={contextLabel}
       template={draft.template}
       submitted={Boolean(intent)}
       onNavigate={home?.onNavigate ?? onCreated}
@@ -239,11 +244,7 @@ function TaskHomeContent({
           onCreated={(receipt) => onCreated({ kind: 'agent', agentId: receipt.id })}
         />
       ) : null}
-      {workspaceId || sandboxId ? (
-        <p className="task-home__context">
-          Creating in {workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
-        </p>
-      ) : null}
+      {contextual ? <p className="task-home__context">Creating in {contextLabel}</p> : null}
       {templateDraft.feedback}
       {!intent ? (
         <form
@@ -381,6 +382,7 @@ function TaskHomeContent({
       ) : null}
       <TaskCreationStatus
         titleId={titleId}
+        focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
         draft={<PreparationDraft draft={preparationDraft} />}
@@ -485,9 +487,7 @@ function TaskHomeContent({
         </p>
       ) : null}
       {failure && !intent ? (
-        <p className="task-home__alert" role="alert">
-          {failure}
-        </p>
+        <TaskCreationFailure message={failure} restoreFocus={lifecycle.failure?.kind === 'quota'} />
       ) : null}
       {connections.error ? (
         <p className="task-home__alert" role="alert">

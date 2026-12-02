@@ -129,6 +129,7 @@ impl Probe {
             concurrency,
             drain_timeout: Duration::from_secs(5),
             reconcile_pacing: false,
+            admitted: None,
             cancel_wake: None,
             turn_terminal: None,
         }

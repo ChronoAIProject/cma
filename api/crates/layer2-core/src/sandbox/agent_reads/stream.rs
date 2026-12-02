@@ -2,6 +2,7 @@ use super::*;
 use crate::resource_access::{
     AuthorizedResource, CallerContext, ResourceAccessSnapshot, ResourceAccessStoreError,
 };
+use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use std::{future::Future, time::Duration};
 
 const IO_BOUND: Duration = Duration::from_secs(15);
@@ -83,7 +84,10 @@ impl AgentEventStreamAuthorization {
         let deadline = self.read_deadline();
         let result = tokio::time::timeout_at(deadline, operation).await;
         self.require()?;
-        result.map_err(|_| AgentReadError::Unavailable("event read timed out".into()))?
+        result.map_err(|_| {
+            diagnostics::deadline();
+            AgentReadError::Unavailable("event read timed out".into())
+        })?
     }
 }
 
@@ -137,10 +141,12 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<(), AgentReadError> {
+        diagnostics::phase("authorization_recheck");
         authorization
             .bounded(self.current_event_stream_snapshot(authorization))
             .await
             .map(|_| ())
+            .inspect_err(diagnostics::failed)
     }
 
     /// A live batch retains its existing policy observation, while account

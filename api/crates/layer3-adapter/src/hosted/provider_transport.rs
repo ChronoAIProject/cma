@@ -461,6 +461,7 @@ pub use legacy_receiver::LegacyReceiverImage;
 mod native_status;
 #[path = "native_transport.rs"]
 mod native_transport;
+pub(crate) use native_transport::NativeHttpObservation;
 
 #[path = "provider_transport_impl.rs"]
 mod transport_impl;

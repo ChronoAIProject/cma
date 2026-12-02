@@ -17,6 +17,17 @@ BUILD_OWNERS = {
     "api/crates/layer4-runtime/Dockerfile": {"am"},
     "api/crates/cmaeg/Dockerfile": {"eg"},
 }
+RESPONSES_REPLAY_INPUTS = frozenset({
+    "web/scripts/responses-mongo-replay.mjs",
+    "web/src/api-client/command-stream-input.ts",
+    "web/src/api-client/config.ts",
+    "web/src/api-client/errors.ts",
+    "web/src/api-client/http-problem.ts",
+    "web/src/api-client/http.ts",
+    "web/src/api-client/resources.ts",
+    "web/src/api-client/responses-v2.ts",
+    "web/src/api-client/streaming.ts",
+})
 
 
 def closure(seeds, edges):
@@ -110,6 +121,9 @@ def select(paths, workspace=None, force_all=False):
         elif path.startswith("web/"):
             selected.add("web")
             reasons.append("web-source")
+            if path.startswith("web/src/api-client/responses-v2/") or path in RESPONSES_REPLAY_INPUTS:
+                selected.add("am")
+                reasons.append("web-sdk-mongo-contract")
         elif path in {"api/Cargo.toml", "api/Cargo.lock", "api/rust-toolchain.toml"} or path.startswith("api/.cargo/"):
             selected.update({"am", "eg"})
             affected.update(SHARED)

@@ -44,6 +44,8 @@ pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Access(error) => ResourceProblem(error).into_response(),
         CommandAdmissionError::Input(error) => InstanceProblem::from(error).into_response(),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => InstanceProblem::Forbidden.into_response(),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => failure(
+            StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => failure(
             StatusCode::CONFLICT, "idempotency_key_reused", "This Idempotency-Key already identifies different command input."),
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => InstanceProblem::AgentNotFound.into_response(),

@@ -358,7 +358,14 @@ async fn drain_requires_marker_complete_inventory_and_original_definitions() {
             "template_uid" => fixture.edit("sandboxtemplates", &binding(&home).template_name, |row| row["metadata"]["uid"] = json!("other-template")),
             _ => fixture.state.lock().unwrap().list_replies.push_back((200, json!({"apiVersion":API_VERSION,"kind":"SandboxClaimList","metadata":{},"items":[]}))),
         }
-        assert!(request_drain(&fixture, &home).await.is_err(), "{change}");
+        if change == "template_uid" {
+            assert_eq!(
+                drain(&fixture, &home).await.unwrap_err(),
+                crate::AdapterError::NativePoolBindingUidMismatch,
+            );
+        } else {
+            assert!(request_drain(&fixture, &home).await.is_err(), "{change}");
+        }
         no_writes(&fixture);
     }
 }
@@ -372,7 +379,7 @@ async fn drain_does_not_recreate_an_absent_pool() {
     drain(&fixture, &home).await.unwrap();
     assert_eq!(
         request_drain(&fixture, &home).await,
-        Ok(NativePoolDrainStatus::Pending)
+        Ok(NativePoolDrainStatus::Confirmed)
     );
     unchanged(&fixture, before);
 }
@@ -435,23 +442,26 @@ async fn unmarked_zero_target_requires_current_generation_and_no_ready_spares() 
 }
 
 #[tokio::test]
-async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_lost_response() {
+async fn spare_drain_orphans_positive_pool_with_cas_and_replays_a_lost_response() {
     let (fixture, home) = fixture(false).await;
     let pool = binding(&home);
-    let request = "cma/native-pool-spare-drain-v1";
     fixture.edit("sandboxwarmpools", &pool.name, |row| {
         row["spec"]["replicas"] = json!(2);
     });
-    fixture.lost("PATCH", "sandboxwarmpools");
-    for _ in 0..2 {
-        assert_eq!(
-            request_drain(&fixture, &home).await.unwrap(),
-            NativePoolDrainStatus::Pending
-        );
-    }
-    let row = fixture.row("sandboxwarmpools", &pool.name);
-    assert_eq!(row["spec"]["replicas"], 2);
-    assert_eq!(row["metadata"]["annotations"][request], pool.uid);
+    let expected_rv = fixture.row("sandboxwarmpools", &pool.name)["metadata"]["resourceVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fixture.lost("DELETE", "sandboxwarmpools");
+    assert_eq!(
+        request_drain(&fixture, &home).await.unwrap(),
+        NativePoolDrainStatus::Pending
+    );
+    assert!(!fixture.state.lock().unwrap().rows.contains_key(&format!(
+        "{}/sandboxwarmpools/{}",
+        prefix(),
+        pool.name
+    )));
     {
         let state = fixture.state.lock().unwrap();
         let writes = state
@@ -460,28 +470,19 @@ async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_los
             .filter(|(call, _)| !call.starts_with("GET "))
             .collect::<Vec<_>>();
         assert_eq!(writes.len(), 1);
-        let (call, patch) = writes[0];
-        assert!(call.starts_with("PATCH "));
-        assert_eq!(patch["metadata"]["uid"], pool.uid);
-        assert!(patch["metadata"]["resourceVersion"].as_str().is_some());
-        assert!(patch.get("spec").is_none());
+        let (call, body) = writes[0];
+        assert!(call.starts_with("DELETE "));
+        assert_eq!(body["propagationPolicy"], "Orphan");
+        assert_eq!(body["preconditions"]["uid"], pool.uid);
+        assert_eq!(body["preconditions"]["resourceVersion"], expected_rv);
     }
-
-    fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["spec"]["replicas"] = json!(0);
-        row["metadata"]["generation"] = json!(8);
-        row["status"]["observedGeneration"] = json!(7);
-    });
-    assert_eq!(
-        request_drain(&fixture, &home).await.unwrap(),
-        NativePoolDrainStatus::Pending
-    );
-    fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["status"]["observedGeneration"] = json!(8);
-        row["status"]["readyReplicas"] = json!(0);
-    });
     assert_eq!(
         request_drain(&fixture, &home).await.unwrap(),
         NativePoolDrainStatus::Confirmed
     );
+    assert!(fixture.state.lock().unwrap().rows.contains_key(&format!(
+        "{}/sandboxtemplates/{}",
+        prefix(),
+        pool.template_name
+    )));
 }

@@ -19,8 +19,10 @@ import { agentListAction, agentSignal, keyboardNavigation } from './treePresenta
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
+import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from '../agent/setupEnvironment';
+import { navigationStatuses } from './navigationStatuses';
 
 interface AgentCard {
   readonly sandbox: SandboxDetail;
@@ -43,11 +45,18 @@ function agentCards(items: TreeProps['items']): readonly AgentCard[] {
     );
 }
 
+function agentCardTitle(agent: AgentSummary): string {
+  return agent.status === 'starting'
+    ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
+    : taskTitle(agent);
+}
+
 /** Agent view uses the same authorized hierarchy and parent lifecycle barriers. */
 export function PersonalAgentTree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   viewerId,
   active,
@@ -66,6 +75,7 @@ export function PersonalAgentTree({
   | 'currentTask'
   | 'selectedRetired'
   | 'onShowAll'
+  | 'showAllRef'
   | 'attention'
   | 'viewerId'
   | 'items'
@@ -80,7 +90,7 @@ export function PersonalAgentTree({
   | 'onAgentIntent'
   | 'onAction'
 >) {
-  const cards = useMemo(
+  const allCards = useMemo(
     () =>
       agentCards(items).flatMap((card) => {
         const presentation = taskPresentation(
@@ -89,14 +99,27 @@ export function PersonalAgentTree({
           refreshError === undefined ? 'fresh' : 'stale',
           currentTask,
         );
-        if (
-          !presentation ||
-          (statusFilter && statusFilter !== 'all' && presentation.status !== statusFilter)
-        )
-          return [];
-        return [{ ...card, presentation }];
+        return presentation ? [{ ...card, presentation }] : [];
       }),
-    [items, statusFilter, refreshError, currentTask],
+    [items, refreshError, currentTask],
+  );
+  const cards = useMemo(
+    () =>
+      statusFilter && statusFilter !== 'all'
+        ? allCards.filter(({ presentation }) => presentation.status === statusFilter)
+        : allCards,
+    [allCards, statusFilter],
+  );
+  const actionTargetLabels = useMemo(
+    () =>
+      duplicateActionTargetLabels(
+        allCards.map(({ agent, presentation }) => ({
+          id: agent.id,
+          label: agentCardTitle(agent),
+          context: [presentation.label, presentation.parentNotice],
+        })),
+      ),
+    [allCards],
   );
   const listPrefetchAgent =
     active && route.kind !== 'agent' && refreshError === undefined ? cards[0]?.agent.id : undefined;
@@ -123,11 +146,16 @@ export function PersonalAgentTree({
   const normalCards = cards.filter(
     (card) => !collapsedCards.includes(card) && card.agent.id !== selectedRetired?.id,
   );
+  const filterLabel = navigationStatuses('agent').find(
+    (option) => option.value === statusFilter,
+  )?.label;
+  const matchCount = normalCards.length + collapsedCards.length;
+  const filterStatus =
+    active && refreshError === undefined && filterLabel && statusFilter !== 'all'
+      ? `${filterLabel}: ${String(matchCount)} matching ${matchCount === 1 ? 'agent' : 'agents'}.`
+      : '';
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title =
-      agent.status === 'starting'
-        ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
-        : taskTitle(agent);
+    const title = agentCardTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -152,6 +180,7 @@ export function PersonalAgentTree({
         level={1}
         label={title}
         accessibleLabel={`${title}, ${label}${parentNotice && parentNotice !== label ? `, ${parentNotice}` : ''}${displayedTime ? `, ${displayedTime}` : ''}`}
+        actionTargetLabel={actionTargetLabels.get(agent.id)}
         layout={environmentNotice ? 'stacked' : 'line'}
         icon={agentSignal(
           agentListAction(agent.status, sandbox, presentation),
@@ -219,54 +248,61 @@ export function PersonalAgentTree({
     );
   };
   return (
-    <div
-      className="agent-navigation"
-      role="tree"
-      aria-label="Personal Agents"
-      onKeyDown={keyboardNavigation}
-    >
-      <RuntimeAttentionDisclosure
-        attention={observedAttention}
-        revealAgents={statusFilter === 'needs_attention'}
-        selectedSandboxId={route.kind === 'sandbox' ? route.sandboxId : undefined}
-        selectedAgentId={route.kind === 'agent' ? route.agentId : undefined}
-        onSelect={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
-        renderAgents={(sandboxId) =>
-          collapsedCards.filter((card) => card.sandbox.id === sandboxId).map(renderCard)
-        }
-      />
-      {TASK_GROUPS.map((heading) => {
-        const rows = normalCards.filter(
-          ({ presentation, agent }) =>
-            (presentation.group ?? taskGroup(presentation.status, agent.taskActivityAt, now)) ===
-            heading,
-        );
-        if (!rows.length) return null;
-        return (
-          <div role="group" aria-label={heading} key={heading}>
-            <h3 className="task-group__heading">{heading}</h3>
-            {rows.map(renderCard)}
-          </div>
-        );
-      })}
-      {selectedRetired ? (
-        <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
-      ) : null}
-      {normalCards.length === 0 && collapsedCards.length === 0 ? (
-        <p className="resource-tree__empty">
-          {statusFilter && statusFilter !== 'all'
-            ? 'No agents match these filters.'
-            : selectedRetired
-              ? 'No other agents to show.'
-              : 'No agents to show.'}
-          {statusFilter && statusFilter !== 'all' && onShowAll ? (
-            <Button size="sm" onClick={onShowAll}>
-              Show all
-            </Button>
-          ) : null}
-        </p>
-      ) : null}
-    </div>
+    <>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {filterStatus}
+      </p>
+      <div
+        className="agent-navigation"
+        role="tree"
+        aria-label="Personal Agents"
+        onKeyDown={keyboardNavigation}
+      >
+        <RuntimeAttentionDisclosure
+          attention={observedAttention}
+          revealAgents={statusFilter === 'needs_attention'}
+          selectedSandboxId={route.kind === 'sandbox' ? route.sandboxId : undefined}
+          selectedAgentId={route.kind === 'agent' ? route.agentId : undefined}
+          onSelect={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
+          renderAgents={(sandboxId) =>
+            collapsedCards.filter((card) => card.sandbox.id === sandboxId).map(renderCard)
+          }
+        />
+        {TASK_GROUPS.map((heading) => {
+          const rows = normalCards.filter(
+            ({ presentation, agent }) =>
+              (presentation.group ?? taskGroup(presentation.status, agent.taskActivityAt, now)) ===
+              heading,
+          );
+          if (!rows.length) return null;
+          return (
+            <div role="group" aria-label={heading} key={heading}>
+              <p className="task-group__heading" aria-hidden="true">
+                {heading}
+              </p>
+              {rows.map(renderCard)}
+            </div>
+          );
+        })}
+        {selectedRetired ? (
+          <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
+        ) : null}
+        {normalCards.length === 0 && collapsedCards.length === 0 ? (
+          <p className="resource-tree__empty">
+            {statusFilter && statusFilter !== 'all'
+              ? 'No agents match these filters.'
+              : selectedRetired
+                ? 'No other agents to show.'
+                : 'No agents to show.'}
+            {statusFilter && statusFilter !== 'all' && onShowAll ? (
+              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
+                Show all
+              </Button>
+            ) : null}
+          </p>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -279,7 +315,9 @@ export function RetiredAgentRow({
 }) {
   return (
     <div role="group" aria-label="Retired">
-      <h3 className="task-group__heading">Retired</h3>
+      <p className="task-group__heading" aria-hidden="true">
+        Retired
+      </p>
       <TreeRow
         nodeId={`agent:${detail.id}`}
         level={1}

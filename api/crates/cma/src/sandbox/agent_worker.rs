@@ -28,11 +28,16 @@ mod cleanup_retry;
 pub(super) use cleanup_retry::same_cleanup_claim;
 mod completion_lookup;
 mod connection;
+#[cfg(test)]
+pub(in crate::sandbox) mod connection_output;
+#[cfg(not(test))]
 mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
 #[cfg(test)]
 pub(super) use connection_recovery_progress::same_recovery_claim;
+#[cfg(test)]
+pub(in crate::sandbox) use connection_retry::same_connection_claim;
 mod create_completion;
 mod first_message;
 mod first_message_publication;
@@ -85,6 +90,7 @@ pub(crate) struct AgentWorkerDependencies {
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
     pub capture_delivery: Option<super::native_retirement_delivery::CaptureDelivery>,
+    pub native_retirement_finality_enabled: bool,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
     pub retirement_reporter:
         Option<Arc<dyn crate::store::native_retirement_action::RetirementRecords>>,
@@ -98,6 +104,7 @@ pub(crate) struct AgentWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
+    pub confirmed_open_close_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -107,12 +114,14 @@ pub(crate) struct AgentWorkerConfig {
     pub open_timeout: Duration,
     pub sign_in_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
+    command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
 
 impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
             capture_delivery: None,
+            native_retirement_finality_enabled: false,
             retirement_reporter: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
@@ -125,6 +134,7 @@ impl AgentWorkerConfig {
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
             owner_stop_settlement_enabled: false,
+            confirmed_open_close_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),
@@ -134,6 +144,7 @@ impl AgentWorkerConfig {
             open_timeout: DEFAULT_OPEN_TIMEOUT,
             sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
             parent_readiness: None,
+            command_wake: None,
         }
     }
 
@@ -198,6 +209,14 @@ impl AgentWorkerConfig {
 
     pub(crate) fn with_parent_readiness(mut self, readiness: Arc<tokio::sync::Notify>) -> Self {
         self.parent_readiness = Some(readiness);
+        self
+    }
+
+    pub(crate) fn with_command_wake(
+        mut self,
+        wake: tokio::sync::broadcast::Sender<AgentId>,
+    ) -> Self {
+        self.command_wake = Some(wake);
         self
     }
 }
@@ -359,6 +378,12 @@ impl AgentWorker {
         })
     }
 
+    pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
+        if let Some(wake) = &self.config.command_wake {
+            let _ = wake.send(agent_id.clone());
+        }
+    }
+
     fn finish_execution<'a>(
         &'a self,
         claimed: &'a Agent,
@@ -370,7 +395,10 @@ impl AgentWorker {
             let result = self
                 .finish_capacity_attempt(claimed, result, now + started.elapsed())
                 .await;
-            self.finish_cleanup_attempt(claimed, result, now + started.elapsed())
+            let result = self
+                .finish_cleanup_attempt(claimed, result, now + started.elapsed())
+                .await;
+            self.finish_interaction_step_attempt(claimed, result, now + started.elapsed())
                 .await
         })
     }

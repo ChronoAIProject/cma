@@ -70,6 +70,74 @@ describe('response-targeted controls', () => {
       options.idempotencyKey,
     );
   });
+  it('recovers an admitted Cancel receipt after losing the acknowledgement with one submission', async () => {
+    const t = harness();
+    const options = { idempotencyKey: 'original-cancel' };
+    const receipt = fixture('cancel');
+    let admitted:
+      | {
+          key: string | null;
+          body: RequestInit['body'];
+          control: typeof receipt;
+        }
+      | undefined;
+    t.fetch
+      .mockImplementationOnce(async (_url, request) => {
+        admitted = {
+          key: new Headers(request?.headers).get('idempotency-key'),
+          body: request?.body,
+          control: receipt,
+        };
+        throw new TypeError('Cancel acknowledgement lost');
+      })
+      .mockImplementationOnce(async (_url, request) => {
+        const key = new Headers(request?.headers).get('idempotency-key');
+        if (admitted === undefined || admitted.key !== key || admitted.body !== request?.body)
+          return json({ state: 'unknown' });
+        return json({ state: 'admitted', control: admitted.control });
+      });
+
+    await expect(t.api.submitControl(agent, response, intent, options)).rejects.toBeInstanceOf(
+      TransportError,
+    );
+    expect(t.fetch).toHaveBeenCalledOnce();
+    await expect(t.api.lookupControlReceipt(agent, response, intent, options)).resolves.toEqual({
+      state: 'admitted',
+      control: receipt,
+    });
+
+    expect(t.fetch.mock.calls.map(([url, request]) => [String(url), request?.method])).toEqual([
+      [`https://cma.example/gateway${route}`, 'POST'],
+      [`https://cma.example/gateway${route}/lookup`, 'POST'],
+    ]);
+    const [, submission] = t.fetch.mock.calls[0]!;
+    expect(new Headers(submission?.headers).get('idempotency-key')).toBe(options.idempotencyKey);
+    expect(JSON.parse(String(submission?.body))).toEqual(intent);
+  });
+  it('reads an admitted cancellation receipt for the original observation', async () => {
+    const t = harness();
+    const admitted = { state: 'admitted', control: fixture('cancel') };
+    const options = { idempotencyKey: 'retained key' };
+    t.fetch.mockResolvedValueOnce(json(admitted)).mockResolvedValueOnce(json(admitted));
+    expect(await t.api.lookupControlReceipt(agent, response, intent, options)).toEqual(admitted);
+    const [url, request] = t.fetch.mock.calls[0]!;
+    expect(String(url)).toBe(`https://cma.example/gateway${route}/lookup`);
+    expect(new Headers(request?.headers).get('idempotency-key')).toBe(options.idempotencyKey);
+    expect(JSON.parse(String(request?.body))).toEqual(intent);
+    expect(request?.cache).toBe('no-store');
+    await expect(
+      t.api.lookupControlReceipt(agent, response, { ...intent, turn_sequence: 5 }, options),
+    ).rejects.toBeInstanceOf(ProtocolError);
+  });
+
+  it('refuses non-cancellation receipt lookups before sending a request', async () => {
+    const t = harness();
+    const steer = { ...intent, command: { type: 'steer', text: 'continue' } };
+    await expect(
+      t.api.lookupControlReceipt(agent, response, steer as never, { idempotencyKey: 'key' }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
   it('captures mutable JavaScript input before awaiting the response', async () => {
     const t = harness();
     let release!: (value: Response) => void;

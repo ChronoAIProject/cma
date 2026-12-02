@@ -1,5 +1,4 @@
 //! One MongoDB connection shared by the retained durable adapters.
-
 use std::{sync::Arc, time::Duration};
 
 use layer2_core::StoreError;
@@ -33,6 +32,7 @@ pub(crate) struct MongoConnectionPolicy {
     /// The process's single released-default authority; fixtures may omit it.
     pub released: Option<Arc<dyn layer3_adapter::ReleasedRuntimeSource>>,
     pub runtime_pointer_required: bool,
+    pub startup_document_containment: bool,
 }
 
 /// Aggregate-neutral stores opened atomically at process startup.
@@ -78,6 +78,10 @@ pub struct MongoStores {
 }
 
 impl MongoStores {
+    pub(crate) fn runtime_switch_database(&self) -> mongodb::Database {
+        self.client.database(&self.database)
+    }
+
     pub(crate) async fn configure_admission_ceilings(
         mut self,
         deployment_limit: u16,
@@ -175,6 +179,7 @@ impl MongoStores {
                 initial_settings: Default::default(),
                 released: None,
                 runtime_pointer_required: false,
+                startup_document_containment: false,
             },
         )
         .await
@@ -214,6 +219,7 @@ impl MongoStores {
                 initial_settings: policy.initial_settings,
                 released: policy.released,
                 runtime_pointer_required: policy.runtime_pointer_required,
+                startup_document_containment: policy.startup_document_containment,
             },
         )
         .await
@@ -242,6 +248,7 @@ impl MongoStores {
                 initial_settings: Default::default(),
                 released: None,
                 runtime_pointer_required: false,
+                startup_document_containment: false,
             },
         )
         .await
@@ -263,6 +270,7 @@ impl MongoStores {
             startup.checkpoint_storage,
             &mut startup.schema,
             startup.initial_settings,
+            startup.startup_document_containment,
         )
         .await?
         .with_managed_runtime_version(startup.runtime.0.into());
@@ -296,7 +304,9 @@ impl MongoStores {
         };
         sandbox_model = sandbox_model.with_released_runtime(released_runtime.clone());
         let sandbox_model = Arc::new(sandbox_model);
-        let sandbox_profiles = Arc::new(MongoProfileStore::open(&client, database).await?);
+        let mut sandbox_profiles = MongoProfileStore::open(&client, database).await?;
+        sandbox_profiles.startup_document_containment = startup.startup_document_containment;
+        let sandbox_profiles = Arc::new(sandbox_profiles);
         let sandbox_credentials = Arc::new(
             MongoSandboxCredentialStore::open(&client, database, deployment, auth_encryption_key)
                 .await?,
@@ -400,6 +410,7 @@ impl MongoStores {
             deployment,
         )
         .await?;
+        native_warm_pools.startup_document_containment = startup.startup_document_containment;
         native_warm_pools.released_lanes =
             runtime_pointer.as_ref().map(|source| source.lanes.clone());
         let native_warm_pools = Arc::new(native_warm_pools);
@@ -485,4 +496,5 @@ struct StoreStartup<'a> {
     initial_settings: super::settings_defaults::InitialSettings,
     released: Option<Arc<dyn layer3_adapter::ReleasedRuntimeSource>>,
     runtime_pointer_required: bool,
+    startup_document_containment: bool,
 }

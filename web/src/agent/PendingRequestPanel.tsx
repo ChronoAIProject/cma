@@ -8,6 +8,7 @@ export function PendingRequestPanel({
   controller,
   unavailable,
   starting,
+  stopRecovery = false,
 }: {
   readonly controller: Pick<
     AgentController,
@@ -20,10 +21,33 @@ export function PendingRequestPanel({
   >;
   readonly unavailable: boolean;
   readonly starting: boolean;
+  readonly stopRecovery?: boolean;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const message = controller.pendingMessage;
   const checking = controller.checkingInputReceipt;
+  const recover =
+    checking && !controller.pendingControl ? null : (
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={
+          unavailable ||
+          controller.pending !== undefined ||
+          (starting && !controller.inputAvailability.allowed)
+        }
+        onClick={() => void controller.recoverPending?.()}
+      >
+        Recover pending request
+      </Button>
+    );
+  if (stopRecovery)
+    return (
+      <div className="agent-pending-panel__actions">
+        <p className="message__delivery">Recovery may resend the original Stop request.</p>
+        {recover}
+      </div>
+    );
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">
@@ -50,20 +74,7 @@ export function PendingRequestPanel({
           ) : null}
         </div>
         <div className="agent-pending-panel__actions">
-          {checking && !controller.pendingControl ? null : (
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={
-                unavailable ||
-                controller.pending !== undefined ||
-                (starting && !controller.inputAvailability.allowed)
-              }
-              onClick={() => void controller.recoverPending?.()}
-            >
-              Recover pending request
-            </Button>
-          )}
+          {recover}
           {message !== undefined ? (
             <Button
               variant="outline"

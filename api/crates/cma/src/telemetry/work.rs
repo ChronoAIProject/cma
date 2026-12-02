@@ -1,6 +1,7 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
-use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentWorkStep};
+use sha2::{Digest, Sha256};
 use std::time::Instant;
 
 pub(crate) fn initialize() {
@@ -73,6 +74,87 @@ pub(crate) fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
             .increment(1);
     }
 }
+
+pub(crate) fn admission_writer_committed(
+    agent: &Agent,
+    previous_revision: u64,
+    entries: &[AgentLogEntry],
+    writer: &'static str,
+    confirmation: &'static str,
+) {
+    if previous_revision.checked_add(1) != Some(agent.revision) {
+        return;
+    }
+    let mut families: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| {
+            admission_write_family(&entry.kind, agent.conversation.active_turn.is_none())
+        })
+        .collect();
+    families.sort_unstable();
+    families.dedup();
+    if families.is_empty() {
+        return;
+    }
+    let setup_command_hash = (writer == "onboarding_setup")
+        .then(|| {
+            entries.iter().find_map(|entry| match &entry.kind {
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key: Some(origin),
+                    ..
+                } if Some(*turn_sequence) == agent.conversation.active_turn => {
+                    origin.strip_prefix("command:")
+                }
+                _ => None,
+            })
+        })
+        .flatten()
+        .map(|command| format!("{:x}", Sha256::digest(command)));
+    tracing::info!(
+        target: "cma::agent_manager::writer_publication",
+        agent_hash = %format_args!("{:x}", Sha256::digest(agent.id.as_str())),
+        previous_agent_revision = previous_revision,
+        committed_agent_revision = agent.revision,
+        first_log_seq = ?entries.first().map(|entry| entry.seq),
+        committed_last_seq = agent.conversation.last_seq,
+        active_turn = ?agent.conversation.active_turn,
+        ?setup_command_hash,
+        writer,
+        ?families,
+        confirmation,
+        "Agent revision committed by admission-relevant writer"
+    );
+}
+
+fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static str> {
+    match kind {
+        AgentLogKind::RuntimeMetadataChanged { .. } => Some("runtime_metadata"),
+        AgentLogKind::ModeChanged { .. } => Some("runtime_mode"),
+        AgentLogKind::ConfigOptionsSet { .. } => Some("runtime_configuration"),
+        AgentLogKind::AvailableCommandsSet { .. } => Some("runtime_commands"),
+        AgentLogKind::UsageUpdated { .. } | AgentLogKind::Usage { .. } if idle => {
+            Some("idle_usage")
+        }
+        AgentLogKind::OperationDeliveryChanged {
+            operation: AgentOperationKind::RefreshContext,
+            ..
+        } => Some("managed_context"),
+        AgentLogKind::OperationDeliveryChanged {
+            operation: AgentOperationKind::UpdateSettings,
+            ..
+        } => Some("settings"),
+        AgentLogKind::FirstMessageChanged { .. } => Some("first_message"),
+        AgentLogKind::TurnStarted { .. } => Some("turn_started"),
+        AgentLogKind::WorkStepCompleted {
+            step:
+                step @ (AgentWorkStep::PublishReady
+                | AgentWorkStep::PublishConnection
+                | AgentWorkStep::DispatchFirstMessage),
+        } => Some(step.operation_name()),
+        _ => None,
+    }
+}
 fn terminal(kind: &AgentLogKind) -> Option<&'static str> {
     match kind {
         AgentLogKind::TurnCompleted { .. } => Some("completed"),
@@ -89,6 +171,40 @@ fn observed_delay(at: &str, now: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn admission_write_families_use_typed_events_and_skip_text() {
+        assert_eq!(
+            admission_write_family(
+                &AgentLogKind::RuntimeMetadataChanged {
+                    metadata: layer2_core::sandbox::AgentRuntimeMetadata::default(),
+                },
+                true
+            ),
+            Some("runtime_metadata")
+        );
+        assert_eq!(
+            admission_write_family(
+                &AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence: 1,
+                    operation: AgentOperationKind::RefreshContext,
+                    state: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
+                },
+                true
+            ),
+            Some("managed_context")
+        );
+        assert_eq!(
+            admission_write_family(
+                &AgentLogKind::AgentMessageDelta {
+                    offset: 0,
+                    content: "example text".into(),
+                },
+                false
+            ),
+            None
+        );
+    }
+
     #[test]
     fn only_real_terminal_kinds_and_valid_clock_order_produce_samples() {
         assert_eq!(

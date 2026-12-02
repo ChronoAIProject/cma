@@ -27,6 +27,9 @@ mod binding_races;
 #[path = "backend_adoption_routing_tests.rs"]
 mod adoption_routing;
 
+#[path = "backend_owner_reopen_tests.rs"]
+mod owner_reopen;
+
 struct StatusTransport {
     state: Arc<Mutex<State>>,
     client: AgentSandboxClient,

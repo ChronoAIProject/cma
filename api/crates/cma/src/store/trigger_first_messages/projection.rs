@@ -103,6 +103,12 @@ pub(in crate::store) async fn project_terminal(
         super::super::agent_log_integrity::AppendCapacity::Normal,
     )?;
     let mut fields = super::super::agents::agent_replacement_fields(&agent)?;
+    super::super::agent_conversation_store::carry_checkpoint_fields(
+        &row,
+        &prior_agent,
+        &agent,
+        &mut fields,
+    )?;
     fields.insert("agent_log_integrity_v1", integrity.integrity);
     fields.insert("last_seq", agent.conversation.last_seq as i64);
     let changed = store.agents.update_one(doc! {"_id":agent.id.as_str(),"revision":previous_revision as i64,"last_seq":previous_seq as i64},

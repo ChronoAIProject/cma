@@ -64,7 +64,7 @@ it('settles approval without ending the still-active turn', () => {
   expect(state.turnOutcomes?.['3']).toBeUndefined();
   render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
-  expect(screen.getByText('Thinking')).toBeVisible();
+  expect(screen.getByText('Working')).toBeVisible();
 });
 
 it('terminal history wins over later receipts and gaps and preserves partial output', () => {

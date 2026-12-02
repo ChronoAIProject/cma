@@ -12,6 +12,7 @@ pub(in crate::sandbox) enum ScheduleOutcome {
     Idle,
     Completed,
     RediscoverDueWait,
+    WorkspaceWaitRetrySuperseded,
 }
 
 impl AgentWorker {
@@ -190,16 +191,24 @@ impl AgentWorker {
             }
         }
         let started = timing.start_claim();
-        let claimed = self
-            .dependencies
-            .store
-            .claim_agent_work_observed(
-                id,
-                &self.config.holder,
-                rfc3339_at(now),
-                rfc3339_at(now + self.config.lease_duration),
-            )
-            .await;
+        let store = &self.dependencies.store;
+        let due_at = rfc3339_at(now);
+        let lease_expires_at = rfc3339_at(now + self.config.lease_duration);
+        let claimed = if let Some(revision) = attempt.workspace_wait_revision() {
+            store
+                .retry_workspace_wait_claim(
+                    id,
+                    &self.config.holder,
+                    due_at,
+                    lease_expires_at,
+                    revision,
+                )
+                .await
+        } else {
+            store
+                .claim_agent_work_observed(id, &self.config.holder, due_at, lease_expires_at)
+                .await
+        };
         timing.claim_ms = Some(elapsed_ms(started));
         timing.outcome = "claim";
         let Some(agent) = claimed.map_err(|error| attempt.claim(error))? else {
@@ -252,7 +261,12 @@ impl AgentWorker {
     ) -> Result<bool, LifecycleTaskFailure> {
         self.run_scheduled_outcome(id, now, attempt)
             .await
-            .map(|outcome| outcome != ScheduleOutcome::Idle)
+            .map(|outcome| {
+                !matches!(
+                    outcome,
+                    ScheduleOutcome::Idle | ScheduleOutcome::WorkspaceWaitRetrySuperseded
+                )
+            })
     }
 
     pub(in crate::sandbox) async fn run_scheduled_outcome(
@@ -266,13 +280,33 @@ impl AgentWorker {
         // intent for the next periodic discovery without claiming it.
         let hold = self.defer_ownership_retry(id).await;
         timing.record_pacing(hold);
-        let result = if hold {
+        let mut result = if hold {
             Ok(ScheduleOutcome::Idle)
         } else {
             self.run_unpaced(id, now, attempt, &mut timing).await
         };
+        if matches!(result, Ok(ScheduleOutcome::Idle)) {
+            if let Some(revision) = attempt.workspace_wait_revision() {
+                if self.workspace_wait_retry_superseded(id, revision).await {
+                    result = Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
+                }
+            }
+        }
         timing.emit(attempt, result.as_ref().ok().copied());
         result
+    }
+
+    pub(in crate::sandbox) async fn workspace_wait_retry_superseded(
+        &self,
+        id: &AgentId,
+        revision: u64,
+    ) -> bool {
+        let observed = tokio::time::timeout(
+            Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+            self.dependencies.store.get_agent(id),
+        )
+        .await;
+        matches!(observed, Ok(Ok(agent)) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
     }
 
     async fn run_unpaced(

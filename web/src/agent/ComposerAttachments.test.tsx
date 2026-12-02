@@ -1,9 +1,15 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { Composer } from './Composer';
 import { useAgentDraft } from './draft';
 import { agentClient } from '../test/agent';
-import type { UploadAttachment, UploadedAttachment } from './attachments';
+import {
+  attachmentLimit,
+  type DraftAttachment,
+  type UploadAttachment,
+  type UploadedAttachment,
+} from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
 
 afterEach(() => {
@@ -406,6 +412,47 @@ it.each(['ready', 'uploading'] as const)(
     }
   },
 );
+
+it('reuses only matching interrupted slots when a restored draft is at the attachment limit', async () => {
+  const file = new File(['abc'], 'recover.txt', { type: 'text/plain' });
+  const description = { name: file.name, size: file.size, mediaType: file.type };
+  const keys = ['first', 'second'];
+  const placeholders = keys.map((key) => ({
+    key,
+    description,
+    status: 'reselect' as const,
+  }));
+  const ready = Array.from({ length: attachmentLimit - placeholders.length }, (_, index) => ({
+    key: `ready-${String(index)}`,
+    description,
+    status: 'ready' as const,
+  }));
+  const original = [...placeholders, ...ready];
+  const upload = vi.fn<UploadAttachment>(async (selected) => receipt(selected));
+  const hook = renderHook(() => {
+    const [attachments, setAttachments] = useState<readonly DraftAttachment[]>(original);
+    return useComposerAttachments(
+      { content: '', setContent: vi.fn(), attachments, setAttachments },
+      upload,
+      true,
+    );
+  });
+  const wrongSize = new File(['a'], file.name, { type: file.type });
+  const wrongType = new File(['abc'], file.name, { type: 'text/html' });
+  for (const different of [wrongSize, wrongType]) {
+    act(() => hook.result.current.add([file, different]));
+    expect(hook.result.current.items).toBe(original);
+    expect(hook.result.current.error).toBe('Attach up to 10 files per message.');
+  }
+  expect(upload).not.toHaveBeenCalled();
+
+  act(() => hook.result.current.add([file, file]));
+  await waitFor(() => expect(hook.result.current.blocked).toBe(false));
+  expect(hook.result.current.error).toBeUndefined();
+  expect(hook.result.current.items).toHaveLength(attachmentLimit);
+  expect(hook.result.current.items.slice(2)).toEqual(ready);
+  expect(upload.mock.calls.map(([, options]) => options.idempotencyKey)).toEqual(keys);
+});
 
 it('does not mark a completed upload interrupted while its ready update is waiting to render', async () => {
   type Items = readonly import('./attachments').DraftAttachment[];

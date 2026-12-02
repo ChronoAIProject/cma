@@ -366,6 +366,7 @@ export class QueuedCommandTracker {
   private needsRead(entry: KnownCommand, removals: readonly PendingRemoval[]) {
     return (
       !entry.mutating &&
+      entry.outcome.kind !== 'review' &&
       ((!entry.present && !entry.outcome.terminal) ||
         removals.some((intent) => intent.commandId === entry.commandId))
     );

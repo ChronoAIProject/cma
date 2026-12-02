@@ -64,7 +64,12 @@ async fn scheduled_retries_release_the_slot_without_caching_authority_or_claims(
             .await
             .expect("retry pacing must not occupy the worker slot")
             .unwrap();
-        assert_eq!(cooldown, Duration::from_secs(15));
+        let expected_cooldown = if status == AgentStatus::Ready {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_secs(1)
+        };
+        assert_eq!(cooldown, expected_cooldown);
         assert_eq!(tokio::time::Instant::now(), started);
         assert_eq!(store.get_command(id).await.unwrap(), Some(admitted.clone()));
         assert!(inputs.lock().unwrap().is_empty());
@@ -165,7 +170,7 @@ async fn cancellation_of_waiting_preparation_keeps_work_queued_and_rechecks_revo
     while execution.preparations.load(Ordering::SeqCst) == 0 {
         tokio::task::yield_now().await;
     }
-    tokio::time::advance(Duration::from_secs(14)).await;
+    tokio::time::advance(Duration::from_millis(500)).await;
     assert!(!task.is_finished());
     assert_eq!(
         store.get_command(&id).await.unwrap(),

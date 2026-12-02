@@ -12,6 +12,7 @@ function client() {
     read: vi.fn(),
     source: vi.fn(),
     update: vi.fn(),
+    delete: vi.fn(),
     revisions: vi.fn(),
     shares: vi.fn(),
     shareRecipients: vi.fn(),

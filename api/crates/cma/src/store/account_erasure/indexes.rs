@@ -24,6 +24,7 @@ pub(super) async fn ensure_with_receipt(
     }
     for (name, field) in [
         ("sandboxes", "owner"),
+        ("sandbox_admissions", "_id.retirement_wake_owner"),
         (
             "resource_policies",
             "record.organization_evidence.admitted_by.subject",

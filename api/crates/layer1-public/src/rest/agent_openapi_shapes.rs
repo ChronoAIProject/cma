@@ -447,6 +447,9 @@ pub(crate) struct AgentTranscriptTurnView {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct AgentTranscriptMessageView {
     pub(crate) sequence: u64,
+    /// Durable command for the original input of a personal command-backed turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) command_id: Option<String>,
     pub(crate) role: AgentTranscriptRoleView,
     pub(crate) content: String,
     pub(crate) appended_at: String,

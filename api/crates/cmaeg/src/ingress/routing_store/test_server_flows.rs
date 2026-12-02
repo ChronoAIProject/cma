@@ -65,6 +65,12 @@ pub(super) async fn write(
     }
 }
 pub(super) async fn read(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .flow_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     if state
         .unavailable_reads
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))

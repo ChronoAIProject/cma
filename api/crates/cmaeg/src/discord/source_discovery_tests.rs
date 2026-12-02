@@ -82,8 +82,120 @@ fn selection() -> Selection {
         discovery_enabled: true,
         rich_content_enabled: false,
         forwards_enabled: false,
+        authority_refused_backoff_enabled: false,
         records: BTreeSet::new(),
     })
+}
+
+struct BackingOffSource {
+    rejected: String,
+    revisions: tokio::sync::mpsc::UnboundedSender<String>,
+    connections: tokio::sync::mpsc::UnboundedSender<String>,
+}
+
+impl SourcePort for BackingOffSource {
+    fn replica_mode(&self) -> bool {
+        true
+    }
+
+    fn revision<'a>(&'a self, record: &'a str) -> BoxFuture<'a, Result<String, GatewayError>> {
+        Box::pin(async move {
+            self.revisions.send(record.into()).unwrap();
+            if record == self.rejected {
+                Err(GatewayError::Authority)
+            } else {
+                Ok("revision".into())
+            }
+        })
+    }
+
+    fn connect<'a>(
+        &'a self,
+        record: &'a str,
+        mut stop: watch::Receiver<bool>,
+        _: super::super::status::StatusAttempt,
+    ) -> BoxFuture<'a, Attempt> {
+        Box::pin(async move {
+            self.connections.send(record.into()).unwrap();
+            let _ = stop.changed().await;
+            Attempt {
+                result: Err(GatewayError::Unavailable),
+                cooldown: Duration::ZERO,
+            }
+        })
+    }
+}
+
+impl DiscoveryPort for BackingOffSource {
+    fn page<'a>(
+        &'a self,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<RecordHead>, GatewayError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn eligible<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), GatewayError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovered_sources_back_off_independently_and_removal_interrupts_wait() {
+    let rejected = id(1);
+    let healthy = id(2);
+    let selected = selection();
+    assert!(selected.insert(rejected.clone()));
+    assert!(selected.insert(healthy.clone()));
+    let (revisions, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let (connections, mut connected) = tokio::sync::mpsc::unbounded_channel();
+    let port = Arc::new(BackingOffSource {
+        rejected: rejected.clone(),
+        revisions,
+        connections,
+    });
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(run(
+        port,
+        selected.clone(),
+        BTreeSet::new(),
+        stopped,
+        selected.status(),
+        source_worker::Timing {
+            poll: Duration::from_secs(1),
+            resolution_retry: super::super::source_retry::ResolutionRetryPolicy::BoundedAuthority,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(connected.recv().await.unwrap(), healthy);
+    let mut rejected_reads = 0;
+    while rejected_reads < 3 {
+        if observed.recv().await.unwrap() == rejected {
+            rejected_reads += 1;
+        }
+    }
+    let before = tokio::time::Instant::now();
+    assert_eq!(
+        selected.status().view(&rejected, None).identify,
+        "not_attempted"
+    );
+    selected.remove(&rejected);
+    for _ in 0..5 {
+        let next = observed.recv().await.unwrap();
+        assert_eq!(
+            next, healthy,
+            "removed source must not run another revision"
+        );
+    }
+    assert!(tokio::time::Instant::now() - before >= Duration::from_secs(4));
+    assert!(connected.try_recv().is_err());
+    assert!(!selected.contains(&rejected));
+    assert!(selected.contains(&healthy));
+    stop.send(true).unwrap();
+    task.await.unwrap();
 }
 #[tokio::test]
 async fn discovery_is_paged_bounded_and_preserves_canary_priority() {

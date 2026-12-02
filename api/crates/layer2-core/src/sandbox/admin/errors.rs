@@ -16,10 +16,12 @@ impl OperatorError {
             | SandboxStoreError::CheckpointInProgress
             | SandboxStoreError::LifecycleBusy { .. }
             | SandboxStoreError::Duplicate
+            | SandboxStoreError::CommandOutputMismatch
             | SandboxStoreError::CaptureAdvanced
             | SandboxStoreError::SequenceConflict
             | SandboxStoreError::LimitReached { .. }
             | SandboxStoreError::SandboxNotReady
+            | SandboxStoreError::WorkspaceRemovalSandboxPaused
             | SandboxStoreError::WorkspaceNameConflict
             | SandboxStoreError::WorkspaceLimitReached { .. }
             | SandboxStoreError::WorkspaceHasLiveAgents
@@ -31,9 +33,9 @@ impl OperatorError {
             | SandboxStoreError::AgentCreationConflict
             | SandboxStoreError::AgentLogCapacityExceeded
             | SandboxStoreError::InvalidTransaction(_) => Self::InvalidState(error.to_string()),
-            SandboxStoreError::Unavailable(_) | SandboxStoreError::Corrupt(_) => {
-                Self::Unavailable(error.to_string())
-            }
+            SandboxStoreError::Unavailable(_)
+            | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+            | SandboxStoreError::Corrupt(_) => Self::Unavailable(error.to_string()),
         }
     }
 

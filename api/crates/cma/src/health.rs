@@ -25,6 +25,9 @@ const MAX_CHECK_AGE: Duration = Duration::from_secs(5);
 
 mod build_info;
 pub(crate) use build_info::print_build_info;
+pub(crate) fn build_info_router() -> Router {
+    build_info::router()
+}
 
 #[async_trait::async_trait]
 pub trait ReadinessProbe: Send + Sync {
@@ -92,6 +95,7 @@ fn monitored(
     runtime_release: Option<Arc<releases::Proof>>,
 ) -> Router {
     let (result, state) = watch::channel(None);
+    let recovery = crate::startup::Dependency::current();
     // The sender owns no receiver. Dropping the last router cancels the check
     // and stops the worker, including during checkout or an unanswered ping.
     tokio::spawn(
@@ -99,6 +103,7 @@ fn monitored(
             probe,
             result,
             diagnostics.clone(),
+            recovery,
         )),
     );
     health_routes(HealthState {
@@ -148,6 +153,7 @@ async fn monitor(
     probe: Arc<dyn ReadinessProbe>,
     result: watch::Sender<Option<CompletedCheck>>,
     diagnostics: Option<Arc<Recorder>>,
+    recovery: Option<crate::startup::Dependency>,
 ) {
     let mut scheduled = Instant::now();
     tokio::select! {
@@ -159,10 +165,19 @@ async fn monitor(
                 let mut attempt = Attempt::start(diagnostics.clone(), scheduled, CHECK_DEADLINE);
                 let failure = match attempt.check_future(probe.ping()).await {
                     Ok(Ok(())) => None,
+                    Ok(Err(StoreError::Malformed(_))) if recovery.is_some() => {
+                        if let Some(recovery) = &recovery {
+                            recovery.incompatible();
+                        }
+                        Some("unavailable")
+                    }
                     Ok(Err(_)) => Some("unavailable"),
                     Err(_) => Some("deadline"),
                 };
                 let completed = Instant::now();
+                if let Some(recovery) = &recovery {
+                    recovery.checked(started, failure.is_none());
+                }
                 metrics::gauge!("cma_readiness_check_success").set(if failure.is_none() { 1. } else { 0. });
                 metrics::gauge!("cma_readiness_check_timestamp_seconds").set(crate::telemetry::timestamp());
                 metrics::histogram!("cma_readiness_check_seconds", "outcome" => failure.unwrap_or("ready"))
@@ -199,7 +214,14 @@ async fn monitor(
                 // Delay after completion: no overlapping attempts or catch-up
                 // ticks, regardless of the number of incoming health requests.
                 scheduled = Instant::now() + CHECK_INTERVAL;
-                tokio::time::sleep(CHECK_INTERVAL).await;
+                if let Some(recovery) = &recovery {
+                    tokio::select! {
+                        () = tokio::time::sleep(CHECK_INTERVAL) => (),
+                        () = recovery.probe_requested() => (),
+                    }
+                } else {
+                    tokio::time::sleep(CHECK_INTERVAL).await;
+                }
             }
         } => (),
     }

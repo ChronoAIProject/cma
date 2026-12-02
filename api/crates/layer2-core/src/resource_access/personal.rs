@@ -1,6 +1,6 @@
 use crate::Caller;
 
-use super::*;
+use super::{agent_projection::AgentProjectionOwner, *};
 
 impl ResourceAccessService {
     /// Compatibility boundaries remain personal-only, but still read the actual
@@ -12,9 +12,30 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_personal_initial(caller, target, capability, None)
+            .await
+    }
+
+    pub(crate) async fn authorize_personal_initial(
+        &self,
+        caller: &Caller,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        runtime: Option<crate::RuntimeCapability>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         self.require_account_available(&caller.subject, false)
             .await?;
-        let snapshot = self.store.resource_access_snapshot(target).await?;
+        let snapshot = self
+            .opening_snapshot(
+                target,
+                runtime.map(|runtime| AgentProjectionOwner {
+                    caller,
+                    context: None,
+                    capability,
+                    runtime,
+                }),
+            )
+            .await?;
         let ResourceOwner::Person { subject } = snapshot.scope(target)?.owner else {
             return Err(AccessError::NotFound.into());
         };
@@ -52,7 +73,7 @@ impl ResourceAccessService {
         capability: ResourceCapability,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         authorized.decision.require(capability)?;
-        let current = self.store.resource_access_snapshot(target).await?;
+        let current = self.read_snapshot(target).await?;
         self.validate_current_read_snapshot(authorized, target, capability, &current)
             .await?;
         Ok(current)

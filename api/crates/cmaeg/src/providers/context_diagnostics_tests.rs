@@ -46,6 +46,89 @@ fn client(origin: &str) -> ProviderClient {
 }
 
 #[tokio::test]
+async fn context_lookup_retains_both_switches_until_its_retry_finishes() {
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    use std::time::Instant;
+    use tokio::sync::Notify;
+
+    let scope = Scope::EventGateway;
+    let cell = Arc::new(SnapshotCell::platform(scope));
+    let epoch = uuid::Uuid::new_v4();
+    let install = |revision, enabled| {
+        let mut values = RegistryV1::defaults(scope);
+        values.insert(RuntimeSwitchKey::GatewayContextDiagnostics, enabled);
+        values.insert(RuntimeSwitchKey::GatewayContextRetry, enabled);
+        let version = SnapshotVersion::v1(epoch, Revision::new(revision).unwrap());
+        let snapshot = ValidatedSnapshot::from_effective(version, scope, values).unwrap();
+        cell.install(snapshot, Instant::now(), Duration::ZERO)
+            .unwrap();
+    };
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let app = Router::new().fallback({
+        let (received, entered, release) = (received.clone(), entered.clone(), release.clone());
+        move |headers: HeaderMap| {
+            let index = {
+                let mut requests = received.lock().unwrap();
+                requests.push(headers.contains_key(HEADER));
+                requests.len()
+            };
+            let (entered, release) = (entered.clone(), release.clone());
+            async move {
+                if index == 2 {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+                if index == 3 {
+                    StatusCode::NOT_FOUND
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()))
+        .with_runtime_policy(cell.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = ProviderSlug::new("cma_codex").unwrap();
+    let binding = BindingId::new("binding").unwrap();
+    let conversation = ConversationId::new("conversation").unwrap();
+    let event = EventId::new("event").unwrap();
+    let credential = Secret::new("synthetic-credential");
+    let lookup = || {
+        client.find_event_context_for_replay(
+            &provider,
+            &binding,
+            &conversation,
+            &event,
+            &credential,
+            false,
+        )
+    };
+
+    install(0, false);
+    assert!(matches!(lookup().await, Err(failure) if failure.retry_after.is_none()));
+    install(1, true);
+    let refresh = async {
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .unwrap();
+        install(2, false);
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(lookup(), refresh);
+    assert!(matches!(result, Ok(None)));
+    assert!(matches!(lookup().await, Err(failure) if failure.retry_after.is_none()));
+    assert_eq!(*received.lock().unwrap(), [false, true, true, false]);
+    server.abort();
+}
+
+#[tokio::test]
 async fn default_context_reads_preserve_wire_and_diagnostic_baseline() {
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()

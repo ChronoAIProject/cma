@@ -97,7 +97,9 @@ it.each(['stopped', 'deleted', 'retired'] as const)(
     const sdk = createClient({ baseUrl: 'https://fixture.invalid' });
     const discover = vi
       .spyOn(sdk.agents, 'desktop')
-      .mockRejectedValue(new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable'));
+      .mockRejectedValue(
+        new ApiError(503, 'Synthetic failure', 'desktop_runtime_unavailable', undefined, 1_000),
+      );
     const f = computerFixture({ resourceViews: sdk });
     const props = {
       panel: 'browser' as const,

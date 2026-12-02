@@ -8,6 +8,35 @@ import { operatorClient, settings, stored } from './testFixtures';
 import { reviewSettingsDraft } from './settingsDraft';
 
 describe('platform settings', () => {
+  it('moves focus to the settings heading on retry and leaves subsequent focus alone', async () => {
+    const client = operatorClient();
+    client.admin.readSettings.mockRejectedValueOnce(new TypeError('Offline'));
+    let recover!: (value: StoredPlatformSettings) => void;
+    client.admin.readSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          recover = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Other control</button>
+        <PlatformSettings client={client} />
+      </>,
+    );
+    const retry = await screen.findByRole('button', { name: 'Retry settings' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Platform settings' })).toHaveFocus();
+    expect(screen.getByRole('status', { name: 'Loading settings' })).toBeVisible();
+    const other = screen.getByRole('button', { name: 'Other control' });
+    other.focus();
+    await act(async () => recover(stored));
+    expect(screen.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
+    expect(other).toHaveFocus();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  });
   it('does not expose CMA snapshot scheduling or retired profile configuration', async () => {
     const client = operatorClient();
     render(<PlatformSettings client={client} />);

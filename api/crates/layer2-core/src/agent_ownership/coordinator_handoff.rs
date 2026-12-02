@@ -18,7 +18,7 @@ impl OwnershipCoordinator {
             )
             .await
             .map(|_| ());
-            return authority.settlement_error().map_or(result, Err);
+            return result.map_err(|error| authority.retain_settlement_error(error));
         }
         self.handoff_legacy(authority, bounded(revoke_transport))
             .await

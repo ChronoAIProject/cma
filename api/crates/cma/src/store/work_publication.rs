@@ -218,15 +218,6 @@ impl FenceError {
 /// transactions that publish only to a parent/child or an event collection.
 /// A competing renewal/takeover then conflicts with the same transaction;
 /// revision CAS on a different aggregate is never substituted for work custody.
-pub(super) async fn fence(
-    store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), SandboxStoreError> {
-    fence_transaction(store, session)
-        .await
-        .map_err(FenceError::into_domain)
-}
-
 /// Typed transaction callers retain the original driver error and all labels.
 pub(super) async fn fence_transaction(
     store: &MongoSandboxStore,
@@ -266,6 +257,36 @@ pub(super) async fn fence_transaction(
     Ok(())
 }
 
+impl MongoSandboxStore {
+    pub(crate) fn with_workspace_renewal_fence_reuse(mut self, enabled: bool) -> Self {
+        self.workspace_renewal_fence_reuse = enabled;
+        self
+    }
+}
+
+/// The transaction opener applies the scoped fence on every attempt. Renewal
+/// can reuse its parent write when the scope covers the exact Workspace.
+pub(super) fn renewal_parent_is_covered(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+) -> Result<bool, SandboxStoreError> {
+    if !store.workspace_renewal_fence_reuse
+        || !STORE
+            .try_with(|scoped| {
+                std::sync::Arc::ptr_eq(&store.agent_writes, &scoped.agent_writes)
+                    && store.workspaces.namespace() == scoped.workspaces.namespace()
+            })
+            .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    let chain = WorkAuthority::current()?;
+    // Parent bootstrap eligibility reads more than the Workspace lease identity.
+    Ok(matches!(chain.as_slice(), [authority]
+        if authority.parent().is_some()
+            && matches!(authority.claimed(), ClaimedWork::Workspace(row) if row.as_ref() == claimed)))
+}
+
 tokio::task_local! { static STORE: MongoSandboxStore; }
 
 pub(super) async fn scope<T>(
@@ -273,6 +294,10 @@ pub(super) async fn scope<T>(
     work: impl std::future::Future<Output = T>,
 ) -> T {
     STORE.scope(store.clone(), work).await
+}
+
+pub(super) fn is_scoped() -> bool {
+    STORE.try_with(|_| ()).is_ok()
 }
 
 /// The shared transaction entry point covers dependent Agent, event, metering
