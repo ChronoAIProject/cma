@@ -383,6 +383,7 @@ struct RetainedRuntimeObservation {
     expected_resume_image: Option<String>,
     provider_version_after_observation: Option<String>,
     resume_calls: AtomicUsize,
+    physical_transitions: Mutex<Vec<layer3_adapter::RuntimeTransitionPermit>>,
     resumed: AtomicBool,
     stopped_inspections: AtomicUsize,
     received_credential_generation: std::sync::Mutex<Option<u64>>,
@@ -397,6 +398,28 @@ impl RetainedRuntimeObservation {
     fn suspend_calls(&self) -> usize {
         self.suspend_calls
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn apply_physical_transition(
+        &self,
+        permit: &layer3_adapter::RuntimeTransitionPermit,
+        physical_change: impl FnOnce(),
+    ) -> layer3_adapter::Result<()> {
+        let mut applied = self.physical_transitions.lock().unwrap();
+        if let Some(original) = applied
+            .iter()
+            .find(|original| original.operation_id == permit.operation_id)
+        {
+            if original != permit {
+                return Err(layer3_adapter::AdapterError::OperationIdentityConflict(
+                    "fixture provider transition changed its original permit".into(),
+                ));
+            }
+            return Ok(());
+        }
+        physical_change();
+        applied.push(permit.clone());
+        Ok(())
     }
 }
 
@@ -544,8 +567,9 @@ impl SandboxAdapter for RetainedRuntimeObservation {
             assert!(self.fenced_permit.lock().unwrap().is_some());
             assert_eq!(request.generation, successor);
         }
-        *self.suspended_generation.lock().unwrap() = Some(request.generation);
-        Ok(())
+        self.apply_physical_transition(permit, || {
+            *self.suspended_generation.lock().unwrap() = Some(request.generation);
+        })
     }
 
     async fn resume_runtime_with_permit(
@@ -570,7 +594,9 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         assert_eq!(permit.runtime, previous.handle);
         assert_eq!(permit.resource_version, "fixture-version");
         self.resume_calls.fetch_add(1, Ordering::SeqCst);
-        self.resumed.store(true, Ordering::SeqCst);
+        self.apply_physical_transition(permit, || {
+            self.resumed.store(true, Ordering::SeqCst);
+        })?;
         Ok(previous.handle.clone())
     }
 
