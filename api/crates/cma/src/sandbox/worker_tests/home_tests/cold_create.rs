@@ -2,12 +2,19 @@ use super::*;
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::sandbox::worker::native_create::ColdCreateReceipt;
+use crate::sandbox::worker_tests::native_suspension_tests::runtime_image as fixture_image;
 use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore};
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxHome;
 use layer3_adapter::hosted::HostedBackend;
 use mongodb::bson::doc;
+
+pub(super) fn cold_home_adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter> {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = fixture_image();
+    Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec).with_home_volumes(homes))
+}
 
 pub(super) struct ColdHomeFixture {
     pub(super) database: mongodb::Database,
@@ -66,7 +73,7 @@ impl ColdHomeFixture {
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let provider = RoutedCredentialProvider::new(custody.clone()).await;
         let homes = Homes::with_authority(&harness, "local", store.clone());
-        let adapter = adapter(&harness, homes.clone());
+        let adapter = cold_home_adapter(&harness, homes.clone());
         // The in-memory provider has no cluster router. Persist the routing
         // fixture under the real Create lease before exercising storage.
         assert_eq!(
@@ -120,7 +127,7 @@ impl ColdHomeFixture {
             SandboxWorkerConfig::new(
                 &claim.lease.owner_member,
                 "test",
-                runtime_image(),
+                fixture_image(),
                 self.harness.policy.clone(),
             )
             .with_home_policy(Some(home_policy())),

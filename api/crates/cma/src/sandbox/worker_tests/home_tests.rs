@@ -386,7 +386,7 @@ async fn control_plane_restart_adopts_exact_persistent_process_and_status_failur
             .await
             .unwrap(),
     );
-    let replacement = adapter(&fixture.harness, fixture.homes.clone());
+    let replacement = cold_create::cold_home_adapter(&fixture.harness, fixture.homes.clone());
     let reconciler = crate::sandbox::reconciliation::SandboxReconciler::new(
         replacement_store.clone(),
         replacement.clone(),
