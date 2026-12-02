@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Menu as AriaMenu, Popover as AriaPopover } from 'react-aria-components';
 import { Input } from './Input';
 import { menuCollection, MenuEntriesContext } from './MenuRow';
 import type { MenuAlign, MenuSide } from './menuPlacement';
 import { usePresenceExiting } from './Presence';
+import { isFocusAvailable } from './plate';
 import './Menu.css';
 import './OverlayMotion.css';
+
+const FOCUS_TARGET =
+  'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]';
 
 /** A row somebody can choose. */
 export interface MenuItem {
@@ -112,9 +116,20 @@ export function Menu({
 }: MenuProps) {
   const root = useRef<HTMLSpanElement>(null);
   const popover = useRef<HTMLElement>(null);
+  const outsideFocus = useRef<HTMLElement | null>(null);
+  const [labelText, setLabelText] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const updateLabelText = useCallback((id: string, text: string) => {
+    setLabelText((values) => (values.get(id) === text ? values : new Map(values).set(id, text)));
+  }, []);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
   const searchable = search !== undefined;
+  const rememberOutsideFocus = useCallback((element: Element) => {
+    const control = element.closest(FOCUS_TARGET);
+    if (control instanceof HTMLElement && isFocusAvailable(control)) {
+      outsideFocus.current = control;
+    }
+  }, []);
   const focusSelectedLink = useCallback(
     (list: HTMLDivElement | null) => {
       if (!list || !active || searchable || selectedId === undefined) return;
@@ -136,11 +151,13 @@ export function Menu({
     const dismissOutside = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (!root.current?.contains(target) && !popover.current?.contains(target)) onClose();
+      if (root.current?.contains(target) || popover.current?.contains(target)) return;
+      if (target instanceof Element) rememberOutsideFocus(target);
+      onClose();
     };
     document.addEventListener('click', dismissOutside, true);
     return () => document.removeEventListener('click', dismissOutside, true);
-  }, [active, onClose]);
+  }, [active, onClose, rememberOutsideFocus]);
 
   const wasActive = useRef(false);
 
@@ -149,6 +166,7 @@ export function Menu({
     const closing = wasActive.current && !active;
     wasActive.current = active;
     if (opening) {
+      outsideFocus.current = null;
       // An interrupted exit reuses the collection, so RAC's mount autofocus
       // has already run. Restore its starting item when that frame reopens.
       const overlay = popover.current;
@@ -160,16 +178,20 @@ export function Menu({
     }
     if (!closing || parentExiting) return;
     const focused = document.activeElement;
-    if (focused === document.body || popover.current?.contains(focused)) {
-      (
-        returnFocusRef?.current ?? root.current?.querySelector<HTMLElement>('button, a[href]')
-      )?.focus();
+    if (focused !== document.body && !popover.current?.contains(focused)) return;
+    if (outsideFocus.current && isFocusAvailable(outsideFocus.current)) {
+      outsideFocus.current.focus({ preventScroll: true });
+      if (document.activeElement === outsideFocus.current) return;
     }
+    (returnFocusRef?.current ?? root.current?.querySelector<HTMLElement>('button, a[href]'))?.focus(
+      { preventScroll: true },
+    );
   }, [active, parentExiting, returnFocusRef, selectedId]);
 
   const selected = [...(selectedId === undefined ? [] : [selectedId]), ...(selectedIds ?? [])];
   const collection = menuCollection(
     items,
+    labelText,
     selected,
     selectedId !== undefined || selectedIds !== undefined,
     (key) => {
@@ -181,6 +203,25 @@ export function Menu({
     <span
       ref={root}
       className={placement ? `menu-root ${placement}` : 'menu-root'}
+      onFocusCapture={(event) => {
+        const list = event.target;
+        if (
+          !active ||
+          searchable ||
+          !(list instanceof HTMLElement) ||
+          !list.classList.contains('react-aria-Menu') ||
+          !popover.current?.contains(list)
+        ) {
+          return;
+        }
+        // The collection can receive focus before its initial row is ready.
+        requestAnimationFrame(() => {
+          if (document.activeElement !== list || list.closest('[inert]')) return;
+          list
+            .querySelector<HTMLElement>('.react-aria-MenuItem[data-focused][tabindex="0"]')
+            ?.focus({ preventScroll: true });
+        });
+      }}
       onKeyDown={(event) => {
         // A controlled menu can open while focus stays on a caller-owned trigger.
         if (
@@ -196,7 +237,7 @@ export function Menu({
       }}
     >
       {anchor}
-      <MenuEntriesContext value={items}>
+      <MenuEntriesContext value={{ items, updateLabelText }}>
         <AriaPopover
           ref={(element) => {
             popover.current = element;
@@ -211,9 +252,12 @@ export function Menu({
             if (!next && active) onClose();
           }}
           isNonModal
-          shouldCloseOnInteractOutside={(element) => !root.current?.contains(element)}
+          shouldCloseOnInteractOutside={(element) => {
+            if (root.current?.contains(element)) return false;
+            rememberOutsideFocus(element);
+            return true;
+          }}
           placement={side === 'right' ? 'right top' : `${side} ${align}`}
-          shouldFlip={false}
           offset={4}
           containerPadding={12}
           className={

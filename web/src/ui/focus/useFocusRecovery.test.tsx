@@ -1,5 +1,5 @@
 import { StrictMode, useRef, type ReactNode } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Modal } from '../Modal';
@@ -279,7 +279,7 @@ describe('useFocusRecovery', () => {
     await keyboard.tab();
     expect(button('Finish')).toHaveFocus();
     rerender(view(false, []));
-    expect(button('Open')).toHaveFocus();
+    await waitFor(() => expect(button('Open')).toHaveFocus());
   });
 
   it('preserves the foreground modal when a background row disappears', () => {
