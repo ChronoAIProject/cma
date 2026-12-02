@@ -114,6 +114,19 @@ async fn binding_retirement_fences_paused_parent_before_waiting_for_conversation
     let (role, operation_id) = retiring.sandbox_retirement_authority(&parent.id).unwrap();
     assert_eq!(role, BindingSandboxRetirementRole::Current);
     assert_eq!(lease.op_id, operation_id);
+    let owner_operation_id = crate::DeterministicKeyTree::ingress_scope_key(
+        parent.owner.as_str(),
+        "retire_sandbox",
+        parent.id.as_str(),
+    );
+    assert_ne!(lease.op_id, owner_operation_id);
+    let mut cleanup = retiring.clone();
+    cleanup.work = BindingWork::RetireCurrentSandbox;
+    cleanup.advance_revision(crate::now_rfc3339()).unwrap();
+    assert_eq!(
+        cleanup.sandbox_retirement_authority(&parent.id).unwrap(),
+        (role, operation_id)
+    );
     assert!(parent.revive_eligibility().is_err());
     assert_eq!(
         f.binding().await.work,
