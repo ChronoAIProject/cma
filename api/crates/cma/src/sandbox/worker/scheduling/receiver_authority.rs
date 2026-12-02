@@ -136,7 +136,9 @@ pub(in crate::sandbox) fn stopped_sandbox_provider(
     RECEIVER_SCOPE
         .try_with(|scope| {
             let (expected, proof) = scope.stopped.as_ref()?;
-            (expected == claim && scope.accepts_placement()).then(|| proof.clone())
+            let mut expected = expected.clone();
+            expected.lease.lease_until_ms = claim.lease.lease_until_ms;
+            (expected == *claim && scope.accepts_placement()).then(|| proof.clone())
         })
         .ok()
         .flatten()
@@ -294,7 +296,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 OpExecPhase::FencingRollback => claim.lease.lease_until_ms,
             };
             let remaining = u64::try_from(until_ms.saturating_sub(current_ms)).unwrap_or_default();
-            let until = sampled + Duration::from_millis(remaining);
+            let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
+                return Ok(None);
+            };
             if !placement_accepts(routing, candidate) || Instant::now() >= until {
                 return Ok(None);
             }
