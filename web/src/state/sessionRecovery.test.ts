@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  clearSilentSignInAttempt,
   consumeConfirmedSignOut,
   matchesRecoveredConsent,
+  recordSilentSignInAttempt,
   rememberRecoveredConsent,
 } from './authRecovery';
 import {
@@ -23,6 +25,33 @@ it('consumes the standalone sign-out marker once', () => {
   sessionStorage.setItem('cma.auth.confirmed-sign-out', '1');
   expect(consumeConfirmedSignOut()).toBe(true);
   expect(consumeConfirmedSignOut()).toBe(false);
+});
+
+it('honors an existing silent sign-in marker until identity is verified', () => {
+  const key = 'cma.auth.silent-attempt';
+  sessionStorage.setItem(key, '1');
+  expect(recordSilentSignInAttempt(true)).toBe(false);
+  clearSilentSignInAttempt();
+  expect(recordSilentSignInAttempt(true)).toBe(true);
+  expect(recordSilentSignInAttempt(true)).toBe(false);
+  expect(sessionStorage.getItem(key)).toBe('1');
+  clearSilentSignInAttempt();
+  expect(recordSilentSignInAttempt(false)).toBe(true);
+  clearSilentSignInAttempt();
+});
+
+it('refuses silent navigation when the tab cannot remember the attempt', () => {
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage unavailable', 'SecurityError');
+  });
+  try {
+    expect(recordSilentSignInAttempt(true)).toBe(false);
+    expect(warning).toHaveBeenCalledOnce();
+  } finally {
+    blocked.mockRestore();
+    warning.mockRestore();
+  }
 });
 
 it('keeps a share handoff scoped to its share and expires it at the session boundary', () => {

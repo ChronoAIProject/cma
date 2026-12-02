@@ -2,7 +2,12 @@ import { useContext } from 'react';
 import { ApiError, type Bot } from '@cma/client';
 import { focusManager, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentity';
-import { rememberRetryFloor, retryFloor, waitForRetryFloor } from './authorizedRetry';
+import {
+  clearObservedRetryFloor,
+  rememberRetryFloor,
+  retryFloor,
+  waitForRetryFloor,
+} from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
 
@@ -48,7 +53,7 @@ function useBotQuery<T>(
         try {
           const value = await read(request);
           request.throwIfAborted();
-          rememberRetryFloor(cache, retryScope);
+          clearObservedRetryFloor(cache, retryScope, observedFloor);
           return { value };
         } catch (error) {
           request.throwIfAborted();
@@ -58,14 +63,14 @@ function useBotQuery<T>(
             (error.status === 429 || error.retryAfterMs)
           ) {
             // A polling or user-triggered fetch can start a new Query retryer.
-            const failures = (retryFloor(cache, retryScope)?.failures ?? 0) + 1;
+            const failures = (observedFloor?.failures ?? 0) + 1;
             rememberRetryFloor(cache, retryScope, {
               retryAt: Date.now() + readRetryDelay(error, failures),
               failures,
               httpStatus: error.status,
             });
           } else {
-            rememberRetryFloor(cache, retryScope);
+            clearObservedRetryFloor(cache, retryScope, observedFloor);
           }
           // Replace the cached record on denial so a later outage cannot reveal it again.
           if (error instanceof ApiError && denied(error)) return { denial: error };

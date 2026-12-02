@@ -45,7 +45,18 @@ describe('Effective configuration', () => {
       return parseEffectiveConfig(configSnapshot(service), service);
     });
     render(<EffectiveConfig client={client} />);
-    expect(await screen.findByText(/Agent Manager startup snapshot is unavailable/)).toBeVisible();
+    expect(
+      await screen.findByText('Agent Manager startup snapshot is not available on this server.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const refresh = screen.getByRole('button', { name: 'Refresh snapshot' });
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(refresh);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(client.admin.readEffectiveConfig).toHaveBeenCalledTimes(1);
 
     const picker = screen.getByRole('button', { name: 'Configuration service' });
     await chooseOptionValue(userEvent.setup(), picker, 'event-gateway');
@@ -143,7 +154,7 @@ describe('Effective configuration', () => {
     ],
     ['unauthenticated', 401, { detail: 'Refused' }, 'does not have permission'],
     ['forbidden', 403, { detail: 'Refused' }, 'does not have permission'],
-    ['old deployment', 404, { detail: 'Not found' }, 'startup snapshot is unavailable'],
+    ['old deployment', 404, { detail: 'Not found' }, 'not available on this server'],
   ])('handles an Event Gateway %s through the SDK', async (_, status, problem, message) => {
     const fetch = vi.fn(async (input: RequestInfo | URL) =>
       String(input).startsWith('/api/event-gateway/')
