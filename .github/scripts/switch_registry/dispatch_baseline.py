@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "20278c310df63b6bb57c82bffc1b2c9c03015398cc756ffb4dcd11be389f5cb4"
+LEGACY_SCOPE_DIGEST = "1623817d96e4c30ad245423255fffbc75ded685c6365a2fe2ea92e6f47fa73df"
 
 ADAPTERS = {
     (
@@ -159,7 +159,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/sandbox_metrics.rs",
         "value",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "7bb86c59ddccae62c97e06adc1be8cba3e8c4d4a13cd2869296735e8139d6a3d",
+    ): "2ced2b9758b85b6106ad108bad5b616f7ca64970165091d9dfdbbf71419b2f13",
     (
         "api/crates/cma/src/config/staging_sandbox.rs",
         "sandbox_from_lookup",
