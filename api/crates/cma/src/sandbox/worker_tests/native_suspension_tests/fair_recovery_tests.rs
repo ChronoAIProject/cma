@@ -1,10 +1,12 @@
 use super::*;
+use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::TypedFailure;
 use layer3_adapter::agent_sandbox::NativePoolControl;
+use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 struct FailingStore {
-    inner: Arc<InMemorySandboxStore>,
+    inner: Arc<MongoSandboxStore>,
     held: SandboxId,
     calls: AtomicUsize,
     fail_pause: AtomicBool,
@@ -91,47 +93,35 @@ impl SandboxMaintenanceStore for FailingStore {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_replacement() {
-    let mut fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create().await;
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
+    let mut now = SystemTime::now();
+    let adapter = fixture.adapter(&runtime_image());
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
+        .await
+        .unwrap();
+    let agent = fixture.prepare_agent(&active, now, 1).await;
     now = super::after_durable_boundary(&active).await;
     let mut early = created.clone();
     early.id = SandboxId("sbx_000_held".into());
     assert!(early.id < active.id);
     early.name = "held".into();
     early.status = SandboxStatus::Failed;
+    early.hydrate_operation_lease(None);
     early.failure = Some(TypedFailure {
         class: "fixture".into(),
         detail: "fixture".into(),
     });
     settle_fixture_sandbox_work(early.updated_at.clone(), &mut early);
     early.validate().unwrap();
-    fixture
-        .harness
-        .store
-        .create_sandbox(early.clone())
-        .await
-        .unwrap();
+    fixture.store.create_sandbox(early.clone()).await.unwrap();
     let store = Arc::new(FailingStore {
-        inner: fixture.harness.store.clone(),
+        inner: fixture.store.clone(),
         held: early.id.clone(),
         calls: AtomicUsize::new(0),
         fail_pause: AtomicBool::new(false),
@@ -139,13 +129,13 @@ async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_rep
     let reconciler = SandboxReconciler::new(
         store.clone(),
         fixture.adapter(&runtime_image()),
-        Arc::new(fixture.harness.policy.clone()),
+        Arc::new(fixture.provider.harness.policy.clone()),
         "test".into(),
     );
     // An ordinary fresh API observer adopts without changing authority.
     assert!(reconciler.run_due(now).await.unwrap());
-    assert_eq!(fixture.harness.stored(&active.id).await, active);
-    fixture.backend.restart_process().await;
+    assert_eq!(fixture.stored(&active.id).await, active);
+    fixture.provider.backend.restart_process().await;
     // The real supervised recovery loop must progress while foreground and an
     // unrelated optional worker occupy all remaining shared capacity (#1791).
     let shared = crate::background::BackgroundBudget::new();
@@ -183,7 +173,7 @@ async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_rep
         crate::worker_supervision::Workers::new().get("sandbox_reconciliation"),
     );
     tokio::time::timeout(Duration::from_secs(5), async {
-        while fixture.harness.stored(&active.id).await.status != SandboxStatus::Reviving {
+        while fixture.stored(&active.id).await.status != SandboxStatus::Reviving {
             tokio::task::yield_now().await;
         }
     })
@@ -193,32 +183,27 @@ async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_rep
     scheduler.await.unwrap();
     release.notify_one();
     optional.await.unwrap().unwrap();
-    let recovered = fixture.harness.stored(&active.id).await;
+    let recovered = fixture.stored(&active.id).await;
     assert_eq!(recovered.status, SandboxStatus::Reviving);
     assert_eq!(recovered.lifecycle.home, active.lifecycle.home);
     assert_eq!(
         recovered.lifecycle.suspended_runtime.as_deref(),
         active.runtime.as_ref()
     );
-    let recovered_agent = fixture
-        .harness
-        .store
-        .get_agent(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let recovered_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(
         recovered_agent.conversation.conversation_id,
         agent.conversation.conversation_id
     );
     assert_eq!(recovered_agent.status, AgentStatus::Paused);
-    assert_eq!(fixture.harness.stored(&early.id).await, early);
+    assert_eq!(fixture.stored(&early.id).await, early);
     assert_eq!(
         store.calls.load(Ordering::SeqCst),
         1,
         "subsequent sweeps respect hold backoff"
     );
     assert!(!fixture
+        .provider
         .backend
         .calls
         .snapshot()
@@ -228,32 +213,29 @@ async fn permanently_failed_early_binding_does_not_starve_a_real_native_boot_rep
     SandboxReconciler::new(
         store.clone(),
         fixture.adapter(&runtime_image()),
-        Arc::new(fixture.harness.policy.clone()),
+        Arc::new(fixture.provider.harness.policy.clone()),
         "test".into(),
     )
     .initialize(now)
     .await
     .unwrap();
-    assert_eq!(fixture.harness.stored(&active.id).await, recovered);
+    assert_eq!(fixture.stored(&active.id).await, recovered);
     assert_eq!(store.calls.load(Ordering::SeqCst), 1);
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn held_native_binding_never_reaches_claim_home_or_runtime_reclamation() {
-    let fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let fixture = FencedNativeFixture::new().await;
+    let created = fixture.create().await;
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
-    let before = fixture.backend.calls.snapshot();
+    let now = SystemTime::now();
+    let before = fixture.provider.backend.calls.snapshot();
     let store = Arc::new(FailingStore {
-        inner: fixture.harness.store.clone(),
+        inner: fixture.store.clone(),
         held: active.id.clone(),
         calls: AtomicUsize::new(0),
         fail_pause: AtomicBool::new(false),
@@ -261,7 +243,7 @@ async fn held_native_binding_never_reaches_claim_home_or_runtime_reclamation() {
     let reconciler = SandboxReconciler::new(
         store.clone(),
         fixture.adapter(&runtime_image()),
-        Arc::new(fixture.harness.policy.clone()),
+        Arc::new(fixture.provider.harness.policy.clone()),
         "test".into(),
     );
     assert!(reconciler.run_due(now).await.unwrap());
@@ -270,10 +252,11 @@ async fn held_native_binding_never_reaches_claim_home_or_runtime_reclamation() {
         1,
         "claim/home/runtime cleanup must not reread and then act on a held row"
     );
-    assert_eq!(fixture.harness.stored(&active.id).await, active);
-    assert_eq!(fixture.backend.calls.snapshot(), before);
+    assert_eq!(fixture.stored(&active.id).await, active);
+    assert_eq!(fixture.provider.backend.calls.snapshot(), before);
     assert!(
         fixture
+            .provider
             .backend
             .pools
             .as_ref()
@@ -284,33 +267,26 @@ async fn held_native_binding_never_reaches_claim_home_or_runtime_reclamation() {
             .len()
             == 1
     );
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn an_ordinary_binding_detects_later_boot_loss_behind_a_persistent_pause_fault() {
-    let mut fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create().await;
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
+    let mut now = SystemTime::now();
+    let adapter = fixture.adapter(&runtime_image());
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
+        .await
+        .unwrap();
+    let agent = fixture.prepare_agent(&active, now, 1).await;
     now = super::after_durable_boundary(&active).await;
     let store = Arc::new(FailingStore {
-        inner: fixture.harness.store.clone(),
+        inner: fixture.store.clone(),
         held: SandboxId("sbx_not_present".into()),
         calls: AtomicUsize::new(0),
         fail_pause: AtomicBool::new(true),
@@ -318,37 +294,33 @@ async fn an_ordinary_binding_detects_later_boot_loss_behind_a_persistent_pause_f
     let reconciler = SandboxReconciler::new(
         store,
         fixture.adapter(&runtime_image()),
-        Arc::new(fixture.harness.policy.clone()),
+        Arc::new(fixture.provider.harness.policy.clone()),
         "test".into(),
     );
     assert!(reconciler.run_due(now).await.is_err());
-    assert_eq!(fixture.harness.stored(&active.id).await, active);
-    fixture.backend.restart_process().await;
+    assert_eq!(fixture.stored(&active.id).await, active);
+    fixture.provider.backend.restart_process().await;
     assert!(reconciler.run_due(now).await.is_err());
-    let recovered = fixture.harness.stored(&active.id).await;
+    let recovered = fixture.stored(&active.id).await;
     assert_eq!(recovered.status, SandboxStatus::Reviving);
     assert_eq!(recovered.lifecycle.home, active.lifecycle.home);
     assert_eq!(
         recovered.lifecycle.suspended_runtime.as_deref(),
         active.runtime.as_ref()
     );
-    let paused = fixture
-        .harness
-        .store
-        .get_agent(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let paused = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(paused.status, AgentStatus::Paused);
     assert_eq!(
         paused.conversation.conversation_id,
         agent.conversation.conversation_id
     );
     assert!(reconciler.run_due(now).await.is_err());
-    assert_eq!(fixture.harness.stored(&active.id).await, recovered);
+    assert_eq!(fixture.stored(&active.id).await, recovered);
     assert!(!fixture
+        .provider
         .backend
         .calls
         .snapshot()
         .contains(&"delete-retained".into()));
+    fixture.finish().await;
 }

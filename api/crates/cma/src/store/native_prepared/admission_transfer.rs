@@ -425,38 +425,6 @@ pub(crate) async fn publish_additional_workspaces(
     Ok(events)
 }
 
-impl MongoSandboxStore {
-    pub(crate) async fn publish_cold_workspace(
-        &self,
-        session: &mut ClientSession,
-        stored: &mongodb::bson::Document,
-        workspace: &Workspace,
-    ) -> Result<Vec<SandboxEventKind>, ApplyError> {
-        super::require_cold_workspace_pin(stored, workspace).map_err(ApplyError::Domain)?;
-        let resolved_commit = workspace
-            .resolved_commit
-            .clone()
-            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        self.workspaces
-            .insert_one(
-                crate::store::workspaces::workspace_document(workspace)
-                    .map_err(ApplyError::Domain)?,
-            )
-            .session(session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        Ok(vec![
-            SandboxEventKind::WorkspaceCreated {
-                workspace_id: workspace.id.clone(),
-            },
-            SandboxEventKind::WorkspaceReady {
-                workspace_id: workspace.id.clone(),
-                resolved_commit,
-            },
-        ])
-    }
-}
-
 #[cfg(test)]
 mod workspace_identity_tests {
     use super::*;

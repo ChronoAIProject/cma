@@ -169,6 +169,10 @@ impl NativeWarmPools {
         self
     }
 
+    pub(crate) fn has_cold_pool_discovery(&self) -> bool {
+        self.cold_retirements.is_some()
+    }
+
     pub(crate) fn spawn_cold_pool_discovery(
         &self,
         member_instance_id: String,

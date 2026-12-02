@@ -26,7 +26,8 @@ pub(crate) async fn startup_indexes<T: Send + Sync>(
     collection.create_indexes(indexes).await.map(|_| ())
 }
 
-/// Create collections for unconverted stores, then verify startup floors.
+/// Provision collections for fixtures, then verify startup floors.
+#[cfg(test)]
 pub(super) async fn initialize_collections(
     database: &Database,
     collections: &[&str],

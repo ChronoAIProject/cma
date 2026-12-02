@@ -1,7 +1,13 @@
 use super::*;
-use layer3_adapter::hosted::HostedAgentOpenSettings;
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, HostedMutationReceipt};
 use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate};
 use tokio::sync::mpsc;
+
+#[derive(Clone)]
+pub(super) struct Backend {
+    pub(super) pools: Arc<Pools>,
+    pub(super) backend: InMemoryHostedBackend,
+}
 
 #[async_trait::async_trait]
 impl HostedBackend for Backend {

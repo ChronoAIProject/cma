@@ -1,7 +1,12 @@
 use super::*;
 use mongodb::options::ReadPreference;
 
-pub(crate) async fn verify(db: &Database, replicas: bool, creation_outcomes: bool) -> Result<()> {
+pub(crate) async fn verify(
+    db: &Database,
+    config: &crate::config::Config,
+    runtime_release: bool,
+    cold_pool_retirement: bool,
+) -> Result<()> {
     let plan = Plan::load(db).await?;
     let receipt = db.collection::<Document>(atomic_lifecycle::LEDGER);
     let manifest = plan.manifest()?;
@@ -32,7 +37,26 @@ pub(crate) async fn verify(db: &Database, replicas: bool, creation_outcomes: boo
     ) {
         return Err("Agent Manager startup schema attempt is invalid");
     }
-    if !plan.inspect(db, replicas, creation_outcomes).await? {
+    let serving = serving_schema::load(db).await?;
+    if !plan
+        .inspect(
+            db,
+            config.agent_manager_replicas.is_some(),
+            config.creation_outcomes.is_some(),
+        )
+        .await?
+        || !serving_schema::inspect(
+            db,
+            &serving,
+            serving_schema::Requirements {
+                allocation_buckets: config.usage_metrics.views.allocation_rollups_enabled,
+                shared_observation: config.features.agent_shared_observation,
+                runtime_release,
+                cold_pool_retirement,
+            },
+        )
+        .await?
+    {
         return Err("Agent Manager startup schema is incomplete");
     }
     Ok(())

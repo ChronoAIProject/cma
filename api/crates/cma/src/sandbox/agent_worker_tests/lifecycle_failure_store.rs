@@ -1,4 +1,4 @@
-//! A real in-memory lifecycle store with failures at selected I/O boundaries.
+//! A lifecycle store with injectable failures at selected I/O boundaries.
 use super::*;
 use layer2_core::agent_ownership::{Authority, DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -6,8 +6,8 @@ use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
 use std::collections::BTreeSet;
 
-pub(in crate::sandbox::agent_worker_tests) struct Store {
-    pub inner: Arc<InMemorySandboxStore>,
+pub(in crate::sandbox::agent_worker_tests) struct Store<S = InMemorySandboxStore> {
+    pub inner: Arc<S>,
     read_delays: Mutex<BTreeMap<(&'static str, usize), Duration>>,
     pub agent_reads: Mutex<Vec<AgentId>>,
     pub delayed_observations: Mutex<Vec<AgentId>>,
@@ -16,8 +16,8 @@ pub(in crate::sandbox::agent_worker_tests) struct Store {
     pub cancel_claim: Mutex<Option<Arc<Authority>>>,
     pub observed_startup: Mutex<Option<AgentStartupClaim>>,
 }
-impl Store {
-    pub fn new(inner: Arc<InMemorySandboxStore>) -> Arc<Self> {
+impl<S> Store<S> {
+    pub fn new(inner: Arc<S>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             read_delays: Mutex::default(),
@@ -66,7 +66,7 @@ impl Store {
 }
 
 #[async_trait::async_trait]
-impl SandboxStore for Store {
+impl<S: SandboxStore> SandboxStore for Store<S> {
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
         self.observe("create_sandbox")?;
         self.inner.create_sandbox(sandbox).await
@@ -94,7 +94,7 @@ impl SandboxStore for Store {
 }
 
 #[async_trait::async_trait]
-impl WorkspaceStore for Store {
+impl<S: WorkspaceStore> WorkspaceStore for Store<S> {
     async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
         self.observe("create_workspace")?;
         self.inner.create_workspace(workspace).await
@@ -127,7 +127,7 @@ impl WorkspaceStore for Store {
 }
 
 #[async_trait::async_trait]
-impl WorktreeStore for Store {
+impl<S: WorktreeStore> WorktreeStore for Store<S> {
     async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
         self.observe("create_worktree")?;
         self.inner.create_worktree(worktree).await
@@ -155,7 +155,7 @@ impl WorktreeStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentStore for Store {
+impl<S: AgentStore> AgentStore for Store<S> {
     async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
         self.observe("create_agent")?;
         self.inner.create_agent(agent).await
@@ -187,7 +187,7 @@ impl AgentStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentLogStore for Store {
+impl<S: AgentLogStore> AgentLogStore for Store<S> {
     async fn append_agent_log(
         &self,
         agent_id: &AgentId,
@@ -211,7 +211,7 @@ impl AgentLogStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentWorkerStore for Store {
+impl<S: AgentWorkerStore> AgentWorkerStore for Store<S> {
     async fn due_in(
         &self,
         scope: &WorkScope<'_>,

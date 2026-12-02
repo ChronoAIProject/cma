@@ -2,6 +2,7 @@
 mod acquisition;
 mod lease;
 mod output_generation;
+mod startup;
 use super::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -42,28 +43,6 @@ pub(crate) enum ObservationDestinationError {
 }
 
 impl MongoAgentObservation {
-    pub(crate) async fn open(
-        source: Arc<MongoSandboxStore>,
-        coordinator: Arc<OwnershipCoordinator>,
-    ) -> Result<Arc<Self>, AgentReadError> {
-        let database = source.agents.namespace().db;
-        let database = source.client.database(&database);
-        super::schema::initialize_collections(&database, &[COLLECTION])
-            .await
-            .map_err(unavailable)?;
-        // The implicit unique _id index is the only access path. Epoch rows
-        // retain their watermark; correctness never relies on TTL cleanup.
-        Ok(Arc::new(Self {
-            leases: super::durability::majority_collection(&database, COLLECTION),
-            members: super::durability::majority_collection(
-                &database,
-                super::agent_ownership::MEMBERS,
-            ),
-            source,
-            coordinator,
-        }))
-    }
-
     pub(crate) async fn destination(
         &self,
         id: &AgentId,

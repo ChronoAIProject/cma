@@ -10,6 +10,14 @@ use super::settlement::{fence, verify_stored_identity};
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
+mod candidate;
+mod custody;
+// The operator resume writer has no Wave 2 production surface yet.
+#[cfg(test)]
+mod hold;
+
+use candidate::candidate;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ClaimedHome {
     Reservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
@@ -28,7 +36,7 @@ fn bucket_filter(buckets: &[u16]) -> Result<Document, WriterError> {
 fn due_filter(now_ms: i64) -> Document {
     doc! {
         "status": PENDING.as_str(), "next_attempt_at_ms": {"$lte": now_ms},
-        "$expr": claim_available(Bson::Int64(now_ms)),
+        "hold": {"$exists": false}, "$expr": claim_available(Bson::Int64(now_ms)),
     }
 }
 
@@ -63,6 +71,8 @@ const EFFECT_FIELDS: &[&str] = &[
     "retirement_successor",
     "settlement",
     "attempts",
+    custody::LINEAGE_FIELDS[0],
+    custody::LINEAGE_FIELDS[1],
 ];
 
 fn restrict_effect(filter: &mut Document, effect: &Document) {
@@ -150,6 +160,9 @@ impl OutboxDebtStore {
                     result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
                 }
             }
+            if custody::unlinked_supplement(&self.rows, row, &result).await? {
+                result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
+            }
         }
         Ok(result)
     }
@@ -170,7 +183,7 @@ impl OutboxDebtStore {
             "owner_id": candidate.owner_id.as_str(),
             "shard_id": i32::from(candidate.shard_id), "status": PENDING.as_str(),
             "kind": candidate.kind.as_str(), "attempts": signed(candidate.attempts)?,
-            "next_attempt_at_ms": candidate.next_attempt_at_ms,
+            "next_attempt_at_ms": candidate.next_attempt_at_ms, "hold": {"$exists": false},
             "$expr": {"$and": [
                 {"$gt": [expires_at_ms, {"$toLong": "$$NOW"}]},
                 {"$lte": ["$next_attempt_at_ms", {"$toLong": "$$NOW"}]},
@@ -333,6 +346,23 @@ impl OutboxDebtStore {
                     doc! {"settlement": {"at_ms": now_ms, "evidence_id": evidence_id}},
                 )
             }
+            // The eligible due time stays; a successor re-reads and qualifies.
+            AttemptResult::Readmit { admission } => {
+                let admission = super::reauthorization::encode_admission(&admission)?;
+                let mut fields =
+                    doc! {"last_error": AttemptError::ReauthorizationRequired.as_str()};
+                fields.insert(super::reauthorization::ADMISSION, admission);
+                (PENDING, fields)
+            }
+            // A held debt keeps its target, fence and due time outside
+            // automatic discovery until an operator resumes it.
+            AttemptResult::Hold { error } => {
+                if error != AttemptError::ReauthorizationRequired {
+                    return Err(WriterError::Invalid("hold reason"));
+                }
+                let hold = doc! {"reason": error.as_str(), "at_ms": now_ms};
+                (PENDING, doc! {"last_error": error.as_str(), "hold": hold})
+            }
             AttemptResult::Retry { .. }
                 if claim.revision == i64::MAX as u64 || attempts == i64::MAX - 1 =>
             {
@@ -364,15 +394,13 @@ impl OutboxDebtStore {
         if result == SETTLED {
             unset.insert("last_error", "");
         }
-        let changed = self
-            .rows
-            .update_one(
-                filter,
-                doc! {
-                    "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
-                },
-            )
-            .await?;
+        let update = doc! {
+            "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
+        };
+        if result == SETTLED && custody::credential(&claim.stored_effect) {
+            return self.settle_with_custody(filter, update, claim).await;
+        }
+        let changed = self.rows.update_one(filter, update).await?;
         Ok(if changed.matched_count == 1 {
             WriteDisposition::Applied(result)
         } else {
@@ -432,55 +460,6 @@ pub(in crate::store) fn decode_migrated_credential(
         }
     }
     Ok(payload)
-}
-
-fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
-    let kind = kind(row)?;
-    let stored_claim = row.get("claim").cloned();
-    let stored_claim_revision = row.get("claim_revision").cloned();
-    let claim = ClaimMetadata::read(row);
-    let identity = verify_stored_identity(row).and_then(|()| super::settlement::native_origin(row));
-    let (payload, origin) = match identity {
-        Ok(origin) if claim.valid => (
-            decode_payload(row, kind, origin.as_ref())
-                .unwrap_or(DebtPayload::Invalid(AttemptError::InvalidPayload)),
-            origin,
-        ),
-        _ => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
-    };
-    Ok(DebtCandidate {
-        debt_key: row
-            .get_str("_id")
-            .map_err(|_| WriterError::Invalid("stored debt key"))?
-            .to_owned(),
-        sandbox_id: row
-            .get_str("sandbox_id")
-            .map_err(|_| WriterError::Invalid("stored Sandbox id"))?
-            .to_owned(),
-        kind,
-        owner_id: SubjectId::new(
-            row.get_str("owner_id")
-                .map_err(|_| WriterError::Invalid("stored owner id"))?,
-        ),
-        origin,
-        payload,
-        origin_fence: fence(row).ok(),
-        stored_origin_fence: row.get("op_fence").cloned(),
-        stored_claim,
-        stored_claim_revision,
-        stored_effect: EFFECT_FIELDS
-            .iter()
-            .filter_map(|field| {
-                row.get(field)
-                    .map(|value| (field.to_string(), value.clone()))
-            })
-            .collect(),
-        shard_id: u16::try_from(integer(row, "shard_id")?)
-            .map_err(|_| WriterError::Invalid("stored shard"))?,
-        attempts: stored_attempts(row)?,
-        claim_revision: claim.revision,
-        next_attempt_at_ms: integer(row, "next_attempt_at_ms")?,
-    })
 }
 
 pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {

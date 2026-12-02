@@ -6,7 +6,6 @@ struct Funding {
     denied: AtomicBool,
     admissions: AtomicUsize,
     settlements: AtomicUsize,
-    lose_settlement: AtomicBool,
 }
 #[async_trait::async_trait]
 impl SandboxFundingAdapter for Funding {
@@ -28,25 +27,11 @@ impl SandboxFundingAdapter for Funding {
             "provider teardown must precede settlement intent"
         );
         self.settlements.fetch_add(1, Ordering::SeqCst);
-        if self.lose_settlement.swap(false, Ordering::SeqCst) {
-            Err(FundingError::Retryable("funding store unavailable".into()))
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
     async fn renew_due(&self, _: SystemTime) -> Result<usize, FundingError> {
         Ok(0)
     }
-}
-fn funded_worker(h: &Harness) -> (Arc<SandboxWorker>, Arc<Funding>) {
-    let funding = Arc::new(Funding {
-        adapter: h.adapter.clone(),
-        denied: AtomicBool::new(true),
-        admissions: AtomicUsize::new(0),
-        settlements: AtomicUsize::new(0),
-        lose_settlement: AtomicBool::new(false),
-    });
-    (worker_with_funding(h, funding.clone()), funding)
 }
 pub(super) fn worker_with_funding(
     h: &Harness,
@@ -69,7 +54,7 @@ pub(super) fn worker_with_funding(
     SandboxWorker::new_with_funding(dependencies, config, funding)
 }
 
-mod mongo {
+pub(super) mod mongo {
     use super::*;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
 
@@ -172,7 +157,6 @@ mod mongo {
             denied: AtomicBool::new(denied),
             admissions: AtomicUsize::new(0),
             settlements: AtomicUsize::new(0),
-            lose_settlement: AtomicBool::new(false),
         });
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let credentials = RoutedCredentialProvider::new(custody.clone()).await;
@@ -290,7 +274,9 @@ mod mongo {
         database.drop().await.unwrap();
     }
 
-    struct FundingHome(layer3_adapter::HomeVolumeAttachment);
+    pub(in crate::sandbox::worker_tests) struct FundingHome(
+        pub(in crate::sandbox::worker_tests) layer3_adapter::HomeVolumeAttachment,
+    );
 
     #[async_trait::async_trait]
     impl layer3_adapter::HomeVolumeStore for FundingHome {
@@ -330,47 +316,18 @@ mod mongo {
 }
 
 #[tokio::test]
-async fn unfunded_retirement_still_tears_down_and_retries_settlement_store_failure() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(3600)).await;
-    let created = h.create().await;
-    let now = start_time(&created);
-    let active = h.drive_active(&created.id, now).await;
-    let mut retiring = active.clone();
-    let at = now + Duration::from_secs(10);
-    let lease = ActiveOpLease::successor(
-        active.operation_lease(),
-        "funding-fixture-retire".into(),
-        MajorOpKind::RetireSandbox,
-        "funding-test".into(),
-        i64::try_from(
-            at.duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    retiring.begin_retirement(rfc3339_at(at), lease).unwrap();
-    h.store
-        .save_sandbox(active.revision, retiring)
-        .await
-        .unwrap();
-    let (worker, funding) = funded_worker(&h);
-    funding.lose_settlement.store(true, Ordering::SeqCst);
-    for step in 1..20 {
-        worker
-            .run_one(&created.id, now + Duration::from_secs(step * 10))
-            .await
-            .unwrap();
-        if h.stored(&created.id).await.status == SandboxStatus::Retired {
-            break;
-        }
-    }
-    assert_eq!(h.stored(&created.id).await.status, SandboxStatus::Retired);
-    assert_eq!(funding.admissions.load(Ordering::SeqCst), 0);
-    assert_eq!(funding.settlements.load(Ordering::SeqCst), 2);
-    assert!(h.adapter.runtime_inventory().await.unwrap().is_empty());
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn unfunded_retirement_still_tears_down_without_funding_admission() {
+    retirement_funding::exercise(false).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn retirement_funding_replays_frozen_evidence_after_local_ack_write_failure() {
+    retirement_funding::exercise(true).await;
+}
+
+mod retirement_funding;
 
 #[tokio::test]
 async fn non_cohort_user_creates_pauses_and_resumes_with_enabled_funding_adapter() {

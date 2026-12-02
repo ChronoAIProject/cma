@@ -7,11 +7,6 @@ impl RuntimePointerController {
     pub(crate) async fn register_boot(&self) -> Result<(), String> {
         self.release
             .lanes
-            .initialize()
-            .await
-            .map_err(|error| error.to_string())?;
-        self.release
-            .lanes
             .publish_boot(&self.writer)
             .await
             .map_err(|error| error.to_string())

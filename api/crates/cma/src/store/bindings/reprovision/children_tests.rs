@@ -157,7 +157,7 @@ pub(in crate::store::bindings::reprovision) fn completed_agent() -> Agent {
             "isolated_agent":false,"thinking_effort":"low","permission_level":"guarded",
             "skills":[],"system_prompt":"fixture"}},
         "status":"stopped", "conversation":{"last_seq":3,"operation":operation,"queued_messages":[]},
-        "work":{"step":"none","ready_at":AT,"next_fence":1,"attempts":0,"receipts":[],"cleanup_debt":[]},
+        "work":{"ready_at":AT,"next_fence":1,"attempts":0,"receipts":[],"cleanup_debt":[]},
         "created_at":AT,"updated_at":AT,"stopped_at":AT,"stop_reason":"sandbox_retired",
         "origin":{"type":"manual"},"revision":1
     })).unwrap()

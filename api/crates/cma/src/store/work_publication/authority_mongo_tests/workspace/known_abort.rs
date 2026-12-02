@@ -4,11 +4,22 @@ use std::sync::Mutex;
 async fn claimed_workspace(f: &Fixture) -> (Sandbox, Workspace) {
     let parent = sandbox("sbx_workspace_parent_abort");
     f.independent.create_sandbox(parent.clone()).await.unwrap();
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let placed = f
+        .independent
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(shard)}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(placed.matched_count, 1);
     let child = workspace(&parent);
     f.independent.create_workspace(child.clone()).await.unwrap();
     let claimed = f
         .independent
-        .claim_workspace_work(&child.id, "worker", MINUTE.into(), work_lease_deadline())
+        .claim_workspace_work(&child.id, "worker", now(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();
@@ -18,6 +29,14 @@ async fn claimed_workspace(f: &Fixture) -> (Sandbox, Workspace) {
         .await
         .unwrap()
         .unwrap();
+    let (lease, originating) = f.independent.workspace_operation(&claimed).await.unwrap();
+    assert_eq!(
+        lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::CreateWorkspace
+    );
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(originating, 1);
+    assert_eq!(lease.owner_member, "worker");
     (parent, claimed)
 }
 
@@ -112,6 +131,9 @@ async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings(
         )
         .with_parent(parent.clone())
         .unwrap();
+        let (original_lease, original_fence) =
+            f.independent.workspace_operation(&claimed).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
         let configured = configure(&f, command).await;
         let granted = Mutex::new(None);
         let mut effects = 0;
@@ -145,6 +167,20 @@ async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings(
             expected_parent
         );
         increment(&mut expected_child, "work_publication_fence", 1);
+        let (renewed, originating) = f.independent.workspace_operation(&claimed).await.unwrap();
+        assert_eq!(originating, original_fence);
+        assert!(renewed.lease_until_ms > original_lease.lease_until_ms);
+        let grant_until = mongodb::bson::DateTime::parse_rfc3339_str(&grant.expires_at)
+            .unwrap()
+            .timestamp_millis();
+        assert!((0..1000).contains(&(renewed.lease_until_ms - grant_until)));
+        let mut expected_lease = original_lease;
+        expected_lease.lease_until_ms = renewed.lease_until_ms;
+        assert_eq!(renewed, expected_lease);
+        expected_child.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_document(&expected_lease).unwrap(),
+        );
         expected_child.insert("work_lease_expires_at", &grant.expires_at);
         expected_child
             .get_document_mut("record")
@@ -159,6 +195,7 @@ async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings(
             expected_child
         );
         let mut expected = claimed.clone();
+        expected.hydrate_operation_lease(None);
         expected.work.lease.as_mut().unwrap().expires_at = grant.expires_at;
         assert_eq!(
             f.independent.get_workspace(&claimed.id).await.unwrap(),

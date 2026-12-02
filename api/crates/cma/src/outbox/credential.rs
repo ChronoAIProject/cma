@@ -3,7 +3,7 @@
 use crate::{
     auth::{keys::KeyIssuer, persistence::SecretValue},
     sandbox::OwnerTokenSource,
-    store::outbox_debts::{AttemptError, CredentialTarget},
+    store::outbox_debts::{AttemptError, AttemptResult, CredentialTarget, DebtCandidate},
 };
 use cma_am_auth::auth::keys::{
     valid_provider_key_id, KeyIssuerError, OwnedKey, ProviderKeyListingError,
@@ -96,14 +96,101 @@ impl<'a> From<&'a super::worker::CredentialEffects> for CredentialRetirement<'a>
     }
 }
 
+/// Retire every target of one claimed credential debt. Without automated
+/// owner reauthorization recovery, a debt parked for reauthorization is held
+/// before any grant or issuer request, and one that newly needs it is held
+/// instead of retried, so only an explicit operator resume reopens it.
+pub(crate) async fn deliver(
+    effects: Option<&super::worker::CredentialEffects>,
+    store: &crate::store::outbox_debts::OutboxDebtStore,
+    row: &DebtCandidate,
+    targets: &[CredentialTarget],
+    current: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<AttemptResult, CredentialFailure> {
+    use CredentialFailure::{Permanent, Retry};
+
+    if targets.is_empty() {
+        return Err(Permanent(AttemptError::InvalidPayload));
+    }
+    let effects = effects.ok_or(Retry(AttemptError::Unavailable))?;
+    let hold = AttemptResult::Hold {
+        error: AttemptError::ReauthorizationRequired,
+    };
+    if row.reauthorization_parked && !effects.reauthorization_recovery {
+        return Ok(hold);
+    }
+    let gated = row.reauthorization_parked || row.reauthorization_admission.is_some();
+    let qualified = if gated && effects.reauthorization_recovery {
+        match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
+            reauthorization::Qualified::Readmit(admission) => {
+                return Ok(AttemptResult::Readmit { admission })
+            }
+            reauthorization::Qualified::Send(token) => Some(token),
+            reauthorization::Qualified::Original => None,
+        }
+    } else {
+        None
+    };
+    let retirement = CredentialRetirement::from(effects);
+    let mut receipts = Vec::with_capacity(targets.len());
+    for target in targets {
+        let key = row.effect_key("revoke", &digest(target)?);
+        match retirement
+            .retire_with(
+                &row.owner_id,
+                target,
+                key.as_ref(),
+                qualified.as_ref(),
+                current,
+            )
+            .await
+        {
+            Ok(receipt) => receipts.push(receipt),
+            Err(Retry(AttemptError::ReauthorizationRequired))
+                if !effects.reauthorization_recovery =>
+            {
+                return Ok(hold)
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(AttemptResult::Settled {
+        evidence_id: digest(&receipts)?,
+    })
+}
+
+mod reauthorization;
+
+fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialFailure> {
+    layer3_adapter::provider_request_digest(&value)
+        .map_err(|_| CredentialFailure::Permanent(AttemptError::InvalidPayload))
+}
+
 impl CredentialRetirement<'_> {
     /// Called after the durable debt claim commits. The worker owns the
     /// guarded publication and the retry schedule for the returned disposition.
+    /// The worker always retires through `retire_with`; this entry without a
+    /// qualified token remains for direct effect tests.
+    #[cfg(test)]
     pub(crate) async fn retire_credential(
         &self,
         owner: &SubjectId,
         target: &CredentialTarget,
         effect_key: Option<&DerivedOpKey>,
+        is_current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<String, CredentialFailure> {
+        self.retire_with(owner, target, effect_key, None, is_current)
+            .await
+    }
+
+    /// Retire one target, sending with a reauthorization-qualified token
+    /// when one was admitted under the live claim.
+    async fn retire_with(
+        &self,
+        owner: &SubjectId,
+        target: &CredentialTarget,
+        effect_key: Option<&DerivedOpKey>,
+        qualified: Option<&SecretValue>,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<String, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Permanent, Retry};
@@ -142,12 +229,15 @@ impl CredentialRetirement<'_> {
         if !is_current() {
             return Err(CustodyLost);
         }
-        let grant = self
-            .grants
-            .token_for(owner)
-            .await
-            .map_err(|_| Retry(AttemptError::Unavailable))?
-            .ok_or(Retry(AttemptError::ReauthorizationRequired))?;
+        let grant = match qualified {
+            Some(token) => token.clone(),
+            None => self
+                .grants
+                .token_for(owner)
+                .await
+                .map_err(|_| Retry(AttemptError::Unavailable))?
+                .ok_or(Retry(AttemptError::ReauthorizationRequired))?,
+        };
         if !is_current() {
             return Err(CustodyLost);
         }
@@ -293,6 +383,7 @@ impl CredentialRetirement<'_> {
         Ok(issued)
     }
 
+    /// Delete one exact key, then settle only from the owner's raw inventory.
     async fn revoke_key(
         &self,
         key: &str,
@@ -301,27 +392,27 @@ impl CredentialRetirement<'_> {
     ) -> Result<DirectDisposition, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Retry};
 
-        match self.issuer.revoke(key, grant.expose()).await {
-            Ok(()) => Ok(DirectDisposition::Revoked),
-            // A replay after the original deletion, or a key the owner no
-            // longer holds. Only the owner's complete listing proves absence.
-            Err(KeyIssuerError::Refused(404)) => {
-                if !is_current() {
-                    return Err(CustodyLost);
-                }
-                if self
-                    .owned_keys(grant)
-                    .await?
-                    .iter()
-                    .any(|owned| owned.id == key)
-                {
-                    Err(Retry(AttemptError::Unavailable))
-                } else {
-                    Ok(DirectDisposition::Absent)
-                }
-            }
-            Err(error) => Err(issuer_failure(error)),
+        let disposition = match self.issuer.revoke(key, grant.expose()).await {
+            Ok(()) => DirectDisposition::Revoked,
+            // A replay after the original deletion, or a key the provider no
+            // longer holds active for this owner.
+            Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
+            Err(error) => return Err(issuer_failure(error)),
+        };
+        if !is_current() {
+            return Err(CustodyLost);
         }
+        // Whatever DELETE answered, only the owner's complete raw inventory
+        // proves the exact ID absent or inactive. A rename cannot hide it.
+        let active = self
+            .issuer
+            .owner_has_active_key(key, grant.expose())
+            .await
+            .map_err(listing_failure)?;
+        if active {
+            return Err(Retry(AttemptError::Unavailable));
+        }
+        Ok(disposition)
     }
 
     /// The sorted provider key IDs of the owner's active keys named by this mint.

@@ -86,10 +86,14 @@ impl MongoSandboxStore {
             AgentStatus, AgentStopReason,
         };
 
+        let Some(reason @ (AgentStopReason::Owner | AgentStopReason::BindingRetired)) =
+            agent.requested_stop_reason.as_ref()
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
         if lease.op_kind != MajorOpKind::StopAgent
             || lease.phase != OpExecPhase::Executing
             || agent.status != AgentStatus::Stopping
-            || agent.requested_stop_reason != Some(AgentStopReason::Owner)
             || agent.conversation.active_turn.is_some()
             || parents.lineage != AgentWorkPublicationLineage::Authorized
         {
@@ -174,7 +178,7 @@ impl MongoSandboxStore {
             seq: stopped.conversation.last_seq,
             appended_at: completed_at.clone(),
             kind: AgentLogKind::Stopped {
-                reason: AgentStopReason::Owner.as_str().into(),
+                reason: reason.as_str().into(),
             },
         }];
         let mut fields = agent_replacement_fields(&stopped)?;
@@ -197,7 +201,8 @@ impl MongoSandboxStore {
         let finality = record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
         fields.insert("agent_stop_finality", &finality);
         let has_conversation = agent.conversation.conversation_id.is_some();
-        if has_conversation {
+        let retain_owner_acknowledgement = has_conversation && *reason == AgentStopReason::Owner;
+        if retain_owner_acknowledgement {
             fields.extend(
                 OwnerStopAcknowledgement::from_effect(
                     agent,
@@ -278,8 +283,7 @@ impl MongoSandboxStore {
         fence_control_lineage(self, &current, &lease.op_id, tx)
             .await
             .map_err(stop_lineage_error)?;
-        if !has_conversation {
-            // Start can lose to Stop before it acquires a conversation to retain.
+        if !retain_owner_acknowledgement {
             let outcome = transition_with_fence_where(
                 &self.agents,
                 tx,

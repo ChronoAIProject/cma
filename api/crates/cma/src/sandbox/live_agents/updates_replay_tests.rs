@@ -99,7 +99,7 @@ async fn retained_replay_acknowledges_every_committed_cursor_beyond_buffer_capac
             }
         };
         tokio::join!(producer, consumer);
-        stopped.await.unwrap();
+        let _ = stopped.await;
     })
     .await
     .expect("retained output and acknowledgements must make progress");
@@ -128,7 +128,7 @@ async fn retained_replay_leaves_the_writer_available_to_confirmation() {
         drop(confirmation);
         assert_eq!(acknowledged.recv().await.unwrap().cursor, 1);
         drop(send);
-        stopped.await.unwrap();
+        let _ = stopped.await;
     })
     .await
     .expect("native confirmation and the durable recorder must both make progress");

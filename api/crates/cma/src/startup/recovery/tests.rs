@@ -14,6 +14,45 @@ pub(super) mod mongo {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn startup_refuses_undrained_numbered_revive_without_predecessor_evidence() {
+        let fixture = Fixture::start(0, false).await;
+        let sandboxes = fixture.db.collection::<Document>("sandboxes");
+        let mut row = historical_sandbox(0);
+        row.insert("status", "reviving");
+        row.get_document_mut("record")
+            .unwrap()
+            .insert("status", "reviving");
+        row.insert(
+            "op_lease",
+            doc! {"op_id":"fixture-revive", "op_kind":"revive_sandbox", "op_fence":2_i64},
+        );
+        let id = row.get_str("_id").unwrap().to_owned();
+        sandboxes.insert_one(&row).await.unwrap();
+        let error = dependency::verify_lifecycle_schema(&fixture.db)
+            .await
+            .unwrap_err();
+        assert!(error.contains("Numbered Revive drain required"));
+        assert!(error.contains(&id));
+        assert_eq!(
+            sandboxes.find_one(doc! {"_id": &id}).await.unwrap(),
+            Some(row)
+        );
+        // Simulate the old worker completing the in-flight operation.
+        sandboxes
+            .update_one(
+                doc! {"_id": &id},
+                doc! {"$set":{"status":"paused", "record.status":"paused"}},
+            )
+            .await
+            .unwrap();
+        dependency::verify_lifecycle_schema(&fixture.db)
+            .await
+            .unwrap();
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn generated_runtime_role_controls_readiness_in_both_authority_modes() {
         mongo_regressions::generated_runtime_role_controls_readiness_in_both_authority_modes()
             .await;

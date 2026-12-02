@@ -24,6 +24,7 @@ use mongodb::{
 };
 
 mod debt;
+pub(in crate::store) mod grace;
 use debt::supplemental_key;
 pub(in crate::store) use debt::{supplemental_debt_key, SUPPLEMENT};
 pub(in crate::store) const SUPPLEMENT_KEYS: &str = "retirement_credential_supplement_keys";

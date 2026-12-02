@@ -1,11 +1,9 @@
+use super::*;
 use crate::sandbox::{SandboxOrigin, SandboxStatus};
 use async_trait::async_trait;
 
-use super::*;
-
 #[macro_use]
 mod macros;
-
 mod admission;
 mod agent_admission;
 #[cfg(test)]
@@ -22,6 +20,7 @@ mod agent_conversation;
 #[cfg(test)]
 mod agent_conversation_tests;
 mod agent_lifecycle;
+use agent_lifecycle::startup::observation;
 pub(super) use agent_lifecycle::startup::MemoryAgentStartup;
 #[cfg(test)]
 mod agent_lifecycle_tests;
@@ -427,13 +426,13 @@ impl AgentStore for InMemorySandboxStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        Ok(self.lock().agents.get(id).cloned())
+        Ok(observation::get_agent(&self.lock(), id))
     }
 
     async fn save_agent(
         &self,
         expected_revision: u64,
-        agent: Agent,
+        mut agent: Agent,
     ) -> Result<(), SandboxStoreError> {
         let id = agent.id.clone();
         let mut state = self.lock();
@@ -453,6 +452,7 @@ impl AgentStore for InMemorySandboxStore {
             .work
             .validate_resolved_skills(&agent.profile.content.skills)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        observation::strip_observed_lease(&state, current, &mut agent)?;
         save_record!(state, agents, id, expected_revision, agent)
     }
 

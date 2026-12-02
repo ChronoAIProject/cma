@@ -1,22 +1,26 @@
 use super::*;
-use layer2_core::sandbox::SandboxHome;
+use layer2_core::sandbox::{store::SandboxStore, SandboxHome};
 use layer3_adapter::agent_sandbox::*;
-use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation};
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
 };
 
 #[path = "native_pool_test_backend.rs"]
 mod backend;
+use backend::Backend;
+#[path = "native_pool_outbox_fixture.rs"]
+mod outbox_fixture;
 
 #[path = "native_prepared_tests.rs"]
 mod native_prepared_tests;
 pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
 
 pub(super) struct Pools {
-    store: Arc<InMemorySandboxStore>,
+    store: Arc<dyn SandboxStore>,
     claim: Mutex<Option<NativePoolClaim>>,
     disk: Mutex<Option<HomeVolumeAttachment>>,
+    outbox_debt: std::sync::OnceLock<outbox_fixture::HomeDebt>,
     failures: Mutex<VecDeque<&'static str>>,
     calls: Mutex<Vec<&'static str>>,
     released_selections: Option<Mutex<Vec<String>>>,
@@ -165,6 +169,16 @@ impl NativePoolControl for Pools {
         }
         Ok(claim)
     }
+    async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> layer3_adapter::Result<NativePoolClaim> {
+        let expected =
+            layer2_core::DeterministicKeyTree::runtime_allocation_name(&request.home.sandbox_id);
+        assert_eq!(allocation_key, expected);
+        self.claim(request).await
+    }
     async fn observe_claim(
         &self,
         original: &NativePoolClaim,
@@ -218,22 +232,7 @@ impl NativePoolControl for Pools {
         if let Some(error) = self.adopt_error.lock().unwrap().take() {
             return Err(error);
         }
-        let disk = HomeVolumeAttachment {
-            request: original.request.home.clone(),
-            receipt: HomeVolumeReceipt {
-                native_authority: original.request.home.policy.is_native_vct().then(|| {
-                    Box::new(NativePoolHomeOrigin {
-                        claim: original.clone(),
-                        sandbox_uid: "member-uid".into(),
-                        pvc_uid: "pvc-uid".into(),
-                    })
-                }),
-                volume_id: original.request.home.volume_id.clone(),
-                request_sha256: original.request.home.computed_sha256(),
-                storage_reference: "home-warm-member".into(),
-                storage_generation: "pvc-uid".into(),
-            },
-        };
+        let disk = attachment_for_claim(original);
         *self.disk.lock().unwrap() = Some(disk.clone());
         self.lose("adopt")?;
         Ok(disk)
@@ -242,6 +241,9 @@ impl NativePoolControl for Pools {
         &self,
         original: &NativePoolCleanup,
     ) -> layer3_adapter::Result<NativePoolCleanup> {
+        if self.outbox_debt.get().is_some() {
+            return self.plan_outbox_cleanup(original);
+        }
         let mut next = original.clone();
         if let Some(claim) = self.claim.lock().unwrap().clone() {
             assert_eq!(claim.request, original.request);
@@ -261,6 +263,9 @@ impl NativePoolControl for Pools {
         Ok(next)
     }
     async fn cleanup(&self, original: &NativePoolCleanup) -> layer3_adapter::Result<()> {
+        if let Some(debt) = self.outbox_debt.get() {
+            return self.clean_checkpointed_home(debt, original).await;
+        }
         assert_eq!(
             self.home(&original.request.home)
                 .await
@@ -279,6 +284,16 @@ impl NativePoolControl for Pools {
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for Pools {
+    async fn confirm_allocation_absent(
+        &self,
+        home: &HomeVolumeAttachment,
+    ) -> layer3_adapter::Result<()> {
+        let debt = self.outbox_debt.get().ok_or_else(|| {
+            AdapterError::Unsupported("exact allocation absence is unavailable".into())
+        })?;
+        self.confirm_checkpointed_home_absent(debt, home).await
+    }
+
     fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
         Some(
             layer3_adapter::HomeVolumeScope::from_authority(
@@ -322,10 +337,23 @@ impl HomeVolumeStore for Pools {
     }
 }
 
-#[derive(Clone)]
-struct Backend {
-    pools: Arc<Pools>,
-    backend: InMemoryHostedBackend,
+fn attachment_for_claim(original: &NativePoolClaim) -> HomeVolumeAttachment {
+    HomeVolumeAttachment {
+        request: original.request.home.clone(),
+        receipt: HomeVolumeReceipt {
+            native_authority: original.request.home.policy.is_native_vct().then(|| {
+                Box::new(NativePoolHomeOrigin {
+                    claim: original.clone(),
+                    sandbox_uid: "member-uid".into(),
+                    pvc_uid: "pvc-uid".into(),
+                })
+            }),
+            volume_id: original.request.home.volume_id.clone(),
+            request_sha256: original.request.home.computed_sha256(),
+            storage_reference: "home-warm-member".into(),
+            storage_generation: "pvc-uid".into(),
+        },
+    }
 }
 
 fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
@@ -373,10 +401,18 @@ fn worker_with_config(
 }
 
 pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
+    pools_with_store(harness.store.clone(), failures)
+}
+
+pub(super) fn pools_with_store(
+    store: Arc<dyn SandboxStore>,
+    failures: &[&'static str],
+) -> Arc<Pools> {
     Arc::new(Pools {
-        store: harness.store.clone(),
+        store,
         claim: Mutex::new(None),
         disk: Mutex::new(None),
+        outbox_debt: std::sync::OnceLock::new(),
         failures: Mutex::new(failures.iter().copied().collect()),
         calls: Mutex::new(vec![]),
         released_selections: None,

@@ -71,6 +71,7 @@ impl RunningOutbox {
                     grants: Arc::new(Tokens),
                     exact_keys,
                     settlement: CredentialSettlement::Receipts,
+                    reauthorization_recovery: true,
                 }),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),

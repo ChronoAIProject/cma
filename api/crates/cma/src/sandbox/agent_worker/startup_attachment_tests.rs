@@ -285,6 +285,12 @@ async fn fixture(
     .unwrap();
     assert_eq!(lease.op_fence, 1);
     agent.hydrate_operation_lease(Some(lease));
+    agent.work.lease = Some(layer2_core::sandbox::AgentWorkLease {
+        holder: HOLDER.into(),
+        fence: 1,
+        expires_at: rfc3339_at(now + Duration::from_secs(60)),
+    });
+    agent.work.next_fence = 2;
     agent.work.original_open = Some(
         layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt::new(
             open.operation_id,

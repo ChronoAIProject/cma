@@ -33,33 +33,7 @@ struct Fixture {
 impl Fixture {
     async fn new(removing: bool) -> Self {
         let (client, name, _) = database("numbered_workspace_guard").await;
-        let selectors = Arc::new(Mutex::new(Vec::new()));
-        let observed = selectors.clone();
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-        let mut options = ClientOptions::parse(uri).await.unwrap();
-        options.command_event_handler = Some(EventHandler::callback(move |event| {
-            let CommandEvent::Started(event) = event else {
-                return;
-            };
-            let command = event.command;
-            let selector = if command.get_str("update").ok() == Some("workspaces") {
-                command
-                    .get_array("updates")
-                    .ok()
-                    .and_then(|updates| updates.first())
-                    .and_then(Bson::as_document)
-                    .and_then(|update| update.get_document("q").ok())
-            } else if command.get_str("findAndModify").ok() == Some("workspaces") {
-                command.get_document("query").ok()
-            } else {
-                None
-            };
-            if let Some(selector) = selector {
-                observed.lock().unwrap().push(selector.clone());
-            }
-        }));
-        let traced = Client::with_options(options).unwrap();
-        let store = MongoSandboxStore::open(&traced, &name).await.unwrap();
+        let (store, selectors) = observe_workspace_writes(&name).await;
         let mut parent = sandbox(
             "sbx_guarded",
             "owner",
@@ -216,31 +190,77 @@ impl Fixture {
     }
 
     fn assert_selector(&self, expected: &ActiveOpLease, extra: &str) {
-        let captured = self.selectors.lock().unwrap();
-        assert_eq!(captured.len(), 1, "{captured:?}");
-        let selector = &captured[0];
-        assert_eq!(selector.get_str("_id").unwrap(), self.claimed.id.as_str());
-        assert_eq!(
-            selector.get_i64("op_lease.op_fence").unwrap(),
-            i64::try_from(expected.op_fence).unwrap()
+        assert_workspace_write_selector(
+            &self.selectors.lock().unwrap(),
+            &self.claimed,
+            expected,
+            extra,
         );
-        assert_eq!(
-            selector.get_document("$expr").unwrap(),
-            &doc! {"$and": [
-                {"$eq": [{"$type": "$status"}, "string"]},
-                {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
-            ]}
-        );
-        let predicates = selector.get_array("$and").unwrap();
-        assert!(predicates.contains(&Bson::Document(doc! {"status": self.claimed.status.name()})));
-        assert!(predicates
-            .iter()
-            .any(|predicate| predicate.to_string().contains(extra)));
     }
 
     async fn drop_database(self) {
         self.client.database(&self.name).drop().await.unwrap();
     }
+}
+
+pub(super) async fn observe_workspace_writes(
+    name: &str,
+) -> (MongoSandboxStore, Arc<Mutex<Vec<Document>>>) {
+    let selectors = Arc::new(Mutex::new(Vec::new()));
+    let observed = selectors.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let CommandEvent::Started(event) = event else {
+            return;
+        };
+        let command = event.command;
+        let selector = if command.get_str("update").ok() == Some("workspaces") {
+            command
+                .get_array("updates")
+                .ok()
+                .and_then(|updates| updates.first())
+                .and_then(Bson::as_document)
+                .and_then(|update| update.get_document("q").ok())
+        } else if command.get_str("findAndModify").ok() == Some("workspaces") {
+            command.get_document("query").ok()
+        } else {
+            None
+        };
+        if let Some(selector) = selector {
+            observed.lock().unwrap().push(selector.clone());
+        }
+    }));
+    let traced = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&traced, name).await.unwrap();
+    (store, selectors)
+}
+
+pub(super) fn assert_workspace_write_selector(
+    captured: &[Document],
+    claimed: &Workspace,
+    expected: &ActiveOpLease,
+    extra: &str,
+) {
+    assert_eq!(captured.len(), 1, "{captured:?}");
+    let selector = &captured[0];
+    assert_eq!(selector.get_str("_id").unwrap(), claimed.id.as_str());
+    assert_eq!(
+        selector.get_i64("op_lease.op_fence").unwrap(),
+        i64::try_from(expected.op_fence).unwrap()
+    );
+    assert_eq!(
+        selector.get_document("$expr").unwrap(),
+        &doc! {"$and": [
+            {"$eq": [{"$type": "$status"}, "string"]},
+            {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+        ]}
+    );
+    let predicates = selector.get_array("$and").unwrap();
+    assert!(predicates.contains(&Bson::Document(doc! {"status": claimed.status.name()})));
+    assert!(predicates
+        .iter()
+        .any(|predicate| predicate.to_string().contains(extra)));
 }
 
 async fn read(rows: &Collection<Document>, id: &str) -> Document {

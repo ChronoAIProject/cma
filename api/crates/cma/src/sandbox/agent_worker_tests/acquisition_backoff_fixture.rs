@@ -232,7 +232,7 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
-        _: Option<&[layer2_core::sandbox::ResolvedAgentSkill]>,
+        resolved_skills: Option<&[layer2_core::sandbox::ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
@@ -242,7 +242,8 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
             provenance.originating_fence,
             self.claim.lease.originating_fence()
         );
-        self.store.pin_startup_open(self.claim, payload)?;
+        self.store
+            .pin_startup_open_with_skills(self.claim, payload, resolved_skills)?;
         Ok(Confirmed::Applied(()))
     }
 
