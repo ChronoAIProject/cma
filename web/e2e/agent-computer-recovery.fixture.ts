@@ -152,7 +152,7 @@ export class ComputerRecovery {
         configurable: true,
         get: () => (value ? 'hidden' : 'visible'),
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, hidden);
   }
 
