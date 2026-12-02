@@ -88,6 +88,41 @@ impl ResourceAccessStore for ContractBindings {
 
 #[async_trait]
 impl BindingStore for ContractBindings {
+    async fn inspect_profile_transfer(
+        &self,
+        target: ProfileTransferTarget<'_>,
+        manager: &SubjectId,
+        enabled: bool,
+    ) -> Result<(), BindingError> {
+        assert!(enabled);
+        if manager.as_str() != "manager"
+            || target.source_binding_id != "binding-source"
+            || target.destination_binding_id != "binding-successor"
+        {
+            return Err(BindingError::NotFound);
+        }
+        assert_eq!(target.conversation_id, "conversation-contract");
+        assert_eq!(target.expected_agent_id.as_str(), "agt_original");
+        assert_eq!(target.expected_generation, 1);
+        assert_eq!(target.expected_incarnation, 0);
+        assert_eq!(
+            target.owner,
+            &ResourceOwner::Person {
+                subject: SubjectId::new("owner")
+            }
+        );
+        match self.transfer {
+            TransferOutcome::Reserved => Ok(()),
+            TransferOutcome::Missing => Err(BindingError::NotFound),
+            TransferOutcome::Conflict => Err(BindingError::ResetRefused(
+                "partition_reset_destination_exists",
+            )),
+            TransferOutcome::Unavailable => Err(BindingError::Unavailable(
+                "fixture store unavailable".into(),
+            )),
+        }
+    }
+
     async fn transfer_profile_conversation(
         &self,
         request: ProfileTransferRequest,

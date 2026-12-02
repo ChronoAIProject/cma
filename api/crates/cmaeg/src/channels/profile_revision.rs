@@ -34,6 +34,7 @@ pub(crate) fn configure(config: &crate::Config, state: &mut ManagementState) -> 
         );
     }
     state.profile_revisions_enabled = config.profile_revisions_enabled;
+    state.profile_transfer_advice_enabled = config.profile_transfer_advice_enabled;
     state
         .resolver
         .require_current_profile_reads(config.profile_revisions_enabled);

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 354,
+  "openapi_operations": 355,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -3759,6 +3759,11 @@
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/bindings/inspection.rs# Owner profile drift inspection preserves a provisioning unknown result.",
       "required_problems": ["not_authenticated", "forbidden", "binding_not_found"]
+    },
+    "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/bindings/reset.rs# Read-only eligibility requires authority over both bindings.",
+      "required_problems": ["not_authenticated", "forbidden", "invalid_binding", "binding_not_found", "partition_reset_destination_exists", "binding_unavailable"]
     },
     "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfers": {
       "classification": "openapi",

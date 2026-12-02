@@ -1,0 +1,54 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED",
+      "key": "CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {
+        "literal": false
+      },
+      "definition": {
+        "path": "api/crates/cmaeg/src/effective_config/flags.rs",
+        "symbol": "CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED"
+      },
+      "read_sites": [
+        {
+          "path": "api/crates/cmaeg/src/config/load.rs",
+          "symbol": "from_env"
+        },
+        {
+          "path": "api/crates/cmaeg/src/effective_config/flags.rs",
+          "symbol": "CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED"
+        }
+      ],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": [
+        false,
+        true
+      ],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [
+        1323
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [
+          "eg-flag"
+        ],
+        "boundary": "read"
+      },
+      "status": "active"
+    }
+  ]
+}

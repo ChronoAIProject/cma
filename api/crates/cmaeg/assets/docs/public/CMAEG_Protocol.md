@@ -1055,10 +1055,10 @@ The top-level `reset_advice` object contains `eligible` and a nullable `reason`.
 server's read-only reset eligibility checks. When `eligible` is false, `reason`
 is a partition reset refusal code, such as `partition_reset_disabled`,
 `partition_reset_cleanup_pending`, or `partition_reset_parents_unavailable`.
-`partition_reset_eligibility_unknown` covers unavailable advice and operations
-whose eligibility cannot be determined from the source mapping, including
-profile transfers. The reset request checks the Channel version, current
-authority, and admission conditions again.
+`partition_reset_eligibility_unknown` covers unavailable or inconclusive advice.
+When cross-profile advice is enabled, CMA checks both bindings and the exact
+partition before advising that a reset is eligible. The reset request checks
+the Channel version, current authority, and admission conditions again.
 An `existing_agent` target resolves its canonical shared conversation alias.
 Inspection never reserves, recreates, deletes, or rebinds an Agent. A 404 can
 mean no mapping exists in the current binding generation. Provider managers

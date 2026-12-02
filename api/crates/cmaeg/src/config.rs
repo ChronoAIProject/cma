@@ -168,6 +168,7 @@ pub struct Config {
     /// Allows new thread contracts only after every reader supports them.
     pub thread_contract_writes_enabled: bool,
     pub profile_revisions_enabled: bool,
+    pub profile_transfer_advice_enabled: bool,
     pub relay_raw_verification_writes_enabled: bool,
     pub native_lark_writes_enabled: bool,
     pub native_whatsapp_groups_writes_enabled: bool,

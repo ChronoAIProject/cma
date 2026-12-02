@@ -88,6 +88,9 @@ impl Config {
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
             )?,
+            profile_transfer_advice_enabled: routing::write_flag(
+                "CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED",
+            )?,
             native_telegram_topic_lifecycle_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
             )?,

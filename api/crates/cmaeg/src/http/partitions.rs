@@ -5,7 +5,7 @@ use super::{
 use crate::{
     auth::Creator,
     channels::management::{self, ManagementError, ManagementState},
-    providers::{ConversationInspection, ProviderError, ResetAdvice},
+    providers::{ConversationInspection, ProfileTransferInspection, ProviderError, ResetAdvice},
 };
 use axum::{
     extract::{Path, Query, State},
@@ -168,12 +168,32 @@ async fn read(
         .map_err(ManagementError::Provider)?;
     let reset_advice = if revised && !state.profile_revisions_enabled {
         ResetAdvice::blocked("partition_reset_disabled")
-    } else if reset_pending
-        || loaded.definition.mutation.is_some()
-        || selected.provider.binding_id != consumer.provider.binding_id
-    {
-        // Source advice alone cannot establish eligibility for a profile transfer.
+    } else if reset_pending || loaded.definition.mutation.is_some() {
         ResetAdvice::blocked("partition_reset_eligibility_unknown")
+    } else if selected.provider.binding_id != consumer.provider.binding_id {
+        if state.profile_transfer_advice_enabled
+            && mapping.agent_status.as_deref() == Some("deleted")
+        {
+            let result = state
+                .providers
+                .inspect_profile_transfer(
+                    &selected.provider.slug,
+                    &selected.provider.binding_id,
+                    &conversation,
+                    &ProfileTransferInspection {
+                        destination_binding_id: &consumer.provider.binding_id,
+                        expected_agent_id: &mapping.agent_id,
+                        expected_generation: mapping.generation,
+                        expected_incarnation: mapping.incarnation,
+                        owner: &creator.subject,
+                        organization: creator.organization,
+                    },
+                )
+                .await;
+            profile_transfer_advice(result)
+        } else {
+            ResetAdvice::blocked("partition_reset_eligibility_unknown")
+        }
     } else {
         reset_advice(mapping.reset_advice.take())
     };
@@ -208,6 +228,24 @@ async fn read(
         assigned_profile_digest,
         desired_profile_drift,
     })
+}
+
+fn profile_transfer_advice(result: Result<(), ProviderError>) -> ResetAdvice {
+    match result {
+        Ok(()) => ResetAdvice {
+            eligible: true,
+            reason: None,
+        },
+        Err(ProviderError::Rejected { status: 409, code })
+            if super::partition_resets::REFUSALS.contains(&code.as_str()) =>
+        {
+            ResetAdvice::blocked(&code)
+        }
+        Err(_) => {
+            tracing::debug!("Profile transfer eligibility could not be determined");
+            ResetAdvice::blocked("partition_reset_eligibility_unknown")
+        }
+    }
 }
 
 fn reset_advice(upstream: Option<ResetAdvice>) -> ResetAdvice {

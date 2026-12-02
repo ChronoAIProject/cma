@@ -96,6 +96,15 @@ impl BindingCollections {
 
 #[async_trait::async_trait]
 impl BindingStore for MongoSandboxStore {
+    async fn inspect_profile_transfer(
+        &self,
+        target: layer2_core::sandbox::binding::ProfileTransferTarget<'_>,
+        manager: &layer2_core::SubjectId,
+        enabled: bool,
+    ) -> Result<(), layer2_core::sandbox::binding::BindingError> {
+        self.check_profile_transfer(target, manager, enabled).await
+    }
+
     async fn transfer_profile_conversation(
         &self,
         request: layer2_core::sandbox::binding::ProfileTransferRequest,

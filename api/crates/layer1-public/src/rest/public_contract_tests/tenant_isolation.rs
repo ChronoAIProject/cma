@@ -6,6 +6,7 @@ use axum::http::Request;
 use layer2_core::{Authorization, Capability, SubjectId};
 use serde_json::Value;
 use tower::ServiceExt;
+const PROFILE_TRANSFER_ELIGIBILITY: &str = "binding-profile-eligibility-allowed";
 mod context;
 mod inventory;
 mod receipts;
@@ -19,7 +20,7 @@ pub(super) fn selected(case: &Case) -> bool {
     // contracts; changing only their Subject would test a mismatched context.
     if matches!(
         case.id.as_str(),
-        "terminal-unsupported" | "launch-review-stream"
+        "terminal-unsupported" | "launch-review-stream" | PROFILE_TRANSFER_ELIGIBILITY
     ) {
         return true;
     }
@@ -90,11 +91,19 @@ pub(super) async fn probe(scene: &Scenario, symbols: &Symbols, case: &Case) {
                     "isolation-foreign-tenant",
                 )));
             // A denial must depend on ownership, not missing ordinary capability.
-            request.extensions_mut().insert(Authorization::new([
-                Capability::UseOwnSandboxes,
-                Capability::CreateSandbox,
-                Capability::DeleteOwnSandbox,
-            ]));
+            let authorization = if case.id == PROFILE_TRANSFER_ELIGIBILITY {
+                Authorization::new([
+                    Capability::ManageGatewayRecords,
+                    Capability::ManageProviderBindings,
+                ])
+            } else {
+                Authorization::new([
+                    Capability::UseOwnSandboxes,
+                    Capability::CreateSandbox,
+                    Capability::DeleteOwnSandbox,
+                ])
+            };
+            request.extensions_mut().insert(authorization);
             let response = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 scene.router.clone().oneshot(request),

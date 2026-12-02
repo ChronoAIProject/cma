@@ -1,6 +1,7 @@
 import type { Dispatch } from './context.js';
 import type { AgentProvenanceInventoryOptions } from '../../agents.js';
 import type { AccessibleSandboxListOptions } from '../../sandboxes.js';
+import { requestVoid } from '../../http.js';
 
 export const resourceDispatch: Record<string, Dispatch> = {
   'POST /api/v1/sandbox-creation-outcomes/lookup': ({ client, body, options }) =>
@@ -189,6 +190,13 @@ export const resourceDispatch: Record<string, Dispatch> = {
       param('conversation_id'),
       body,
     ),
+  'POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility':
+    ({ client, fixture, body }) =>
+      requestVoid(client.config, fixture.request.path, {
+        method: 'POST',
+        expectedStatus: [204],
+        body,
+      }),
   'POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfers': ({
     client,
     param,

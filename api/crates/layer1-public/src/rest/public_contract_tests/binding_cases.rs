@@ -9,10 +9,15 @@ use tower::ServiceExt;
 mod capacity;
 
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
-    if let Some(mode) = name.strip_prefix("binding_profile_transfer_") {
+    if let Some(mode) = name
+        .strip_prefix("binding_profile_eligibility_")
+        .or_else(|| name.strip_prefix("binding_profile_transfer_"))
+    {
         use capacity::TransferOutcome;
         let outcome = match mode {
-            "reserved" | "anonymous" | "forbidden" | "invalid" => TransferOutcome::Reserved,
+            "reserved" | "anonymous" | "foreign" | "forbidden" | "invalid" => {
+                TransferOutcome::Reserved
+            }
             "missing" => TransferOutcome::Missing,
             "conflict" => TransferOutcome::Conflict,
             "unavailable" => TransferOutcome::Unavailable,
@@ -20,7 +25,11 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         };
         return Some(Scenario {
             router: capacity::profile_transfer_fixture(outcome),
-            subject: (mode != "anonymous").then_some("manager"),
+            subject: match mode {
+                "anonymous" => None,
+                "foreign" => Some("foreign-manager"),
+                _ => Some("manager"),
+            },
             authorization: if mode == "forbidden" {
                 Authorization::none()
             } else {

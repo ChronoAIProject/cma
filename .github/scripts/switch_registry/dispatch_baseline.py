@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "bd440ad2b9aac8ba921dd8f073320d5a1fff0eb57c07ef25cf6bde49b0a764df"
+LEGACY_SCOPE_DIGEST = "fe3dc482414fb924b2439672c356b01be8ecfda46c2571afdab249468b454ed6"
 
 ADAPTERS = {
     (
@@ -34,7 +34,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/activity.rs",
         "boolean",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "b627bea9f995062f70d2f6ee3d9b88f205db50d4de7e99d99769d66747c6aae3",
+    ): "fe377dd978262cdf8291a76cdae5d3b65149883f7744ced75354873e2ab3f0d2",
     (
         "api/crates/cma/src/config/creation_outcomes.rs",
         "from_lookup",
@@ -109,7 +109,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/report_views.rs",
         "boolean",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "65ec132e2867681c1254fa351d305ed0c24207c8d973853fca6fbd9b757bcafd",
+    ): "43297f974d109919fc6f908cdfb2cb2604eb675148ced4cf7f007f171488e16b",
     (
         "api/crates/cma/src/config/report_views.rs",
         "number",
@@ -159,7 +159,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/sandbox_metrics.rs",
         "value",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "3495cdf69940a6e64c97859225cc197c9619785c1de6b3170e43fd7f619192b5",
+    ): "efa0b419044c8082400e96bc094b509bc34a4cad81adae4ab093336b910e1e9a",
     (
         "api/crates/cma/src/config/staging_sandbox.rs",
         "sandbox_from_lookup",
@@ -184,7 +184,7 @@ ADAPTERS = {
         "api/crates/cma/src/producer_token.rs",
         "token",
         "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",
-    ): "8e0843591e0c4dc6fd76763e4bceb287d8939ed98d2a74d52f53838931ee77d3",
+    ): "c460b66fa2912f82a611945cc6d812b8f0c87a7538e32d656bb9be3eef425e77",
     (
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
@@ -194,12 +194,12 @@ ADAPTERS = {
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "e47b786d9fb8e0448ddcf8a70296e2cf0ca627f29879b5a9248cde18a1fb93de",
+    ): "1528b53182f9e9ca786bd1564e46bb70dafc507cc0b6cfe351eecd515a1ec7cb",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "4452c19e1ad099f28e93c074996086224f9e46550f2661a5dfd18151fb2f33e9",
+    ): "6d27f411b340eb59b224bdc5beefa7c555c5c0d1b75427522278db4a5d2c71ca",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",

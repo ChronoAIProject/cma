@@ -18,7 +18,7 @@ mod preparation_service;
 mod profile;
 mod profile_input;
 mod profile_transfer;
-pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
+pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest, ProfileTransferTarget};
 mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;

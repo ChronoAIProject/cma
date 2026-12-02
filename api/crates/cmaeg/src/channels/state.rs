@@ -54,6 +54,7 @@ pub struct ManagementState {
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub profile_revisions_enabled: bool,
+    pub(crate) profile_transfer_advice_enabled: bool,
     pub relay_raw_verification_writes_enabled: bool,
     pub native_whatsapp_groups_writes_enabled: bool,
     pub native_whatsapp_message_events_enabled: bool,
@@ -230,6 +231,7 @@ impl ManagementState {
             routed_custom_sync_enabled: false,
             custom_existing_agent_media_providers: BTreeSet::new(),
             profile_revisions_enabled: false,
+            profile_transfer_advice_enabled: false,
             relay_raw_verification_writes_enabled: false,
             native_lark_writes_enabled: false,
             native_lark_admission_enabled: false,
