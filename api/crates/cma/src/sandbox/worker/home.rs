@@ -11,6 +11,7 @@ use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::native_create::{provider_failure, retry};
 use super::support::funding_failure;
 use super::{require_sandbox_provider_placement, SandboxWorker};
+use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
@@ -83,14 +84,18 @@ impl SandboxWorker {
                 None
             };
             require_sandbox_provider_placement(ctx)?;
+            let initial_create = self
+                .initial_native_retry_class(&parent, ctx.attempt)
+                .is_some();
+            let advance = crate::sandbox::home::next_home(
+                adapter,
+                &parent.id,
+                parent.lifecycle.home.as_deref(),
+                None,
+            );
             let Some(next) = with_initial_native_home_readiness_recheck(
                 recheck_deadline,
-                crate::sandbox::home::next_home(
-                    adapter,
-                    &parent.id,
-                    parent.lifecycle.home.as_deref(),
-                    None,
-                ),
+                INITIAL_CREATE_ASSIGNMENT.scope(initial_create, advance),
             )
             .await
             .map_err(|error| self.cold_home_failure(&parent, ctx, error, started))?

@@ -125,7 +125,11 @@ impl SandboxWorker {
         PhaseBError::RetryNativeHomeAt { ready_at, class }
     }
 
-    fn initial_native_retry_class(&self, sandbox: &Sandbox, attempt: u32) -> Option<&'static str> {
+    pub(super) fn initial_native_retry_class(
+        &self,
+        sandbox: &Sandbox,
+        attempt: u32,
+    ) -> Option<&'static str> {
         (self.config.native_create_retry_enabled
             && attempt < 5
             && initial_native_home(sandbox).is_some())
