@@ -17,7 +17,12 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 
-import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
+import { emptyState, searchStatusMessage } from './documentRegistryMessages';
+import {
+  documentSearchMaxLength,
+  readLibraryFilters,
+  rememberLibraryFilters,
+} from './documentLibraryHistory';
 
 export function DocumentRegistry({
   client,
@@ -30,8 +35,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<DocumentScope>('all');
-  const [query, setQuery] = useState('');
+  const [{ scope, query }, setFilters] = useState(() => readLibraryFilters(viewer));
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
@@ -109,6 +113,10 @@ export function DocumentRegistry({
     setLoading(true);
     setError(undefined);
   };
+  const openDocument = (documentId: string) => {
+    rememberLibraryFilters(viewer, { scope, query });
+    onNavigate({ kind: 'document', documentId });
+  };
   const createDocument = async () => {
     if (
       mutation.current ||
@@ -146,7 +154,7 @@ export function DocumentRegistry({
           return;
         }
         setSaved({});
-        onNavigate({ kind: 'document', documentId: document.id });
+        openDocument(document.id);
       }
     } catch (cause) {
       if (!request.signal.aborted) {
@@ -212,7 +220,7 @@ export function DocumentRegistry({
               aria-pressed={scope === value}
               onClick={() => {
                 if (scope === value) return;
-                setScope(value);
+                setFilters({ scope: value, query });
                 resetList();
               }}
             >
@@ -226,10 +234,10 @@ export function DocumentRegistry({
           placeholder="Search artifacts"
           type="search"
           value={query}
-          maxLength={160}
+          maxLength={documentSearchMaxLength}
           onChange={(event) => {
             const value = event.target.value;
-            setQuery(value);
+            setFilters({ scope, query: value });
             if (value.trim() !== normalizedQuery) resetList();
           }}
         />
@@ -294,7 +302,7 @@ export function DocumentRegistry({
                 )
                   return;
                 event.preventDefault();
-                onNavigate({ kind: 'document', documentId: document.id });
+                openDocument(document.id);
               }}
             >
               <div className="document-card__preview" aria-hidden="true">
@@ -339,7 +347,7 @@ export function DocumentRegistry({
               size="sm"
               ref={itemRef('clear')}
               onClick={() => {
-                setQuery('');
+                setFilters({ scope, query: '' });
                 resetList();
               }}
             >
