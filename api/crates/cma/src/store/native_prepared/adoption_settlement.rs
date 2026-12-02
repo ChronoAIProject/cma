@@ -1,6 +1,7 @@
 //! Continue the receiver's fences when prepared children become ordinary owned work.
-use super::{create_corrupt, create_guarded_error, MongoSandboxStore};
+use super::super::{create_corrupt, create_guarded_error};
 use crate::store::sandbox_mongo::signed;
+use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
