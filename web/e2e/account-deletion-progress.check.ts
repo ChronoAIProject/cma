@@ -62,9 +62,34 @@ for (const { theme, width } of [
       });
     });
 
-    await page.goto('/agent-manager');
     const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
-    if (await navigation.isVisible()) await navigation.click();
+    if (width === 390) {
+      let releaseSession!: () => void;
+      const sessionGate = new Promise<void>((resolve) => {
+        releaseSession = resolve;
+      });
+      await page.route(
+        '**/auth/session',
+        async (route) => {
+          await sessionGate;
+          await route.fallback();
+        },
+        { times: 1 },
+      );
+      try {
+        const session = page.waitForRequest('**/auth/session');
+        await page.goto('/agent-manager');
+        await session;
+        await expect(navigation).toHaveCount(0);
+        const openNavigation = navigation.press('Enter');
+        releaseSession();
+        await openNavigation;
+      } finally {
+        releaseSession();
+      }
+    } else {
+      await page.goto('/agent-manager');
+    }
     await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
     await page.getByRole('menuitem', { name: 'Account deletion', exact: true }).press('Enter');
     await expect(page).toHaveURL(/\/account\/deletion$/);
