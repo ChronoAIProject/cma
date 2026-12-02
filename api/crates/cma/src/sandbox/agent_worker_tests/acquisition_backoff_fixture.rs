@@ -228,6 +228,7 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
+        _: Option<&[layer2_core::sandbox::ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
