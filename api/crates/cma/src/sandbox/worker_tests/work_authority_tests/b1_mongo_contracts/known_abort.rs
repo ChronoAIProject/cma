@@ -96,6 +96,55 @@ async fn expired_claim_retries_known_abort_once() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn sandbox_lease_renewal_retries_known_abort_at_original_fence() {
+    for command in ["update", "commitTransaction"] {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+        let mut expected_row = row(&fixture).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let renewed_at = phases
+            .server_time_ms()
+            .await
+            .unwrap()
+            .max(fixture.now_ms + 1);
+        let expected = fixture.ctx.lease.renew(renewed_at).unwrap();
+        assert!(expected.lease_until_ms > fixture.ctx.lease.lease_until_ms);
+        let before = fail_once(&fixture, command).await;
+        let outcome = phases.renew_operation_lease(&fixture.ctx, renewed_at).await;
+        assert_fault_consumed(&fixture, before).await;
+        assert_eq!(
+            outcome.unwrap(),
+            Confirmed::Applied(expected.clone()),
+            "{command}"
+        );
+        expected_row.insert("op_lease", bson::serialize_to_document(&expected).unwrap());
+        assert_single_row(&fixture, &expected_row).await;
+        let mut renewed = fixture.ctx.clone();
+        renewed.lease = expected;
+        assert_eq!(
+            fixture
+                .store
+                .read_admitted_sandbox_operation(
+                    &fixture.ctx.sandbox_id,
+                    layer2_core::sandbox_shard_id(fixture.ctx.resource_id()),
+                )
+                .await
+                .unwrap(),
+            Some(renewed)
+        );
+        assert_eq!(
+            phases
+                .renew_operation_lease(&fixture.ctx, renewed_at)
+                .await
+                .unwrap(),
+            Confirmed::Superseded
+        );
+        assert_single_row(&fixture, &expected_row).await;
+        fixture.drop_database().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn rollback_marker_retries_known_abort_once() {
     for command in ["update", "commitTransaction"] {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;

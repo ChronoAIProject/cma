@@ -111,10 +111,10 @@ impl From<TransitionOutcome> for Confirmed<()> {
 }
 
 mod operation_renewal {
-    use super::sandbox_save::operation_phase::{guarded_error, unavailable, MongoSandboxPhases};
+    use super::atomic_retire::guard_error;
+    use super::sandbox_save::operation_phase::{MongoSandboxPhases, PhaseWrite};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-    use crate::store::transaction_terminal::GuardedTerminal;
     use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
@@ -124,21 +124,18 @@ mod operation_renewal {
             ctx: &OperationContext,
             now_ms: i64,
         ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
-            let mut session = self
-                .store
-                .client
-                .start_session()
-                .await
-                .map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            let result = self.renew_in_session(ctx, now_ms, &mut session).await;
-            let Ok(Confirmed::Applied(renewed)) = result else {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return result;
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(renewed)),
-                CommitOutcome::Unknown(error) => {
+            match self
+                .run_phase_write(ctx, |phases, ctx, session| {
+                    Box::pin(phases.renew_in_session(ctx, now_ms, session))
+                })
+                .await?
+            {
+                PhaseWrite::Known(result) => Ok(result),
+                PhaseWrite::Unknown {
+                    session,
+                    error,
+                    applied: renewed,
+                } => {
                     let mut receipt = ctx.clone();
                     receipt.lease = renewed.clone();
                     let mut predicate = self.filters(&receipt, renewed.phase, true)?;
@@ -148,9 +145,6 @@ mod operation_renewal {
                         .await?;
                     Ok(Confirmed::Replayed(renewed))
                 }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
             }
         }
 
@@ -159,11 +153,11 @@ mod operation_renewal {
             ctx: &OperationContext,
             now_ms: i64,
             session: &mut mongodb::ClientSession,
-        ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
+        ) -> Result<Confirmed<ActiveOpLease>, ApplyError> {
             let collection = &self.store.sandboxes;
             match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
                 .await
-                .map_err(guarded_error)?
+                .map_err(guard_error)?
             {
                 FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
                 FenceCheck::Superseded => return Ok(Confirmed::Superseded),
@@ -172,18 +166,22 @@ mod operation_renewal {
             let Some(mut renewed) = ctx.lease.renew(now_ms) else {
                 return Ok(Confirmed::Superseded);
             };
-            let mut predicate = self.filters(ctx, renewed.phase, true)?;
+            let mut predicate = self
+                .filters(ctx, renewed.phase, true)
+                .map_err(ApplyError::Domain)?;
             predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
             let mutation = doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } };
             let mut outcome = self
-                .write_phase_where(ctx, session, predicate, mutation.clone())
+                .write_phase_where_in_session(ctx, session, predicate, mutation.clone())
                 .await?;
             if outcome == Confirmed::Superseded && renewed.phase == OpExecPhase::Executing {
                 // A concurrent R1 can preserve the lease while advancing its phase.
-                let mut rollback = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
+                let mut rollback = self
+                    .filters(ctx, OpExecPhase::FencingRollback, true)
+                    .map_err(ApplyError::Domain)?;
                 rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
                 outcome = self
-                    .write_phase_where(ctx, session, rollback, mutation)
+                    .write_phase_where_in_session(ctx, session, rollback, mutation)
                     .await?;
                 renewed.phase = OpExecPhase::FencingRollback;
             }
