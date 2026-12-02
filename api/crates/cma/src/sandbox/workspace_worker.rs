@@ -169,6 +169,14 @@ impl WorkspaceWorker {
         &self,
         workspace: &Workspace,
     ) -> Result<(Sandbox, RuntimeHandle), WorkerFailure> {
+        self.runtime_with_profile_replay(workspace, None).await
+    }
+
+    async fn runtime_with_profile_replay(
+        &self,
+        workspace: &Workspace,
+        replay_parent: Option<&Sandbox>,
+    ) -> Result<(Sandbox, RuntimeHandle), WorkerFailure> {
         let sandbox = self
             .dependencies
             .store
@@ -210,10 +218,21 @@ impl WorkspaceWorker {
                 "parent sandbox is retiring or retired",
             ));
         }
+        let ready_profile_replay = replay_parent.is_some_and(|original| {
+            workspace.profile_bootstrap_can_replay_ready(&sandbox)
+                && original.id == sandbox.id
+                && original.owner == sandbox.owner
+                && original.status == sandbox.status
+                && original.runtime == sandbox.runtime
+                && original.lifecycle.home == sandbox.lifecycle.home
+                && original.credential.key_generation == sandbox.credential.key_generation
+                && same_parent_operation(original, &sandbox)
+        });
         if sandbox.owner != workspace.owner
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || (sandbox.status != SandboxStatus::Active
-                && !workspace.profile_bootstrap_is_ready(&sandbox))
+                && !workspace.profile_bootstrap_is_ready(&sandbox)
+                && !ready_profile_replay)
             || !sandbox.credential.delivered
         {
             return Err(WorkerFailure::retryable("sandbox runtime is not ready"));

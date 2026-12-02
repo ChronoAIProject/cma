@@ -48,15 +48,17 @@ impl ProfileWorkspaceProvisioner for DurableProfileWorkspaceProvisioner {
             .map_err(|error| SandboxDependencyError::Transient(error.to_string()))?;
         let workspace = drained.workspace;
         if !drained.executed_work {
-            // A retry can find a completed or currently unclaimable child.
-            // Retain the runtime proof previously supplied by the outer worker.
-            self.worker.runtime(&workspace).await.map_err(|failure| {
-                if failure.retryable {
-                    SandboxDependencyError::Transient(failure.detail.into())
-                } else {
-                    runtime_failure(failure.class, failure.detail.into())
-                }
-            })?;
+            // A Ready replay still needs a current receiver for the same parent operation.
+            self.worker
+                .runtime_with_profile_replay(&workspace, Some(sandbox))
+                .await
+                .map_err(|failure| {
+                    if failure.retryable {
+                        SandboxDependencyError::Transient(failure.detail.into())
+                    } else {
+                        runtime_failure(failure.class, failure.detail.into())
+                    }
+                })?;
         }
         match workspace.status {
             WorkspaceStatus::Ready => Ok(()),

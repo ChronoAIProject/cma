@@ -136,6 +136,15 @@ impl Workspace {
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
+        self.status == WorkspaceStatus::Preparing && self.profile_bootstrap_has_runtime(parent)
+    }
+
+    /// Qualify a Ready profile child for read-only inspection during parent bootstrap.
+    pub fn profile_bootstrap_can_replay_ready(&self, parent: &Sandbox) -> bool {
+        self.status == WorkspaceStatus::Ready && self.profile_bootstrap_has_runtime(parent)
+    }
+
+    fn profile_bootstrap_has_runtime(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)
@@ -144,7 +153,6 @@ impl Workspace {
             _ => false,
         };
         bootstrapping
-            && self.status == WorkspaceStatus::Preparing
             && self.sandbox_id == parent.id
             && self.owner == parent.owner
             && matches!(self.origin, WorkspaceOrigin::SandboxProfile { .. })
