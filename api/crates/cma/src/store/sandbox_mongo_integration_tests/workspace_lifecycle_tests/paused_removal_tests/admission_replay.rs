@@ -7,6 +7,7 @@ use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stag
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::WorktreeId;
 
+mod materialization_tests;
 mod parent_rows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,50 +230,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         mongodb::bson::deserialize_from_bson(before.get("op_lease").unwrap().clone()).unwrap();
     assert_eq!(operation.op_kind, MajorOpKind::RemoveWorkspace);
 
-    let mut session = client.start_session().await.unwrap();
-    let (session, pausing, lease) =
-        stage_pause(&store, &mut session, &parent, "fixture-pause", &at)
-            .await
-            .unwrap();
-    assert!(matches!(
-        commit_transaction(session).await,
-        CommitOutcome::Committed
-    ));
-    let runtime = pausing.runtime.as_ref().unwrap();
-    let context = OperationContext {
-        resource: OperationResource::Sandbox,
-        sandbox_id: pausing.id.clone(),
-        lease: lease.clone(),
-        owner_epoch: 1,
-        attempt: 0,
-        runtime_generation: runtime.provision_generation.unwrap(),
-        quiescence_target: QuiescenceTarget::RetainedRuntime {
-            runtime_id: runtime.runtime_id.clone(),
-            boot_id: runtime.boot_id.clone().unwrap(),
-            home_identity: pausing
-                .retained_home_recovery()
-                .unwrap()
-                .home_identity
-                .clone(),
-        },
-    };
-    let result = store
-        .publish_retained_pause(&context, &"b".repeat(64), |current| {
-            let mut paused = current.clone();
-            paused
-                .complete_lifecycle_runtime_suspension(
-                    &lease.owner_member,
-                    lease.op_fence,
-                    at.clone(),
-                )
-                .unwrap();
-            Ok(paused)
-        })
-        .await
-        .unwrap();
-    assert!(matches!(result, Confirmed::Applied(())));
-    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
+    guarded_pause(&client, &store, &parent, &at).await;
 
     let parent_filter = doc! {"_id": parent.id.as_str()};
     if case == ReplayCase::MissingPauseFence {
@@ -423,4 +381,57 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         Some(paused_row)
     );
     client.database(&name).drop().await.unwrap();
+}
+
+async fn guarded_pause(
+    client: &mongodb::Client,
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    at: &str,
+) -> Sandbox {
+    let mut session = client.start_session().await.unwrap();
+    let (session, pausing, lease) = stage_pause(store, &mut session, parent, "fixture-pause", at)
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let runtime = pausing.runtime.as_ref().unwrap();
+    let context = OperationContext {
+        resource: OperationResource::Sandbox,
+        sandbox_id: pausing.id.clone(),
+        lease: lease.clone(),
+        owner_epoch: 1,
+        attempt: 0,
+        runtime_generation: runtime.provision_generation.unwrap(),
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: runtime.runtime_id.clone(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+            home_identity: pausing
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+        },
+    };
+    let result = store
+        .publish_retained_pause(&context, &"b".repeat(64), |current| {
+            let mut paused = current.clone();
+            paused
+                .complete_lifecycle_runtime_suspension(
+                    &lease.owner_member,
+                    lease.op_fence,
+                    at.into(),
+                )
+                .unwrap();
+            Ok(paused)
+        })
+        .await
+        .unwrap();
+    assert!(matches!(result, Confirmed::Applied(())));
+    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
+
+    paused
 }

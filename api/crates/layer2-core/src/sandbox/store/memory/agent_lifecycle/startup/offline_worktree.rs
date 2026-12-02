@@ -45,11 +45,23 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
     {
         return Err(Conflict);
     }
-    if tree.status == WorktreeStatus::Removed {
+    let already_removed = tree.status == WorktreeStatus::Removed;
+    let startup = state.agent_startup.get(&agent.id);
+    if already_removed
+        && agent.has_no_runtime_effects()
+        && never_dispatched(agent)
+        && tree.branch == format!("cma/{}", tree.name)
+        && startup.is_none_or(|startup| {
+            startup.open.is_none()
+                && startup.publication.is_none()
+                && empty_startup_journal(startup)
+                && startup.lease.as_ref().is_none_or(unclaimed_startup)
+        })
+    {
         return Ok(None);
     }
 
-    let startup = state.agent_startup.get(&agent.id).ok_or(Conflict)?;
+    let startup = startup.ok_or(Conflict)?;
     let publication = startup.publication.as_ref();
     let lease = publication
         .map(|prior| &prior.lease)
@@ -100,7 +112,7 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
             || prior.home_identity != home_identity
             || !matches!(
                 tree.status,
-                WorktreeStatus::Ready | WorktreeStatus::Removing
+                WorktreeStatus::Ready | WorktreeStatus::Removing | WorktreeStatus::Removed
             )
             || prior.ready_tree.base_commit.is_empty()
             || workspace.resolved_commit.as_ref() != Some(&tree.base_commit)
@@ -108,12 +120,12 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
         {
             return Err(Conflict);
         }
-        return Ok(Some(prior.proof.effect_key.clone()));
+        return Ok((!already_removed).then(|| prior.proof.effect_key.clone()));
     }
 
     // A pinned Open may have reached the receiver before its reply was lost.
     if let Some(key) = pinned_key {
-        return Ok(Some(key.to_owned()));
+        return Ok((!already_removed).then(|| key.to_owned()));
     }
 
     // All numbered startup dispatches pin Open before sending. The unclaimed
@@ -122,17 +134,8 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
         && tree.branch == format!("cma/{}", tree.name)
         && (tree.base_commit.is_empty()
             || workspace.resolved_commit.as_ref() == Some(&tree.base_commit))
-        && startup.receiver_epoch.is_none()
-        && lease.is_some_and(|lease| {
-            lease.owner_member == UNCLAIMED_STARTUP
-                && lease.op_fence == 1
-                && lease.originating_fence() == 1
-                && lease.phase == OpExecPhase::Executing
-        })
-        && startup
-            .first_command
-            .as_ref()
-            .is_none_or(|first| first.release_fence.is_none() && first.interruption.is_none())
+        && empty_startup_journal(startup)
+        && lease.is_some_and(unclaimed_startup)
         && never_dispatched(agent)
     {
         return Ok(None);
@@ -191,11 +194,30 @@ fn same_checkout(original: &Worktree, current: &Worktree) -> bool {
         && original.base_commit == current.base_commit
 }
 
+fn unclaimed_startup(lease: &ActiveOpLease) -> bool {
+    lease.op_kind == MajorOpKind::StartAgent
+        && !lease.op_id.is_empty()
+        && lease.owner_member == UNCLAIMED_STARTUP
+        && lease.op_fence == 1
+        && lease.originating_fence() == 1
+        && lease.phase == OpExecPhase::Executing
+}
+
+fn empty_startup_journal(startup: &MemoryAgentStartup) -> bool {
+    startup.receiver_epoch.is_none()
+        && startup
+            .first_command
+            .as_ref()
+            .is_none_or(|first| first.release_fence.is_none() && first.interruption.is_none())
+}
+
 fn never_dispatched(agent: &Agent) -> bool {
     agent.work.original_open.is_none()
         && agent.work.lease.is_none()
         && agent.work.receipts.is_empty()
         && agent.work.cleanup_debt.is_empty()
+        && agent.work.cleanup_not_before.is_none()
+        && agent.work.pre_restart_command_order.is_none()
         && agent.work.resolved_skills.is_none()
         && agent.work.warm_conversation_id.is_none()
         && agent.work.live_skills.is_empty()

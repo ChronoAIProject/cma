@@ -4,6 +4,7 @@ use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
 use crate::sandbox::store::workspace_worker::tests::workspace;
 use crate::WorkspaceProfileId;
 
+mod materialization_tests;
 mod parent_rows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,41 +243,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     assert_eq!(before.worktrees, admitted_trees);
     assert_eq!(before.lease.op_kind, MajorOpKind::RemoveWorkspace);
 
-    let lease = ActiveOpLease::successor(
-        parent.operation_lease(),
-        "fixture-pause".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-worker".into(),
-        workspace_timestamp_ms(NOW).unwrap(),
-    )
-    .unwrap();
-    let mut pausing = parent.clone();
-    pausing
-        .begin_pause(NOW.into(), None, lease.clone())
-        .unwrap();
-    store
-        .save_sandbox(parent.revision, pausing.clone())
-        .await
-        .unwrap();
-    let mut paused = pausing.clone();
-    paused
-        .complete_lifecycle_runtime_suspension(&lease.owner_member, lease.op_fence, NOW.into())
-        .unwrap();
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&pausing),
-            sandbox: paused.clone(),
-            agents: Vec::new(),
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: NOW.into(),
-            events: vec![SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Pausing,
-                to: SandboxStatus::Paused,
-            }],
-        })
-        .await
-        .unwrap();
-    assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
+    let mut paused = guarded_pause(&store, &parent, NOW).await;
 
     if case == ReplayCase::MissingPauseFence {
         paused.hydrate_operation_lease(None);
@@ -393,4 +360,42 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         .pending_workspace_removal_paths(&paused)
         .unwrap()
         .is_empty());
+}
+
+async fn guarded_pause(store: &InMemorySandboxStore, parent: &Sandbox, at: &str) -> Sandbox {
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        workspace_timestamp_ms(at).unwrap(),
+    )
+    .unwrap();
+    let mut pausing = parent.clone();
+    pausing.begin_pause(at.into(), None, lease.clone()).unwrap();
+    store
+        .save_sandbox(parent.revision, pausing.clone())
+        .await
+        .unwrap();
+    let mut paused = pausing.clone();
+    paused
+        .complete_lifecycle_runtime_suspension(&lease.owner_member, lease.op_fence, at.into())
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&pausing),
+            sandbox: paused.clone(),
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: at.into(),
+            events: vec![SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Paused,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
+
+    paused
 }
