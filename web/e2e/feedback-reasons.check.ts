@@ -188,7 +188,7 @@ for (const width of [1440, 390]) {
     await expect(inaccurate).not.toBeChecked();
     await expect(details).toHaveValue('');
     await down.click();
-    await expect(reply.getByText('Vote removed', { exact: true })).toBeVisible();
+    await expect(reply.getByRole('status', { name: 'Vote status' })).toHaveText('Vote removed');
     await screenshot('removed');
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
