@@ -352,12 +352,22 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
 
 #[tokio::test(start_paused = true)]
 async fn startup_sibling_hold_shares_one_deadline_across_agent_and_binding_reads() {
-    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    use super::super::startup_scheduling_tests::install_memory_startup;
+
+    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    h.now = SystemTime::now();
     let agent = h.admit("shared-advisory-budget", vec![]).await;
     let store = fixture::Store::new(h.store.clone());
-    let worker = runner(&h, store.clone(), None, true);
-    let _ = record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
-    store.delay_read("get_agent", 1, Duration::from_millis(100));
+    let (owners, owner) = coordinator().await;
+    owners.set_parent(agent.id.clone(), agent.sandbox_id.clone());
+    h.registry.install_ownership(owner.clone());
+    let worker = runner(&h, store.clone(), Some(owner), true);
+    install_memory_startup(&worker, h.store.clone());
+    record_hold(&h, &worker, Instant::now() + ADAPTER_INTERVAL).await;
+
+    // run_one first reads the Agent to route it. Delay the following advisory
+    // Agent read and the first advisory binding read, leaving claim storage live.
+    store.delay_read("get_agent", 2, Duration::from_millis(100));
     store.delay_read("get_sandbox", 1, Duration::from_millis(100));
     let started = Instant::now();
     assert!(
@@ -367,8 +377,8 @@ async fn startup_sibling_hold_shares_one_deadline_across_agent_and_binding_reads
             .unwrap()
     );
     assert!(started.elapsed() >= Duration::from_millis(150));
-    assert_eq!(
-        store.calls.lock().unwrap().get("claim_agent_work"),
-        Some(&1)
-    );
+    assert_eq!(h.stored(&agent.id).await.status, AgentStatus::Ready);
+    let calls = store.calls.lock().unwrap();
+    assert_eq!(calls.get("claim_agent_work"), Some(&1));
+    assert!(calls.get("get_sandbox").is_some_and(|count| *count >= 1));
 }
