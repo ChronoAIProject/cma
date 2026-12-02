@@ -16,11 +16,14 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
         .store
         .startup_lease_for_test(&agent.id)
         .expect("the admitted startup lease");
-    let mut expected = agent.clone();
-    expected.hydrate_operation_lease(Some(original_lease));
+    let expected = h.stored(&agent.id).await;
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     let waiting = h.stored(&agent.id).await;
     assert_eq!(waiting, expected);
+    assert_eq!(
+        h.store.startup_lease_for_test(&agent.id),
+        Some(original_lease)
+    );
     assert!(waiting.has_no_runtime_effects());
     fixture.ready().await;
     let claim = try_claim_memory_startup(h, &agent).await.unwrap();

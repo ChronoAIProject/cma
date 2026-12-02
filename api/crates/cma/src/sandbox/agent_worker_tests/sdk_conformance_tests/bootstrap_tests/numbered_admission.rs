@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{AgentAdmissionResult, SandboxStoreError};
 
 impl<S: FixtureStore> BootstrapHarness<S> {
     pub(super) fn admission(&self, first: Option<&str>) -> AgentAdmission {
@@ -157,7 +157,8 @@ async fn bootstrap_mongo_numbered_create_reserves_once_and_opens_only_after_read
     assert_eq!(h.workspace.resolved_commit, None);
 
     let admission = fixture.bootstrap.admission(None);
-    let admitted = h.store.admit_agent(admission).await.unwrap();
+    let admitted = h.store.admit_agent(admission.clone()).await.unwrap();
+    assert!(matches!(&admitted, AgentAdmissionResult::Created(_)));
     let agent = &admitted.creation().agent;
     let worktree = &admitted.creation().worktree;
     assert_eq!(agent.status, AgentStatus::Starting);
@@ -167,7 +168,10 @@ async fn bootstrap_mongo_numbered_create_reserves_once_and_opens_only_after_read
         agent.bootstrap_lineage(&parent, &h.workspace),
         Some(OPERATION)
     );
-    assert_eq!(fixture.bootstrap.admit(None).await.id, agent.id);
+    let replay = h.store.admit_agent(admission).await.unwrap();
+    assert!(matches!(&replay, AgentAdmissionResult::Existing(_)));
+    assert_eq!(replay.creation().agent.id, agent.id);
+    assert_eq!(replay.creation().worktree.id, worktree.id);
 
     let _owner = fixture.authority(agent).await;
     let pending = h.stored(&agent.id).await;
