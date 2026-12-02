@@ -293,205 +293,204 @@ impl MongoReconciliation {
 }
 
 pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unknowns() {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
     use layer2_core::sandbox::store::{
-        SandboxEventStore, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
-        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
-        SandboxTransactionStore, SandboxWorkerStore,
+        SandboxEventStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
+        SandboxRuntimeLossRequest, SandboxWorkerStore,
     };
     use layer2_core::sandbox::SandboxCheckpointRef;
+    use mongodb::bson::{self, doc};
 
-    let fixture = MongoReconciliation::open().await;
-    let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
-    let source = active.runtime.clone().unwrap();
-    let original_image = source.runtime_version.clone();
-    let home = active.lifecycle.home.clone().unwrap();
-    assert!(home.attachment().is_some());
-    let checkpoint = SandboxCheckpointRef::seal(
-        &layer3_adapter::CheckpointReceipt {
-            epoch: 1,
-            object_reference: "checkpoint/retained-image".into(),
-            sha256: "a".repeat(64),
-            writers: layer3_adapter::WriterState::Resumed,
-        },
-        &[],
-        active.updated_at.clone(),
-    )
-    .unwrap();
-    active.lifecycle.checkpoints.latest = Some(checkpoint.clone());
-    fixture.seed(&active).await;
-    let lost_at = layer2_core::now_rfc3339();
-    let loss = SandboxRuntimeLossRequest {
-        sandbox_id: active.id.clone(),
-        expected_revision: active.revision,
-        expected_runtime: Some(source.clone()),
-        native_retirement_finality: false,
-        retain_runtime: true,
-        interruption_cause: Default::default(),
-        observed_at: lost_at.clone(),
-    };
-    assert_eq!(
-        fixture
-            .store
-            .recover_runtime_loss(loss.clone())
-            .await
-            .unwrap(),
-        SandboxRuntimeLossOutcome::RecoveryScheduled
-    );
-    let recovering = fixture.stored(&active.id).await;
-    assert_eq!(recovering.status, SandboxStatus::Reviving);
-    assert!(recovering.runtime.is_none());
-    assert_eq!(recovering.retained_runtime_binding(), Some(&source));
-    assert_eq!(recovering.lifecycle.home.as_deref(), Some(home.as_ref()));
-    assert_eq!(
-        recovering.lifecycle.checkpoints.latest.as_ref(),
-        Some(&checkpoint)
-    );
-    assert!(recovering.retained_home_recovery().is_some());
-    assert_eq!(
-        fixture
-            .store
-            .recover_runtime_loss(loss.clone())
-            .await
-            .unwrap(),
-        SandboxRuntimeLossOutcome::Superseded
-    );
-    assert_eq!(fixture.stored(&active.id).await, recovering);
-
-    // Use the native retained-home admission boundary for the replacement boot.
-    // Its input carries the same immutable home and checkpoint as the loss result.
-    let mut paused = active.clone();
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.lifecycle.suspended_runtime = Some(Box::new(source.clone()));
-    paused.lifecycle.home_recovery = recovering.lifecycle.home_recovery.clone();
-    paused.updated_at = lost_at.clone();
-    paused.work = SandboxWorkState::settled(lost_at.clone());
-    paused.hydrate_operation_lease(None);
-
-    let historical = MongoReconciliation::open().await;
-    let mut imported = paused.clone();
-    imported.lifecycle.suspended_runtime = None;
-    historical.seed(&imported).await;
-    assert!(historical
-        .store
-        .runtime_loss_image(&imported)
-        .await
-        .unwrap()
-        .is_none());
-    let request = SandboxLifecycleCommand::revive(
-        imported.id.clone(),
-        imported.owner.clone(),
-        lost_at.clone(),
-        SandboxReviveCause::RuntimeLost,
-    );
-    let refused = historical
-        .store
-        .commit_sandbox_lifecycle_command(&imported, &request)
-        .await;
-    assert!(matches!(
-        refused,
-        Ok(SandboxLifecycleCommandResult::NotEligible(_))
-            | Err(SandboxStoreError::Conflict | SandboxStoreError::InvalidTransaction(_))
-    ));
-    let held = historical.stored(&imported.id).await;
-    assert_eq!(held, imported);
-    assert_eq!(
-        held.lifecycle.checkpoints.latest.as_ref(),
-        Some(&checkpoint)
-    );
-    assert_eq!(held.lifecycle.home.as_deref(), Some(home.as_ref()));
-    assert!(held.lifecycle.runtime_provision.is_none());
-    assert!(historical.harness.backend.requests().await.is_empty());
-    assert!(historical
-        .store
-        .sandbox_events(&imported.id, 0, 100)
-        .await
-        .unwrap()
-        .is_empty());
-    historical.close().await;
-
-    let mut native = MongoReconciliation::open().await;
+    let original_default = runtime_image();
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    assert_ne!(newer, original_image);
-    native.store = Arc::new((*native.store).clone().with_managed_runtime_version(newer));
-    native.seed(&paused).await;
-    let request = SandboxLifecycleCommand::revive(
-        paused.id.clone(),
-        paused.owner.clone(),
-        layer2_core::now_rfc3339(),
-        SandboxReviveCause::RuntimeLost,
-    );
-    let SandboxLifecycleCommandResult::Accepted(admitted) = native
-        .store
-        .commit_sandbox_lifecycle_command(&paused, &request)
-        .await
-        .unwrap()
-    else {
-        panic!("verified retained Home must admit Revive")
-    };
-    assert_eq!(
-        admitted.disposition,
-        SandboxLifecycleCommandDisposition::Scheduled
-    );
-    let ctx = native
-        .store
-        .read_admitted_sandbox_operation(
-            &paused.id,
-            layer2_core::sandbox_shard_id(paused.id.as_str()),
+    for historical in [false, true] {
+        let fixture = FencedNativeFixture::new().await;
+        let created = fixture.create().await;
+        let mut active = fixture
+            .drive(&created.id, SandboxStatus::Active, &original_default)
+            .await;
+        let source = active.runtime.clone().unwrap();
+        let original_image = source.runtime_version.clone();
+        assert_ne!(newer, original_image);
+        let home = active.lifecycle.home.clone().unwrap();
+        assert!(home.attachment().is_some());
+        let checkpoint = SandboxCheckpointRef::seal(
+            &layer3_adapter::CheckpointReceipt {
+                epoch: 1,
+                object_reference: "checkpoint/retained-image".into(),
+                sha256: "a".repeat(64),
+                writers: layer3_adapter::WriterState::Resumed,
+            },
+            &[],
+            active.updated_at.clone(),
         )
-        .await
-        .unwrap()
         .unwrap();
-    assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
-    let recovered = lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive(
-        native.store.clone(),
-        &ctx,
-        &admitted.sandbox,
-    )
-    .await;
-    assert_eq!(
-        recovered.status,
-        SandboxStatus::Active,
-        "{:?}",
-        recovered.failure
-    );
-    let replacement = recovered.runtime.as_ref().unwrap();
-    assert_eq!(replacement.runtime_id, source.runtime_id);
-    assert_ne!(replacement.boot_id, source.boot_id);
-    assert!(replacement.provision_generation > source.provision_generation);
-    assert_eq!(replacement.runtime_version, original_image);
-    assert_eq!(recovered.lifecycle.home.as_deref(), Some(home.as_ref()));
-    assert_eq!(
-        recovered.lifecycle.checkpoints.latest.as_ref(),
-        Some(&checkpoint)
-    );
-    assert_retired_boot_refused(&recovered, &source, &home);
-    let before = native
-        .store
-        .sandbox_events(&recovered.id, 0, 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        native
-            .store
-            .recover_runtime_loss(SandboxRuntimeLossRequest {
-                expected_revision: recovered.revision,
-                observed_at: layer2_core::now_rfc3339(),
-                ..loss
-            })
+        // Import the historical checkpoint into the actual numbered Create row.
+        // No runtime, operation, fence or event evidence is replaced.
+        let store = &fixture.store;
+        let id = &active.id;
+        let (_, rows, _) = store.reconciliation_collections();
+        let imported = rows.update_one(
+            doc! {"_id": active.id.as_str(), "revision": i64::try_from(active.revision).unwrap()},
+            doc! {"$set": {"record.lifecycle.checkpoints.latest": bson::serialize_to_bson(&checkpoint).unwrap()}},
+        ).await.unwrap();
+        assert_eq!(imported.matched_count, 1);
+        active.lifecycle.checkpoints.latest = Some(checkpoint.clone());
+        assert_eq!(fixture.stored(&active.id).await, active);
+        let adapter = fixture.adapter(&original_default);
+        let handle = RuntimeHandle::new(source.runtime_id.clone());
+        let old_boot = adapter.runtime_status(&handle).await.unwrap();
+        assert_eq!(source.boot_id.as_ref(), Some(&old_boot.boot_id));
+        let original_request = fixture.backend().request().await;
+        assert_eq!(original_request.image.uri, original_image);
+        fixture.backend().lose_process().await;
+        assert!(adapter.runtime_status(&handle).await.is_err());
+        let loss = SandboxRuntimeLossRequest {
+            sandbox_id: active.id.clone(),
+            expected_revision: active.revision,
+            expected_runtime: Some(source.clone()),
+            native_retirement_finality: false,
+            retain_runtime: true,
+            interruption_cause: Default::default(),
+            observed_at: layer2_core::now_rfc3339(),
+        };
+        assert_eq!(
+            store.recover_runtime_loss(loss.clone()).await.unwrap(),
+            SandboxRuntimeLossOutcome::RecoveryScheduled
+        );
+        let recovering = fixture.stored(&active.id).await;
+        assert_eq!(recovering.status, SandboxStatus::Reviving);
+        assert!(recovering.runtime.is_none());
+        assert_eq!(recovering.retained_runtime_binding(), Some(&source));
+        assert_eq!(recovering.lifecycle.home.as_deref(), Some(home.as_ref()));
+        assert_eq!(
+            recovering.lifecycle.checkpoints.latest.as_ref(),
+            Some(&checkpoint)
+        );
+        assert!(recovering.retained_home_recovery().is_some());
+        assert_eq!(
+            store.recover_runtime_loss(loss.clone()).await.unwrap(),
+            SandboxRuntimeLossOutcome::Superseded
+        );
+        assert_eq!(fixture.stored(&active.id).await, recovering);
+        let ctx = store
+            .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
             .await
-            .unwrap(),
-        SandboxRuntimeLossOutcome::Superseded
-    );
-    assert_eq!(native.stored(&recovered.id).await, recovered);
-    assert_eq!(
-        native
-            .store
-            .sandbox_events(&recovered.id, 0, 100)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
+        assert_eq!(recovering.in_flight_operation(), Some(&ctx.lease));
+        let inputs = store
+            .read_retained_revive_inputs(&ctx)
             .await
-            .unwrap(),
-        before
-    );
-    native.close().await;
-    fixture.close().await;
+            .unwrap()
+            .unwrap();
+        assert_eq!(inputs.sandbox, recovering);
+        let before_events = store.sandbox_events(id, 0, 100).await.unwrap();
+        let before_calls = fixture.backend().calls.snapshot();
+        if historical {
+            let removed = rows.update_one(
+                doc! {"_id": active.id.as_str(), "op_lease.op_id": &ctx.lease.op_id,
+                    "op_lease.op_fence": i64::try_from(ctx.lease.op_fence).unwrap()},
+                doc! {"$unset": {"record.lifecycle.suspended_runtime": "", "runtime_image": "", "runtime_loss_image": ""}},
+            ).await.unwrap();
+            assert_eq!(removed.matched_count, 1);
+            let mut imported = recovering.clone();
+            imported.lifecycle.suspended_runtime = None;
+            assert!(store.runtime_loss_image(&imported).await.unwrap().is_none());
+            let key = doc! {"_id": id.as_str()};
+            let row = rows.find_one(key.clone()).await.unwrap().unwrap();
+            let custody = Arc::new(store.create_credential_custody_fixture().await);
+            let worker = fixture.worker(&newer);
+            let refused = worker
+                .execute_retained_revive(store, &ctx, None, &custody)
+                .await;
+            assert!(matches!(
+                refused,
+                Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1)
+            ));
+            assert_eq!(rows.find_one(key).await.unwrap(), Some(row));
+            assert_eq!(fixture.backend().calls.snapshot(), before_calls);
+            assert_eq!(fixture.backend().request().await, original_request);
+            assert!(adapter.runtime_status(&handle).await.is_err());
+            let events = store.sandbox_events(id, 0, 100).await.unwrap();
+            assert_eq!(events, before_events);
+            let held = fixture.stored(&active.id).await;
+            assert_eq!(held, imported);
+            assert_eq!(
+                held.lifecycle.checkpoints.latest.as_ref(),
+                Some(&checkpoint)
+            );
+            assert_eq!(held.lifecycle.home.as_deref(), Some(home.as_ref()));
+            assert!(held.lifecycle.runtime_provision.is_none());
+        } else {
+            // Wait for the worker's real claim on the loss-issued lease.
+            let due = SystemTime::UNIX_EPOCH
+                + Duration::from_millis(u64::try_from(ctx.lease.lease_until_ms).unwrap());
+            if let Ok(delay) = due.duration_since(SystemTime::now()) {
+                tokio::time::sleep(delay + Duration::from_millis(10)).await;
+            }
+            let recovered = fixture
+                .drive(&active.id, SandboxStatus::Active, &newer)
+                .await;
+            assert_eq!(
+                recovered.status,
+                SandboxStatus::Active,
+                "{:?}",
+                recovered.failure
+            );
+            assert_eq!(recovered.operation_lease().unwrap().op_id, ctx.lease.op_id);
+            let replacement = recovered.runtime.as_ref().unwrap();
+            assert_eq!(replacement.runtime_id, source.runtime_id);
+            assert_ne!(replacement.boot_id, source.boot_id);
+            assert!(replacement.provision_generation > source.provision_generation);
+            assert_eq!(replacement.runtime_version, original_image);
+            let request = fixture.backend().request().await;
+            assert_eq!(request.image, original_request.image);
+            assert_eq!(request.volumes, original_request.volumes);
+            let effects = fixture.backend().calls.snapshot();
+            let resume_count = |calls: &[String]| {
+                calls
+                    .iter()
+                    .filter(|effect| effect.as_str() == "resume")
+                    .count()
+            };
+            assert_eq!(resume_count(&effects), resume_count(&before_calls) + 1);
+            let boot = fixture
+                .adapter(&newer)
+                .runtime_status(&handle)
+                .await
+                .unwrap();
+            assert_eq!(replacement.boot_id.as_ref(), Some(&boot.boot_id));
+            assert_eq!(replacement.provision_generation, Some(boot.generation));
+            assert_eq!(recovered.lifecycle.home.as_deref(), Some(home.as_ref()));
+            assert_eq!(
+                recovered.lifecycle.checkpoints.latest.as_ref(),
+                Some(&checkpoint)
+            );
+            assert_retired_boot_refused(&recovered, &source, &home);
+            assert!(!matches!(
+                recovered.runtime_process_matches(&old_boot),
+                Ok(true)
+            ));
+            let before = store.sandbox_events(&recovered.id, 0, 100).await.unwrap();
+            assert_eq!(
+                store
+                    .recover_runtime_loss(SandboxRuntimeLossRequest {
+                        expected_revision: recovered.revision,
+                        observed_at: layer2_core::now_rfc3339(),
+                        ..loss
+                    })
+                    .await
+                    .unwrap(),
+                SandboxRuntimeLossOutcome::Superseded
+            );
+            assert_eq!(fixture.stored(&recovered.id).await, recovered);
+            let events = store.sandbox_events(id, 0, 100).await.unwrap();
+            assert_eq!(events, before);
+            assert_eq!(fixture.backend().calls.snapshot(), effects);
+        }
+        fixture.finish().await;
+    }
 }
