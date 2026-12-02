@@ -1,7 +1,15 @@
 use super::super::harness::fenced_mongo::{Fixture, LeaseTiming};
 use super::*;
+use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
+use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore};
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::sandbox::binding::ProvidedCredential;
+use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::RuntimeBinding;
+use layer2_core::sandbox::{SandboxCredentialSource, SandboxHome};
+use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore};
 
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
@@ -15,6 +23,50 @@ pub(super) struct MongoReconciliation {
     fixture: Fixture,
     pub(super) harness: Harness,
     pub(super) store: Arc<MongoSandboxStore>,
+    homes: Arc<RetainedHomes>,
+}
+
+#[derive(Default)]
+struct RetainedHomes(Mutex<Vec<HomeVolumeAttachment>>);
+
+#[async_trait::async_trait]
+impl HomeVolumeStore for RetainedHomes {
+    fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
+        Some(
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "fixture-storage",
+                &["fixture-controller"],
+            )
+            .unwrap(),
+        )
+    }
+
+    async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    async fn prepare(&self, _: &HomeVolumeRequest) -> layer3_adapter::Result<HomeVolumeReceipt> {
+        panic!("the fixture must reuse its retained home")
+    }
+
+    async fn verify(&self, home: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
+        assert!(self.0.lock().unwrap().contains(home));
+        Ok(())
+    }
+
+    async fn remove(
+        &self,
+        _: &HomeVolumeRequest,
+        _: Option<&HomeVolumeReceipt>,
+    ) -> layer3_adapter::Result<()> {
+        panic!("reconciliation must preserve the retained home")
+    }
+}
+
+pub(super) struct PendingCreate {
+    pub(super) ctx: OperationContext,
+    pub(super) sandbox: Sandbox,
+    custody: MongoSandboxCredentialStore,
 }
 
 impl MongoReconciliation {
@@ -32,10 +84,203 @@ impl MongoReconciliation {
             fixture,
             harness,
             store,
+            homes: Arc::new(RetainedHomes::default()),
         }
     }
 
+    pub(super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = image.into();
+        Arc::new(
+            CodexAdapter::with_backend(self.harness.backend.clone(), spec)
+                .with_home_volumes(self.homes.clone()),
+        )
+    }
+
+    fn worker(&self, adapter: Arc<dyn SandboxAdapter>, image: &str) -> Arc<SandboxWorker> {
+        let dependencies = self.harness.worker_dependencies(
+            self.store.clone(),
+            adapter,
+            self.harness.credentials.clone(),
+        );
+        SandboxWorker::new(
+            dependencies,
+            SandboxWorkerConfig::new("fixture-worker", "test", image, self.harness.policy.clone()),
+        )
+    }
+
+    pub(super) async fn prepare_create(
+        &self,
+        image: &str,
+        adapter: Arc<dyn SandboxAdapter>,
+    ) -> PendingCreate {
+        let profiles =
+            MongoProfileStore::open(&self.fixture.client, &self.fixture.rows.namespace().db)
+                .await
+                .unwrap();
+        profiles
+            .seed_default_profiles(
+                &DefaultProfileSpec {
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    agent_model: "fixture-model".into(),
+                    agent_effort: layer2_core::profiles::ThinkingEffort::High,
+                },
+                ProfileCapacityBounds {
+                    min_cpu_millis: 100,
+                    max_cpu_millis: 8_000,
+                    min_memory_mib: 128,
+                    max_memory_mib: 16_384,
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        let mut sandbox = self.harness.create().await;
+        let key = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
+        sandbox.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key.sha256(),
+        };
+        sandbox.work.execution = Some(Default::default());
+        let custody = self.store.create_credential_custody_fixture().await;
+        custody
+            .insert(
+                ManagedSandboxCredentials::provided_material(
+                    &sandbox.id,
+                    &sandbox.owner,
+                    &[],
+                    &key,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let id = sandbox.id.clone();
+        let name = sandbox.name.clone();
+        self.store
+            .admit_sandbox(
+                SandboxAdmission::new(
+                    sandbox,
+                    SandboxAdmissionName::Allocate(name),
+                    10,
+                    layer2_core::now_rfc3339(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let ctx = self
+            .store
+            .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
+        assert_eq!(
+            self.store.begin_cold_create_allocation(&ctx).await.unwrap(),
+            TransitionOutcome::Applied
+        );
+        let mut sandbox = self
+            .store
+            .read_executing_create(&ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut home = SandboxHome::reserve(&id, home_tests::home_policy()).unwrap();
+        home.request.scope = Some(
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "fixture-storage",
+                &["fixture-controller"],
+            )
+            .unwrap(),
+        );
+        home.bind(HomeVolumeReceipt {
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "original-generation".into(),
+            native_authority: None,
+        })
+        .unwrap();
+        self.homes
+            .0
+            .lock()
+            .unwrap()
+            .push(home.attachment().unwrap());
+        sandbox.lifecycle.home = Some(Box::new(home));
+        let previous = sandbox.revision;
+        sandbox.revision += 1;
+        assert_eq!(
+            self.store
+                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .await
+                .unwrap(),
+            TransitionOutcome::Applied
+        );
+        let worker = self.worker(adapter.clone(), image);
+        let request = worker.cold_provision_request(&ctx, &sandbox).await.unwrap();
+        let handle = adapter.provision_runtime(&request).await.unwrap();
+        let status = adapter.runtime_status(&handle).await.unwrap();
+        assert_eq!(status.generation, ctx.runtime_generation);
+        sandbox.runtime = Some(RuntimeBinding {
+            boot_id: Some(status.boot_id),
+            runtime_id: handle.0,
+            runtime_version: request.spec.runtime_image.unwrap(),
+            provision_generation: Some(ctx.runtime_generation),
+            bound_at: layer2_core::now_rfc3339(),
+        });
+        sandbox.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+        let previous = sandbox.revision;
+        sandbox.revision += 1;
+        sandbox.updated_at = layer2_core::now_rfc3339();
+        assert_eq!(
+            self.store
+                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .await
+                .unwrap(),
+            TransitionOutcome::Applied
+        );
+        assert_eq!(self.stored(&id).await, sandbox);
+        PendingCreate {
+            ctx,
+            sandbox,
+            custody,
+        }
+    }
+
+    pub(super) async fn finish_create(
+        &self,
+        pending: PendingCreate,
+        image: &str,
+        adapter: Arc<dyn SandboxAdapter>,
+    ) -> Sandbox {
+        let worker = self.worker(adapter, image);
+        let receipt = worker
+            .execute_cold_create_in_fixture_scope(&self.store, None, &pending.custody, &pending.ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            self.store
+                .commit_cold_create(
+                    &pending.ctx,
+                    &pending.custody,
+                    receipt,
+                    &layer2_core::now_rfc3339()
+                )
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        self.stored(&pending.ctx.sandbox_id).await
+    }
+
     pub(super) async fn active(&self) -> (Sandbox, SystemTime) {
+        let (sandbox, now) = self.active_snapshot().await;
+        self.seed(&sandbox).await;
+        (sandbox, now)
+    }
+
+    pub(super) async fn active_snapshot(&self) -> (Sandbox, SystemTime) {
         let mut sandbox = self.harness.create().await;
         let now = SystemTime::now();
         let handle = self
@@ -47,6 +292,7 @@ impl MongoReconciliation {
             ))
             .await
             .unwrap();
+        let status = self.harness.adapter.runtime_status(&handle).await.unwrap();
         let material = self
             .harness
             .credentials
@@ -61,7 +307,7 @@ impl MongoReconciliation {
             runtime_id: handle.0,
             runtime_version: runtime_image(),
             provision_generation: Some(1),
-            boot_id: None,
+            boot_id: Some(status.boot_id),
             bound_at: rfc3339_at(now),
         });
         sandbox.lifecycle.runtime_generation_high_water = 1;
@@ -70,9 +316,12 @@ impl MongoReconciliation {
         sandbox.updated_at = rfc3339_at(now);
         sandbox.last_activity_at = rfc3339_at(now);
         sandbox.revision = 1;
-        self.store.create_sandbox(sandbox.clone()).await.unwrap();
-        assert_eq!(self.stored(&sandbox.id).await, sandbox);
         (sandbox, now)
+    }
+
+    pub(super) async fn seed(&self, sandbox: &Sandbox) {
+        self.store.create_sandbox(sandbox.clone()).await.unwrap();
+        assert_eq!(self.stored(&sandbox.id).await, *sandbox);
     }
 
     pub(super) async fn stored(&self, id: &SandboxId) -> Sandbox {
@@ -169,18 +418,12 @@ async fn incomplete_database_authority_cannot_reclaim_provider_only_runtimes() {
 async fn bound_runtime_with_conflicting_sandbox_identity_is_not_adopted_or_reclaimed() {
     let fixture = MongoReconciliation::open().await;
     let harness = &fixture.harness;
-    let (mut active, now) = fixture.active().await;
+    let (mut active, now) = fixture.active_snapshot().await;
     let mut spec = sandbox_spec(&active, "test").unwrap();
     spec.sandbox_id = "sbx_other".into();
     let other = harness.adapter.provision(&spec).await.unwrap();
-    let revision = active.revision;
     active.runtime.as_mut().unwrap().runtime_id = other.0.clone();
-    active.revision += 1;
-    fixture
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
+    fixture.seed(&active).await;
     assert!(fixture
         .reconciler(fresh_adapter(harness, None))
         .initialize(now)
