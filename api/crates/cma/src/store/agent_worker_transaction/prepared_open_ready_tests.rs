@@ -12,6 +12,7 @@ mod commit_acknowledgement;
 mod snapshot;
 mod startup;
 mod startup_skill;
+mod title_history;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -103,7 +104,10 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         publish(&wrong_epoch).await.unwrap(),
         AgentStartupPublication::Superseded
     );
+    let titled_at = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(1));
+    title_history::set_owner_title(&store, &claim.agent, &titled_at).await;
     publish_startup_with_lost_acknowledgement(&name, &claim, &proof, &at).await;
+    title_history::assert_ready_title(&store, &claim.agent, &titled_at).await;
     assert_eq!(
         publish(&claim).await.unwrap(),
         AgentStartupPublication::Replayed
