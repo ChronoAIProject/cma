@@ -314,7 +314,9 @@ function EventGatewayBody({
       ))}
       {welcomeError ? (
         <div className="gateway-empty">
-          <PageStatus busy={channels.busy} error={welcomeError} retry={requestRefresh} />
+          <PageHeader title="Channels unavailable">
+            <PageStatus busy={channels.busy} error={welcomeError} retry={requestRefresh} />
+          </PageHeader>
         </div>
       ) : welcome ? (
         <GatewayWelcome

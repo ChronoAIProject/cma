@@ -1,4 +1,6 @@
+import { useRef } from 'react';
 import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { ActivityConsumer, ChannelActivityFeed } from './useChannelActivity';
 
@@ -52,10 +54,13 @@ export function ActivityConnection({
   retry,
   refresh = false,
 }: Pick<ChannelActivityFeed, 'connection' | 'retry'> & { readonly refresh?: boolean }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLSpanElement>(null);
+  const { itemRef } = useFocusRecovery({ rootRef, keys: ['retry'], fallbackRef: statusRef });
   const pending = connection === 'connecting' || connection === 'reconnecting';
   return (
-    <div className="channel-activity__connection">
-      <span role="status">
+    <div className="channel-activity__connection" ref={rootRef}>
+      <span role="status" ref={statusRef} tabIndex={-1}>
         {connection === 'live'
           ? 'Live activity'
           : connection === 'connecting'
@@ -67,6 +72,7 @@ export function ActivityConnection({
       {refresh ? <p>Refresh reads the recorded activity. It does not resend messages.</p> : null}
       {refresh || connection === 'disconnected' ? (
         <Button
+          ref={itemRef('retry')}
           size="sm"
           variant={refresh ? 'primary' : 'ghost'}
           icon={<IconRefreshOutline16 />}

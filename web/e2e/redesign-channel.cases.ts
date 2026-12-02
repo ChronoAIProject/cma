@@ -336,6 +336,8 @@ export function registerRedesignChannelCases() {
     await expect.poll(() => state.reads.length).toBe(initialReads + 1);
     await expect(view.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
     await expect(view.getByText('Delivery not confirmed')).toBeVisible();
+    const details = view.getByText('Event details', { exact: true });
+    await details.focus();
     release();
     state.hold = undefined;
     const first = view.getByRole('region', { name: 'Response and delivery for Sample task' });
@@ -350,6 +352,7 @@ export function registerRedesignChannelCases() {
       view.getByText('Showing 1 recent events (up to 50; retained for 7 days).'),
     ).toBeVisible();
     await expect(view.getByText('Live activity', { exact: true })).toBeVisible();
+    await expect(details).toBeFocused();
     await page.clock.runFor(60_000);
     expect(state.reads).toHaveLength(initialReads + 1);
     expect(new Set(state.reads)).toEqual(
@@ -359,35 +362,71 @@ export function registerRedesignChannelCases() {
     expect(boundary.writes).toEqual([]);
   });
 
-  test('LOCAL Activity read refusal retains prior facts and a channel switch clears them', async ({
-    page,
-    baseURL,
-  }) => {
-    const { state, view } = await setupActivity(page, baseURL!);
-    state.status = 403;
-    await view.getByRole('button', { name: 'Refresh activity' }).click();
-    await expect(view.getByText('Live activity disconnected')).toBeVisible();
-    await expect(view.getByText('demo-event-01')).toBeVisible();
-    const afterRefusal = state.reads.length;
-    await page.clock.runFor(60_000);
-    expect(state.reads).toHaveLength(afterRefusal);
-    await page.keyboard.press('Escape');
-    await page
-      .getByRole('region', { name: 'Channels', exact: true })
-      .getByRole('treeitem', { name: /^Other team/ })
-      .click();
-    await page
-      .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Activity', exact: true })
-      .click();
-    await expect(view.getByText(/Activity records haven’t loaded/)).toBeVisible();
-    await expect(view.getByText('demo-event-01')).toHaveCount(0);
-    await expect(view.getByText(/No events recorded/)).toHaveCount(0);
-    state.status = 200;
-    state.snapshot = { ...activityPage(), items: [] };
-    await view.getByRole('button', { name: 'Refresh activity' }).click();
-    await expect(view.getByText('No events recorded in the last 7 days.')).toBeVisible();
-    expect(state.reads.at(-1)).toBe('/api/event-gateway/v1/channels/other-channel/activity/stream');
-    expect(state.writes).toEqual([]);
-  });
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1600]) {
+      test(`LOCAL Activity refresh keeps keyboard focus on refusal and recovery at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const { state, view } = await setupActivity(page, baseURL!, theme);
+        const refresh = view.getByRole('button', { name: 'Refresh activity', exact: true });
+        const connection = view.locator('.channel-activity__connection').getByRole('status');
+
+        async function refreshActivity(status: number, outcome: string) {
+          state.status = status;
+          let release!: () => void;
+          state.hold = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const reads = state.reads.length;
+          try {
+            await refresh.focus();
+            await page.keyboard.press('Enter');
+            await expect.poll(() => state.reads.length).toBe(reads + 1);
+            await expect(refresh).toBeDisabled();
+            await expect.soft(refresh).toBeFocused({ timeout: 1500 });
+            await page.keyboard.press('Enter');
+          } finally {
+            release();
+            state.hold = undefined;
+          }
+          await expect(connection).toHaveText(outcome);
+          await expect(refresh).toBeEnabled();
+          await expect.soft(refresh).toBeFocused({ timeout: 1500 });
+          expect(state.reads).toHaveLength(reads + 1);
+        }
+
+        await refreshActivity(403, 'Live activity disconnected');
+        await expect(view.getByText('demo-event-01')).toBeVisible();
+        const afterRefusal = state.reads.length;
+        await page.clock.runFor(60_000);
+        expect(state.reads).toHaveLength(afterRefusal);
+
+        await page.keyboard.press('Escape');
+        const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
+        if (await showNavigation.isVisible()) await showNavigation.click();
+        await page
+          .getByRole('region', { name: 'Channels', exact: true })
+          .getByRole('treeitem', { name: /^Other team/ })
+          .click();
+        await page
+          .getByRole('region', { name: 'Delivery map' })
+          .getByRole('button', { name: 'Activity', exact: true })
+          .click();
+        await expect(connection).toHaveText('Live activity disconnected');
+        await expect(view.getByText(/Activity records haven’t loaded/)).toBeVisible();
+        await expect(view.getByText('demo-event-01')).toHaveCount(0);
+        await expect(view.getByText(/No events recorded/)).toHaveCount(0);
+
+        state.snapshot = { ...activityPage(), items: [] };
+        await refreshActivity(200, 'Live activity');
+        await expect(view.getByText('No events recorded in the last 7 days.')).toBeVisible();
+        expect(state.reads.at(-1)).toBe(
+          '/api/event-gateway/v1/channels/other-channel/activity/stream',
+        );
+        expect(state.writes).toEqual([]);
+      });
+    }
+  }
 }
