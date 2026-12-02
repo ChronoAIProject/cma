@@ -111,6 +111,8 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
     fixture.finish().await;
 }
 
+#[path = "pause_recovery_tests.rs"]
+mod pause_recovery_tests;
 #[path = "quiescence_recovery_tests.rs"]
 mod quiescence_recovery_tests;
 
@@ -360,6 +362,8 @@ async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_r
     f.provider.backend.lose_resume.store(true, Ordering::SeqCst);
     let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
     assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
+    assert!(restored.lifecycle.paused_notice.is_none());
+    assert!(restored.lifecycle.unpublished_recovery.is_none());
     let runtime = restored.runtime.as_ref().unwrap();
     assert_eq!(
         runtime.runtime_id,

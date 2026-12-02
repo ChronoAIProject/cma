@@ -116,6 +116,7 @@ impl NativeImageUpdate {
                     }
                     next.lifecycle.home_recovery = None;
                     next.lifecycle.rollback_image = None;
+                    next.lifecycle.paused_notice = None;
                     next.transition(SandboxStatus::Active, at.clone(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     next.validate()

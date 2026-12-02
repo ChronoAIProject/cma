@@ -96,6 +96,14 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
+    pub(in crate::store) async fn record_image_update_reopen_companions(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        input: crate::store::sandbox_transactions::atomic_update::pause_handoff::ImageUpdateReopenCompanions<'_>,
+    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+        input.record(store, self.session).await
+    }
+
     pub(in crate::store) async fn stage_active_image_update(
         &mut self,
         store: &crate::store::MongoSandboxStore,
