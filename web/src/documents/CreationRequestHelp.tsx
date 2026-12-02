@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DOCS_PATHS } from '../routing/docsRoutes';
 import { BUILD_INFO } from '../shell/build';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 
 export interface CreationRequest {
@@ -43,13 +44,13 @@ export function CreationRequestHelp({
         {details}
       </pre>
       <Button onClick={() => void copyDetails()}>Copy request details</Button>
-      <p role="status">
+      <AsyncStatus as="p" live="polite">
         {copy === 'copied'
           ? 'Request details copied.'
           : copy === 'failed'
             ? 'Could not copy. Select the details above and copy them manually.'
             : ''}
-      </p>
+      </AsyncStatus>
       <a
         className="task-help-link"
         href={DOCS_PATHS['find-your-outputs']}
