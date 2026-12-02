@@ -1,7 +1,10 @@
 use super::*;
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::resource_access::{CredentialContext, CredentialSource, ResourceActor};
-use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore};
+use layer2_core::sandbox::store::{
+    AgentServiceStore, InMemorySandboxStore, SandboxServiceStore, SandboxStore,
+    WorkspaceServiceStore, WorkspaceStore,
+};
 use layer2_core::sandbox::*;
 use layer2_core::{RuntimeCapabilities, RuntimeCapability, ServiceId};
 
@@ -123,14 +126,17 @@ pub(super) fn facade_with_limit(
     )
 }
 
-pub(super) fn facade_with_resolver(
-    store: Arc<InMemorySandboxStore>,
+pub(super) fn facade_with_resolver<S>(
+    store: Arc<S>,
     profiles: Arc<crate::store::MongoProfileStore>,
     operations: Arc<MongoAgentLifecycleStore>,
     limit: u16,
     credentials: impl layer2_core::sandbox::SandboxCredentialPrerequisite + 'static,
     resolver: Arc<dyn ImageResolver>,
-) -> Arc<InlineAgentLifecycle> {
+) -> Arc<InlineAgentLifecycle>
+where
+    S: AgentServiceStore + SandboxServiceStore + WorkspaceServiceStore + 'static,
+{
     InlineAgentLifecycle::new(
         SandboxService::new(
             store.clone(),
@@ -165,6 +171,34 @@ pub(super) fn facade_with_resolver(
         None,
         None,
     )
+}
+
+pub(crate) async fn reserve_phase_c_workspace_for_test(
+    store: Arc<crate::store::MongoSandboxStore>,
+    profiles: Arc<crate::store::MongoProfileStore>,
+    database: &mongodb::Database,
+    sandbox: &Sandbox,
+    workspace: &WorkspaceProfileRef,
+    operation_id: &str,
+) -> Result<layer2_core::WorkspaceId, AgentLifecycleProvisioningError> {
+    let operations = Arc::new(MongoAgentLifecycleStore::open(database).await.unwrap());
+    let service = facade_with_resolver(
+        store,
+        profiles,
+        operations,
+        SandboxPolicy::default().max_sandboxes_per_owner,
+        FixedSandboxCredentialPrerequisite::Ready,
+        Arc::new(RetiredImageResolver),
+    );
+    service
+        .reserve_bootstrap_workspace(
+            &context(sandbox.owner.as_str()).caller,
+            &sandbox.id,
+            &SandboxProfileRef::new(sandbox.profile.id.clone(), sandbox.profile.revision),
+            workspace,
+            operation_id,
+        )
+        .await
 }
 
 pub(in crate::agent_lifecycle) async fn seed(store: &InMemorySandboxStore) -> Workspace {
