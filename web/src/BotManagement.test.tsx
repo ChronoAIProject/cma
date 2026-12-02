@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from './test/query';
+import { act, screen, waitFor } from '@testing-library/react';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { unavailableClient, type CmaWebClient } from './api/client';

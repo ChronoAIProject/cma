@@ -30,9 +30,15 @@ export function BotPage({
   return (
     <div className="bots">
       {route.kind === 'bots' ? (
-        <BotsList client={client} onNavigate={onNavigate} />
+        <BotsList client={client} viewer={viewer} onNavigate={onNavigate} />
       ) : route.kind === 'bot' ? (
-        <BotDetail key={route.botId} client={client} id={route.botId} onNavigate={onNavigate} />
+        <BotDetail
+          key={route.botId}
+          client={client}
+          viewer={viewer}
+          id={route.botId}
+          onNavigate={onNavigate}
+        />
       ) : error !== undefined ? (
         <section>
           <h1>Bot creation unavailable</h1>

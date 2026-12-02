@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { ApiError, type Bot } from '@cma/client';
+import type { Bot } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
@@ -10,15 +10,17 @@ import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { SkeletonRows } from '../ui/Skeleton';
 import { BotStatus, BotTestResult } from './BotStatus';
 import { definiteRefusal, problem, stateLabels, stateTones, type BotClient } from './model';
-import { useBotRead } from './useBotRead';
+import { useBot } from '../data/bots';
 
 type Action = 'test' | 'disable' | 'enable' | 'rotateKeys' | 'delete';
 export function BotDetail({
   client,
+  viewer,
   id,
   onNavigate,
 }: {
   readonly client: BotClient;
+  readonly viewer: string;
   readonly id: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
@@ -26,31 +28,13 @@ export function BotDetail({
   const [failure, setFailure] = useState<string>();
   const [confirm, setConfirm] = useState<'delete' | 'rotateKeys'>();
   const [uncertain, setUncertain] = useState<{ action: Action; before: Bot }>();
-  const [revision, setRevision] = useState(0);
-  const [accepted, setAccepted] = useState<Bot>();
-  const deletion = useRef(false);
+  const [deletionAttempted, setDeletionAttempted] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      // Revision changes cancel older observations after a successful command.
-      void revision;
-      try {
-        return await client.bots.get(id, { signal });
-      } catch (error) {
-        if (deletion.current && error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      }
-    },
-    [client, id, revision],
-  );
-  const current = useBotRead(read);
-  const bot =
-    current.value === undefined
-      ? current.error === undefined
-        ? accepted
-        : undefined
-      : current.value;
+  const current = useBot(viewer, client, id);
+  const deleted = deletionAttempted && current.denial?.status === 404;
+  const bot = deleted ? null : current.value;
+  const readError = deleted ? undefined : current.error;
   useDocumentTitle(bot?.name ?? 'Consumer');
   const settled =
     bot != null && bot.operation === null && ['active', 'disabled', 'failed'].includes(bot.state);
@@ -74,25 +58,22 @@ export function BotDetail({
     setBusy(action);
     setFailure(undefined);
     setUncertain(undefined);
-    if (action === 'delete') deletion.current = true;
+    if (action === 'delete') setDeletionAttempted(true);
     try {
-      if (action === 'test') {
-        const last_test = await client.bots.test(id, { signal: active.signal });
-        if (active.signal.aborted) return;
-        setAccepted({ ...bot, last_test });
-      } else {
-        const result = await client.bots[action](id, { signal: active.signal });
-        if (active.signal.aborted) return;
-        setAccepted(result);
-        if (action === 'delete') deletion.current = true;
-      }
+      const options = { signal: active.signal };
+      const result =
+        action === 'test'
+          ? { ...bot, last_test: await client.bots.test(id, options) }
+          : await client.bots[action](id, options);
+      if (active.signal.aborted) return;
+      await current.acceptCommand(result, active.signal);
+      if (active.signal.aborted) return;
       setConfirm(undefined);
-      setRevision((value) => value + 1);
     } catch (error) {
       if (active.signal.aborted) return;
       setFailure(problem(error));
       if (!definiteRefusal(error)) setUncertain({ action, before: bot });
-      else if (action === 'delete') deletion.current = false;
+      else if (action === 'delete') setDeletionAttempted(false);
     } finally {
       if (!active.signal.aborted) setBusy(undefined);
     }
@@ -123,8 +104,8 @@ export function BotDetail({
         />
       </div>
       <div className="bots__body">
-        {current.error === undefined ? null : <Alert tone="error">{current.error}</Alert>}
-        {bot === undefined && current.error === undefined ? (
+        {readError === undefined ? null : <Alert tone="error">{readError}</Alert>}
+        {bot === undefined && readError === undefined ? (
           <SkeletonRows label="Loading consumer" />
         ) : null}
         {bot !== null ? null : (
