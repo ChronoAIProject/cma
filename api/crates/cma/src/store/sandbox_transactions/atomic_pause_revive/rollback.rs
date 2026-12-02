@@ -18,8 +18,10 @@ impl MongoSandboxStore {
         &self,
         custody: &crate::store::MongoSandboxCredentialStore,
         ctx: &OperationContext,
-        proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
-        cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+        rollback: (
+            crate::sandbox::worker::fenced_timeout::QuiescenceProof,
+            crate::sandbox::worker::fenced_timeout::RollbackCause,
+        ),
         failure: layer2_core::sandbox::agent_io::CommandFailure,
         proof_sha256: &str,
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
@@ -40,6 +42,7 @@ impl MongoSandboxStore {
         {
             return Ok(Confirmed::Superseded);
         }
+        let (proof, cause) = rollback;
         let phase = OpExecPhase::FencingRollback;
         let encoded_cause = bson::serialize_to_bson(&cause)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

@@ -236,7 +236,7 @@ impl MongoSandboxStore {
                 )
                 .await?;
             }
-            changes.push((row, previous, change, segmented));
+            changes.push((row, previous, change));
         }
 
         let at = request.at;
@@ -244,9 +244,9 @@ impl MongoSandboxStore {
         let pausing = self
             .stage_retained_pause_parent(session, expected, parent, request, lease)
             .await?;
-        for (row, previous, change, segmented) in changes {
+        for (row, previous, change) in changes {
             let child_fence = self
-                .fence_paused_agent(session, row, previous, &change, lease, at, segmented)
+                .fence_paused_agent(session, row, previous, &change, lease, at)
                 .await?;
             if let Some((index, kind)) = change
                 .logs
@@ -346,11 +346,11 @@ impl MongoSandboxStore {
                 )
                 .await?;
             }
-            parked.push((row, agent, change, segmented));
+            parked.push((row, agent, change));
         }
         let session = scope.release();
-        for (row, agent, change, segmented) in parked {
-            self.fence_paused_agent(session, row, &agent, &change, lease, at, segmented)
+        for (row, agent, change) in parked {
+            self.fence_paused_agent(session, row, &agent, &change, lease, at)
                 .await?;
         }
         Ok(session)

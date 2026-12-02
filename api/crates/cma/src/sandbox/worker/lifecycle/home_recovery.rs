@@ -1,59 +1,11 @@
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{
-    AdapterError, RetainedStartupPolicyControl, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest, RuntimeStatus, RuntimeStatusRequest,
+    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
 };
 
-use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
 use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
-
-impl SandboxWorker {
-    pub(super) fn retained_startup_policy(
-        &self,
-    ) -> Result<&dyn RetainedStartupPolicyControl, WorkerFailure> {
-        self.dependencies
-            .adapter
-            .retained_startup_policy()
-            .ok_or_else(|| {
-                WorkerFailure::retryable("retained runtime startup policy is unavailable")
-            })
-    }
-
-    pub(super) async fn verify_retained_policy_readback(
-        &self,
-        handle: &RuntimeHandle,
-        transition: &layer2_core::sandbox::RetainedRuntimeTransition,
-        boot_id: &str,
-    ) -> Result<layer3_adapter::RuntimeStartupPolicyObservation, WorkerFailure> {
-        let runtime = RuntimeStatusRequest {
-            sandbox_id: transition.request.sandbox_id.to_string(),
-            generation: transition.successor_generation,
-            home_identity: transition.request.predecessor.home_identity.clone(),
-        };
-        self.retained_startup_policy()?
-            .verify_retained_startup_policy(
-                handle,
-                &layer3_adapter::RetainedStartupPolicyReadback {
-                    runtime: &runtime,
-                    boot_id,
-                    image: &transition.request.target_image,
-                    config_digest: &transition.request.target_config_digest,
-                    expectation:
-                        layer3_adapter::RetainedStartupPolicyExpectation::HistoricalJournal {
-                            enabled: transition.request.journal_recovery,
-                        },
-                },
-            )
-            .await
-            .map_err(|_| {
-                WorkerFailure::retryable(
-                    "retained runtime startup policy could not be confirmed on the admitted boot",
-                )
-            })
-    }
-}
 
 impl SandboxWorker {
     /// The dispatcher supplies the image and generation from the fenced
