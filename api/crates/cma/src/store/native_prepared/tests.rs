@@ -207,6 +207,19 @@ pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Do
     document(&record).unwrap()
 }
 
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn claimed_prepared_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture"});
+        self.claimed_create_fixture(parent, request).await
+    }
+
+    /// The Agent admits an automatic title, so its write-once owner title is unset.
+    pub(crate) async fn claimed_automatic_title_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture", "title_mode": "automatic"});
+        self.claimed_create_fixture(parent, request).await
+    }
+}
+
 fn install_receipt_digest(plan: &WarmSandboxPlan) -> String {
     use sha2::{Digest, Sha256};
 

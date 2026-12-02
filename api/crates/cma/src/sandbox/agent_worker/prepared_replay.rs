@@ -44,6 +44,15 @@ pub(in crate::sandbox) mod transfer_fixture {
 
     impl PreparedTransferFixture {
         pub(in crate::sandbox) async fn new() -> Self {
+            Self::admitted(false).await
+        }
+
+        /// The Agent admits an automatic title, so an owner title uses the write-once Set path.
+        pub(in crate::sandbox) async fn with_automatic_title() -> Self {
+            Self::admitted(true).await
+        }
+
+        async fn admitted(automatic_title: bool) -> Self {
             use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
             use layer3_adapter::wire::v4::{
                 PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
@@ -78,9 +87,15 @@ pub(in crate::sandbox) mod transfer_fixture {
             store.install_sandbox_admission_routing_fixture().unwrap();
             let custody = Arc::new(store.create_credential_custody_fixture().await);
             let provider = RoutedCredentialProvider::new(custody.clone()).await;
-            let admitted = store
-                .claimed_prepared_create_fixture(provisioning_sandbox())
-                .await;
+            let admitted = if automatic_title {
+                store
+                    .claimed_automatic_title_create_fixture(provisioning_sandbox())
+                    .await
+            } else {
+                store
+                    .claimed_prepared_create_fixture(provisioning_sandbox())
+                    .await
+            };
             let at = layer2_core::now_rfc3339();
             let operation = store
                 .stage_prepared_create_fixture(&admitted, &at, true)

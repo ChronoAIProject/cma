@@ -306,7 +306,7 @@ async fn prepared_pair_debts_recover_through_ordinary_worker_when_proof_is_unava
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effects() {
-    let fixture = Arc::new(PreparedTransferFixture::new().await);
+    let fixture = Arc::new(PreparedTransferFixture::with_automatic_title().await);
     let original = fixture.command().await;
     let receiver = fixture.receiver();
     let (resume, run) = pause_effect(&fixture, &receiver).await;

@@ -110,7 +110,7 @@ mod claim_tests {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn prepared_claim_accepts_only_the_next_claim_and_owner_startup_metadata() {
-        let fixture = PreparedTransferFixture::new().await;
+        let fixture = PreparedTransferFixture::with_automatic_title().await;
         let receiver = fixture.receiver();
         let initial = fixture.command().await;
         let agent = fixture
