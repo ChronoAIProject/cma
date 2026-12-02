@@ -262,6 +262,10 @@ export function TreeRow({
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? menuId : undefined}
+                onKeyDown={(event) => {
+                  // React Aria's row press can cancel the Options button's native click.
+                  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+                }}
                 onClick={() => {
                   setMenuFromRow(false);
                   setMenuOpen((open) => !open);
