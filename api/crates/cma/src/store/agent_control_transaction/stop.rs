@@ -376,6 +376,7 @@ pub(in crate::store) fn seal_conversation(
         _ => return Err(conflict()),
     };
     next.requested_stop_reason = reason.cloned();
+    next.fail_pending_skill_for_stop();
     next.updated_at.clone_from(at);
     next.revision = next.revision.checked_add(1).ok_or_else(conflict)?;
     next.work.settle(at.clone());
@@ -417,7 +418,6 @@ pub(in crate::store) fn seal_conversation(
             recovery_generation: first.recovery_generation,
         });
     }
-
     let logs = events
         .into_iter()
         .map(|kind| {

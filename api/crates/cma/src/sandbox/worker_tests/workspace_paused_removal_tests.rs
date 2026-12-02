@@ -15,8 +15,8 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, CreateInlineWorkspace,
-    InlineWorkspaceSource, ProvisioningExecution, SandboxHome, TypedFailure, Workspace,
-    WorkspaceService, WorkspaceServiceError, WorkspaceStatus, Worktree, WorktreeStatus,
+    InlineWorkspaceSource, ProvisioningExecution, SandboxHome, SandboxHomeRecovery, TypedFailure,
+    Workspace, WorkspaceService, WorkspaceServiceError, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::RemoveWorkspaceRequest;
@@ -244,7 +244,20 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     let active = f.parent().await;
     let mut paused = active.clone();
     paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
+    paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
+    paused.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: paused
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap(),
+        source_generation: paused.lifecycle.runtime_generation_high_water,
+        resume_pause: None,
+    }));
     paused.revision += 1;
     f.store
         .save_sandbox(active.revision, paused.clone())
@@ -368,7 +381,12 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     // Restore the original runtime binding as the input from completed Resume.
     let mut resumed = paused.clone();
     resumed.status = SandboxStatus::Active;
-    resumed.runtime = active.runtime;
+    resumed.runtime = resumed
+        .lifecycle
+        .suspended_runtime
+        .take()
+        .map(|runtime| *runtime);
+    resumed.lifecycle.home_recovery = None;
     resumed.revision += 1;
     f.store
         .save_sandbox(paused.revision, resumed)

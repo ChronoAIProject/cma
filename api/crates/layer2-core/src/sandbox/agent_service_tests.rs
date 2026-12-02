@@ -85,9 +85,18 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
         .unwrap()
         .unwrap();
     let revision = parent.revision;
+    let mut suspended = super::lifecycle_test_support::sandbox().runtime.unwrap();
+    suspended.provision_generation = Some(1);
+    suspended.boot_id = Some("a".repeat(32));
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
     parent.work = SandboxWorkState::settled(NOW.into());
+    parent.lifecycle.home = Some(Box::new(
+        super::lifecycle_test_support::retained_launch_home(&parent.id),
+    ));
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.suspended_runtime = Some(Box::new(suspended));
+    parent.lifecycle.home_recovery = parent.lifecycle.select_home_recovery().unwrap();
     parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();

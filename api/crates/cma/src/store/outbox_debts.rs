@@ -422,6 +422,7 @@ pub(crate) trait DebtWriter {
     ) -> Result<u64, WriterError>;
 }
 
+mod authority;
 mod claim_metadata;
 mod identity;
 mod quota;
@@ -430,6 +431,7 @@ mod settlement;
 mod worker;
 mod writer;
 
+pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};

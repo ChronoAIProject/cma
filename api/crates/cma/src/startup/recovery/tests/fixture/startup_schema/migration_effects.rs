@@ -141,12 +141,13 @@ async fn verify_reclamation_retry(
     let outcome: serde_json::Value = run(apply().envs(keys)).await;
     assert_eq!(outcome["outcome"], "prepared");
     assert!(quota
-        .find_one(id)
+        .find_one(id.clone())
         .await
         .unwrap()
         .unwrap()
         .get_bool("source_generations")
         .unwrap());
+    assert_eq!(quota.delete_one(id).await.unwrap().deleted_count, 1);
 }
 
 async fn assert_prewrite_refusal(

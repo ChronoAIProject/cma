@@ -1,9 +1,12 @@
 use super::*;
-use crate::store::startup_open::{resolved_skills, RESOLVED_SKILLS};
+use crate::store::startup_open::{
+    record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
+};
 use mongodb::bson::serialize_to_bson;
 
 pub(super) fn fields() -> Document {
-    doc! {"startup_open_payload": 1, "startup_open_provenance": 1, (RESOLVED_SKILLS): 1}
+    doc! {"startup_open_payload": 1, "startup_open_provenance": 1, (RESOLVED_SKILLS): 1,
+    (RECORD_SKILLS): 1, (SKILL_FAILURE): 1}
 }
 
 impl ScopedTimeout<'_> {
@@ -69,12 +72,17 @@ impl ScopedTimeout<'_> {
                 return Err(error);
             }
         };
-        if row.contains_key(RESOLVED_SKILLS) {
+        let current = record_skills(&row);
+        if current.is_some_and(|current| current != &skills) {
+            session.abort_guarded().await.map_err(write_unavailable)?;
+            return Err(SandboxStoreError::Conflict);
+        }
+        if current == Some(&skills) && row.get(RESOLVED_SKILLS) == Some(&skills) {
             return self.confirm_observation(&mut session, ()).await;
         }
-        predicate.insert(RESOLVED_SKILLS, doc! {"$exists": false});
+        predicate.insert(RECORD_SKILLS, current.cloned().unwrap_or(Bson::Null));
         let pin = doc! {"startup_open_payload": encoded_payload,
-        "startup_open_provenance": provenance, (RESOLVED_SKILLS): skills};
+        "startup_open_provenance": provenance, (RESOLVED_SKILLS): &skills, (RECORD_SKILLS): skills};
         let mut witness = pin.clone();
         witness.insert("op_lease.phase", "executing");
         self.update(

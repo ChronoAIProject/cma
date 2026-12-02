@@ -389,7 +389,17 @@ impl Sandbox {
     fn managed_reopen(&self) -> bool {
         self.managed_runtime_lane().is_some()
             && self.in_flight_operation().is_some_and(|lease| {
-                lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+                (matches!(
+                    lease.op_kind,
+                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                ) && lease.phase == OpExecPhase::Executing)
+                    || (lease.op_kind == MajorOpKind::UpdateSandboxImage
+                        && lease.phase == OpExecPhase::FencingRollback
+                        && self.runtime_update_request().is_some_and(|request| {
+                            request.started_at.is_some()
+                                && request.completed_at.is_none()
+                                && request.failure.is_some()
+                        }))
             })
             && self.runtime.as_ref().is_some_and(|binding| {
                 binding.boot_id.is_some()

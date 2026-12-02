@@ -158,9 +158,8 @@ it('uses the observed parent operation and preserves a terminal child', () => {
 
 it('shows a parked parent update as static attention', () => {
   const sandbox = {
-    status: 'rotating',
+    status: 'active',
     lifecycle: {
-      operation: { opId: 'update-operation', opKind: 'update_sandbox_image' },
       result: {
         operationId: 'update-operation',
         state: 'failed',
@@ -170,9 +169,10 @@ it('shows a parked parent update as static attention', () => {
       },
     },
   } as const;
-  expect(agentVisual({ status: 'working', sandbox })).toEqual({
-    action: 'failed',
-    label: 'Runtime update needs attention',
+  // Task presentation reports the settled parked parent as needing attention.
+  expect(agentVisual({ status: 'working', task: 'needs_attention', sandbox })).toEqual({
+    action: 'question',
+    label: 'Needs attention',
     canAnimate: false,
   });
 });

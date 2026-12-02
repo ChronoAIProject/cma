@@ -187,6 +187,13 @@ async fn prepared_connection_parent_pause_keeps_full_inspection_pending() {
     let (fixture, ready, target) = ready_connection(None).await;
     let authority = fixture.authority(&ready).await;
     fixture.detach(&authority);
+    // Pause admits a numbered Sandbox operation under lifecycle placement.
+    if fixture.store().sandbox_admission_routing().is_none() {
+        fixture
+            .store()
+            .install_sandbox_admission_routing_fixture()
+            .unwrap();
+    }
     fixture
         .store()
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(

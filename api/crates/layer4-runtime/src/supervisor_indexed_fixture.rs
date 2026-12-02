@@ -1,11 +1,5 @@
 use super::*;
 
-pub(super) fn cleanup(config: &RuntimeConfig) {
-    let _ = std::fs::remove_dir_all(&config.home);
-    let _ = std::fs::remove_dir_all(&config.checkpoint_root);
-    let _ = std::fs::remove_dir_all(&config.state_root);
-}
-
 pub(in crate::supervisor) fn fenced_v4<T>(
     supervisor: &Supervisor,
     fence: u64,
