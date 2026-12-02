@@ -7,7 +7,7 @@ use std::{
 
 use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMode};
 use cma_service_migrations::{atomic_lifecycle, Manifest, Release, Runner};
-use futures_util::{stream, TryStreamExt};
+use futures_util::{future::BoxFuture, stream, StreamExt, TryStreamExt};
 use mongodb::{
     bson::{doc, Document},
     options::ReadConcern,
@@ -187,7 +187,7 @@ impl Plan {
         {
             return Ok(false);
         }
-        let checks: Vec<_> = self
+        let checks: Vec<BoxFuture<'static, Result<()>>> = self
             .indexes
             .iter()
             .filter(|(collection, _)| required(collection))
@@ -195,16 +195,17 @@ impl Plan {
                 let database = db.clone();
                 let collection = collection.clone();
                 let models = models.clone();
-                async move {
+                let check: BoxFuture<'static, Result<()>> = Box::pin(async move {
                     cma_service_migrations::indexes(&database, &collection, models)
                         .await
                         .map_err(startup_io)
-                }
+                });
+                check
             })
             .collect();
         let indexes = cma_service_migrations::inspect(async {
-            stream::iter(checks.into_iter().map(Ok))
-                .try_buffer_unordered(12)
+            stream::iter(checks)
+                .buffer_unordered(12)
                 .try_collect::<Vec<_>>()
                 .await?;
             Ok(())

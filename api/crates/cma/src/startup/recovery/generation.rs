@@ -5,6 +5,7 @@ use crate::{
     agent_manager::{AgentManager, DrainCause},
     image_manager_retirement,
 };
+use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
 mod drain;
@@ -43,18 +44,13 @@ pub(super) async fn serve(
     #[cfg(feature = "qualification-hooks")]
     let qualification =
         qualification.map(|options| (options, cma_qualification::Registry::default()));
-    let composition = during_startup(
-        Some(&dependency),
-        observe(
-            "composition",
-            Box::pin(StartupComposition::build(
-                config,
-                #[cfg(feature = "qualification-hooks")]
-                qualification.as_ref().map(|(_, registry)| registry.clone()),
-            )),
-            |_| None,
-        ),
-    );
+    let build: BoxFuture<'_, Result<StartupComposition, String>> =
+        Box::pin(StartupComposition::build(
+            config,
+            #[cfg(feature = "qualification-hooks")]
+            qualification.as_ref().map(|(_, registry)| registry.clone()),
+        ));
+    let composition = during_startup(Some(&dependency), observe("composition", build, |_| None));
     let composition = match finish_startup(gate, None, composition).await? {
         Ok(composition) => composition,
         Err(error) => return retry_if_temporary(Some(&dependency), gate, error),
