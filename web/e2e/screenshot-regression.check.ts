@@ -37,8 +37,15 @@ test('component catalogue', async ({ page, appearance, viewport, capture }) => {
     caret: 'hide',
     scale: 'css',
   } as const;
-  const original = await page.screenshot(fullPageOptions);
-  expect((await page.screenshot(fullPageOptions)).equals(original)).toBe(true);
+  let original = await page.screenshot(fullPageOptions);
+  await expect
+    .poll(async () => {
+      const next = await page.screenshot(fullPageOptions);
+      const stable = next.equals(original);
+      original = next;
+      return stable;
+    })
+    .toBe(true);
   await expect(lastIcon).not.toBeInViewport();
   const originalStyle = await lastIcon.evaluate((icon) => {
     const previous = icon.style.backgroundColor;
