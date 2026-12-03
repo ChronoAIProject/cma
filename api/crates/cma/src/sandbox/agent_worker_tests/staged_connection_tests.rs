@@ -75,6 +75,32 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
         .await
         .unwrap()
         .input;
+    let prompt = |sequence, text: &str| ConversationInput::RecoverablePrompt {
+        content: vec![ContentBlock::from(text)],
+        prompt_id: PromptIdentity::new(
+            &target.conversation_id,
+            target.runtime_generation,
+            sequence,
+        ),
+    };
+    first_input
+        .send(prompt(1, "fixture input from overlapping Attach"))
+        .await
+        .unwrap();
+    let accepted = harness.backend.prompt_acceptances();
+    let [initial] = accepted.as_slice() else {
+        panic!("expected one prompt accepted by the overlapping Attach");
+    };
+    assert_eq!(initial.handle, harness.runtime);
+    assert_eq!(initial.slot, AgentSlot::new(ready.id.as_str()));
+    assert_eq!(initial.authority_fence, fence);
+    assert_eq!(
+        initial.prompt_id,
+        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 1)
+    );
+    assert!(
+        matches!(initial.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
+    );
 
     harness.registry.connection_ended(first.clone()).await;
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -97,29 +123,39 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
         replacement
     );
 
-    let prompt = |sequence| ConversationInput::RecoverablePrompt {
-        content: vec![ContentBlock::from("fixture input after reattach")],
-        prompt_id: PromptIdentity::new(
-            &target.conversation_id,
-            target.runtime_generation,
-            sequence,
-        ),
-    };
-    assert!(first_input.send(prompt(1)).await.is_err());
+    assert!(first_input
+        .send(prompt(2, "fixture stale input"))
+        .await
+        .is_err());
     let current_input = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &runtime_target)
         .await
         .unwrap()
         .input;
-    current_input.send(prompt(2)).await.unwrap();
+    current_input
+        .send(prompt(3, "fixture input after reattach"))
+        .await
+        .unwrap();
     let accepted = harness.backend.prompt_acceptances();
-    let [accepted] = accepted.as_slice() else {
-        panic!("expected one accepted prompt")
+    let [retained, accepted] = accepted.as_slice() else {
+        panic!("expected two accepted prompts")
     };
+    assert_eq!(retained.handle, initial.handle);
+    assert_eq!(retained.slot, initial.slot);
+    assert_eq!(retained.authority_fence, initial.authority_fence);
+    assert_eq!(retained.conversation_id, initial.conversation_id);
+    assert_eq!(retained.prompt_id, initial.prompt_id);
+    assert!(
+        matches!(retained.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
+    );
     assert_eq!(accepted.handle, harness.runtime);
+    assert_eq!(accepted.slot, AgentSlot::new(ready.id.as_str()));
     assert_eq!(accepted.authority_fence, fence);
     assert_eq!(
         accepted.prompt_id,
-        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 2)
+        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 3)
+    );
+    assert!(
+        matches!(accepted.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input after reattach")
     );
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
