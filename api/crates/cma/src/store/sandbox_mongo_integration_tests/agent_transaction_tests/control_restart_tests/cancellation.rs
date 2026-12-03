@@ -1,141 +1,61 @@
+use super::rollback::{reserve_restart_rollback, settle_restart_rollback};
 use super::*;
+use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
     agent_log_segments::{self as segments, publication, writer_gate as gate},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
 };
+use layer2_core::agent_ownership::{
+    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentRestartDispatch};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
-pub(super) async fn exercise_dispatched_teardown(
+pub(super) async fn claim_restart(
     store: &MongoSandboxStore,
-    stopped: &Agent,
-    armed: AgentRestartDispatch,
-    acceptance: &layer2_core::sandbox::store::AgentRestartAcceptance,
+    agent: &Agent,
+    member: &str,
+    epoch: u64,
     now: SystemTime,
-) {
-    use layer2_core::sandbox::store::{
-        AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentStopReceipt,
-        AgentWorkPublicationLineage, AgentWorkPublicationParents,
-    };
-    let stop = AgentStopRequest {
-        target: AgentControlTarget::from(&armed.claimed),
-        reason: AgentStopReason::Owner,
-        requested_at: armed.dispatched_at.clone(),
-    };
-    let scheduled = store
-        .schedule_agent_stop(stop.clone())
-        .await
-        .unwrap()
-        .into_agent();
-    assert_eq!(scheduled.status, AgentStatus::Restarting);
-    let restart = scheduled.operation_lease().unwrap();
-    assert_eq!(restart.op_kind, MajorOpKind::RestartAgent);
-    assert_eq!(restart.op_id, acceptance.operation_id);
-    assert_eq!(
-        restart.phase,
-        layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
-    );
-    assert_eq!(restart.op_fence, scheduled.operation_fence());
-    assert_eq!(scheduled.work.cleanup_debt, armed.claimed.work.cleanup_debt);
-    assert!(scheduled.work.lease.is_none());
-    assert!(matches!(
-        store.schedule_agent_stop(stop).await.unwrap(),
-        AgentControlResult::Existing(agent) if agent == scheduled
-    ));
-    assert_eq!(
-        store.prepare_agent_restart_dispatch(armed.clone()).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let claimed = store
-        .claim_agent_work(
-            &scheduled.id,
-            "teardown-worker",
-            armed.dispatched_at.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let teardown = store.agent_restart_teardown(&claimed).await.unwrap();
-    assert_eq!(teardown.open, armed.open);
-    assert_eq!(&teardown.acceptance, acceptance);
-    assert!(
-        claimed.work.lease.as_ref().unwrap().fence
-            > armed.claimed.work.lease.as_ref().unwrap().fence
-    );
-    let sandbox = store
-        .get_sandbox(&claimed.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace = store
-        .get_workspace(&claimed.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let worktree = store
-        .get_worktree(&claimed.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let source = acceptance.source.as_ref().unwrap();
-    let acknowledgement = AgentStopReceipt {
-        agent_id: claimed.id.clone(),
-        workspace_id: claimed.workspace_id.clone(),
-        runtime: source.stop.runtime.clone(),
-        operation_id: teardown.operation_id.clone(),
-        originating_fence: teardown.lease.originating_fence(),
-        completed_at: armed.dispatched_at.clone(),
-    };
-    let acknowledged_at = acknowledgement.completed_at.clone();
-    let publication = AgentRestartTeardownPublication {
-        claimed: claimed.clone(),
-        teardown,
-        proof: AgentRestartTeardownProof::Stopped(Box::new(acknowledgement)),
-        parents: AgentWorkPublicationParents {
-            sandbox_revision: sandbox.revision,
-            workspace_revision: workspace.revision,
-            worktree_revision: worktree.revision,
-            lineage: AgentWorkPublicationLineage::Authorized,
+) -> Agent {
+    let authority = Authority::new(
+        OwnershipToken {
+            agent_id: agent.id.clone(),
+            instance_id: member.into(),
+            epoch,
+            protocol: PROTOCOL_VERSION,
         },
-        published_at: armed.dispatched_at,
+        tokio::time::Instant::now() + Duration::from_secs(120),
+    );
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        placement_revision: 1,
     };
-    let mut incorrect = publication.clone();
-    if let AgentRestartTeardownProof::Stopped(fence) = &mut incorrect.proof {
-        fence.runtime.boot_id = "b".repeat(32);
-    }
-    assert_eq!(
-        store.publish_agent_restart_teardown(incorrect).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let observed = store.get_agent(&claimed.id).await.unwrap().unwrap();
-    assert_eq!(observed, claimed);
-    assert!(observed.status.is_live());
-    store
-        .publish_agent_restart_teardown(publication.clone())
+    let scope = WorkScope {
+        member_instance_id: member,
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&candidate.shard_id),
+        placement_revision: candidate.placement_revision,
+    };
+    let (claimed, _, _, _, lease, status, epoch) = authority
+        .run(store.claim_scoped_agent_control(&scope, &candidate, now))
         .await
-        .unwrap();
-    let restored = store.get_agent(&claimed.id).await.unwrap().unwrap();
-    assert_eq!(restored.status, AgentStatus::Stopped);
+        .unwrap()
+        .unwrap()
+        .expect("the numbered Restart must be available to its shard owner");
+    assert_eq!(epoch, authority.token.epoch);
+    assert_eq!(status, AgentStatus::Restarting);
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.owner_member, member);
+    assert_eq!(claimed.operation_lease(), Some(&lease));
     assert_eq!(
-        restored.stopped_at.as_deref(),
-        Some(acknowledged_at.as_str())
+        store.get_agent(&claimed.id).await.unwrap().as_ref(),
+        Some(&claimed)
     );
-    assert_eq!(restored.conversation, stopped.conversation);
-    assert_eq!(restored.work.receipts, claimed.work.receipts);
-    assert!(restored.work.cleanup_debt.is_empty());
-    assert_eq!(
-        store.publish_agent_restart_teardown(publication).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let mut replay = request(&restored, source, "dispatch", [1; 32]);
-    replay.observed_process = None;
-    assert_eq!(
-        &store.schedule_agent_restart(replay).await.unwrap(),
-        acceptance
-    );
-    assert_eq!(store.get_agent(&restored.id).await.unwrap(), Some(restored));
+    claimed
 }
 
 #[tokio::test]
@@ -168,21 +88,31 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
     let mut original = request(&stopped, &source, "cancel-restart", [1; 32]);
     let now = SystemTime::now();
     let timestamp = layer2_core::rfc3339_at(now);
-    original.requested_at.clone_from(&timestamp);
+    if delete {
+        original.requested_at.clone_from(&timestamp);
+    }
     let accepted = store
         .schedule_agent_restart(original.clone())
         .await
         .unwrap();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            timestamp.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
+    let claimed = claim_restart(&store, &stopped, "restart-worker", 1, now).await;
+    let reserved_row = store
+        .agents
+        .find_one(doc! {"_id": claimed.id.as_str()})
         .await
         .unwrap()
         .unwrap();
+    let predecessor = reserved_row
+        .get_document(RESTART_PREDECESSOR_FIELD)
+        .unwrap();
+    assert_eq!(predecessor.get("stop"), before.get(STOP_RECEIPT_FIELD));
+    assert_eq!(
+        store
+            .scoped_restart_source(&claimed, claimed.operation_lease().unwrap())
+            .await
+            .unwrap(),
+        source
+    );
     let work = store.agent_restart_work(&claimed).await.unwrap();
     let sandbox = store
         .get_sandbox(&claimed.sandbox_id)
@@ -206,49 +136,45 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
         dispatched_at: timestamp.clone(),
     };
     let target = AgentControlTarget::from(&claimed);
-    let result = if delete {
-        store
+    let cancelled = if delete {
+        let AgentControlResult::Scheduled(cancelled) = store
             .schedule_agent_delete(AgentDeleteRequest {
                 target,
-                requested_at: timestamp,
+                requested_at: timestamp.clone(),
             })
             .await
-    } else {
-        store
-            .schedule_agent_stop(AgentStopRequest {
-                target,
-                reason: AgentStopReason::Owner,
-                requested_at: timestamp,
-            })
-            .await
-    };
-    let AgentControlResult::Scheduled(cancelled) = result.unwrap() else {
-        panic!("the teardown must consume the restart atomically");
-    };
-    assert_eq!(
-        cancelled.status,
-        if delete {
-            AgentStatus::Deleting
-        } else {
-            AgentStatus::Stopped
-        }
-    );
-    assert_eq!(cancelled.stopped_at, stopped.stopped_at);
-    assert_eq!(cancelled.stop_reason, stopped.stop_reason);
-    assert_eq!(cancelled.conversation, stopped.conversation);
-    assert_eq!(cancelled.work.receipts, stopped.work.receipts);
-    assert_eq!(cancelled.work.cleanup_debt, stopped.work.cleanup_debt);
-    assert_eq!(cancelled.work.next_fence, claimed.work.next_fence);
-    assert!(cancelled.work.lease.is_none());
-    assert_eq!(cancelled.revision, claimed.revision + 1);
-    if delete {
+            .unwrap()
+        else {
+            panic!("the Delete must supersede the Restart atomically");
+        };
+        assert_eq!(cancelled.status, AgentStatus::Deleting);
+        assert_eq!(cancelled.stopped_at, stopped.stopped_at);
+        assert_eq!(cancelled.work.cleanup_debt, stopped.work.cleanup_debt);
         let lease = cancelled.operation_lease().unwrap();
         assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
         assert_eq!(lease.op_fence, cancelled.operation_fence());
         assert!(lease.op_fence > claimed.operation_fence());
+        assert_eq!(cancelled.work.next_fence, lease.op_fence + 1);
+        cancelled
     } else {
-        assert!(cancelled.operation_lease().is_none());
-    }
+        let pending =
+            reserve_restart_rollback(&store, &claimed, RollbackCause::Deadline, &timestamp).await;
+        assert_eq!(
+            store
+                .prepare_agent_restart_dispatch(delayed_dispatch.clone())
+                .await,
+            Err(SandboxStoreError::Conflict),
+        );
+        let restored =
+            settle_restart_rollback(&store, &pending, &stopped, &source, &timestamp).await;
+        assert_eq!(restored.work.next_fence, claimed.work.next_fence);
+        restored
+    };
+    assert_eq!(cancelled.stop_reason, stopped.stop_reason);
+    assert_eq!(cancelled.conversation, stopped.conversation);
+    assert_eq!(cancelled.work.receipts, stopped.work.receipts);
+    assert!(cancelled.work.lease.is_none());
+    assert_eq!(cancelled.revision, claimed.revision + 1);
     assert_eq!(
         store.prepare_agent_restart_dispatch(delayed_dispatch).await,
         Err(SandboxStoreError::Conflict)
@@ -280,9 +206,19 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.get(STOP_RECEIPT_FIELD), before.get(STOP_RECEIPT_FIELD));
-    assert!(!row.contains_key(RESTART_PREDECESSOR_FIELD));
-    assert!(!row.contains_key("control_restart_active_v1"));
+    assert!(!row.contains_key(STOP_RECEIPT_FIELD));
+    assert_eq!(
+        row.get_document(RESTART_PREDECESSOR_FIELD).unwrap(),
+        predecessor
+    );
+    if delete {
+        assert_eq!(
+            row.get("control_restart_active_v1"),
+            reserved_row.get("control_restart_active_v1"),
+        );
+    } else {
+        assert!(!row.contains_key("control_restart_active_v1"));
+    }
     assert!(!row.contains_key("control_restart_dispatch_v1"));
     assert!(read_control_receipts(&row, &cancelled).is_ok());
     client.database(&name).drop().await.unwrap();

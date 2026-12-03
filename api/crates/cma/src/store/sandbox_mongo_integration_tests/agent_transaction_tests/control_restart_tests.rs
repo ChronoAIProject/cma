@@ -16,6 +16,7 @@ mod retiring_runtime_capture;
 mod retiring_runtime_missing;
 mod retiring_runtime_non_native;
 mod retiring_runtime_non_native_delete;
+mod rollback;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -78,6 +79,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     );
     assert!(row.get(STOP_RECEIPT_FIELD).is_none());
     assert!(read_control_receipts(&row, &starting).is_ok());
+    let settled_lease = lease.clone();
     let mut ready_again = starting;
     ready_again.work.settle(TWO_MINUTES.into());
     ready_again.conversation.runtime_generation = Some(2);
@@ -89,10 +91,17 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         .agents
         .update_one(
             doc! {"_id": ready_again.id.as_str()},
-            doc! {"$unset": {"control_restart_active_v1": ""}},
+            doc! {
+                "$set": {"agent_settled_operation": {"operation_id": &settled_lease.op_id, "op_fence": i64::try_from(settled_lease.op_fence).unwrap(), "observation_generation": i64::try_from(ready_again.revision).unwrap()}},
+                "$unset": {"control_restart_active_v1": ""},
+            },
         )
         .await
         .unwrap();
+    assert_eq!(
+        store.get_agent(&ready_again.id).await.unwrap().as_ref(),
+        Some(&ready_again)
+    );
     replay.target = AgentControlTarget::from(&ready_again);
     replay.observed_process = None;
     assert_eq!(
@@ -279,16 +288,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     let mut restart = request(&stopped, &source, "dispatch", [1; 32]);
     restart.requested_at.clone_from(&timestamp);
     let accepted = store.schedule_agent_restart(restart).await.unwrap();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            timestamp.clone(),
-            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let claimed = cancellation::claim_restart(&store, &stopped, "restart-worker", 1, now).await;
     let work = store.agent_restart_work(&claimed).await.unwrap();
     assert_eq!(work.acceptance, accepted);
     assert!(work.dispatched_open.is_none());
@@ -358,7 +358,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
             .unwrap(),
         armed
     );
-    cancellation::exercise_dispatched_teardown(&store, &stopped, replay, &accepted, now).await;
+    rollback::exercise_dispatched_teardown(&store, &stopped, replay, &accepted).await;
     client.database(&name).drop().await.unwrap();
 }
 

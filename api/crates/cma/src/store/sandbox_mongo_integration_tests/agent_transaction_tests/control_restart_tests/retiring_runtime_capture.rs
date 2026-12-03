@@ -296,16 +296,8 @@ pub(super) async fn arm_restart(
     let mut request = request(stopped, source, "retire-fix-forward", [1; 32]);
     request.requested_at = rfc3339_at(now);
     let accepted = store.schedule_agent_restart(request.clone()).await.unwrap();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "fixture-original-restart",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let claimed =
+        cancellation::claim_restart(store, stopped, "fixture-original-restart", 1, now).await;
     let work = store.agent_restart_work(&claimed).await.unwrap();
     let tree = store
         .get_worktree(&stopped.worktree_id)

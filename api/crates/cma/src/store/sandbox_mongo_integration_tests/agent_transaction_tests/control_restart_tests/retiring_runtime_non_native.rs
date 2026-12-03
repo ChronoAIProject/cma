@@ -56,10 +56,21 @@ pub(super) async fn assert_uncovered_runtime_refuses_retirement(segmented: bool,
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let ready = ready_conversation_fixture(&store, "non-native-restart-retirement").await;
-    let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let mut deployment = CodexSandboxSpec::default();
+    let image = format!("ghcr.io/fixture/runtime@sha256:{}", "a".repeat(64));
+    deployment.deployment.image.uri.clone_from(&image);
+    let (adapter, _) = CodexAdapter::in_memory(deployment);
     let adapter = adapter.with_home_volumes(Arc::new(NonNativeHomes));
     let mut parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
+    // The retained binding selects the image before the deployment default.
+    parent
+        .runtime
+        .as_mut()
+        .unwrap()
+        .runtime_version
+        .clone_from(&image);
     let spec = crate::sandbox::sandbox_spec(&parent, "test").unwrap();
+    assert_eq!(spec.runtime_image.as_deref(), Some(image.as_str()));
     let original = adapter
         .provision_runtime(&RuntimeProvisionRequest::new(1, spec.clone()))
         .await
@@ -91,7 +102,7 @@ pub(super) async fn assert_uncovered_runtime_refuses_retirement(segmented: bool,
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.runtime = Some(RuntimeBinding {
         runtime_id: original.0.clone(),
-        runtime_version: CodexSandboxSpec::default().deployment.image.uri,
+        runtime_version: image,
         boot_id: Some(boot),
         provision_generation: Some(1),
         bound_at: NOW.into(),
