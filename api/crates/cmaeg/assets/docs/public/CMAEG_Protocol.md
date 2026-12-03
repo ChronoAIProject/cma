@@ -2371,7 +2371,7 @@ clients MUST NOT manufacture IDs by copying an implementation's hash algorithm.
 ### Delayed replies for provider integrations
 
 A provider that must reply after the original `event_ref` expires first exchanges
-that reference while it is valid. Both operations require the current agent-key
+that reference while it is valid. These operations require the current agent-key
 bearer of the consumer the event was issued to (the default consumer on a
 channel without routing) and `Content-Type: application/json`:
 
@@ -2382,9 +2382,12 @@ channel without routing) and `Content-Type: application/json`:
 | `replyAcceptedAnswerToTarget` | POST `/v1/reply-targets/{reply_target_ref}/accepted-answer`, body `{response_id,item_id,message}` | The ordinary delivery receipt for the accepted primary answer |
 | `readAcceptedAnswerReceipt` | POST `/v1/accepted-answer-receipts/lookup`, body `{channel_id,binding_id,event_id,response_id,item_id}` | `{answer,result}` with the exact lookup tuple and terminal delivery metadata |
 
-The `accepted_answer_delivery_receipts_v1` source feature enables the
-accepted-answer operations for durable routed replies to the original event
-destination. Mark the committed assistant message on its
+The creator-authenticated `GET /v1/channel-capabilities` advertises
+`accepted_answer_delivery_receipts_v1` in `source_features` when the receipt
+switch and durable routed replies are available. The switch defaults to off.
+The current consumer's agent bearer authorizes lookup for its original event.
+Previously retained receipts remain readable under current authority when
+advertisement is withdrawn. Mark the committed assistant message on its
 `response.output_item.done` frame with `item.cmaeg_delivery: "primary_v1"`.
 Keep its accepted response ID, item ID and message identical in the live
 stream, recovered output and delayed reply request. Deltas may precede the
@@ -2396,29 +2399,48 @@ acknowledgements, actions, media and supplemental messages.
 The original routed target has one opaque primary-answer delivery ID.
 The first admission binds its accepted response, committed item and outbound
 message to that ID.
-An exact repeat reconciles the existing operation. A changed item or payload
-returns an idempotency conflict. A pending delayed submission returns
-`409 routed_reply_in_progress` with `Retry-After`. Retain the original sealed
-reply target and request body when retrying.
+An exact repeat reconciles the existing operation. A changed response, item or
+payload returns HTTP 409 with `code: conflict` and
+`detail: reply_idempotency_conflict`. A pending delayed submission returns HTTP
+409 with `code: conflict`, `detail: routed_reply_in_progress` and
+`Retry-After: 2`. Retain the original sealed reply target and request body
+when retrying.
 
-The lookup rechecks the consumer bearer and current provider binding against
-the retained event. It returns `404 answer_receipt_absent` while the operation
-has no terminal receipt or the retained record is absent, `409
-answer_receipt_conflict` for a conflicting item in the same authorized
-operation, `410 answer_receipt_expired` when the retained record proves expiry,
-and `403 answer_receipt_revoked` after a binding or key change. An unavailable
-authoritative read returns `503 answer_receipt_unavailable`.
+The lookup rechecks the consumer bearer and current provider binding before
+and after reading the retained answer. It returns HTTP 200 for a terminal
+receipt. Its receipt-specific failures use `application/problem+json`.
 
-The metadata remains available through the original retained response window.
+| HTTP status | Problem `code` | Problem `detail` | Meaning |
+| --- | --- | --- | --- |
+| 400 | `invalid_request` | `answer_receipt_invalid` | Answer identity is invalid |
+| 403 | `forbidden` | `answer_receipt_revoked` | Current authority has changed |
+| 404 | `invalid_request` | `answer_receipt_absent` | The terminal receipt or retained record is absent |
+| 409 | `conflict` | `answer_receipt_conflict` | Response or item conflicts with the retained operation |
+| 410 | `event_ref_expired` | `answer_receipt_expired` | Retained evidence proves expiry |
+| 503 | `internal` | `answer_receipt_unavailable` | The authoritative read is unavailable |
+
+Authentication, channel resolution and request parsing use their standard
+problems. A missing terminal receipt leaves delivery unconfirmed.
+
+The routed plan, primary binding and receipt share the original retention
+deadline, normally seven days from event admission. A lookup or replay leaves
+that deadline fixed. A purged record can return 404. The separate sealed
+reply-target expiry governs sending, and lookup can continue after it expires
+while the original receipt is retained and the caller remains authorized.
+The response supplies the settlement time. Bound polling by the original
+provider response recovery deadline, within the routed retention window.
 The result contains the opaque `delivery_id`, `settled_at` in Unix seconds,
 `dispatch`, `outcome` and `reason`. Complete platform acceptance yields
-`confirmed / platform_confirmed`. A definitive refusal yields
-`rejected / refused_before_dispatch` or `rejected / platform_refused`.
-A partially accepted message yields `unknown / partial_delivery`. Other
+`attempted / confirmed / platform_confirmed`. A definitive refusal yields
+`not_dispatched / rejected / refused_before_dispatch` or
+`attempted / rejected / platform_refused`. Complete acceptance requires every
+part of a multipart answer. A partially accepted message yields
+`attempted / unknown / partial_delivery`. Other
 unconfirmed effects yield `unknown / delivery_unconfirmed`. Dispatch evidence
 is `not_dispatched`, `attempted` or `indeterminate`. Use repeated lookup for
-metadata reconciliation after an acknowledgement is lost. Lookup carries no
-authority to send a message. Keep raw platform details, message content,
+metadata reconciliation after an acknowledgement is lost. The same terminal
+result, including an unknown outcome, is immutable. Lookup only reads
+metadata. Keep raw platform details, message content,
 delivery IDs and sealed references outside provider Health and logs.
 
 The sealed `cmaeg1.rt` capability derives only from the original authenticated
@@ -3359,6 +3381,30 @@ received, not as a projection of it.
 Synthetic management tests omit this extension. Unsupported/unavailable reads
 must fail explicitly; the gateway does not invent a context from the sealed ref.
 
+### CMA binding API verified sender line and replay
+
+For an existing-Agent binding with sender verification enabled, CMA prefixes the
+original input with `cma_verified_sender: `, a compact JSON object, and a single
+LF. The original input follows unchanged. For example, a verified custom event
+from a human in a custom conversation starts with this line:
+
+```text
+cma_verified_sender: {"v":1,"source_kind":"custom","platform":null,"actor_id":"example-actor","actor_kind":"human","conversation_kind":"custom","human_sender":true}
+```
+
+`source_kind` and `conversation_kind` come from the attested Activity. `actor_id`
+and `actor_kind` identify its sender. `human_sender` is true when `actor_kind` is
+`human`. `platform` is the provider platform, `lark` or `feishu` for native Lark,
+and null for a custom event. Control characters and Unicode line separators are
+escaped so the JSON remains on one line.
+
+Exact replay of admitted input never contacts the gateway. CMA compares the
+complete request, including its ExternalEvent, to the retained command using
+local deterministic prefix rendering. Only new admissions call attestation;
+reference expiry and gateway outages do not prevent exact replay. A changed
+request still conflicts. Disabled-policy turns retain ordinary admission;
+only a ledger conflict invokes the prefixed replay comparison.
+
 ### Verified sender context (CMA Responses v2 dialect)
 
 CMA's opaque `profile.environment.verified_sender_context:true` extension is
@@ -3366,8 +3412,8 @@ supported for existing-Agent bindings. The provider lists the enabled extension
 in `honoured`; omitted/false disables it. Profile targets refuse it by name.
 Other existing-Agent profile settings remain unapplied as before. Policy-only
 PUTs preserve the borrowed Agent, credentials, binding generation and history.
-See [the CMA binding API](API_REST.md) for the exact first-line format and replay
-contract. CMAEG forwards the profile and full Activity without interpreting this
+See [the CMA binding API](#cma-binding-api-verified-sender-line-and-replay) for
+the exact first-line format and replay contract. CMAEG forwards the profile and full Activity without interpreting this
 policy or any product workflow.
 
 These precise refusals without `x-cma-response-id` precede **durable turn admission**, including input
@@ -3394,13 +3440,6 @@ answers an event it cannot accept with a body of exactly `error:
 `application/json` and with no `x-cma-response-id`. Either refusal settles the
 consumer as refused, so the conversation's next queued event can start. Any
 other 400 remains `Unknown`.
-
-Exact replay of admitted input never contacts the gateway. CMA compares the
-complete request, including its ExternalEvent, to the retained command using
-local deterministic prefix rendering. Only new admissions call attestation;
-reference expiry and gateway outages do not prevent exact replay. A changed
-request still conflicts. Disabled-policy turns retain ordinary admission;
-only a ledger conflict invokes the prefixed replay comparison.
 
 Attestation has a **2-second** deadline; opted-in sender preflight has a
 **5-second** deadline and holds no Mongo transaction, binding lock or worker lease
@@ -5173,6 +5212,16 @@ Read-only connection acquisition calls Discord `GET /users/@me` and
 The bot must match the configured ID and `bot=true`; responses, redirects and
 Gateway origins are bounded and validated. Only single-shard bots are supported.
 These reads do not publish a message, register a webhook or create a resource.
+
+After Gateway close 4014 (`disallowed_intents`), the worker checks Discord
+`GET /applications/@me` for the same source revision using its sealed bot
+credential. The source stays disconnected while Message Content access is
+absent or unconfirmed. The worker backs off from ten seconds to five minutes
+between checks and honors longer Discord cooldowns. Once Discord reports full
+or limited Message Content access, the worker can acquire a fresh lease and
+reserve a new Identify for the existing source. Channel eligibility, bot
+identity and session-start limits still apply. The serving instance reports
+the retry through the existing connection status.
 
 The concrete native journal uses encrypted CAS records, with a global per-bot
 source binding, owner, monotonically increasing worker fence and thirty-second

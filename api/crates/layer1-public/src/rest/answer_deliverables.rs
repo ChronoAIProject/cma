@@ -292,6 +292,12 @@ pub(crate) async fn confirm_task_delivery(
 
 fn problem(error: DeliverableError) -> Response {
     let (status, code) = match error {
+        DeliverableError::Answer(
+            layer2_core::sandbox::AgentReadError::AnswerPreparationRequired,
+        ) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "answer_preparation_required",
+        ),
         DeliverableError::Answer(error) => {
             return super::instance_problem::InstanceProblem::from(error).into_response()
         }

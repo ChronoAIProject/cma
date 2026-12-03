@@ -2,6 +2,8 @@
 use utoipa::OpenApi as _;
 #[path = "capacity.rs"]
 mod capacity;
+#[path = "create_refusal.rs"]
+mod create_refusal;
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -86,5 +88,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
         );
     super::identity::secure_operations(&mut document);
     capacity::describe(&mut document);
+    create_refusal::describe(&mut document);
     document
 }

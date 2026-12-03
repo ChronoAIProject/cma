@@ -14,8 +14,9 @@ import {
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
+import { NavigationTree } from './NavigationTree';
 import { agentActions } from './treeActions';
-import { agentListAction, agentSignal, keyboardNavigation } from './treePresentation';
+import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
@@ -45,17 +46,12 @@ function agentCards(items: TreeProps['items']): readonly AgentCard[] {
     );
 }
 
-function agentCardTitle(agent: AgentSummary): string {
-  return agent.status === 'starting'
-    ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
-    : taskTitle(agent);
-}
-
 /** Agent view uses the same authorized hierarchy and parent lifecycle barriers. */
 export function PersonalAgentTree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   viewerId,
   active,
@@ -74,6 +70,7 @@ export function PersonalAgentTree({
   | 'currentTask'
   | 'selectedRetired'
   | 'onShowAll'
+  | 'showAllRef'
   | 'attention'
   | 'viewerId'
   | 'items'
@@ -113,7 +110,7 @@ export function PersonalAgentTree({
       duplicateActionTargetLabels(
         allCards.map(({ agent, presentation }) => ({
           id: agent.id,
-          label: agentCardTitle(agent),
+          label: taskTitle(agent),
           context: [presentation.label, presentation.parentNotice],
         })),
       ),
@@ -153,7 +150,7 @@ export function PersonalAgentTree({
       ? `${filterLabel}: ${String(matchCount)} matching ${matchCount === 1 ? 'agent' : 'agents'}.`
       : '';
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title = agentCardTitle(agent);
+    const title = taskTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -250,41 +247,44 @@ export function PersonalAgentTree({
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {filterStatus}
       </p>
-      <div
-        className="agent-navigation"
-        role="tree"
-        aria-label="Personal Agents"
-        onKeyDown={keyboardNavigation}
-      >
+      <div className="agent-navigation">
         <RuntimeAttentionDisclosure
           attention={observedAttention}
           revealAgents={statusFilter === 'needs_attention'}
           selectedSandboxId={route.kind === 'sandbox' ? route.sandboxId : undefined}
           selectedAgentId={route.kind === 'agent' ? route.agentId : undefined}
           onSelect={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
-          renderAgents={(sandboxId) =>
-            collapsedCards.filter((card) => card.sandbox.id === sandboxId).map(renderCard)
-          }
+          renderAgents={(sandboxId) => {
+            const rows = collapsedCards.filter((card) => card.sandbox.id === sandboxId);
+            if (rows.length === 0) return null;
+            return (
+              <NavigationTree aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}>
+                {rows.map(renderCard)}
+              </NavigationTree>
+            );
+          }}
         />
-        {TASK_GROUPS.map((heading) => {
-          const rows = normalCards.filter(
-            ({ presentation, agent }) =>
-              (presentation.group ?? taskGroup(presentation.status, agent.taskActivityAt, now)) ===
-              heading,
-          );
-          if (!rows.length) return null;
-          return (
-            <div role="group" aria-label={heading} key={heading}>
-              <p className="task-group__heading" aria-hidden="true">
-                {heading}
-              </p>
-              {rows.map(renderCard)}
-            </div>
-          );
-        })}
-        {selectedRetired ? (
-          <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
-        ) : null}
+        <NavigationTree aria-label="Personal Agents">
+          {TASK_GROUPS.map((heading) => {
+            const rows = normalCards.filter(
+              ({ presentation, agent }) =>
+                (presentation.group ??
+                  taskGroup(presentation.status, agent.taskActivityAt, now)) === heading,
+            );
+            if (!rows.length) return null;
+            return (
+              <div role="group" aria-label={heading} key={heading}>
+                <p className="task-group__heading" aria-hidden="true">
+                  {heading}
+                </p>
+                {rows.map(renderCard)}
+              </div>
+            );
+          })}
+          {selectedRetired ? (
+            <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
+          ) : null}
+        </NavigationTree>
         {normalCards.length === 0 && collapsedCards.length === 0 ? (
           <p className="resource-tree__empty">
             {statusFilter && statusFilter !== 'all'
@@ -293,7 +293,7 @@ export function PersonalAgentTree({
                 ? 'No other agents to show.'
                 : 'No agents to show.'}
             {statusFilter && statusFilter !== 'all' && onShowAll ? (
-              <Button size="sm" onClick={onShowAll}>
+              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
                 Show all
               </Button>
             ) : null}

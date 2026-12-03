@@ -1,0 +1,155 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
+
+const empty = 'No Agents match this scope and these filters.';
+const matching = 'Showing 1 Agent on this page.';
+
+async function openInventory(page: Page, baseURL: string, width: number, theme: string) {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL);
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+  const row = {
+    agent_id: boundary.agent.id,
+    title: 'Example Agent',
+    status: 'ready',
+    creation_origin: 'manual',
+    created_at: localTime,
+    updated_at: localTime,
+  };
+  let readOutcome: 'success' | 'error' = 'success';
+  let pause: Promise<void> | undefined;
+  await page.route('**/api/v1/agents/provenance?*', async (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status');
+    await pause;
+    if (readOutcome === 'error' || status === 'failed') return route.abort('failed');
+    return route.fulfill({ json: { items: status === 'starting' ? [] : [row] } });
+  });
+  await page.goto('/agents');
+  await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
+  const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+  const result = inventory.getByRole('link', { name: row.title });
+  await expect(result).toBeVisible();
+  return {
+    boundary,
+    inventory,
+    result,
+    holdRead(outcome: 'success' | 'error') {
+      readOutcome = outcome;
+      let release!: () => void;
+      pause = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
+  };
+}
+
+async function expectVisibleFocus(control: Locator) {
+  await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
+  await expect(control).toBeInViewport();
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark']) {
+    test(`LOCAL Agents retry gives keyboard focus a persistent target at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { boundary, inventory, result, holdRead } = await openInventory(
+        page,
+        baseURL!,
+        width,
+        theme,
+      );
+      const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
+      const loading = inventory.getByRole('status', { name: 'Loading Agents' });
+      const alert = inventory.getByRole('alert');
+      const retry = alert.getByRole('button', { name: 'Try again' });
+      const firstFailure = holdRead('error');
+      await refresh.press('Enter');
+      await expect(loading).toBeVisible();
+      firstFailure();
+      await expect(alert).toBeVisible();
+
+      const secondFailure = holdRead('error');
+      await retry.press('Enter');
+      await expect(loading).toBeVisible();
+      await expectVisibleFocus(refresh);
+      secondFailure();
+      await expect(alert).toBeVisible();
+      await expectVisibleFocus(refresh);
+      for (const name of [
+        'Resource scope',
+        'Creation origin',
+        'Agent status',
+        'Channel activity',
+      ]) {
+        await page.keyboard.press('Tab');
+        await expect(inventory.getByRole('button', { name, exact: true })).toBeFocused();
+      }
+      await page.keyboard.press('Tab');
+      await expectVisibleFocus(retry);
+
+      const recover = holdRead('success');
+      await page.keyboard.press('Enter');
+      await expect(loading).toBeVisible();
+      recover();
+      await expect(result).toBeVisible();
+      await expectVisibleFocus(refresh);
+      await page.keyboard.press('Tab');
+      const scope = inventory.getByRole('button', { name: 'Resource scope' });
+      await expectVisibleFocus(scope);
+
+      const anotherFailure = holdRead('error');
+      await refresh.press('Enter');
+      await expect(loading).toBeVisible();
+      anotherFailure();
+      await expect(alert).toBeVisible();
+      const recoverAfterTab = holdRead('success');
+      await retry.press('Enter');
+      await expect(loading).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expectVisibleFocus(scope);
+      recoverAfterTab();
+      await expect(result).toBeVisible();
+      await expectVisibleFocus(scope);
+      expect(boundary.unexpected).toEqual([]);
+    });
+
+    test(`LOCAL Agents announces filter results at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { boundary, inventory, result } = await openInventory(page, baseURL!, width, theme);
+      const filter = inventory.getByRole('button', { name: 'Agent status' });
+      const status = inventory.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await expect(status).toHaveText(matching);
+      const liveRegion = await status.elementHandle();
+      for (const option of ['Starting', 'Ready', 'Needs attention']) {
+        await filter.press('Enter');
+        await page.getByRole('menuitemradio', { name: option, exact: true }).press('Enter');
+        await expect(filter).toHaveText(option);
+        await expectVisibleFocus(filter);
+        if (option === 'Starting') {
+          await expect(status).toHaveText(empty);
+          await expect(status).toBeVisible();
+          await expect(inventory.getByText(empty, { exact: true })).toHaveCount(1);
+          await expect(result).toHaveCount(0);
+        } else if (option === 'Ready') {
+          await expect(status).toHaveText(matching);
+          await expect(result).toBeVisible();
+        } else {
+          await expect(inventory.getByRole('alert')).toBeVisible();
+          await expect(status).toBeEmpty();
+          await expect(result).toHaveCount(0);
+        }
+        expect(await status.evaluate((element, original) => element === original, liveRegion)).toBe(
+          true,
+        );
+        await expectVisibleFocus(filter);
+      }
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
