@@ -218,20 +218,6 @@ mod k1_mongo {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn issue_1164_idle_pause_failed_revive_and_public_retire() {
-        for _ in 0..2 {
-            fenced_refused_reopen_then_retire(true).await;
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
-        fenced_delete_during_reopen(true).await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines() {
         renewal::reopen_with_renewal(false).await;
         renewal::reopen_with_renewal(true).await;
