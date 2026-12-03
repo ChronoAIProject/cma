@@ -1,5 +1,4 @@
 use super::*;
-use crate::store::transaction_terminal::GuardedTerminal;
 
 pub(super) async fn finish_issuance(
     session: &mut ClientSession,
@@ -9,13 +8,13 @@ pub(super) async fn finish_issuance(
     match result {
         Ok(true) => {}
         Ok(false) => {
-            abort_issuance(session, measurement, TransactionOutcome::Refused)
+            abort_attempt(session, measurement, TransactionOutcome::Refused)
                 .await
                 .map_err(unavailable)?;
             return Ok(false);
         }
         Err(error) => {
-            let _ = abort_issuance(session, measurement, TransactionOutcome::Unconfirmed).await;
+            let _ = abort_attempt(session, measurement, TransactionOutcome::Unconfirmed).await;
             return Err(error);
         }
     }
@@ -27,23 +26,6 @@ pub(super) async fn finish_issuance(
         }
     };
     finish_measurement(measurement, outcome);
-    result
-}
-
-pub(super) async fn abort_issuance(
-    session: &mut ClientSession,
-    measurement: Option<Transaction>,
-    outcome: TransactionOutcome,
-) -> mongodb::error::Result<()> {
-    let result = session.abort_guarded().await;
-    finish_measurement(
-        measurement,
-        if result.is_ok() {
-            outcome
-        } else {
-            TransactionOutcome::Unconfirmed
-        },
-    );
     result
 }
 

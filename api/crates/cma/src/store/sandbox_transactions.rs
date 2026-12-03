@@ -32,6 +32,7 @@ mod readback;
 pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
+pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 mod validation;
 mod workspace_ready;

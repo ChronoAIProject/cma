@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::sandbox_mongo::confirm_precommit_abort;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome};
 use futures_util::future::BoxFuture;
 
@@ -66,21 +68,25 @@ impl MongoSandboxPhases<'_> {
                     } else {
                         TransactionOutcome::Refused
                     };
-                    abort_attempt(&mut session, measurement, outcome)
+                    abort_attempt(&mut session, Some(measurement), outcome)
                         .await
                         .map_err(unavailable)?;
                     return Ok(PhaseWrite::Known(refusal));
                 }
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
                     let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
+                        abort_attempt(&mut session, Some(measurement), TransactionOutcome::Aborted)
+                            .await;
                     last_error = Some(error);
                     continue;
                 }
                 Err(error) => {
-                    let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Unconfirmed)
-                            .await;
+                    let _ = abort_attempt(
+                        &mut session,
+                        Some(measurement),
+                        TransactionOutcome::Unconfirmed,
+                    )
+                    .await;
                     return Err(domain_error(error));
                 }
             };
@@ -113,16 +119,30 @@ impl MongoSandboxPhases<'_> {
     }
 }
 
-pub(in crate::store::sandbox_transactions) async fn abort_attempt(
+pub(in crate::store) async fn abort_attempt(
     session: &mut ClientSession,
-    measurement: Transaction,
+    measurement: Option<Transaction>,
     outcome: TransactionOutcome,
 ) -> mongodb::error::Result<()> {
+    let Some(measurement) = measurement else {
+        return session.abort_guarded().await;
+    };
+    if matches!(
+        outcome,
+        TransactionOutcome::Refused | TransactionOutcome::ConfirmedByReadback
+    ) {
+        // The refusal follows a successful transaction opener. Observe the
+        // terminal reply and close the live driver transaction without changing
+        // the caller's refusal result if Mongo did not acknowledge the abort.
+        let acknowledged = confirm_precommit_abort(session).await;
+        measurement.finish(if acknowledged {
+            outcome
+        } else {
+            TransactionOutcome::Unconfirmed
+        });
+        return Ok(());
+    }
     let result = session.abort_guarded().await;
-    measurement.finish(if result.is_ok() {
-        outcome
-    } else {
-        TransactionOutcome::Unconfirmed
-    });
+    measurement.finish(outcome);
     result
 }

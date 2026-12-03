@@ -5,7 +5,7 @@ use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentit
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
-use crate::store::sandbox_transactions::{ApplyError, ReviveIssuanceDisposition};
+use crate::store::sandbox_transactions::{abort_attempt, ApplyError, ReviveIssuanceDisposition};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
@@ -27,7 +27,7 @@ mod create;
 mod rejected_mint;
 mod revive;
 mod transaction;
-use transaction::{abort_issuance, finish_issuance, finish_measurement};
+use transaction::{finish_issuance, finish_measurement};
 
 enum IssuanceWriteError {
     Custody(CredentialCustodyError),
@@ -338,7 +338,7 @@ impl MongoSandboxCredentialStore {
         } else {
             TransactionOutcome::Unconfirmed
         };
-        let _ = abort_issuance(&mut session, measurement, outcome).await;
+        let _ = abort_attempt(&mut session, measurement, outcome).await;
         refusal
     }
 

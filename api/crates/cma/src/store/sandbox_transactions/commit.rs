@@ -151,7 +151,7 @@ pub(super) mod launch_grant_repair {
 
 mod operation_claims;
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use super::sandbox_save::operation_phase::abort_attempt;
 use crate::telemetry::work::lifecycle::{
     MajorOpKind, Transaction, TransactionOutcome, TransactionPhase,
 };
@@ -293,31 +293,27 @@ impl MongoSandboxStore {
             let receipt = match apply_transaction(self, scope, &transaction).await {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
-                    abort_aggregate_attempt(&mut session, measurement, TransactionOutcome::Refused)
-                        .await;
+                    let _ =
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Refused).await;
                     return Err(error.into());
                 }
                 Err(ApplyError::Driver(error))
                     if crate::store::native_retirement_action::retryable_body_error(&error) =>
                 {
-                    abort_aggregate_attempt(&mut session, measurement, TransactionOutcome::Aborted)
-                        .await;
+                    let _ =
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(ApplyError::Driver(error)) => {
-                    abort_aggregate_attempt(
-                        &mut session,
-                        measurement,
-                        TransactionOutcome::Unconfirmed,
-                    )
-                    .await;
+                    let _ =
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Unconfirmed)
+                            .await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
             if let Err(error) = command_revival::require_current(&transaction) {
-                abort_aggregate_attempt(&mut session, measurement, TransactionOutcome::Refused)
-                    .await;
+                let _ = abort_attempt(&mut session, measurement, TransactionOutcome::Refused).await;
                 return Err(error.into());
             }
             let mut retirement = match &receipt {
@@ -388,22 +384,6 @@ impl MongoSandboxStore {
             last_transient.unwrap_or_else(|| "no driver result".into())
         )))
     }
-}
-
-async fn abort_aggregate_attempt(
-    session: &mut mongodb::ClientSession,
-    measurement: Option<Transaction>,
-    outcome: TransactionOutcome,
-) {
-    let aborted = session.abort_guarded().await;
-    finish_aggregate_attempt(
-        measurement,
-        if aborted.is_ok() {
-            outcome
-        } else {
-            TransactionOutcome::Unconfirmed
-        },
-    );
 }
 
 fn finish_aggregate_attempt(measurement: Option<Transaction>, outcome: TransactionOutcome) {

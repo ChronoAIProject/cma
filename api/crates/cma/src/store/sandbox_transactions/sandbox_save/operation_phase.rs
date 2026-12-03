@@ -3,7 +3,6 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
-use crate::store::transaction_terminal::GuardedTerminal;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::telemetry::work::lifecycle::TransactionPhase;
 use cma_am_mongo_primitives::guarded::{
@@ -16,9 +15,8 @@ use mongodb::{ClientSession, Collection};
 
 #[path = "operation_phase/phase_write.rs"]
 mod phase_write;
-pub(in crate::store::sandbox_transactions) use phase_write::{
-    abort_attempt, finish_readback, PhaseWrite,
-};
+pub(in crate::store) use phase_write::abort_attempt;
+pub(in crate::store::sandbox_transactions) use phase_write::{finish_readback, PhaseWrite};
 
 pub(in crate::store::sandbox_transactions) const CAUSE: &str = "op_rollback_cause";
 const RETRY_AT: &str = "op_retry_at_ms";

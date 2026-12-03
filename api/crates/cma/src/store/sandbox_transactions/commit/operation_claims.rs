@@ -69,21 +69,25 @@ impl MongoSandboxPhases<'_> {
             {
                 Ok(Confirmed::Applied(successor)) => successor,
                 Ok(refusal) => {
-                    abort_attempt(&mut session, measurement, TransactionOutcome::Refused)
+                    abort_attempt(&mut session, Some(measurement), TransactionOutcome::Refused)
                         .await
                         .map_err(unavailable)?;
                     return Ok(refusal);
                 }
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
                     let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
+                        abort_attempt(&mut session, Some(measurement), TransactionOutcome::Aborted)
+                            .await;
                     last_error = Some(error);
                     continue;
                 }
                 Err(error) => {
-                    let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Unconfirmed)
-                            .await;
+                    let _ = abort_attempt(
+                        &mut session,
+                        Some(measurement),
+                        TransactionOutcome::Unconfirmed,
+                    )
+                    .await;
                     return Err(match error {
                         ApplyError::Domain(error) => error,
                         ApplyError::Driver(error) => unavailable(error),
