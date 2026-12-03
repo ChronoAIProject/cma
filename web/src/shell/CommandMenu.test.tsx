@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -99,6 +99,34 @@ describe('CommandMenu', () => {
     expect(active()).toContain('Prove lemma');
     await actor.keyboard('{End}');
     expect(active()).toContain('Docs');
+  });
+
+  it('announces the group name when keyboard focus crosses command groups', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const actor = userEvent.setup();
+      const run = vi.fn();
+      const entries = [
+        { id: 'new', group: 'Actions', label: 'New agent', run },
+        { id: 'usage', group: 'Actions', label: 'Usage', run },
+        { id: 'go', group: 'Go to', label: 'Docs', run },
+      ];
+      render(<CommandMenu open onClose={vi.fn()} commands={entries} />);
+      expect(screen.getByRole('group', { name: 'Actions' })).toHaveTextContent('Actions');
+      expect(screen.getByRole('group', { name: 'Go to' })).toHaveTextContent('Go to');
+
+      await actor.keyboard('{ArrowDown}{ArrowDown}');
+      const announcements = () =>
+        document.querySelector('[data-live-announcer] [aria-live="assertive"]');
+      await waitFor(() =>
+        expect(announcements()?.textContent).toMatch(/Entered group Go to, [^.]+\. Docs/),
+      );
+      await actor.keyboard('{ArrowUp}');
+      expect(announcements()?.textContent).toMatch(/Entered group Actions, [^.]+\. Usage/);
+      expect(announcements()?.textContent).not.toMatch(/Entered group\s*,/);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it('keeps the initial highlight on the first drawn option as navigation arrives', async () => {

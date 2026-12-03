@@ -250,7 +250,7 @@ function InlineOptions({
     >
       {groups
         ? groups.map((group) => (
-            <ListBoxSection key={group.name} id={group.name}>
+            <ListBoxSection key={group.name} id={group.name} aria-label={group.name}>
               <Header className={groupClassName}>{group.name}</Header>
               {group.options.map(option)}
             </ListBoxSection>
