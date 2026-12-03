@@ -6,6 +6,7 @@ pub(super) struct HomeDebt {
     rows: Collection<Document>,
     key: String,
     provider: InMemoryHostedBackend,
+    runtime: Option<Arc<dyn HostedBackend>>,
 }
 
 impl HomeDebt {
@@ -54,7 +55,26 @@ impl Pools {
             .set(HomeDebt {
                 rows,
                 key,
-                provider
+                provider,
+                runtime: None,
+            })
+            .is_ok());
+    }
+
+    pub(in crate::sandbox::worker_tests) fn require_active_home_debt_checkpoint(
+        &self,
+        rows: Collection<Document>,
+        key: String,
+        provider: InMemoryHostedBackend,
+        runtime: Arc<dyn HostedBackend>,
+    ) {
+        assert!(self
+            .outbox_debt
+            .set(HomeDebt {
+                rows,
+                key,
+                provider,
+                runtime: Some(runtime),
             })
             .is_ok());
     }
@@ -115,6 +135,13 @@ impl Pools {
             self.lose("remove-claim")?;
         }
         assert!(self.claim.lock().unwrap().is_none());
+        if let Some(runtime) = &debt.runtime {
+            for member in &plan.members {
+                let handle =
+                    RuntimeHandle::new(format!("agent-sandbox:{}:{}", member.name, member.uid));
+                runtime.teardown(&handle).await?;
+            }
+        }
         debt.require_compute_absence(&plan.request.home).await?;
         let removed_pvc = self.disk.lock().unwrap().take().is_some();
         if removed_pvc {

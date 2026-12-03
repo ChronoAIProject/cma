@@ -20,6 +20,9 @@ mod credentials;
 
 #[path = "fenced_native/receiver.rs"]
 mod receiver;
+
+#[path = "fenced_native/steps.rs"]
+mod steps;
 use receiver::Receiver;
 
 /// Real numbered Sandbox operations with the deterministic native provider.
@@ -190,6 +193,10 @@ impl FencedNativeFixture {
         self.provider.harness.policy.clone()
     }
 
+    pub(in crate::sandbox::worker_tests) fn harness(&self) -> &Harness {
+        &self.provider.harness
+    }
+
     pub(in crate::sandbox::worker_tests) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
         self.worker_for(image, "fixture-member")
     }
@@ -198,6 +205,21 @@ impl FencedNativeFixture {
         &self,
         image: &str,
         holder: &str,
+    ) -> Arc<SandboxWorker> {
+        self.worker_with_adapter(
+            image,
+            holder,
+            self.adapter(image),
+            self.provider.home_policy(),
+        )
+    }
+
+    pub(in crate::sandbox::worker_tests) fn worker_with_adapter(
+        &self,
+        image: &str,
+        holder: &str,
+        adapter: Arc<dyn SandboxAdapter>,
+        home_policy: layer3_adapter::HomeVolumePolicy,
     ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
         let managed = self
@@ -208,9 +230,8 @@ impl FencedNativeFixture {
             Some(controller) => controller.clone(),
             None => harness.credentials.clone(),
         };
-        let adapter = self.adapter(image);
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
-            .with_home_policy(Some(self.provider.home_policy()));
+            .with_home_policy(Some(home_policy));
         config.retry_delay = self.provider.retry_delay;
         let worker = SandboxWorker::new_with_funding(
             harness.worker_dependencies(self.store.clone(), adapter.clone(), credentials.clone()),
@@ -283,24 +304,7 @@ impl FencedNativeFixture {
     }
 
     pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
-        let due = self.retry_at(id).await.map_or(now, |retry| retry.max(now));
-        if let Ok(wait) = due.duration_since(SystemTime::now()) {
-            tokio::time::sleep(wait).await;
-        }
-        let progressed = self
-            .worker(image)
-            .run_one(id, SystemTime::now())
-            .await
-            .unwrap();
-        let stored = self.stored(id).await;
-        assert!(
-            progressed
-                || self
-                    .retry_at(id)
-                    .await
-                    .is_some_and(|retry| retry > SystemTime::now()),
-            "numbered operation did not run: {stored:?}"
-        );
+        self.step_with_worker(id, now, &self.worker(image)).await;
     }
 
     pub(in crate::sandbox::worker_tests) async fn drive(
