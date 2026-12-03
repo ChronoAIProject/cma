@@ -29,6 +29,7 @@ use super::{
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
     worker::{
         SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
+        WorkspaceReceiverCustody,
     },
     workspace_worker::{WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies},
     LiveAgentRegistry,
@@ -47,6 +48,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
     pub credential_store: Arc<MongoSandboxCredentialStore>,
     pub sandbox_receiver: Arc<dyn SandboxReceiverCustody>,
+    pub workspace_receiver: Arc<dyn WorkspaceReceiverCustody>,
     pub registry: Arc<LiveAgentRegistry>,
     #[cfg(test)]
     pub workspaces: Arc<WorkspaceService>,
@@ -254,7 +256,7 @@ impl SandboxLifecycleComposition {
             // acknowledged Sandbox owner.
             workspace_worker
                 .install_sandbox_receiver(
-                    Arc::clone(&dependencies.sandbox_receiver),
+                    Arc::clone(&dependencies.workspace_receiver),
                     dependencies.routing.clone(),
                 )
                 .map_err(|error| error.to_string())?;

@@ -1,0 +1,994 @@
+//! Same-epoch renewal against a port of the runtime's owner gate.
+use super::*;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
+use crate::sandbox::worker::fenced_timeout::{OperationResource, ProviderObjectVersion};
+use layer2_core::agent_ownership::{ConfirmedMembership, Member, Membership, MembershipUpdate};
+use layer2_core::{
+    agent_ownership::PROTOCOL_VERSION,
+    sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        RuntimeBinding, SandboxStatus,
+    },
+    DeterministicKeyTree,
+};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Mutex,
+};
+use tokio::sync::Notify;
+
+use crate::agent_manager::takeover::tests::home;
+
+const BOOT: &str = "cccccccccccccccccccccccccccccccc";
+const GRANT: Duration = Duration::from_secs(3);
+const LEASE: Duration = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Row {
+    member: String,
+    epoch: u64,
+    write_fence: u64,
+    expires_at: Instant,
+}
+
+/// The durable grant row, with the reservation and same-epoch renewal rules
+/// of the Mongo store, and hooks that lose the grant at chosen points.
+struct Grants {
+    parent: Sandbox,
+    row: Mutex<Row>,
+    admitted: Mutex<Option<OperationContext>>,
+    renewals: AtomicUsize,
+    renewing: AtomicBool,
+    lost_at: Mutex<Option<Instant>>,
+    lose_after_preproof: Option<usize>,
+    pause_postproof: Option<usize>,
+    postproof_paused: Notify,
+    resume_postproof: Notify,
+}
+
+impl Grants {
+    fn new(parent: Sandbox) -> Self {
+        Self {
+            parent,
+            row: Mutex::new(Row {
+                member: String::new(),
+                epoch: 0,
+                write_fence: 7,
+                expires_at: Instant::now(),
+            }),
+            admitted: Mutex::new(None),
+            renewals: AtomicUsize::new(0),
+            renewing: AtomicBool::new(false),
+            lost_at: Mutex::new(None),
+            lose_after_preproof: None,
+            pause_postproof: None,
+            postproof_paused: Notify::new(),
+            resume_postproof: Notify::new(),
+        }
+    }
+
+    fn row(&self) -> Row {
+        self.row.lock().unwrap().clone()
+    }
+
+    /// Another member reserves the next epoch: the old grant is lost.
+    fn lose(&self) {
+        *self.lost_at.lock().unwrap() = Some(Instant::now());
+        let mut row = self.row.lock().unwrap();
+        *row = Row {
+            member: "member-b".into(),
+            epoch: row.epoch + 1,
+            write_fence: row.write_fence,
+            expires_at: Instant::now() + GRANT,
+        };
+    }
+
+    fn live(&self, grant: &ReceiverGrant) -> Option<Instant> {
+        let row = self.row.lock().unwrap();
+        (row.member == grant.target.member
+            && row.epoch == grant.target.epoch
+            && row.write_fence == grant.write_fence
+            && Instant::now() < row.expires_at)
+            .then_some(row.expires_at)
+    }
+
+    fn operation_grant(&self, ctx: &OperationContext) -> Option<ReceiverGrant> {
+        (self.admitted.lock().unwrap().as_ref() == Some(ctx)).then(|| ReceiverGrant {
+            target: ReceiverTarget::allocated_operation(ctx, &self.parent).unwrap(),
+            write_fence: ctx.lease.op_fence,
+            until: Instant::now() + Duration::from_secs(4),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl ReceiverGrantStore for Grants {
+    async fn committed_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+    ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
+        let (sandbox, observed_epoch) = match request {
+            CustodyRequest::Operation(ctx) => return Ok(self.operation_grant(ctx)),
+            CustodyRequest::Active {
+                sandbox,
+                observed_epoch,
+                ..
+            } => (sandbox, observed_epoch),
+        };
+        let mut row = self.row.lock().unwrap();
+        if row.epoch != observed_epoch {
+            return Ok(None);
+        }
+        if Instant::now() >= row.expires_at {
+            *row = Row {
+                member: scope.member_instance_id.into(),
+                epoch: observed_epoch + 1,
+                write_fence: row.write_fence,
+                expires_at: Instant::now() + GRANT,
+            };
+        } else if row.member != scope.member_instance_id {
+            return Ok(None);
+        }
+        Ok(
+            ReceiverTarget::active(sandbox, &row.member, row.epoch).map(|target| ReceiverGrant {
+                target,
+                write_fence: row.write_fence,
+                until: row.expires_at,
+            }),
+        )
+    }
+
+    async fn undispatched_create(
+        &self,
+        _: &WorkScope<'_>,
+        _: &OperationContext,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        Ok(None)
+    }
+
+    async fn active_receiver_epoch(&self, _: &Sandbox) -> Result<u64, SandboxStoreError> {
+        Ok(self.row.lock().unwrap().epoch)
+    }
+
+    async fn admitted_operation(
+        &self,
+        _: &Sandbox,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(self.admitted.lock().unwrap().clone())
+    }
+
+    async fn renew_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        if let CustodyRequest::Operation(_) = request {
+            return self.confirm_grant(scope, request, grant).await;
+        }
+        let renewal = self.renewals.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.live(grant).is_none() {
+            return Ok(None);
+        }
+        let until = {
+            let mut row = self.row.lock().unwrap();
+            row.expires_at = Instant::now() + GRANT;
+            row.expires_at
+        };
+        if self.lose_after_preproof == Some(renewal) {
+            self.lose();
+        }
+        self.renewing.store(true, Ordering::SeqCst);
+        Ok(Some(until))
+    }
+
+    async fn confirm_grant(
+        &self,
+        _: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        if let CustodyRequest::Operation(ctx) = request {
+            return Ok(self
+                .operation_grant(ctx)
+                .filter(|current| current.target == grant.target)
+                .map(|current| current.until));
+        }
+        if self.renewing.swap(false, Ordering::SeqCst)
+            && self.pause_postproof == Some(self.renewals.load(Ordering::SeqCst))
+        {
+            self.postproof_paused.notify_one();
+            self.resume_postproof.notified().await;
+        }
+        Ok(self.live(grant))
+    }
+}
+
+pub(super) fn active_parent() -> Sandbox {
+    let mut parent = crate::store::agent_access_fixtures::sandbox("renewal");
+    parent.status = SandboxStatus::Active;
+    parent.runtime = Some(RuntimeBinding {
+        runtime_id: "active-runtime".into(),
+        runtime_version: "image".into(),
+        boot_id: Some(BOOT.into()),
+        provision_generation: Some(1),
+        bound_at: parent.created_at.clone(),
+    });
+    parent.lifecycle.home = Some(Box::new(home::native_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent
+}
+
+pub(super) fn handle() -> RuntimeHandle {
+    RuntimeHandle::new("active-runtime")
+}
+
+struct Harness {
+    parent: Sandbox,
+    grants: Arc<Grants>,
+    port: ReceiverGatePort,
+    custody: DurableSandboxReceiverCustody,
+    buckets: [u16; 1],
+}
+
+impl Harness {
+    fn new(grants: Grants) -> Self {
+        Self::with_receiver(grants, |port| Arc::new(port.clone()))
+    }
+
+    /// A harness whose custody reaches the port through `receiver`.
+    fn with_receiver(
+        grants: Grants,
+        receiver: impl FnOnce(&ReceiverGatePort) -> Arc<dyn SandboxEpochReceiver>,
+    ) -> Self {
+        let grants = Arc::new(grants);
+        let parent = grants.parent.clone();
+        let port = ReceiverGatePort::new(handle());
+        let custody = DurableSandboxReceiverCustody::new(grants.clone(), receiver(&port));
+        Self {
+            buckets: [sandbox_shard_id(parent.id.as_str())],
+            parent,
+            grants,
+            port,
+            custody,
+        }
+    }
+
+    fn scope<'a>(&'a self, member: &'a str) -> WorkScope<'a> {
+        WorkScope {
+            member_instance_id: member,
+            protocol: PROTOCOL_VERSION,
+            buckets: &self.buckets,
+            placement_revision: 1,
+        }
+    }
+
+    async fn confirm(&self, member: &str) -> RenewableSandboxReceiver {
+        self.custody
+            .confirm_renewable_workspace(&self.scope(member), &self.parent)
+            .await
+            .unwrap()
+            .expect("the receiver is confirmed")
+    }
+
+    /// Run `duration` of owner-gated work on the runtime, renewing as the
+    /// Workspace worker does.
+    async fn send(
+        &self,
+        receiver: &RenewableSandboxReceiver,
+        duration: Duration,
+    ) -> Option<Result<(), layer3_adapter::AdapterError>> {
+        let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+        let scope = self.scope("member-a");
+        let (custody, scope_ref) = (&self.custody, &scope);
+        receiver
+            .receiver
+            .send_renewing(
+                &handle(),
+                self.port.effect(&runtime, "workspace", duration),
+                move |previous| async move {
+                    custody
+                        .renew(scope_ref, receiver, previous)
+                        .await
+                        .ok()
+                        .flatten()
+                },
+            )
+            .await
+    }
+}
+
+/// Each effect's epoch, start, end and whether its reply was admitted.
+pub(super) fn gate_effects(port: &ReceiverGatePort) -> Vec<(u64, Instant, Instant, bool)> {
+    port.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            GateEvent::Effect {
+                epoch,
+                started,
+                ended,
+                replied,
+                ..
+            } => Some((epoch, started, ended, replied)),
+            GateEvent::Confirmed { .. } => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_keeps_one_long_effect_owned_past_both_leases() {
+    let harness = Harness::new(Grants::new(active_parent()));
+    let receiver = harness.confirm("member-a").await;
+    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 1);
+    let started = Instant::now();
+
+    let reply = harness.send(&receiver, Duration::from_millis(3_700)).await;
+
+    assert!(matches!(reply, Some(Ok(()))), "{reply:?}");
+    assert!(started.elapsed() >= Duration::from_millis(3_700));
+    // Exactly one effect, replied under the original epoch.
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+    assert_eq!(gate_effects(&harness.port)[0].0, 1);
+    assert!(gate_effects(&harness.port)[0].3);
+    // Every confirmation after the first refreshed the same owner and epoch.
+    let confirmations: Vec<_> = harness
+        .port
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            GateEvent::Confirmed {
+                member,
+                epoch,
+                refresh,
+                ..
+            } => Some((member, epoch, refresh)),
+            GateEvent::Effect { .. } => None,
+        })
+        .collect();
+    assert!(confirmations.len() >= 10, "{confirmations:?}");
+    assert_eq!(confirmations[0], ("member-a".into(), 1, false));
+    assert!(confirmations[1..]
+        .iter()
+        .all(|confirmation| *confirmation == ("member-a".into(), 1, true)));
+    // The durable grant kept its epoch and outlived its first 3 s horizon.
+    let row = harness.grants.row();
+    assert_eq!((row.member.as_str(), row.epoch), ("member-a", 1));
+    assert!(row.expires_at > started + GRANT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_send_renews_at_once_from_the_acknowledged_lease() {
+    // The confirmation was slow: only 250 ms of its lease remain at entry.
+    // Renewal follows the acknowledged deadline, so it starts at once rather
+    // than a third of a lease after the send began, when the lease is gone.
+    let harness = Harness::new(Grants::new(active_parent()));
+    let receiver = harness.confirm("member-a").await;
+    tokio::time::sleep_until(receiver.receiver.valid_until - Duration::from_millis(250)).await;
+    let entered = Instant::now();
+
+    let reply = harness.send(&receiver, Duration::from_millis(1_500)).await;
+
+    assert!(matches!(reply, Some(Ok(()))), "{reply:?}");
+    let renewals: Vec<_> = harness
+        .port
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            GateEvent::Confirmed {
+                refresh: true, at, ..
+            } => Some(at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(renewals.first(), Some(&entered), "{renewals:?}");
+    assert_eq!(
+        harness.grants.renewals.load(Ordering::SeqCst),
+        renewals.len()
+    );
+    assert_eq!(harness.grants.row().epoch, 1);
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+}
+
+/// Holds the reply of the first confirmation after the port applied it, as a
+/// slow acknowledgement does. Later calls pass straight through.
+struct HeldReceiver {
+    port: ReceiverGatePort,
+    held: AtomicBool,
+    release: Notify,
+}
+
+#[async_trait::async_trait]
+impl SandboxEpochReceiver for HeldReceiver {
+    async fn challenge(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
+        self.port.challenge(handle, owner).await
+    }
+
+    async fn confirm(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError> {
+        let acknowledgement = self.port.confirm(handle, confirmation).await;
+        if !self.held.swap(true, Ordering::SeqCst) {
+            self.release.notified().await;
+        }
+        acknowledgement
+    }
+}
+
+/// Run every task made runnable at the current instant, without letting
+/// the paused clock advance.
+async fn settle() {
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Confirm with the initial acknowledgement held until `acknowledged`
+/// after the challenge, then start a 300 ms Workspace effect at once.
+/// Returns the challenge instant, the send task and the renewals it asked
+/// for, as (instant, previous deadline) pairs.
+async fn delayed_send(
+    acknowledged: Duration,
+) -> (
+    Arc<Harness>,
+    Instant,
+    tokio::task::JoinHandle<Option<Result<(), layer3_adapter::AdapterError>>>,
+    Arc<Mutex<Vec<(Instant, Instant)>>>,
+) {
+    let held = Arc::new(std::sync::OnceLock::<Arc<HeldReceiver>>::new());
+    let harness = Arc::new(Harness::with_receiver(
+        Grants::new(active_parent()),
+        |port| {
+            let receiver = Arc::new(HeldReceiver {
+                port: port.clone(),
+                held: AtomicBool::new(false),
+                release: Notify::new(),
+            });
+            assert!(held.set(receiver.clone()).is_ok());
+            receiver
+        },
+    ));
+    let held = held.get().unwrap().clone();
+    let challenged = Instant::now();
+    let confirming = tokio::spawn({
+        let harness = harness.clone();
+        async move { harness.confirm("member-a").await }
+    });
+    settle().await;
+    // The runtime applied the owner; the manager is still waiting for it.
+    assert!(held.held.load(Ordering::SeqCst));
+    assert!(!confirming.is_finished());
+    assert_eq!(
+        confirmations(&harness.port),
+        [("member-a".to_owned(), 1, false)]
+    );
+    tokio::time::advance(acknowledged).await;
+    settle().await;
+    assert!(!confirming.is_finished());
+    held.release.notify_one();
+    let receiver = Arc::new(confirming.await.unwrap());
+    assert_eq!(challenged.elapsed(), acknowledged);
+    assert_eq!(receiver.receiver.valid_until, challenged + LEASE);
+
+    let renewals = Arc::new(Mutex::new(Vec::new()));
+    let send = tokio::spawn({
+        let (harness, renewals) = (harness.clone(), renewals.clone());
+        async move {
+            let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+            let scope = harness.scope("member-a");
+            let (custody, scope, renewable) = (&harness.custody, &scope, &*receiver);
+            receiver
+                .receiver
+                .send_renewing(
+                    &handle(),
+                    harness
+                        .port
+                        .effect(&runtime, "workspace", Duration::from_millis(300)),
+                    |previous| {
+                        renewals.lock().unwrap().push((Instant::now(), previous));
+                        async move {
+                            custody
+                                .renew(scope, renewable, previous)
+                                .await
+                                .ok()
+                                .flatten()
+                        }
+                    },
+                )
+                .await
+        }
+    });
+    // The runtime admits the effect and starts its 300 ms at the
+    // acknowledgement instant, before the test moves the clock.
+    settle().await;
+    assert_eq!(harness.port.entered(), 1);
+    (harness, challenged, send, renewals)
+}
+
+/// Each gate confirmation as (member, epoch, refresh). A refresh is applied
+/// only for the identical owner: member, epoch, runtime identity and handle.
+fn confirmations(port: &ReceiverGatePort) -> Vec<(String, u64, bool)> {
+    port.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            GateEvent::Confirmed {
+                member,
+                epoch,
+                refresh,
+                ..
+            } => Some((member, epoch, refresh)),
+            GateEvent::Effect { .. } => None,
+        })
+        .collect()
+}
+
+fn assert_one_effect_on_the_original_grant(harness: &Harness) {
+    let effects = gate_effects(&harness.port);
+    assert_eq!(effects.len(), 1);
+    assert_eq!((effects[0].0, effects[0].3), (1, true));
+    let row = harness.grants.row();
+    assert_eq!(
+        (row.member.as_str(), row.epoch, row.write_fence),
+        ("member-a", 1, 7)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_uses_original_lease_after_delayed_initial_confirmation() {
+    let ms = Duration::from_millis;
+    let original = vec![
+        ("member-a".to_owned(), 1, false),
+        ("member-a".to_owned(), 1, true),
+    ];
+
+    // Acknowledged at 200 ms: the first renewal is due at 333 ms, a third of
+    // the lease after the challenge, not a third after the send began.
+    let (harness, t0, send, renewals) = delayed_send(ms(200)).await;
+    tokio::time::advance(ms(132)).await;
+    settle().await;
+    assert!(!send.is_finished());
+    assert!(renewals.lock().unwrap().is_empty());
+    tokio::time::advance(ms(1)).await;
+    settle().await;
+    assert_eq!(*renewals.lock().unwrap(), [(t0 + ms(333), t0 + LEASE)]);
+    assert_eq!(confirmations(&harness.port), original);
+    tokio::time::advance(ms(167)).await;
+    settle().await;
+    assert!(send.is_finished());
+    assert!(matches!(send.await.unwrap(), Some(Ok(()))));
+    assert_one_effect_on_the_original_grant(&harness);
+
+    // Acknowledged at 750 ms: the renewal is already due when the send
+    // starts, and keeps the reply owned past the original 1,000 ms lease.
+    let (harness, t0, send, renewals) = delayed_send(ms(750)).await;
+    settle().await;
+    assert_eq!(*renewals.lock().unwrap(), [(t0 + ms(750), t0 + LEASE)]);
+    assert_eq!(confirmations(&harness.port), original);
+    tokio::time::advance(ms(250)).await;
+    settle().await;
+    assert!(!send.is_finished());
+    tokio::time::advance(ms(50)).await;
+    settle().await;
+    assert!(send.is_finished());
+    assert!(matches!(send.await.unwrap(), Some(Ok(()))));
+    // The next renewal is due at 1,083 ms: exactly one was needed.
+    assert_eq!(renewals.lock().unwrap().len(), 1);
+    assert_one_effect_on_the_original_grant(&harness);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unrenewed_effect_is_abandoned_at_its_first_lease() {
+    // The v2 behaviour that 8.3-2 observed: a 1 s lease and a longer clone.
+    let harness = Harness::new(Grants::new(active_parent()));
+    let receiver = harness.confirm("member-a").await;
+    let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+    let started = Instant::now();
+    let reply = receiver
+        .receiver
+        .send(
+            &handle(),
+            harness
+                .port
+                .effect(&runtime, "workspace", Duration::from_millis(1_518)),
+        )
+        .await;
+    assert!(reply.is_none());
+    assert!(started.elapsed() <= LEASE);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The runtime finished the work but refused its reply as stale.
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+    assert!(!gate_effects(&harness.port)[0].3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_renewal_loss_ends_the_attempt_before_an_early_reply() {
+    // Control (a): the first renewal loses the grant after its preproof; the
+    // runtime would reply Ok shortly after. The manager must not accept it.
+    let mut grants = Grants::new(active_parent());
+    grants.lose_after_preproof = Some(1);
+    let harness = Harness::new(grants);
+    let receiver = harness.confirm("member-a").await;
+    let started = Instant::now();
+
+    let reply = harness.send(&receiver, Duration::from_millis(450)).await;
+
+    assert!(reply.is_none(), "{reply:?}");
+    let ended = started.elapsed();
+    assert!(ended < Duration::from_millis(450), "{ended:?}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The in-flight confirmation refreshed the runtime before the postproof
+    // failed, so the runtime committed and replied; the manager refused it.
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+    assert!(gate_effects(&harness.port)[0].3);
+    assert_eq!(harness.grants.row().epoch, 2);
+}
+
+/// Control (b): a reply that arrives while the postproof is paused is held,
+/// then accepted only if the postproof proves the same grant.
+async fn reply_during_paused_postproof(
+    lose: bool,
+) -> Option<Result<(), layer3_adapter::AdapterError>> {
+    let mut grants = Grants::new(active_parent());
+    grants.pause_postproof = Some(1);
+    let harness = Arc::new(Harness::new(grants));
+    let receiver = Arc::new(harness.confirm("member-a").await);
+    let send = tokio::spawn({
+        let (harness, receiver) = (harness.clone(), receiver.clone());
+        async move { harness.send(&receiver, Duration::from_millis(400)).await }
+    });
+    harness.grants.postproof_paused.notified().await;
+    // The runtime replies Ok at 400 ms, while the postproof is paused.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+    assert!(gate_effects(&harness.port)[0].3);
+    assert!(!send.is_finished());
+    if lose {
+        harness.grants.lose();
+    }
+    harness.grants.resume_postproof.notify_one();
+    send.await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_held_during_the_postproof_is_discarded_when_the_grant_is_lost() {
+    assert!(reply_during_paused_postproof(true).await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_held_during_the_postproof_is_accepted_once_it_is_proved() {
+    assert!(matches!(
+        reply_during_paused_postproof(false).await,
+        Some(Ok(()))
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_loss_between_preproof_and_acknowledgement_serializes_the_successor() {
+    let mut grants = Grants::new(active_parent());
+    grants.lose_after_preproof = Some(2);
+    let harness = Arc::new(Harness::new(grants));
+    let receiver = harness.confirm("member-a").await;
+    let started = Instant::now();
+
+    let reply = harness.send(&receiver, Duration::from_millis(3_500)).await;
+
+    // The stale attempt ended at the loss, within one lease of it.
+    assert!(reply.is_none());
+    let lost_at = harness
+        .grants
+        .lost_at
+        .lock()
+        .unwrap()
+        .expect("the grant was lost");
+    assert!(lost_at.elapsed() < LEASE, "{:?}", lost_at.elapsed());
+    // The successor confirms its own higher epoch and runs its effect.
+    let successor = loop {
+        match harness
+            .custody
+            .confirm_renewable_workspace(&harness.scope("member-b"), &harness.parent)
+            .await
+        {
+            Ok(Some(successor)) => break successor,
+            Ok(None) | Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    };
+    assert_eq!(
+        successor.receiver.acknowledgement.owner.instance_id,
+        "member-b"
+    );
+    assert!(successor.receiver.acknowledgement.owner.epoch > 1);
+    let runtime = successor.receiver.acknowledgement.owner.runtime.clone();
+    let successor_reply = successor
+        .receiver
+        .send(
+            &handle(),
+            harness
+                .port
+                .effect(&runtime, "successor", Duration::from_millis(10)),
+        )
+        .await;
+    assert!(matches!(successor_reply, Some(Ok(()))));
+
+    let events = harness.port.events();
+    let old_end = events
+        .iter()
+        .find_map(|event| match event {
+            GateEvent::Effect {
+                label: "workspace",
+                ended,
+                replied,
+                ..
+            } => Some((*ended, *replied)),
+            _ => None,
+        })
+        .unwrap();
+    // The old effect ran to completion and its reply was refused.
+    assert!(old_end.0 >= started + Duration::from_millis(3_500));
+    assert!(!old_end.1);
+    // The in-flight confirmation refreshed the old owner after the loss; the
+    // successor's first ownership change waited for the old effect.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        GateEvent::Confirmed { member, epoch: 1, refresh: true, at }
+            if member == "member-a" && *at >= lost_at
+    )));
+    let successor_confirmed = events
+        .iter()
+        .find_map(|event| match event {
+            GateEvent::Confirmed {
+                member,
+                refresh: false,
+                at,
+                ..
+            } if member == "member-b" => Some(*at),
+            _ => None,
+        })
+        .unwrap();
+    assert!(successor_confirmed >= old_end.0);
+    let successor_started = events
+        .iter()
+        .find_map(|event| match event {
+            GateEvent::Effect {
+                label: "successor",
+                started,
+                ..
+            } => Some(*started),
+            _ => None,
+        })
+        .unwrap();
+    assert!(successor_started >= old_end.0, "effects overlapped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_never_reserves_and_refuses_another_owner_or_deadline() {
+    let harness = Harness::new(Grants::new(active_parent()));
+    let receiver = harness.confirm("member-a").await;
+    let scope = harness.scope("member-a");
+    let previous = receiver.receiver.valid_until;
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, previous)
+        .await
+        .unwrap()
+        .is_some());
+    // Another member, or a passed deadline, proves nothing.
+    assert!(harness
+        .custody
+        .renew(&harness.scope("member-b"), &receiver, previous)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, Instant::now())
+        .await
+        .unwrap()
+        .is_none());
+    // An expired grant is lost: renewal neither revives nor reserves it.
+    tokio::time::advance(GRANT + LEASE).await;
+    let expired = harness.grants.row();
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, Instant::now() + LEASE)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(harness.grants.row(), expired);
+    // A grant replaced by a higher epoch is lost the same way.
+    let receiver = harness.confirm("member-a").await;
+    harness.grants.lose();
+    let replaced = harness.grants.row();
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, receiver.receiver.valid_until)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(harness.grants.row(), replaced);
+}
+
+fn confirm_placement(router: &ShardRouter, sequence: u64, routing_generation: u64) {
+    let now = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence,
+                routing_generation,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: "member-a".into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://manager.invalid".into(),
+                        expires_at_ms: 600_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 10,
+                    }],
+                },
+                sample_started_at: now,
+                valid_until: now + Duration::from_secs(600),
+            }),
+            now,
+        )
+        .unwrap();
+}
+
+/// Run a 1.5 s effect under a receiver confirmed at the first placement,
+/// while a membership update at 500 ms confirms `routing_generation`.
+/// Returns the reply, when the send ended, and both placement revisions.
+async fn send_across_placement(
+    routing_generation: u64,
+) -> (
+    Option<Result<(), layer3_adapter::AdapterError>>,
+    Duration,
+    u64,
+    u64,
+) {
+    let harness = Harness::new(Grants::new(active_parent()));
+    let (router, routing) = DispatchRouting::standalone("member-a".into());
+    confirm_placement(&router, 1, 1);
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let receiver = harness
+        .custody
+        .confirm_renewable_workspace(&view.work_scope().unwrap(), &harness.parent)
+        .await
+        .unwrap()
+        .unwrap();
+    let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+    let started = Instant::now();
+    let send = async {
+        let reply = receiver
+            .send_placed(
+                &harness.custody,
+                &routing,
+                &handle(),
+                harness
+                    .port
+                    .effect(&runtime, "workspace", Duration::from_millis(1_500)),
+            )
+            .await;
+        (reply, started.elapsed())
+    };
+    let membership = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        confirm_placement(&router, 2, routing_generation);
+    };
+    let ((reply, ended), ()) = tokio::join!(send, membership);
+    let current = routing.snapshot(Instant::now()).unwrap();
+    // The Sandbox's bucket is owned at both placements.
+    assert!(scope_contains(
+        &current.work_scope().unwrap(),
+        &harness.parent.id
+    ));
+    (
+        reply,
+        ended,
+        view.placement_revision(),
+        current.placement_revision(),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_heartbeat_at_the_same_placement_revision_keeps_renewing() {
+    // Control (a): a healthy heartbeat refreshes the lease, not the placement.
+    let (reply, ended, first, current) = send_across_placement(1).await;
+    assert_eq!(first, current);
+    assert!(matches!(reply, Some(Ok(()))), "{reply:?}");
+    assert!(ended >= Duration::from_millis(1_500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bucket_lost_and_regained_at_a_newer_revision_ends_the_old_call() {
+    // Control (b): a skipped routing generation hides a loss and regain of
+    // the same buckets; its newer revision is not the receiver's placement.
+    let (reply, ended, first, current) = send_across_placement(3).await;
+    assert!(current > first);
+    assert!(reply.is_none(), "{reply:?}");
+    // The first renewal after the change ends the call, well before the
+    // effect could reply or the acknowledged lease could pass.
+    assert!(ended >= Duration::from_millis(500), "{ended:?}");
+    assert!(
+        ended < Duration::from_millis(500) + LEASE / 3 + Duration::from_millis(1),
+        "{ended:?}"
+    );
+}
+
+fn provisioning() -> (OperationContext, Sandbox) {
+    let mut parent = active_parent();
+    parent.status = SandboxStatus::Provisioning;
+    let home = parent.lifecycle.home.as_ref().unwrap();
+    let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
+    let ctx = OperationContext {
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim: Some(ProviderObjectVersion {
+                uid: claim.uid.clone(),
+                resource_version: claim.resource_version.clone(),
+            }),
+            controller: None,
+        },
+        sandbox_id: parent.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "create".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "member-a".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 2,
+        runtime_generation: 1,
+        attempt: 0,
+    };
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.runtime_id = "active-runtime".into();
+    binding.runtime_version = claim.request.pool.spec.image.uri.clone();
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    (ctx, parent)
+}
+
+#[tokio::test(start_paused = true)]
+async fn provisioning_renewal_proves_the_same_create_operation_and_epoch() {
+    let (ctx, parent) = provisioning();
+    let grants = Grants::new(parent);
+    *grants.admitted.lock().unwrap() = Some(ctx.clone());
+    let harness = Harness::new(grants);
+    let receiver = harness.confirm("member-a").await;
+    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 2);
+    let scope = harness.scope("member-a");
+    let renewed = harness
+        .custody
+        .renew(&scope, &receiver, receiver.receiver.valid_until)
+        .await
+        .unwrap()
+        .expect("the same Create operation renews its receiver");
+    // The operation's own worker renewed its lease: still the same operation.
+    let mut extended = ctx.clone();
+    extended.lease.lease_until_ms += 30_000;
+    *harness.grants.admitted.lock().unwrap() = Some(extended.clone());
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, renewed)
+        .await
+        .unwrap()
+        .is_some());
+    // A changed owner epoch is not the pinned operation's receiver.
+    let mut successor = extended;
+    successor.owner_epoch = 3;
+    *harness.grants.admitted.lock().unwrap() = Some(successor);
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, renewed)
+        .await
+        .unwrap()
+        .is_none());
+}

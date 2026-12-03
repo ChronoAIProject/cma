@@ -10,7 +10,7 @@ use layer2_core::{
 use std::sync::Mutex;
 
 #[path = "test_home.rs"]
-mod home;
+pub(super) mod home;
 #[path = "revive_tests.rs"]
 mod revive;
 
@@ -442,10 +442,11 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
         ..Fixture::default()
     });
     let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
-        .confirm_workspace_receiver(&scope, &parent)
+        .confirm_renewable_workspace_receiver(&scope, &parent)
         .await
         .unwrap()
-        .expect("the Create operation's acknowledged receiver");
+        .expect("the Create operation's acknowledged receiver")
+        .receiver;
     // The profile Workspace presents the owner `bootstrap` confirmed.
     assert_eq!(confirmed.handle.as_str(), "prepared-runtime");
     assert_eq!(confirmed.acknowledgement.owner.epoch, ctx.owner_epoch);
@@ -476,7 +477,7 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
     });
     assert!(
         DurableSandboxReceiverCustody::new(unadmitted.clone(), unadmitted.clone())
-            .confirm_workspace_receiver(&scope, &parent)
+            .confirm_renewable_workspace_receiver(&scope, &parent)
             .await
             .unwrap()
             .is_none()
@@ -501,7 +502,7 @@ async fn provisioning_workspace_receiver_is_only_the_pinned_create_operation() {
             ..Fixture::default()
         });
         let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
-            .confirm_workspace_receiver(scope, &parent)
+            .confirm_renewable_workspace_receiver(scope, &parent)
             .await
             .unwrap();
         let calls = port.calls.lock().unwrap().clone();

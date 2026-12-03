@@ -14,7 +14,7 @@ pub(super) fn sandbox_receiver(
     stores: &crate::store::MongoStores,
     routing: &crate::agent_manager::shard_router::DispatchRouting,
     adapter: &Arc<dyn SandboxAdapter>,
-) -> Arc<dyn crate::sandbox::worker::SandboxReceiverCustody> {
+) -> Arc<crate::agent_manager::takeover::DurableSandboxReceiverCustody> {
     use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
 
     Arc::new(DurableSandboxReceiverCustody::new(

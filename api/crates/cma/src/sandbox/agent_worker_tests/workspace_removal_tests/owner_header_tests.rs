@@ -2,10 +2,9 @@
 //! the confirmed Sandbox owner, and send nothing when that owner is unconfirmed.
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, RenewableSandboxReceiver};
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
-use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::sandbox::worker::SandboxReceiverCustody;
+use crate::sandbox::worker::WorkspaceReceiverCustody;
 use layer2_core::agent_ownership::WorkScope;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
@@ -62,20 +61,12 @@ fn acknowledged_owner(parent: &Sandbox, member: &str) -> SandboxTransportOwner {
 }
 
 #[async_trait::async_trait]
-impl SandboxReceiverCustody for ParentCustody {
-    async fn confirm_operation(
-        &self,
-        _: &WorkScope<'_>,
-        _: &OperationContext,
-    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        Ok(None)
-    }
-
-    async fn confirm_workspace_receiver(
+impl WorkspaceReceiverCustody for ParentCustody {
+    async fn confirm_renewable_workspace_receiver(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
-    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+    ) -> Result<Option<RenewableSandboxReceiver>, SandboxStoreError> {
         self.confirmed.fetch_add(1, Ordering::SeqCst);
         let handle = match self.confirmation {
             Confirmation::Owner => self.runtime.clone(),
@@ -84,13 +75,27 @@ impl SandboxReceiverCustody for ParentCustody {
                 return Err(SandboxStoreError::Unavailable("fixture custody".into()))
             }
         };
-        Ok(Some(ConfirmedSandboxReceiver {
-            handle,
-            acknowledgement: SandboxOwnerAcknowledgement {
-                owner: acknowledged_owner(sandbox, scope.member_instance_id),
+        Ok(Some(RenewableSandboxReceiver::pinned_for_tests(
+            ConfirmedSandboxReceiver {
+                handle,
+                acknowledgement: SandboxOwnerAcknowledgement {
+                    owner: acknowledged_owner(sandbox, scope.member_instance_id),
+                },
+                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
             },
-            valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
-        }))
+            sandbox,
+            scope.placement_revision,
+        )))
+    }
+
+    /// This fixture never renews: a send that reaches its renewal point ends.
+    async fn renew_workspace_receiver(
+        &self,
+        _: &WorkScope<'_>,
+        _: &RenewableSandboxReceiver,
+        _: tokio::time::Instant,
+    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
+        Ok(None)
     }
 }
 

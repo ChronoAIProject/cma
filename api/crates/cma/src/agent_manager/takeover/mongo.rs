@@ -404,6 +404,46 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .filter(|until| proven && Instant::now() < *until))
     }
 
+    async fn renew_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        match request {
+            // The executing operation renews its own lease; prove it afresh.
+            CustodyRequest::Operation(_) => self.confirm_grant(scope, request, grant).await,
+            CustodyRequest::Active {
+                sandbox, purpose, ..
+            } => {
+                let shard = sandbox_shard_id(sandbox.id.as_str());
+                if self.placement_deadline(scope, shard).is_none() {
+                    return Ok(None);
+                }
+                let started = Instant::now();
+                let Some(renewed) = self
+                    .store
+                    .renew_active_receiver(scope, sandbox, grant.target.epoch, purpose)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                if renewed.owner_epoch != grant.target.epoch
+                    || renewed.write_fence != grant.write_fence
+                {
+                    return Ok(None);
+                }
+                Ok(self.active_deadline(
+                    scope,
+                    shard,
+                    started,
+                    renewed.server_now_ms,
+                    renewed.expires_at_ms,
+                ))
+            }
+        }
+    }
+
     async fn confirm_grant(
         &self,
         scope: &WorkScope<'_>,

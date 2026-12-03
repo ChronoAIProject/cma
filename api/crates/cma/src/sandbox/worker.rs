@@ -18,7 +18,7 @@ use layer2_core::SandboxId;
 use layer3_adapter::RuntimeHandle;
 use layer3_adapter::SandboxAdapter;
 
-use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
+use crate::agent_manager::takeover::{RenewableSandboxReceiver, SandboxOperationAuthority};
 
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
@@ -122,18 +122,33 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
     ) -> Result<Option<credential_rotation::CredentialReceiverProof>, SandboxStoreError> {
         Ok(None)
     }
+}
 
+/// Custody of the Sandbox receiver that Workspace mutations present. It
+/// confirms the receiver with the grant its renewal must prove again, and
+/// renews it at that grant while a mutation runs. Only custody that does both
+/// is installed for Workspace mutations.
+#[async_trait::async_trait]
+pub(crate) trait WorkspaceReceiverCustody: Send + Sync {
     /// Confirm the Sandbox receiver immediately before one Workspace mutation:
     /// an Active Sandbox's independent receiver, or the receiver of the Create
     /// operation that bootstraps a Provisioning Sandbox. A runtime admits
     /// Workspace mutations only from the Sandbox owner it acknowledged.
-    async fn confirm_workspace_receiver(
+    async fn confirm_renewable_workspace_receiver(
         &self,
-        _scope: &WorkScope<'_>,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
-        Ok(None)
-    }
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<RenewableSandboxReceiver>, SandboxStoreError>;
+
+    /// Renew `receiver` at its pinned epoch before `previous`, the deadline
+    /// already acknowledged, and return its new deadline. `None` when the
+    /// pinned grant was not proved both before and after the confirmation.
+    async fn renew_workspace_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        receiver: &RenewableSandboxReceiver,
+        previous: tokio::time::Instant,
+    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError>;
 }
 
 pub(crate) struct SandboxWorkerDependencies {

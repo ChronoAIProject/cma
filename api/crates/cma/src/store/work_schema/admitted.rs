@@ -11,6 +11,8 @@ use layer2_core::agent_ownership::{
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 
+mod renewal;
+
 const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
 
 /// The Sandbox-owned effect an Active receiver grant authorizes.
@@ -298,39 +300,9 @@ impl MongoSandboxStore {
         epoch: u64,
         purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some((mut filter, generation, fence)) =
-            active_receiver_snapshot(scope, sandbox, purpose)?
-        else {
+        let Some(filter) = live_receiver_filter(scope, sandbox, epoch, purpose)? else {
             return Ok(None);
         };
-        if epoch == 0 {
-            return Ok(None);
-        }
-        let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
-        filter.insert("runtime_generation", generation);
-        filter.insert("owner_epoch", epoch);
-        filter.insert("active_credential_receiver.epoch", epoch);
-        filter.insert(
-            "active_credential_receiver.member",
-            scope.member_instance_id,
-        );
-        filter.insert("active_credential_receiver.write_fence", fence);
-        filter.insert(
-            "$and",
-            [doc! { "$expr": { "$and": [
-                { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
-                { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
-                exact_integer("$owner_epoch"),
-                exact_integer("$runtime_generation"),
-                exact_integer("$active_credential_receiver.epoch"),
-                exact_integer("$active_credential_receiver.write_fence"),
-                exact_integer("$active_credential_receiver.expires_at_ms"),
-                { "$eq": ["$active_credential_receiver.revision", "$revision"] },
-                { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
-                { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
-                { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
-            ] } }],
-        );
         self.sandboxes
             .aggregate([
                 doc! { "$match": filter },
@@ -370,6 +342,49 @@ impl MongoSandboxStore {
         };
         u64::try_from(epoch).map_err(|_| SandboxStoreError::Conflict)
     }
+}
+
+/// The exact live grant of `epoch` held by this member on the unchanged
+/// Active snapshot: its parent revision, runtime, credential and fence.
+fn live_receiver_filter(
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+    epoch: u64,
+    purpose: ActiveReceiverPurpose,
+) -> Result<Option<Document>, SandboxStoreError> {
+    let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox, purpose)?
+    else {
+        return Ok(None);
+    };
+    if epoch == 0 {
+        return Ok(None);
+    }
+    let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+    filter.insert("runtime_generation", generation);
+    filter.insert("owner_epoch", epoch);
+    filter.insert("active_credential_receiver.epoch", epoch);
+    filter.insert(
+        "active_credential_receiver.member",
+        scope.member_instance_id,
+    );
+    filter.insert("active_credential_receiver.write_fence", fence);
+    filter.insert(
+        "$and",
+        [doc! { "$expr": { "$and": [
+            { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
+            { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
+            exact_integer("$owner_epoch"),
+            exact_integer("$runtime_generation"),
+            exact_integer("$active_credential_receiver.epoch"),
+            exact_integer("$active_credential_receiver.write_fence"),
+            exact_integer("$active_credential_receiver.expires_at_ms"),
+            { "$eq": ["$active_credential_receiver.revision", "$revision"] },
+            { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
+            { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
+            { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+        ] } }],
+    );
+    Ok(Some(filter))
 }
 
 fn active_receiver_snapshot(

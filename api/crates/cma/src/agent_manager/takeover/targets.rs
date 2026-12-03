@@ -14,7 +14,7 @@ use layer3_adapter::{
     HomeVolumeAttachment, RuntimeHandle,
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReceiverTarget {
     pub(crate) handle: RuntimeHandle,
     pub(crate) runtime: RuntimeIdentity,
