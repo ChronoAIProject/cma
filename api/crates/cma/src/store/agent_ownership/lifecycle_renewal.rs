@@ -3,7 +3,7 @@
 use super::{
     membership::{lifecycle_coll, lifecycle_renewal_sets, LifecycleRenewalSets},
     renewal_batch::lifecycle_set_filter,
-    renewal_retry::{retry_renewal, AttemptError, AttemptOutcome},
+    renewal_retry::{retry_renewal, AttemptError, AttemptOutcome, RenewalAttempt},
     *,
 };
 use crate::store::transaction_terminal::{
@@ -13,6 +13,64 @@ use layer2_core::agent_ownership::STORE_DEADLINE_MS;
 use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
+
+struct LifecycleRenewal<'a> {
+    store: &'a MongoAgentOwnership,
+    member: &'a str,
+    claims: &'a [LifecycleLeaseClaim],
+    until: Instant,
+}
+
+#[async_trait::async_trait]
+impl RenewalAttempt for LifecycleRenewal<'_> {
+    type Output = Vec<LifecycleLeaseClaim>;
+
+    async fn attempt(&mut self) -> Result<AttemptOutcome<Self::Output>, OwnershipError> {
+        let now_ms = self.store.server_now().await?;
+        let work = lifecycle_renewal_sets(self.member, self.claims, now_ms)?;
+        if work.is_empty() {
+            return Ok(AttemptOutcome::Finished(Vec::new()));
+        }
+        let permit = self
+            .store
+            .admit_member_write(self.member, self.until, "renew_lifecycle")
+            .await
+            .map_err(unavailable)?;
+        let mut session = self
+            .store
+            .client
+            .start_session()
+            .await
+            .map_err(unavailable)?;
+        let outcome = with_member_permit(
+            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+            self.store
+                .lifecycle_renewal_attempt(self.member, &work, &mut session),
+        )
+        .await;
+        let uncertain = match outcome {
+            Ok(CommitOutcome::Committed) => false,
+            Ok(CommitOutcome::Unknown(_)) => true,
+            Ok(CommitOutcome::Retry(error)) => return Ok(AttemptOutcome::Retry(error)),
+            Err(AttemptError::Driver(error)) if known_aborted(&error) => {
+                return Ok(AttemptOutcome::Retry(error));
+            }
+            Ok(CommitOutcome::Failed(error)) | Err(AttemptError::Driver(error)) => {
+                return Err(unavailable(error));
+            }
+            Err(AttemptError::Domain(error)) => return Err(error),
+        };
+        // Resolve uncertainty only through the exact majority readback.
+        self.store
+            .confirm_lifecycle_renewal(work, uncertain)
+            .await
+            .map(AttemptOutcome::Finished)
+    }
+
+    fn observe_retry(&mut self, _: &mongodb::error::Error) {
+        tracing::debug!("Lifecycle lease renewal transaction aborted and will retry");
+    }
+}
 
 impl MongoAgentOwnership {
     pub(super) async fn renew_observed_lifecycle_leases(
@@ -35,44 +93,12 @@ impl MongoAgentOwnership {
         claims: &[LifecycleLeaseClaim],
         until: Instant,
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
-        retry_renewal(
-            &mut (),
-            async |_| {
-                let now_ms = self.server_now().await?;
-                let work = lifecycle_renewal_sets(member, claims, now_ms)?;
-                if work.is_empty() {
-                    return Ok(AttemptOutcome::Finished(Vec::new()));
-                }
-                let permit = self
-                    .admit_member_write(member, until, "renew_lifecycle")
-                    .await
-                    .map_err(unavailable)?;
-                let mut session = self.client.start_session().await.map_err(unavailable)?;
-                let outcome = with_member_permit(
-                    permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                    self.lifecycle_renewal_attempt(member, &work, &mut session),
-                )
-                .await;
-                let uncertain = match outcome {
-                    Ok(CommitOutcome::Committed) => false,
-                    Ok(CommitOutcome::Unknown(_)) => true,
-                    Ok(CommitOutcome::Retry(error)) => return Ok(AttemptOutcome::Retry(error)),
-                    Err(AttemptError::Driver(error)) if known_aborted(&error) => {
-                        return Ok(AttemptOutcome::Retry(error));
-                    }
-                    Ok(CommitOutcome::Failed(error)) | Err(AttemptError::Driver(error)) => {
-                        return Err(unavailable(error));
-                    }
-                    Err(AttemptError::Domain(error)) => return Err(error),
-                };
-                // Resolve uncertainty only through the exact majority readback.
-                self.confirm_lifecycle_renewal(work, uncertain)
-                    .await
-                    .map(AttemptOutcome::Finished)
-            },
-            |_, _| tracing::debug!("Lifecycle lease renewal transaction aborted and will retry"),
-            |_, _| {},
-        )
+        retry_renewal(LifecycleRenewal {
+            store: self,
+            member,
+            claims,
+            until,
+        })
         .await
     }
 

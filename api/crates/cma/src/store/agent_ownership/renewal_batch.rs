@@ -1,6 +1,8 @@
 use super::{
     renewal_diagnostics::RenewalDiagnostic,
-    renewal_retry::{retry_renewal, AttemptError, AttemptOutcome},
+    renewal_retry::{
+        is_write_conflict, retry_renewal, AttemptError, AttemptOutcome, RenewalAttempt,
+    },
     *,
 };
 use crate::store::member_write_diagnostics::MemberWrite;
@@ -82,6 +84,55 @@ enum Attempt {
     PartialMatch,
 }
 
+struct BatchRenewal<'a, 'b, 'c> {
+    store: &'a MongoAgentOwnership,
+    set: &'a RenewalSet<'b>,
+    diagnostic: &'a mut RenewalDiagnostic<'c>,
+    deadline: Instant,
+}
+
+#[async_trait::async_trait]
+impl RenewalAttempt for BatchRenewal<'_, '_, '_> {
+    type Output = RenewalBatch;
+
+    async fn attempt(&mut self) -> Result<AttemptOutcome<Self::Output>, OwnershipError> {
+        self.diagnostic.phase("member_admission");
+        let permit = self
+            .store
+            .admit_member_write(self.set.instance, self.deadline, "renew_batch")
+            .await
+            .map_err(unavailable)?;
+        self.diagnostic.phase("start_session");
+        let mut session = self
+            .store
+            .client
+            .start_session()
+            .await
+            .inspect_err(|error| self.diagnostic.driver_error(error))
+            .map_err(unavailable)?;
+        with_member_permit(
+            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+            self.store
+                .batch_transaction(self.set, self.diagnostic, &mut session),
+        )
+        .await
+    }
+
+    fn observe_retry(&mut self, aborted: &mongodb::error::Error) {
+        let conflict = is_write_conflict(aborted);
+        metrics::counter!("cma_agent_ownership_batch_retry_total", "write_conflict" => conflict.to_string()).increment(1);
+        tracing::debug!(
+            write_conflict = conflict,
+            "Agent ownership renewal batch aborted and will retry"
+        );
+        self.diagnostic.phase("retry_backoff");
+    }
+
+    fn observe_backoff(&mut self, elapsed: Duration) {
+        self.diagnostic.backoff_completed(elapsed);
+    }
+}
+
 impl MongoAgentOwnership {
     pub(super) async fn renew_owner_batch(
         &self,
@@ -113,31 +164,13 @@ impl MongoAgentOwnership {
         diagnostic: &mut RenewalDiagnostic<'_>,
         deadline: Instant,
     ) -> Result<RenewalBatch, OwnershipError> {
-        retry_renewal(
+        retry_renewal(BatchRenewal {
+            store: self,
+            set,
             diagnostic,
-            async |diagnostic| {
-                diagnostic.phase("member_admission");
-                let permit = self
-                    .admit_member_write(set.instance, deadline, "renew_batch")
-                    .await
-                    .map_err(unavailable)?;
-                diagnostic.phase("start_session");
-                let mut session = self.client.start_session().await
-                    .inspect_err(|error| diagnostic.driver_error(error))
-                    .map_err(unavailable)?;
-                with_member_permit(
-                    permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                    self.batch_transaction(set, diagnostic, &mut session),
-                ).await
-            },
-            |diagnostic, aborted| {
-                let conflict = is_write_conflict(aborted);
-                metrics::counter!("cma_agent_ownership_batch_retry_total", "write_conflict" => conflict.to_string()).increment(1);
-                tracing::debug!(write_conflict = conflict, "Agent ownership renewal batch aborted and will retry");
-                diagnostic.phase("retry_backoff");
-            },
-            |diagnostic, elapsed| diagnostic.backoff_completed(elapsed),
-        ).await
+            deadline,
+        })
+        .await
     }
 
     async fn batch_transaction(
@@ -399,15 +432,6 @@ async fn confirm_partial_abort(
 async fn close_transaction(session: &mut ClientSession) {
     if session.abort_guarded().await.is_err() {
         tracing::debug!("Agent ownership batch abort could not close the session");
-    }
-}
-
-fn is_write_conflict(error: &mongodb::error::Error) -> bool {
-    use mongodb::error::{ErrorKind, WriteFailure};
-    match error.kind.as_ref() {
-        ErrorKind::Command(error) => error.code == 112,
-        ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
-        _ => false,
     }
 }
 

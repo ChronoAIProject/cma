@@ -20,22 +20,37 @@ impl From<mongodb::error::Error> for AttemptError {
     }
 }
 
-pub(super) async fn retry_renewal<C, T>(
-    context: &mut C,
-    mut attempt: impl AsyncFnMut(&mut C) -> Result<AttemptOutcome<T>, OwnershipError>,
-    mut observe_retry: impl FnMut(&mut C, &mongodb::error::Error),
-    mut observe_backoff: impl FnMut(&mut C, Duration),
-) -> Result<T, OwnershipError> {
+#[async_trait::async_trait]
+pub(super) trait RenewalAttempt: Send {
+    type Output: Send;
+
+    async fn attempt(&mut self) -> Result<AttemptOutcome<Self::Output>, OwnershipError>;
+    fn observe_retry(&mut self, error: &mongodb::error::Error);
+    fn observe_backoff(&mut self, _elapsed: Duration) {}
+}
+
+pub(super) async fn retry_renewal<A: RenewalAttempt>(
+    mut attempt: A,
+) -> Result<A::Output, OwnershipError> {
     let mut delay = Duration::from_millis(5);
     loop {
-        let aborted = match attempt(context).await? {
+        let aborted = match attempt.attempt().await? {
             AttemptOutcome::Finished(result) => return Ok(result),
             AttemptOutcome::Retry(error) => error,
         };
-        observe_retry(context, &aborted);
+        attempt.observe_retry(&aborted);
         let backoff = Instant::now();
         tokio::time::sleep(delay).await;
-        observe_backoff(context, backoff.elapsed());
+        attempt.observe_backoff(backoff.elapsed());
         delay = (delay * 2).min(Duration::from_millis(50));
+    }
+}
+
+pub(super) fn is_write_conflict(error: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure};
+    match error.kind.as_ref() {
+        ErrorKind::Command(error) => error.code == 112,
+        ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
+        _ => false,
     }
 }
