@@ -21,6 +21,14 @@ impl ColdFixture {
         install: Vec<String>,
         execution: Option<ProvisioningExecution>,
     ) -> Self {
+        Self::open_with_routing(install, execution, None).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn open_with_routing(
+        install: Vec<String>,
+        execution: Option<ProvisioningExecution>,
+        native_deployment: Option<&str>,
+    ) -> Self {
         let mongo = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
         let name = mongo.rows.namespace().db;
         // This scenario exercises a real Create admission in the fixture database.
@@ -33,6 +41,12 @@ impl ColdFixture {
                 .deleted_count,
             1
         );
+        if let Some(deployment) = native_deployment {
+            let database = mongo.client.database(&name);
+            crate::store::runtime_routing::MongoRuntimeRouting::open(&database, deployment, true)
+                .await
+                .unwrap();
+        }
         let profiles = MongoProfileStore::open(&mongo.client, &name).await.unwrap();
         profiles
             .seed_default_profiles(
