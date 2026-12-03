@@ -48,6 +48,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
     credential.expires_at.clear();
     active.credential.source = SandboxCredentialSource::Provided { key_sha256 };
     let native = fixture::NativeFixture::new(&mut active).await;
+    native.transport.allow_suspend_detach();
     store.create_sandbox(active.clone()).await.unwrap();
     let now = SystemTime::now();
     let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
@@ -271,7 +272,8 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         let Err(crate::outbox::home::HomeReleaseFailure::Retry(error)) = first else {
             panic!("the lost provider delete must be retryable: {first:?}");
         };
-        let retry_at = DateTime::now().timestamp_millis();
+        let failed_at = DateTime::now().timestamp_millis();
+        let retry_at = failed_at + 1;
         assert_eq!(
             writer
                 .finish_claim(
@@ -280,7 +282,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
                         next_attempt_at_ms: retry_at,
                         error,
                     },
-                    retry_at
+                    failed_at
                 )
                 .await
                 .unwrap(),

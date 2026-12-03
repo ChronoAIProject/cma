@@ -128,7 +128,8 @@ pub(super) async fn fenced_retirement_finality(
     else {
         panic!("the applied delete's lost reply must leave this debt pending");
     };
-    let retry_at = mongodb::bson::DateTime::now().timestamp_millis();
+    let failed_at = mongodb::bson::DateTime::now().timestamp_millis();
+    let retry_at = failed_at + 1;
     assert_eq!(
         outbox
             .finish_claim(
@@ -137,7 +138,7 @@ pub(super) async fn fenced_retirement_finality(
                     next_attempt_at_ms: retry_at,
                     error
                 },
-                retry_at,
+                failed_at,
             )
             .await
             .unwrap(),

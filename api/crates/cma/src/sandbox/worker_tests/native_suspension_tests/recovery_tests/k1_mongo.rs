@@ -332,18 +332,12 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
         let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
         let native = fixture::NativeFixture::new(&mut active).await;
         store.create_sandbox(active.clone()).await.unwrap();
-        let first_call = {
+        {
             let mut state = native.api.state.lock().unwrap();
             assert!(state.rows.remove(api::POD).is_some());
-            assert!(state.rows.remove(missing).is_some());
-            let remaining = if missing == api::VOLUME {
-                api::MEMBER
-            } else {
-                api::VOLUME
-            };
-            assert!(state.rows.contains_key(remaining));
-            state.calls.len()
-        };
+            state.rows.get_mut(api::MEMBER).unwrap()["spec"]["operatingMode"] =
+                serde_json::json!("Suspended");
+        }
         let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         SandboxReconciler::new(
             store.clone(),
@@ -363,6 +357,17 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
             active.runtime.as_ref()
         );
         let original = recovering.in_flight_operation().unwrap();
+        let first_call = {
+            let mut state = native.api.state.lock().unwrap();
+            assert!(state.rows.remove(missing).is_some());
+            let remaining = if missing == api::VOLUME {
+                api::MEMBER
+            } else {
+                api::VOLUME
+            };
+            assert!(state.rows.contains_key(remaining));
+            state.calls.len()
+        };
 
         let phases = store.sandbox_phases("reviving");
         let rows = database.collection::<Document>("sandboxes");

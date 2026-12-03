@@ -37,6 +37,7 @@ pub(super) async fn fenced_reopen_with_provider(
     active.credential.source = SandboxCredentialSource::Provided { key_sha256 };
     active.profile.always_on = Some(false);
     let native = fixture::NativeFixture::new(&mut active).await;
+    native.transport.allow_suspend_detach();
     store.install_sandbox_admission_routing_fixture().unwrap();
     store.create_sandbox(active.clone()).await.unwrap();
     let custody =
