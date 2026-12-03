@@ -112,6 +112,55 @@ for (const width of [390, 1600]) {
       }
       await openProducer();
       const composer = page.getByRole('region', { name: 'Send to saved destination' });
+      const accessibility = await page.context().newCDPSession(page);
+      await accessibility.send('Accessibility.enable');
+      const attachmentGroups = async () => {
+        const { nodes } = await accessibility.send('Accessibility.getFullAXTree');
+        return nodes.filter(
+          (node) => node.role?.value === 'group' && /^Attachment \d+$/.test(node.name?.value),
+        );
+      };
+      const addAttachment = composer.getByRole('button', { name: 'Add media attachment' });
+      const attachmentCount = width === 390 ? 2 : 3;
+      for (let index = 1; index <= attachmentCount; index++) {
+        await addAttachment.click();
+        await composer
+          .getByLabel(`HTTPS URL ${index}`, { exact: true })
+          .fill(`https://media.example/attachment-${index}.png`);
+      }
+      const beforeRemoval = Array.from(
+        { length: attachmentCount },
+        (_, index) => `Attachment ${index + 1}`,
+      );
+      const remove = (index: number) =>
+        composer.getByRole('button', { name: `Remove attachment ${index}`, exact: true });
+      const groups = await attachmentGroups();
+      expect(groups.map((node) => node.name?.value)).toEqual(beforeRemoval);
+      const survivingGroup = groups.at(-1)!;
+      await accessibility.send('Accessibility.getChildAXNodes', { id: survivingGroup.parentId! });
+      let updatedName = survivingGroup.name?.value;
+      accessibility.on('Accessibility.nodesUpdated', ({ nodes }) => {
+        const update = nodes.find((node) => node.nodeId === survivingGroup.nodeId);
+        if (update) updatedName = update.name?.value;
+      });
+      await remove(attachmentCount - 1).click();
+      await expect.poll(() => updatedName).toBe(`Attachment ${attachmentCount - 1}`);
+      expect((await attachmentGroups()).map((node) => node.name?.value)).toEqual(
+        beforeRemoval.slice(0, -1),
+      );
+      const last = composer.getByRole('group', {
+        name: `Attachment ${attachmentCount - 1}`,
+        exact: true,
+      });
+      await expect(last).toHaveAttribute('aria-label', `Attachment ${attachmentCount - 1}`);
+      await expect(
+        last.getByLabel(`HTTPS URL ${attachmentCount - 1}`, { exact: true }),
+      ).toHaveValue(`https://media.example/attachment-${attachmentCount}.png`);
+      await expect(
+        last.getByRole('button', { name: `Remove attachment ${attachmentCount - 1}`, exact: true }),
+      ).toBeVisible();
+      for (let index = attachmentCount - 1; index >= 1; index--) await remove(index).click();
+      await accessibility.detach();
       await composer.getByLabel('Message text').fill('Synthetic original message');
       await composer.getByRole('button', { name: 'Review message', exact: true }).click();
       await expect(

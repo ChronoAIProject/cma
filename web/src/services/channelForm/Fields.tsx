@@ -14,6 +14,7 @@ import { ConfigurationDepth, useConfigurationSection } from '../ConfigurationSec
 export function Section({
   path,
   title,
+  'aria-label': accessibleName,
   description,
   children,
   navigation,
@@ -21,6 +22,7 @@ export function Section({
 }: {
   path?: string;
   title: string;
+  'aria-label'?: string;
   description?: string;
   children: ReactNode;
   navigation?: boolean;
@@ -39,6 +41,7 @@ export function Section({
     <fieldset
       data-validation-path={validationPath}
       className="channel-form-section"
+      aria-label={accessibleName}
       id={id}
       ref={attach}
       tabIndex={navigable || focusRootRef ? -1 : undefined}

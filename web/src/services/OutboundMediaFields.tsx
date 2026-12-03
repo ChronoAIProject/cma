@@ -26,7 +26,11 @@ export function OutboundMediaFields({
         Add up to four public HTTPS media URLs. Message text is optional when media is attached.
       </p>
       {items.map((item, index) => (
-        <Section key={item.id} title={`Attachment ${index + 1}`}>
+        <Section
+          key={item.id}
+          title={`Attachment ${index + 1}`}
+          aria-label={`Attachment ${index + 1}`}
+        >
           <div className="channel-form-grid">
             <Choice
               label={`Media type ${index + 1}`}
