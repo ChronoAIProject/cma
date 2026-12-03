@@ -378,6 +378,7 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
             reopen_worker(&database, &store, "fixture-member", native.adapter.clone()).await;
         let refused = MissingReceiver::default();
         let attempts = refused.0.clone();
+        let before_dispatch = native.api.state.lock().unwrap().calls.len();
         worker
             .install_scoped_operations(store.clone(), refused, effects)
             .unwrap();
@@ -389,6 +390,15 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
             0,
         );
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        {
+            let state = native.api.state.lock().unwrap();
+            let proof_reads = &state.calls[before_dispatch..];
+            assert!(
+                proof_reads.iter().any(|(method, resource)| method == "GET" && resource == missing),
+                "the worker must inspect missing {missing} before it falls back to receiver custody: {proof_reads:?}",
+            );
+            assert!(proof_reads.iter().all(|(method, _)| method == "GET"));
+        }
         let stopped = store.get_sandbox(&active.id).await.unwrap().unwrap();
         assert_eq!(stopped.status, SandboxStatus::Reviving);
         assert_eq!(stopped.lifecycle.home, active.lifecycle.home);
