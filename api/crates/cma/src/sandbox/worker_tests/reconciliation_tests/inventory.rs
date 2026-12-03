@@ -107,7 +107,7 @@ pub(super) async fn exercise_live_inactivity_policy() {
 
     let fixture = FencedNativeFixture::new().await;
     let image = runtime_image();
-    let created = fixture.create().await;
+    let created = fixture.create_without_bootstrap_agents().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
         .await;
