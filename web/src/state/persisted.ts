@@ -50,6 +50,7 @@ interface Persistence<State, Snapshot extends Partial<State>> {
 function isVerifiedHandoffKey(key: string) {
   return (
     key.startsWith(documentShareHandoffPrefix) ||
+    key.startsWith(agentShareHandoffPrefix) ||
     key === botSetupHandoffKey ||
     key === legacyBotSetupHandoffKey
   );
@@ -79,7 +80,7 @@ function clearSessionRecords(reason: Cleanup) {
     for (const key of keys) {
       if (key === null || !applicationKey.test(key) || authKeys.has(key)) continue;
       // These handoffs have their own verified claim/invalidation lifecycle.
-      const handoff = isVerifiedHandoffKey(key) || key.startsWith(agentShareHandoffPrefix);
+      const handoff = isVerifiedHandoffKey(key);
       if (reason === 'owner-change' && handoff) continue;
       // Submitted public requests are already owner-bound and can have an
       // uncertain outcome. Their existing recovery contract prevents another
@@ -92,16 +93,13 @@ function clearSessionRecords(reason: Cleanup) {
         failed = true;
       }
     }
-    if (!failed && storage.getItem(cleanupMarker) !== null) storage.removeItem(cleanupMarker);
+    if (!failed && storage.getItem(cleanupMarker) !== null)
+      removeVerifiedHandoffRecord(storage, cleanupMarker);
     cleanupPending = failed ? reason : undefined;
   } catch {
     cleanupPending = reason;
   }
   if (cleanupPending) console.warn('Could not clear persisted tab state. Cleanup will be retried.');
-}
-
-export function sessionRecordsReadable(): boolean {
-  return !cleanupPending;
 }
 
 export function ownedTabStorage(): Storage {

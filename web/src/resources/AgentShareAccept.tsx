@@ -4,6 +4,7 @@ import { ApiError } from '@cma/client';
 import { useConcurrentCommands } from '../data/command';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import {
   clearAgentShareToken,
   readAgentShareToken,
@@ -28,13 +29,14 @@ export function AgentShareAccept({
   const [error, setError] = useState<string>();
   const [terminal, setTerminal] = useState(false);
   const startCommand = useConcurrentCommands();
+  const generation = handoffGeneration();
   useEffect(() => {
     if (!token) return;
     const request = startCommand(async (signal) => {
       signal.throwIfAborted();
       let retained: string | undefined;
       try {
-        retained = retainAgentShareToken(shareId, true, owner);
+        retained = retainAgentShareToken(shareId, owner, generation);
       } catch {
         throw new ShareHandoffError('Allow session storage, then reopen the share link.');
       }
@@ -47,7 +49,7 @@ export function AgentShareAccept({
         if (request.signal.aborted) return;
         if (link.id !== shareId || link.revoked_at !== null)
           throw new Error('This share link is no longer available.');
-        clearAgentShareToken(shareId);
+        clearAgentShareToken(shareId, generation);
         onAccepted(link.agent_id);
       })
       .catch((cause: unknown) => {
@@ -59,7 +61,7 @@ export function AgentShareAccept({
         }
         const refused =
           cause instanceof ApiError && [400, 401, 403, 404, 410, 422].includes(cause.status);
-        if (refused) clearAgentShareToken(shareId);
+        if (refused) clearAgentShareToken(shareId, generation);
         setTerminal(refused);
         setError(
           refused
@@ -68,7 +70,7 @@ export function AgentShareAccept({
         );
       });
     return request.cancel;
-  }, [client, shareId, owner, token, retry, onAccepted, startCommand]);
+  }, [client, shareId, owner, token, retry, onAccepted, startCommand, generation]);
   return (
     <section className="console__empty" aria-label="Open shared Agent">
       <h1>{error || !token ? 'Shared Agent unavailable' : 'Opening shared Agent'}</h1>

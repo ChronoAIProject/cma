@@ -4,7 +4,8 @@ import { createPreparedConnectionHandoff, readAgentConnections } from '../connec
 import { connectionReadWait } from '../connections/readCooldown';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import { subscribeToPageFocus } from '../data/pageFocus';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { AgentController } from './controllerTypes';
 
 /** Readiness can overlap loading, but belongs only to this authorized view generation. */
@@ -15,6 +16,7 @@ export function useAgentConnectionReadiness(
   enabled: boolean,
 ) {
   const startRead = useTransientRead();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const [revision, setRevision] = useState(0);
   const identityScope = useMemo(() => ({ agentId, owner, context }), [agentId, owner, context]);
   const scope = useMemo(
@@ -94,7 +96,7 @@ export function useAgentConnectionReadiness(
     [enabled, identityScope, owner, scope],
   );
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !sessionReady) return;
     let cancelled = false;
     const epoch = visibilityEpoch.current;
     const request = startRead(owner, (signal) =>
@@ -102,7 +104,7 @@ export function useAgentConnectionReadiness(
     );
     void request.result
       .then((observation) => {
-        if (cancelled || active.current !== scope) return;
+        if (cancelled || sessionSignal?.aborted || active.current !== scope) return;
         const { report } = observation;
         accept(report);
         if (
@@ -116,7 +118,11 @@ export function useAgentConnectionReadiness(
           prepared.current = { scope, report, take: createPreparedConnectionHandoff(observation) };
       })
       .catch((error: unknown) => {
-        if (!cancelled && active.current === scope)
+        if (
+          !cancelled &&
+          !isTransientReadCancellation(error, sessionSignal) &&
+          active.current === scope
+        )
           setResult({
             scope,
             error:
@@ -127,7 +133,7 @@ export function useAgentConnectionReadiness(
       cancelled = true;
       request.cancel();
     };
-  }, [accept, agentId, enabled, owner, readContext, scope, startRead]);
+  }, [accept, agentId, enabled, owner, readContext, scope, startRead, sessionReady, sessionSignal]);
   const current = result?.scope === scope && enabled ? result : undefined;
   const retryScheduled = retryScope === scope && current?.error !== undefined;
   useEffect(() => {

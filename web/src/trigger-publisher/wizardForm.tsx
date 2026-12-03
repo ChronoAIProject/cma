@@ -74,6 +74,7 @@ export function useWizardForm(
   document: TriggerDocument | undefined,
   profiles: SelectedProfiles,
   count: number,
+  recovery?: WizardValues,
 ) {
   const [store] = useState(() => createDraftsStore(owner));
   // The original server revision identifies the draft even while a retained
@@ -85,7 +86,7 @@ export function useWizardForm(
     content: document?.draft ?? blankContent(),
     source: emptySourceDraft,
   }));
-  const [restored] = useState(() => formDraftDefaults(store, scope, initial, parse));
+  const [restored] = useState(() => recovery ?? formDraftDefaults(store, scope, initial, parse));
   const form = useForm<WizardValues>({
     defaultValues: initial,
 

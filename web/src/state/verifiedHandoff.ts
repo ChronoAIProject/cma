@@ -1,5 +1,6 @@
 import { SIGN_OUT_NOTICE_KEY } from './authRecovery';
 import {
+  agentShareHandoffPrefix,
   botSetupHandoffKey,
   browserStorage,
   documentShareHandoffPrefix,
@@ -14,7 +15,7 @@ let lastVerifiedOwner: string | undefined;
 let generation = 0;
 const revokedKeys = new Set<string>();
 
-type PayloadField = 'token' | 'draft';
+type PayloadField = 'token' | 'agentToken' | 'draft';
 
 interface Handoff {
   readonly owner: string | null;
@@ -23,13 +24,15 @@ interface Handoff {
   readonly payload: string;
 }
 
-export function validDocumentShareToken(value: string | null): value is string {
+export function validShareToken(value: string | null): value is string {
   return value !== null && /^[a-f0-9]{64}$/.test(value);
 }
 
 function payloadField(key: string): PayloadField | undefined {
   if (key === botSetupHandoffKey) return 'draft';
   if (key.startsWith(documentShareHandoffPrefix)) return 'token';
+  // Earlier clients could read the old token field without verifying its owner.
+  if (key.startsWith(agentShareHandoffPrefix)) return 'agentToken';
 }
 
 function signOutNotice() {
@@ -52,7 +55,7 @@ function decode(
   } = record as Record<string, unknown>;
   if (
     typeof payload === 'string' &&
-    (field === 'token' ? validDocumentShareToken(payload) : payload !== '') &&
+    (field === 'draft' ? payload !== '' : validShareToken(payload)) &&
     (owner === null || (typeof owner === 'string' && owner !== '')) &&
     typeof expiresAt === 'number' &&
     Number.isSafeInteger(expiresAt) &&
@@ -148,20 +151,28 @@ export function stageVerifiedHandoff(key: string, payload: string, expectedGener
   if (field === undefined) throw new Error('Unknown sign-in handoff.');
   write(ownedTabStorage(), key, field, {
     payload,
-    // A document link is consumed when read. A setup URL can still be open
-    // during a lapse, so retain its last verified owner until confirmed sign-out.
+    // A setup URL can survive a lapse. Keep its last owner until confirmed sign-out.
     owner: (field === 'draft' ? lastVerifiedOwner : verifiedOwner) ?? null,
     expiresAt: Date.now() + lifetime,
     signOutNotice: signOutNotice(),
   });
 }
 
-export function readVerifiedHandoff(key: string, owner: string): string | undefined {
-  if (!isVerifiedHandoffOwner(owner) || revokedKeys.has(key)) return undefined;
+function readHandoff(key: string) {
+  if (revokedKeys.has(key)) return undefined;
   const field = payloadField(key);
   if (field === undefined) return undefined;
-  const handoff = decode(ownedTabStorage().getItem(key), field, signOutNotice());
+  return decode(ownedTabStorage().getItem(key), field, signOutNotice());
+}
+
+export function readVerifiedHandoff(key: string, owner: string): string | undefined {
+  if (!isVerifiedHandoffOwner(owner)) return undefined;
+  const handoff = readHandoff(key);
   return handoff?.owner === owner ? handoff.payload : undefined;
+}
+
+export function hasPendingVerifiedHandoff(key: string): boolean {
+  return verifiedOwner === undefined && readHandoff(key)?.owner === null;
 }
 
 export function clearVerifiedHandoff(key: string, expectedGeneration: number) {

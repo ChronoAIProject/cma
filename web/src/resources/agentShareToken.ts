@@ -1,11 +1,14 @@
-import { routePath } from '../routing/routes';
+import { parseRoute, routePath } from '../routing/routes';
+import { agentShareHandoffPrefix } from '../state/persisted';
 import {
-  clearAgentShareHandoff,
-  claimAgentShareHandoff,
-  isAgentShareToken,
-  readAgentShareHandoff,
-  writeAgentShareHandoff,
-} from '../state/resourceRecovery';
+  clearVerifiedHandoff,
+  handoffGeneration,
+  hasPendingVerifiedHandoff,
+  isVerifiedHandoffOwner,
+  readVerifiedHandoff,
+  stageVerifiedHandoff,
+  validShareToken,
+} from '../state/verifiedHandoff';
 
 export function newAgentShareToken(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
@@ -14,48 +17,62 @@ export function newAgentShareToken(): string {
 }
 
 export function agentShareUrl(id: string, token: string): string {
-  if (!isAgentShareToken(token)) throw new Error('The share link could not be prepared.');
+  if (!validShareToken(token)) throw new Error('The share link could not be prepared.');
   return `${window.location.origin}${routePath({ kind: 'agent_share', shareId: id })}#${token}`;
 }
 
-/** Reading does not change the URL, including React's repeated initial render. */
-export function readAgentShareToken(id: string, owner?: string): string | undefined {
-  const fragment = window.location.hash.slice(1);
-  if (isAgentShareToken(fragment)) return fragment;
-  return readAgentShareHandoff(id, owner);
+function fragmentToken(id: string): string | undefined {
+  const route = parseRoute(window.location.pathname);
+  if (route.kind !== 'agent_share' || route.shareId !== id) return undefined;
+  const token = window.location.hash.slice(1);
+  return validShareToken(token) ? token : undefined;
 }
 
-/** Keep the bearer fragment out of OAuth URLs, HTTP requests and browser history. */
+export function readAgentShareToken(id: string, owner: string): string | undefined {
+  if (!isVerifiedHandoffOwner(owner)) return undefined;
+  try {
+    return fragmentToken(id) ?? readVerifiedHandoff(agentShareHandoffPrefix + id, owner);
+  } catch {
+    console.warn('Could not verify a saved Agent share handoff.');
+    return undefined;
+  }
+}
+
+function retainFragment(id: string, generation: number): string | undefined {
+  const token = fragmentToken(id);
+  if (!token) return undefined;
+  stageVerifiedHandoff(agentShareHandoffPrefix + id, token, generation);
+  const { pathname, search } = window.location;
+  window.history.replaceState(window.history.state, '', pathname + search);
+  return token;
+}
+
 export function retainAgentShareToken(
   id: string,
-  requireStorage = false,
-  owner?: string,
+  owner: string,
+  generation: number,
 ): string | undefined {
-  const token = window.location.hash.slice(1);
-  if (isAgentShareToken(token)) {
-    try {
-      writeAgentShareHandoff(id, token, owner);
-    } catch {
-      if (requireStorage) {
-        throw new Error('Allow session storage, then reopen the share link to sign in.');
-      }
-    }
-    window.history.replaceState(
-      window.history.state,
-      '',
-      window.location.pathname + window.location.search,
-    );
-    return token;
-  }
-  return owner === undefined ? readAgentShareHandoff(id) : claimAgentShareHandoff(id, owner);
+  if (generation !== handoffGeneration() || !isVerifiedHandoffOwner(owner)) return undefined;
+  return retainFragment(id, generation) ?? readVerifiedHandoff(agentShareHandoffPrefix + id, owner);
 }
 
-export function clearAgentShareToken(id: string): void {
-  clearAgentShareHandoff(id);
+export function clearAgentShareToken(id: string, generation: number): void {
+  try {
+    clearVerifiedHandoff(agentShareHandoffPrefix + id, generation);
+  } catch {
+    console.warn('Could not clear a saved Agent share handoff.');
+  }
 }
 
-export function retainAgentShareForSignIn(id: string): void {
-  if (!retainAgentShareToken(id, true)) {
-    throw new Error('Open the original share link before signing in.');
+/** Keep the bearer fragment out of the sign-in return target. */
+export function retainAgentShareForSignIn(id: string, generation = handoffGeneration()): void {
+  if (generation !== handoffGeneration())
+    throw new Error('Open the original share link to sign in.');
+  try {
+    if (retainFragment(id, generation) || hasPendingVerifiedHandoff(agentShareHandoffPrefix + id))
+      return;
+  } catch {
+    throw new Error('Allow session storage, then reopen the share link to sign in.');
   }
+  throw new Error('Open the original share link before signing in.');
 }

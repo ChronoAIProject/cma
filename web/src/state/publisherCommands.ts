@@ -14,9 +14,13 @@ export type PublisherOperation<Result, Progress = never> = (
   report: (progress: Progress) => void,
 ) => Promise<Result>;
 
-export interface PublisherIntent<Result, Progress> {
+export interface PublisherRequest<Result, Progress> {
   readonly operation: PublisherOperation<Result, Progress>;
   readonly key: string;
+  readonly settle?: () => void;
+}
+
+export interface PublisherIntent<Result, Progress> extends PublisherRequest<Result, Progress> {
   readonly attempt: object;
   readonly failure?: PublisherFailure;
 }
