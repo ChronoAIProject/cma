@@ -31,6 +31,8 @@ import {
   type WizardResult,
 } from './PublisherCommandScope';
 import { prepareTriggerDraftSave, prepareWizardSave } from './saveDraft';
+import { useTriggerCreateRecovery } from './useTriggerCreateRecovery';
+import type { TriggerSavePlan } from '../state/triggerCreateRecovery';
 
 export function TriggerWizard({
   client,
@@ -56,8 +58,9 @@ export function TriggerWizard({
   readonly registerDiscard?: (discard: (() => void) | undefined) => void;
 }) {
   const commandScope = usePublisherCommandScope(owner);
+  const recovery = useTriggerCreateRecovery(owner, commandKey === 'new', client);
   const [step, setStep] = useState(() =>
-    commandScope?.placement.read(commandKey) ? 3 : initialStep,
+    commandScope?.placement.read(commandKey) ? 3 : (recovery.plan?.step ?? initialStep),
   );
   const [profiles, setProfiles] = useState<SelectedProfiles>({});
   const [reconciling, setReconciling] = useState(false);
@@ -85,7 +88,7 @@ export function TriggerWizard({
     updateContent,
     navigationPrompt,
     discardDraft,
-  } = useWizardForm(owner, document, profiles, sources.length);
+  } = useWizardForm(owner, document, profiles, sources.length, recovery.plan);
   useLayoutEffect(() => {
     registerDiscard?.(discardDraft);
     return () => registerDiscard?.(undefined);
@@ -108,6 +111,7 @@ export function TriggerWizard({
     (result) => {
       onChange(result.document);
       resetSaved(result.document);
+      if (result.sourceAdded) return;
       setConfirmed(false);
       setRetiring(false);
       setNotice(
@@ -161,6 +165,7 @@ export function TriggerWizard({
       owner,
       key: commandKey,
       intents: commandScope?.wizard,
+      restored: recovery.restored,
       onProgress: ({ document: saved, sourceSaved }) => {
         onChange(saved);
         if (sourceSaved) setSourceDraft(emptySourceDraft);
@@ -233,7 +238,7 @@ export function TriggerWizard({
   const save = (publish: boolean) => {
     if (locked || unavailable || (publish && !confirmed)) return;
     void form.handleSubmit(
-      (values) => submit(publish, values.content, values.source),
+      (values) => submit({ ...values, action: publish ? 'publish' : 'save', step }),
       () => {
         if (Object.keys(validateStep(0, content, profiles)).length > 0) setStep(0);
         else if (Object.keys(validateStep(2, content, profiles)).length > 0) setStep(2);
@@ -242,8 +247,9 @@ export function TriggerWizard({
       },
     )();
   };
-  const submit = (publish: boolean, content: TriggerContent, source: SourceDraft) => {
-    void command.submit(prepareWizardSave(client, document, content, source, publish, step));
+  const submit = (plan: TriggerSavePlan) => {
+    if (document === undefined) void command.submitRetained((key) => recovery.prepare(key, plan));
+    else void command.submit(prepareWizardSave(client, document, plan));
   };
   const reload = async () => {
     if (document === undefined || locked) return;
@@ -370,6 +376,11 @@ export function TriggerWizard({
             }
             prepareDraftSave={() =>
               prepareTriggerDraftSave(client, document, form.getValues('content'))
+            }
+            onCreateWithSource={
+              document === undefined
+                ? () => submit({ ...form.getValues(), action: 'add-source', step })
+                : undefined
             }
             onChange={onChange}
             onSavedDraft={resetSaved}

@@ -2,8 +2,9 @@ import type { TriggerContent, TriggerDocument } from '@cma/client';
 import type { CommandOptions } from '../api/client';
 import type { TriggerPublisherClient } from './client';
 import type { PublisherOperation } from '../state/publisherCommands';
+import type { TriggerSavePlan } from '../state/triggerCreateRecovery';
 import type { WizardProgress, WizardResult } from './PublisherCommandScope';
-import { appendSource, hasSourceDraft, type SourceDraft } from './sourceDraft';
+import { appendSource, hasSourceDraft } from './sourceDraft';
 
 export function prepareTriggerDraftSave(
   client: TriggerPublisherClient,
@@ -33,10 +34,7 @@ export function prepareTriggerDraftSave(
 export function prepareWizardSave(
   client: TriggerPublisherClient,
   document: TriggerDocument | undefined,
-  content: TriggerContent,
-  source: SourceDraft,
-  publish: boolean,
-  step: number,
+  { content, source, action, step }: TriggerSavePlan,
 ): PublisherOperation<WizardResult, WizardProgress> {
   const saveDraft = prepareTriggerDraftSave(client, document, content);
   const pendingSource = hasSourceDraft(source) ? { ...source } : undefined;
@@ -56,7 +54,13 @@ export function prepareWizardSave(
     }
     if (savedSource) report({ document: savedSource, sourceSaved: true });
     const saved = savedSource ?? savedDraft;
-    if (!publish) return { document: saved, published: false, savedStep: step };
+    if (action !== 'publish')
+      return {
+        document: saved,
+        published: false,
+        savedStep: step,
+        sourceAdded: action === 'add-source',
+      };
     const revision = await client.triggers.publish(
       saved.id,
       { draft_version: saved.draft_version },

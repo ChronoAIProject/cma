@@ -8,11 +8,19 @@ import {
   type PublisherIntent,
   type PublisherIntents,
   type PublisherOperation,
+  type PublisherRequest,
 } from '../state/publisherCommands';
 
 const interrupted: PublisherFailure = {
   message: 'The outcome could not be confirmed. Retry the original request.',
   uncertain: true,
+  conflict: false,
+};
+
+const recoveryUnavailable: PublisherFailure = {
+  message:
+    'Could not save this request for recovery. Check that tab storage is available and try again.',
+  uncertain: false,
   conflict: false,
 };
 
@@ -50,6 +58,7 @@ export function usePublisherCommand<Result, Progress = never>(
     readonly key: string;
     readonly owner: string;
     readonly onProgress: (progress: Progress) => void;
+    readonly restored?: PublisherRequest<Result, Progress>;
   },
 ) {
   const { subject, epoch, enabled, session } = useResourceAuthority();
@@ -66,6 +75,7 @@ export function usePublisherCommand<Result, Progress = never>(
   const committed = useRef<typeof scope | undefined>(undefined);
   const [rejected, setRejected] = useState<{ scope: typeof scope; failure: PublisherFailure }>();
   const saved = intents.useIntent(key);
+  const restored = retention?.restored;
   const isCurrent = () => committed.current === scope && !session?.aborted;
   const command = useCommand<PublisherOperation<Result, Progress>, Result>({
     send: (operation, context) =>
@@ -81,7 +91,18 @@ export function usePublisherCommand<Result, Progress = never>(
     };
   }, [scope]);
 
-  const run = async (intent: PublisherIntent<Result, Progress>) => {
+  const settle = (intent: PublisherIntent<Result, Progress>) => {
+    try {
+      intent.settle?.();
+      intents.write(key, undefined);
+      return true;
+    } catch {
+      console.warn('Could not clear Trigger command recovery from tab storage.');
+      intents.write(key, { ...intent, failure: interrupted });
+      return false;
+    }
+  };
+  const run = async (intent: PublisherIntent<Result, Progress>, replaying = false) => {
     intents.write(key, intent);
     setRejected(undefined);
     let result: Result;
@@ -89,15 +110,20 @@ export function usePublisherCommand<Result, Progress = never>(
       result = await command.run(intent.operation, intent.key);
     } catch (error) {
       if (!isCurrent()) return;
-      const failure = publisherFailure(error);
-      intents.write(key, failure.uncertain ? { ...intent, failure } : undefined);
-      if (!failure.uncertain) setRejected({ scope, failure });
+      // Authorization and admission refusals can precede receipt lookup on a retry.
+      const blockedBeforeReceipt =
+        replaying &&
+        intent.settle !== undefined &&
+        error instanceof ApiError &&
+        ([401, 403, 429].includes(error.status) || error.code === 'idempotency_key_reused');
+      const failure = blockedBeforeReceipt ? interrupted : publisherFailure(error);
+      if (failure.uncertain) intents.write(key, { ...intent, failure });
+      else if (settle(intent)) setRejected({ scope, failure });
       onFailure?.(failure);
       return;
     }
     if (!isCurrent()) return;
-    intents.write(key, undefined);
-    onSuccess(result);
+    if (settle(intent)) onSuccess(result);
   };
   // An earlier view or authorization may have sent the request before it was
   // cancelled. Its owner must explicitly retry the original operation.
@@ -106,25 +132,40 @@ export function usePublisherCommand<Result, Progress = never>(
     saved === undefined
       ? rejected?.scope === scope
         ? rejected.failure
-        : undefined
+        : restored && interrupted
       : (saved.failure ?? (pending ? undefined : interrupted));
   const canRun = () => allowed && isCurrent();
+  const admit = async (
+    prepare: (requestKey: string) => Omit<PublisherRequest<Result, Progress>, 'key'>,
+  ) => {
+    if (!canRun() || intents.read(key) || restored) return;
+    const requestKey = crypto.randomUUID();
+    let request;
+    try {
+      request = prepare(requestKey);
+    } catch {
+      console.warn('Could not retain Trigger command in tab storage.');
+      setRejected({ scope, failure: recoveryUnavailable });
+      return;
+    }
+    await run({ ...request, key: requestKey, attempt: scope });
+  };
   return {
     pending,
     failure,
-    hasIntent: saved !== undefined,
-    locked: !allowed || saved !== undefined,
-    submit: async (operation: PublisherOperation<Result, Progress>) => {
-      if (!canRun() || intents.read(key)) return;
-      await run({ operation, key: crypto.randomUUID(), attempt: scope });
-    },
+    hasIntent: saved !== undefined || restored !== undefined,
+    locked: !allowed || saved !== undefined || restored !== undefined,
+    submit: (operation: PublisherOperation<Result, Progress>) => admit(() => ({ operation })),
+    submitRetained: admit,
     clearFailure: () => {
       if (canRun() && intents.read(key) === undefined) setRejected(undefined);
     },
     retry: () => {
+      if (!canRun()) return;
       const intent = intents.read(key);
-      if (canRun() && intent && (intent.attempt !== scope || intent.failure !== undefined))
-        void run({ operation: intent.operation, key: intent.key, attempt: scope });
+      if (intent && (intent.attempt !== scope || intent.failure !== undefined))
+        void run({ ...intent, attempt: scope, failure: undefined }, true);
+      else if (!intent && restored) void run({ ...restored, attempt: scope }, true);
     },
   };
 }

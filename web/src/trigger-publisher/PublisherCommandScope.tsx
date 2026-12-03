@@ -6,6 +6,7 @@ export interface WizardResult {
   readonly document: TriggerDocument;
   readonly published: boolean;
   readonly savedStep?: number;
+  readonly sourceAdded?: boolean;
 }
 
 export interface WizardProgress {

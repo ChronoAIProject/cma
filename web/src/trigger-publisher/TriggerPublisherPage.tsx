@@ -42,7 +42,7 @@ export function TriggerPublisherPage(props: PublisherPageProps) {
   }
   return (
     <PublisherEditor
-      key={props.triggerId ?? 'new'}
+      key={JSON.stringify([props.owner, props.triggerId])}
       {...props}
       arrivalStep={arrival?.id === props.triggerId ? (arrival?.step ?? 0) : 0}
       onFirstSave={(id, step) => setArrival({ id, step })}

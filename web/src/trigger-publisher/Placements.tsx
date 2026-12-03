@@ -34,6 +34,7 @@ export function Placements({
   onValidation,
   disabled,
   prepareDraftSave,
+  onCreateWithSource,
   onChange,
   onSavedDraft,
   onLock,
@@ -50,6 +51,7 @@ export function Placements({
   readonly onValidation: (error?: SourceError) => void;
   readonly disabled: boolean;
   readonly prepareDraftSave: () => (options: CommandOptions) => Promise<TriggerDocument>;
+  readonly onCreateWithSource?: () => void;
   readonly onChange: (document: TriggerDocument) => void;
   readonly onSavedDraft: (document: TriggerDocument) => void;
   readonly onLock: (locked: boolean) => void;
@@ -90,6 +92,10 @@ export function Placements({
     const error = validateSourceDraft(sourceDraft, sources.length);
     onValidation(error);
     if (error !== undefined) return;
+    if (onCreateWithSource) {
+      onCreateWithSource();
+      return;
+    }
     const saveDraft = prepareDraftSave();
     const source = { ...sourceDraft };
     void command.submit(async (options, report) => {
