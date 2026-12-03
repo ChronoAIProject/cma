@@ -79,6 +79,71 @@ async fn startup_pass_under_contention_returns_its_slot_and_later_passes_share_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn startup_pass_waits_for_placement_under_shared_contention() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use layer2_core::agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    };
+
+    let (_, mut reconciler) = setup(1, Duration::ZERO).await;
+    let (router, routing) = DispatchRouting::standalone("fixture".into());
+    reconciler.routing = Some(routing);
+    let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
+    let reconciler = reconciler
+        .with_background_work(work.clone())
+        .reserve_startup_attempt()
+        .unwrap();
+    let optional = BackgroundWork::new(
+        shared.clone(),
+        "fixture_optional",
+        Duration::from_secs(60),
+        Duration::ZERO,
+    );
+    let occupied =
+        tokio::spawn(async move { optional.run(std::future::pending::<Result<(), _>>).await });
+    settle().await;
+    let _foreground = shared.foreground();
+    let (stop, scheduler) = spawn(reconciler);
+    settle().await;
+    assert_eq!(work.next_run_at(), Instant::now());
+
+    let now = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: "fixture".into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "https://example.invalid".into(),
+                        expires_at_ms: 30_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 8,
+                    }],
+                },
+                sample_started_at: now,
+                valid_until: now + Duration::from_secs(30),
+            }),
+            now,
+        )
+        .unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    // The in-memory fixture has no binding publisher. The admitted pass reaches
+    // that error and schedules the failure backoff, which exceeds the busy retry.
+    assert!(work.next_run_at() >= Instant::now() + Duration::from_millis(1500));
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+    occupied.abort();
+    assert!(occupied.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
 async fn unplaced_worker_returns_unused_startup_slot_at_deadline() {
     let (store, mut reconciler) = setup(1, Duration::ZERO).await;
     let (_, routing) =

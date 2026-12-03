@@ -74,13 +74,24 @@ impl SandboxReconciler {
                             }
                             _ = scheduling.tick() => {}
                             _ = async {
-                                if reconciler.resume_background {
-                                    tokio::time::sleep_until(reconciler.background_work.next_run_at()).await;
-                                } else {
-                                    batches.tick().await;
+                                if startup_work.is_none() {
+                                    if reconciler.resume_background {
+                                        tokio::time::sleep_until(reconciler.background_work.next_run_at()).await;
+                                    } else {
+                                        batches.tick().await;
+                                    }
                                 }
                             }, if !waiting_for_placement && (!reconciler.resume_background || tasks.is_empty()) => {
                                 if tasks.is_empty() {
+                                    // Bind a fresh view to the initial attempt before spending its slot.
+                                    let startup_placement = startup_work.as_ref()
+                                        .and_then(|_| reconciler.current_placement());
+                                    if startup_work.is_some() {
+                                        if reconciler.routing.is_some() && startup_placement.is_none() {
+                                            continue;
+                                        }
+                                        batches.reset();
+                                    }
                                     let reconciler = Arc::clone(reconciler);
                                     let activity = activity.clone();
                                     let child_shutdown = shutdown.clone();
@@ -94,7 +105,7 @@ impl SandboxReconciler {
                                         // Busy/yield/backoff timing comes from BackgroundWork;
                                         // shutdown still drains its bounded durable operation.
                                         work.run_resumable(|| {
-                                            reconciler.run_due_supervised(SystemTime::now(), &child_shutdown)
+                                            reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, startup_placement)
                                         }).await
                                     });
                                 }

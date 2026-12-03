@@ -139,13 +139,14 @@ impl SandboxReconciler {
     #[cfg(test)]
     pub(crate) async fn run_due(&self, now: SystemTime) -> Result<bool, SandboxStoreError> {
         let (_signal, shutdown) = tokio::sync::watch::channel(false);
-        self.run_due_supervised(now, &shutdown).await
+        self.run_due_supervised(now, &shutdown, None).await
     }
 
     pub(in crate::sandbox::reconciliation) async fn run_due_supervised(
         &self,
         now: SystemTime,
         shutdown: &tokio::sync::watch::Receiver<bool>,
+        startup_placement: Option<Arc<ShardView>>,
     ) -> Result<bool, SandboxStoreError> {
         if *shutdown.borrow() {
             return Ok(true);
@@ -155,7 +156,7 @@ impl SandboxReconciler {
             .runtime_loss_bounded_proof_enabled
             .then(|| tokio::time::Instant::now() + Duration::from_secs(25));
         let mut progress = self.progress.lock().await;
-        let placement = self.current_placement();
+        let placement = startup_placement.or_else(|| self.current_placement());
         if placement.is_none() && (self.routing.is_some() || !cfg!(test)) {
             *progress = None;
             return Ok(false);
