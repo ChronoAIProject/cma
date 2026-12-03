@@ -22,8 +22,7 @@
     "e2e:owner-timing": "node e2e/owner-timing/run.mjs",
     "e2e:owner-timing:test": "node --test e2e/owner-timing/run.test.mjs",
     "check:styles": "node scripts/computed-styles.mjs",
-    "check:css": "node scripts/css-collisions.mjs",
-    "postinstall": "patch-package --error-on-fail"
+    "check:css": "node scripts/css-collisions.mjs"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
@@ -84,7 +83,6 @@
     "eslint-plugin-react-hooks": "^7.0.0",
     "globals": "^16.5.0",
     "jsdom": "^30.0.1",
-    "patch-package": "8.0.1",
     "postcss": "8.5.26",
     "prettier": "^3.6.0",
     "puppeteer-core": "25.13.0",

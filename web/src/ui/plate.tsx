@@ -191,7 +191,7 @@ export function usePlateFocus(
 /** Keep the app's explicit focus targets and inline Escape priority inside React Aria. */
 export function useModalFocus(
   panelRef: RefObject<HTMLElement | null>,
-  openerRef: RefObject<WeakRef<Element> | null>,
+  openerRef: RefObject<Element | null>,
   active: boolean,
   restoreOnClose: boolean,
   getReturnFocus: (() => HTMLElement | null) | undefined,
@@ -248,8 +248,7 @@ export function useModalFocus(
       if (!explicit && !restoreOnClose && !topPlate() && !panel.isConnected) return;
       // Wait for React Aria to release the background's inert state.
       const restore = (retry: boolean) => {
-        const original = opener?.deref();
-        const target = explicit?.() ?? (original instanceof HTMLElement ? original : null);
+        const target = explicit?.() ?? (opener instanceof HTMLElement ? opener : null);
         const remaining = topPlate();
         if (remaining?.layer === 'modal') return;
         if (target?.isConnected && (!remaining || remaining.panel.contains(target))) {
