@@ -103,7 +103,13 @@ mod k1_mongo {
                 vec![1, 2]
             );
             let calls = f.provider.backend.calls.snapshot();
-            for action in ["suspend", "resume", "upgrade", "delete-retained"] {
+            for action in [
+                "suspend",
+                "resume",
+                "upgrade",
+                "upgrade-retained",
+                "delete-retained",
+            ] {
                 assert!(!calls.iter().any(|call| call == action));
             }
             assert_eq!(
@@ -239,7 +245,8 @@ mod k1_mongo {
             .backend
             .calls
             .snapshot()
-            .contains(&"upgrade".into()));
+            .iter()
+            .any(|call| matches!(call.as_str(), "upgrade" | "upgrade-retained")));
 
         // Wait for the provider to apply the upgrade and lose its reply.
         for _ in 0..20 {
@@ -310,9 +317,23 @@ mod k1_mongo {
             .iter()
             .position(|call| call == "verify-suspended")
             .unwrap();
-        let upgraded = calls.iter().position(|call| call == "upgrade").unwrap();
-        assert!(suspend < verified && verified < upgraded);
-        assert!(calls.contains(&"resume-replay".into()));
+        let upgraded = calls
+            .iter()
+            .position(|call| call == "upgrade-retained")
+            .unwrap_or_else(|| {
+                panic!("numbered retained upgrade missing from provider calls: {calls:?}")
+            });
+        assert!(
+            suspend < verified && verified < upgraded,
+            "provider calls were {calls:?}"
+        );
+        assert!(!calls.iter().any(|call| call == "upgrade"));
+        assert!(
+            calls[upgraded + 1..]
+                .iter()
+                .any(|call| call == "resume-replay"),
+            "retained upgrade replay missing from provider calls: {calls:?}"
+        );
         assert_eq!(calls.iter().filter(|call| *call == "suspend").count(), 1);
         assert_eq!(calls.iter().filter(|call| *call == "resume").count(), 1);
         assert_eq!(calls.iter().filter(|call| *call == "create").count(), 1);
@@ -347,7 +368,13 @@ mod k1_mongo {
             workspace
         );
         let calls = f.provider.backend.calls.snapshot();
-        for action in ["suspend", "resume", "upgrade", "delete-retained"] {
+        for action in [
+            "suspend",
+            "resume",
+            "upgrade",
+            "upgrade-retained",
+            "delete-retained",
+        ] {
             assert!(!calls.iter().any(|call| call == action));
         }
         assert_eq!(calls.iter().filter(|call| *call == "create").count(), 1);
