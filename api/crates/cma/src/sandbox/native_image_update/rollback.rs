@@ -12,6 +12,7 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
     RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
