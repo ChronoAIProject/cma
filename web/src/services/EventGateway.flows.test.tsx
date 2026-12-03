@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import type { Channel, ChannelListItem } from './ChannelEditor';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
+import { resetAnnouncements } from '../ui/announcementTestSupport';
 import { enterChannelField } from './channelForm/fields.test-support';
 
 // Exercise the real graph without the lazy reveal in the lifecycle fixtures.
@@ -12,7 +13,10 @@ vi.mock('./DeliveryFlow', async () => ({
   DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  resetAnnouncements();
+  vi.unstubAllGlobals();
+});
 const session = {
   authenticated: true as const,
   subject: 'owner',
@@ -52,6 +56,11 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   expect(refresh).toHaveFocus();
   await actor.keyboard('{Enter}');
   expect(await sidebar.findByText('No channels yet.')).toBeVisible();
+  // The visible result can render before its queued announcement.
+  await waitFor(() => {
+    const polite = document.querySelector('[data-live-announcer] [aria-live="polite"]');
+    expect(polite).toHaveTextContent('No channels yet.');
+  });
   expect(sidebar.queryByText('Channel read failed')).not.toBeInTheDocument();
   expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
   expect(
@@ -88,19 +97,21 @@ it.each([
       'fetch',
       vi.fn((path: string) => (path.endsWith('/v1/channels') ? read() : Promise.resolve(json({})))),
     );
-    render(<EventGateway session={session} denied={vi.fn()} />);
     const announcement = () => {
       const region =
         mode === 'assertive'
-          ? screen.getByRole('alert')
+          ? screen.queryByRole('alert')
           : document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="polite"]');
-      if (!region) throw new Error('Missing shared announcement channel');
-      return within(region).getAllByText(result, { exact: true });
+      return region ? within(region).queryAllByText(result, { exact: true }) : [];
     };
+    expect(announcement()).toHaveLength(0);
+    render(<EventGateway session={session} denied={vi.fn()} />);
     await waitFor(() => expect(announcement()).toHaveLength(1));
     const first = announcement()[0];
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh channels' }));
-    expect(announcement()).toHaveLength(1);
+    const refresh = screen.getByRole('button', { name: 'Refresh channels' });
+    await act(async () => fireEvent.click(refresh));
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(announcement()).toEqual([first]);
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => settleRefresh(response()));
     await waitFor(() => {
@@ -110,6 +121,7 @@ it.each([
         expect(current[0]).not.toBe(first);
       } else {
         expect(current).toHaveLength(2);
+        expect(current[0]).toBe(first);
       }
     });
   },
