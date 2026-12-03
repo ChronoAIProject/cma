@@ -62,7 +62,9 @@ pub(super) async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
             .unwrap();
         assert_eq!(outcome, Outcome::RolledBack);
     }
-    let sandbox = harness.create().await;
+    // The setup service's in-memory quota does not observe Mongo rollbacks.
+    let eleventh_harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let sandbox = eleventh_harness.create().await;
     let at = sandbox.created_at.clone();
     let eleventh = admit(&store, sandbox, &at).await;
     assert!(store
