@@ -40,7 +40,7 @@ mod k1_mongo {
                 .unwrap();
             historical.validate().unwrap();
             assert!(historical.legacy_unpublished_allocation());
-            let database = f.mongo.client.database(&f.mongo.rows.namespace().db);
+            let database = f.database();
             let rows = database.collection::<Document>("sandboxes");
             let id = doc! {"_id": historical.id.as_str()};
             let written = rows.update_one(

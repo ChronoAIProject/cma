@@ -5,7 +5,10 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::MongoSandboxStore;
 use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
-use layer3_adapter::ReleasedRuntime;
+use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
+
+#[path = "native_pool_release_admission/durable.rs"]
+mod durable;
 
 fn release(revision: u64, digest: char) -> ReleasedRuntime {
     ReleasedRuntime {
@@ -30,7 +33,7 @@ fn numbered_released_worker(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
     pools: Arc<Pools>,
-    source: Arc<ControlledSource>,
+    source: Arc<dyn ReleasedRuntimeSource>,
 ) -> Arc<SandboxWorker> {
     let config = SandboxWorkerConfig::new(
         &ctx.lease.owner_member,
@@ -64,7 +67,7 @@ async fn run_release_create(
     fixture: &ColdFixture,
     ctx: &OperationContext,
     pools: Arc<Pools>,
-    source: Arc<ControlledSource>,
+    source: Arc<dyn ReleasedRuntimeSource>,
 ) -> Outcome {
     let store = &fixture.mongo.store;
     let worker = numbered_released_worker(&fixture.harness, store, ctx, pools, source);
@@ -73,7 +76,7 @@ async fn run_release_create(
     FencedTimeoutGuard::new(&phases, &clock)
         .run(
             ctx,
-            fixture.execute(&worker, store, ctx),
+            fixture.execute_claim(&worker, ctx),
             async |_| panic!("a retryable release decision must keep its admitted operation"),
             async |receipt| {
                 store
@@ -208,7 +211,7 @@ async fn managed_provisioning_keeps_the_image_admitted_at_home_reservation() {
     fixture.mongo.drop_database().await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     let fixture = ColdFixture::open(Vec::new(), None).await;
@@ -250,6 +253,7 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
         [first.agent, latest.agent],
     );
     fixture.mongo.drop_database().await;
+    durable::refuses_release_that_advances_after_cached_validation().await;
 }
 
 fn recording_pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
