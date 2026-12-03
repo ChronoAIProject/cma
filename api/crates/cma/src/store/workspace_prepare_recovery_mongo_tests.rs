@@ -169,6 +169,12 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_failed_workspace() {
+    use crate::store::sandbox_mongo::start_transaction;
+    use crate::store::workspace_admission::commit::read_removal_children;
+    use layer2_core::sandbox::store::WorktreeStore;
+    use layer2_core::sandbox::{Worktree, WorktreeStatus};
+    use mongodb::bson::doc;
+
     let (client, name, store) = database("prepare_recovery_children").await;
     let parent = sandbox(
         "sbx_children",
@@ -180,9 +186,38 @@ async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_faile
     store.create_sandbox(parent.clone()).await.unwrap();
     let original = failed(&parent);
     store.create_workspace(original.clone()).await.unwrap();
-    store
-        .create_agent(agent(&parent, "agt_deleted", AgentStatus::Deleted))
+    let historical = agent(&parent, "agt_deleted", AgentStatus::Deleted);
+    let removed = Worktree {
+        id: historical.worktree_id.clone(),
+        workspace_id: original.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: format!("{}/.worktrees/wt-1", original.path),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Removed,
+        agent_id: Some(historical.id.clone()),
+        revision: 1,
+    };
+    store.create_worktree(removed.clone()).await.unwrap();
+    store.create_agent(historical.clone()).await.unwrap();
+
+    let mut tx = client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    let Ok(children) = read_removal_children(&store, &original, &mut tx).await else {
+        panic!("the historical Agent and its removed Worktree must qualify");
+    };
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(children.agents, [historical]);
+    assert_eq!(children.worktrees.get(&removed.id), Some(&removed));
+
+    let filter = doc! {"_id": original.id.as_str()};
+    let before = store
+        .workspaces
+        .find_one(filter.clone())
         .await
+        .unwrap()
         .unwrap();
     let admin = Caller::new(
         SubjectId("admin".into()),
@@ -197,6 +232,10 @@ async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_faile
     assert_eq!(
         store.get_workspace(&original.id).await.unwrap().unwrap(),
         original
+    );
+    assert_eq!(
+        store.workspaces.find_one(filter).await.unwrap(),
+        Some(before)
     );
     client.database(&name).drop().await.unwrap();
 }
