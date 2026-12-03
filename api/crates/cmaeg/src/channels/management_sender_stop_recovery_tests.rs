@@ -30,11 +30,12 @@ async fn refused_revoking_bind_keeps_dispatch_and_corrected_mutations_available(
             )
             .await;
             if custody {
+                let consumer = current.definition.consumer(None).unwrap();
                 assert_eq!(
                     current.definition.mutation.as_ref().unwrap().effect,
                     Some(format!(
                         "bind:{}:{}",
-                        current.definition.provider.slug, current.definition.provider.binding_id
+                        consumer.provider.slug, consumer.provider.binding_id
                     ))
                 );
                 assert!(matches!(retried, Err(ManagementError::Conflict { .. })));
