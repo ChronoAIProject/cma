@@ -58,13 +58,16 @@ pub(super) async fn settlement_store(f: &Fixture, app_name: &str) -> MongoSandbo
 }
 
 pub(super) async fn lose_settlement_acknowledgement(f: &Fixture, app_name: &str) -> i64 {
+    // Credential settlement commits custody and debt together. Hide each
+    // commit response so the worker must reconcile the durable settlement.
     let response = f
         .client
         .database("admin")
         .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
-            "data": {"failCommands": ["update"], "appName": app_name,
-                "writeConcernError": {"code": 64_i32, "errmsg": "fixture lost settlement ack"}},
+            "configureFailPoint": "failCommand", "mode": "alwaysOn",
+            "data": {"failCommands": ["commitTransaction"], "appName": app_name,
+                "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                    "errmsg": "fixture lost settlement ack"}},
         })
         .await
         .unwrap();
