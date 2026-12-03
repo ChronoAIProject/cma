@@ -15,6 +15,7 @@ mod queued_cancellation_tests;
 mod queued_input_tests;
 mod refusal_compatibility_tests;
 mod reservation_outcomes;
+mod rest_authorization_barrier_tests;
 mod rest_receipt_recovery_tests;
 mod sandbox_controls_tests;
 mod startup_failure_tests;

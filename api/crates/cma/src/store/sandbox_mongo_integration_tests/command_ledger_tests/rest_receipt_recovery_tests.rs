@@ -51,10 +51,10 @@ impl AgentCommandAdmissionAuthority for Authority {
     }
 }
 
-struct Commands {
-    inner: Arc<MongoSandboxStore>,
-    unavailable: AtomicBool,
-    reserves: AtomicU64,
+pub(super) struct Commands {
+    pub(super) inner: Arc<MongoSandboxStore>,
+    pub(super) unavailable: AtomicBool,
+    pub(super) reserves: AtomicU64,
 }
 #[async_trait::async_trait]
 impl AgentCommandStore for Commands {
@@ -100,7 +100,7 @@ impl SandboxResourceReader for NoResources {
     }
 }
 
-async fn router(client: &Client, name: &str, commands: Arc<Commands>) -> Router {
+pub(super) async fn router(client: &Client, name: &str, commands: Arc<Commands>) -> Router {
     let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
     let authority = Arc::new(Authority);
     let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
@@ -127,7 +127,7 @@ async fn router(client: &Client, name: &str, commands: Arc<Commands>) -> Router 
     )
 }
 
-async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
+pub(super) async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
     let caller = Caller::new(
         agent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),

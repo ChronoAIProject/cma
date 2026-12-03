@@ -11,11 +11,13 @@ use layer2_core::sandbox::HierarchyReadStore as _;
 const TRANSIENT: &[&str] = &["TransientTransactionError"];
 const NO_LABELS: &[&str] = &[];
 
+type Command = (String, Document);
+
 #[derive(Default)]
-struct Started(Mutex<Vec<Document>>);
+struct Started(Mutex<Vec<Command>>);
 
 impl Started {
-    fn take(&self) -> Vec<Document> {
+    fn take(&self) -> Vec<Command> {
         std::mem::take(&mut *self.0.lock().unwrap())
     }
 }
@@ -32,22 +34,107 @@ async fn production_reader(name: &str, app: &str, started: &Arc<Started>) -> Cli
     let started = started.clone();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
-            started.0.lock().unwrap().push(event.command);
+            started
+                .0
+                .lock()
+                .unwrap()
+                .push((event.command_name, event.command));
         }
     }));
     Client::with_options(options).unwrap()
 }
 
-fn barriers(commands: &[Document]) -> usize {
-    let barrier = |command: &&Document| matches!(command.get("aggregate"), Some(Bson::Int32(1)));
-    commands.iter().filter(barrier).count()
+fn is_barrier(command: &Document) -> bool {
+    matches!(command.get("aggregate"), Some(Bson::Int32(1)))
 }
 
-fn lineage_reads(commands: &[Document]) -> usize {
+fn barriers(commands: &[Command]) -> usize {
     commands
         .iter()
-        .filter(|command| command.get_str("aggregate").is_ok())
+        .filter(|(_, command)| is_barrier(command))
         .count()
+}
+
+fn lineage_reads(commands: &[Command]) -> usize {
+    commands
+        .iter()
+        .filter(|(_, command)| command.get_str("aggregate").is_ok())
+        .count()
+}
+
+/// The server session and transaction number a command ran under.
+fn transaction(command: &Document) -> Option<(Document, i64)> {
+    let session = command.get_document("lsid").ok()?.clone();
+    Some((session, command.get_i64("txnNumber").ok()?))
+}
+
+/// Every attempt is its own transaction opened by the barrier; the read runs
+/// only in the transaction of the attempt that started, which ends with an
+/// abort; nothing writes or commits.
+fn assert_read_only_attempts(commands: &[Command], attempts: usize, recovers: bool, case: &str) {
+    let opened: Vec<_> = commands
+        .iter()
+        .filter(|(_, command)| is_barrier(command))
+        .map(|(_, command)| {
+            assert!(
+                matches!(command.get_bool("startTransaction"), Ok(true)),
+                "{case}"
+            );
+            transaction(command).expect("the barrier runs in a transaction")
+        })
+        .collect();
+    assert_eq!(opened.len(), attempts, "{case}: one barrier per attempt");
+    let fresh: std::collections::HashSet<_> = opened
+        .iter()
+        .map(|(session, txn)| (format!("{session:?}"), *txn))
+        .collect();
+    assert_eq!(
+        fresh.len(),
+        attempts,
+        "{case}: each attempt is a new transaction"
+    );
+    for (name, _) in commands {
+        assert!(
+            !matches!(
+                name.as_str(),
+                "insert"
+                    | "update"
+                    | "delete"
+                    | "findAndModify"
+                    | "bulkWrite"
+                    | "commitTransaction"
+            ),
+            "{case}: an authorization read sent {name}"
+        );
+    }
+    let read: Vec<_> = commands
+        .iter()
+        .filter(|(name, command)| {
+            !is_barrier(command) && !matches!(name.as_str(), "abortTransaction" | "killCursors")
+        })
+        .collect();
+    let Some(started) = opened.last().filter(|_| recovers) else {
+        assert!(
+            read.is_empty(),
+            "{case}: no read after a failed start: {read:?}"
+        );
+        return;
+    };
+    assert!(!read.is_empty(), "{case}: the started attempt reads");
+    for (name, command) in read {
+        assert_eq!(
+            transaction(command).as_ref(),
+            Some(started),
+            "{case}: {name} ran outside the started attempt's transaction"
+        );
+    }
+    assert!(
+        commands
+            .iter()
+            .any(|(name, command)| name == "abortTransaction"
+                && transaction(command).as_ref() == Some(started)),
+        "{case}: the read-only transaction ends with an abort"
+    );
 }
 
 /// Fail this reader's next `times` aggregates with `code` and `labels`.
@@ -163,7 +250,7 @@ async fn unfailed_transactional_read(
     store: &MongoSandboxStore,
     target: &ResourceTarget,
     started: &Started,
-) -> Vec<Document> {
+) -> Vec<Command> {
     started.take();
     store
         .clone()
@@ -185,11 +272,7 @@ where
 {
     started.take();
     let baseline = read().await;
-    assert_eq!(
-        barriers(&started.take()),
-        1,
-        "{name} opens its snapshot with the barrier"
-    );
+    assert_read_only_attempts(&started.take(), 1, true, name);
     assert!(!baseline.contains("Unavailable"), "{name}: {baseline}");
     for (failures, code, labels, recovers) in [
         (1, 246, TRANSIENT, true),
@@ -206,7 +289,7 @@ where
             1
         };
         let case = format!("{name}: {failures} x code {code} {labels:?}");
-        assert_eq!(barriers(&started.take()), attempts, "{case}");
+        assert_read_only_attempts(&started.take(), attempts, recovers, &case);
         if recovers {
             assert_eq!(outcome, baseline, "{case}");
         } else {
@@ -217,6 +300,8 @@ where
 }
 
 /// One production-bound store and the identities every reader is asked about.
+/// The fixture Sandbox is shared whole with `org`, so the organization and
+/// shared readers return a populated, authorized page.
 struct Readers {
     admin: Client,
     name: String,
@@ -226,8 +311,8 @@ struct Readers {
     store: MongoSandboxStore,
     target: ResourceTarget,
     lineage: ResourceLineage,
-    owner: ResourceOwner,
     organizations: [SubjectId; 1],
+    recipient: SubjectId,
     page: PageRequest,
     sandboxes: layer2_core::sandbox::OwnerSandboxQuery,
     agents: layer2_core::sandbox::AgentListQuery,
@@ -240,6 +325,21 @@ impl Readers {
         let started = Arc::new(Started::default());
         let client = production_reader(&name, &app, &started).await;
         let (store, target) = fixture(&client, &name).await;
+        let sandbox_id = store
+            .resource_access_snapshot(&target)
+            .await
+            .unwrap()
+            .lineage
+            .sandbox
+            .id;
+        let whole = store
+            .resource_access_snapshot(&ResourceTarget::Sandbox { sandbox_id })
+            .await
+            .unwrap();
+        store
+            .mutate_share(mutation(&whole, "barrier-whole", ShareMode::View))
+            .await
+            .unwrap();
         let lineage = store
             .resource_access_snapshot(&target)
             .await
@@ -247,10 +347,8 @@ impl Readers {
             .lineage;
         let page = PageRequest::new(10, None).unwrap();
         Self {
-            owner: ResourceOwner::Person {
-                subject: lineage.sandbox.owner.clone(),
-            },
             organizations: [SubjectId::new("org")],
+            recipient: SubjectId::new("recipient"),
             sandboxes: layer2_core::sandbox::OwnerSandboxQuery {
                 page: page.clone(),
                 ..Default::default()
@@ -272,8 +370,41 @@ impl Readers {
         &self.lineage.sandbox.owner
     }
 
+    fn person(&self) -> ResourceOwner {
+        ResourceOwner::Person {
+            subject: self.subject().clone(),
+        }
+    }
+
+    fn organization(&self) -> ResourceOwner {
+        ResourceOwner::Organization {
+            subject: self.organizations[0].clone(),
+        }
+    }
+
+    fn sandbox(&self) -> &SandboxId {
+        &self.lineage.sandbox.id
+    }
+
+    fn workspace(&self) -> &WorkspaceId {
+        &self.lineage.workspace.as_ref().unwrap().id
+    }
+
     fn agent(&self) -> &AgentId {
         &self.lineage.agent.as_ref().unwrap().id
+    }
+
+    /// An Agent, its Workspace and its Sandbox in one batch.
+    fn mixed_targets(&self) -> [ResourceTarget; 3] {
+        [
+            self.target.clone(),
+            ResourceTarget::Workspace {
+                workspace_id: self.workspace().clone(),
+            },
+            ResourceTarget::Sandbox {
+                sandbox_id: self.sandbox().clone(),
+            },
+        ]
     }
 
     async fn close(self) {
@@ -283,15 +414,37 @@ impl Readers {
     }
 }
 
+fn sandbox_ids(rows: &[ResourceAccessSnapshot]) -> Vec<&SandboxId> {
+    rows.iter().map(|row| &row.lineage.sandbox.id).collect()
+}
+
+fn agent_ids(rows: &[ResourceAccessSnapshot]) -> Vec<&AgentId> {
+    rows.iter()
+        .map(|row| &row.lineage.agent.as_ref().unwrap().id)
+        .collect()
+}
+
+fn usage_agent_ids(
+    rows: &[layer2_core::sandbox::store::AgentChannelUsageSnapshot],
+) -> Vec<&AgentId> {
+    rows.iter()
+        .map(|row| &row.provenance.resource.lineage.agent.as_ref().unwrap().id)
+        .collect()
+}
+
 /// One test per authorization reader, each through its public store method
-/// with its own terminal mapping, compared through the result's debug form.
+/// with its own terminal mapping. The unfailed result must match the typed
+/// expectation; every barrier case must then reproduce it exactly.
 macro_rules! reader_barrier_tests {
-    ($($test:ident: $reader:literal => |$r:ident| $read:expr;)*) => {$(
+    ($($test:ident: $reader:literal => |$r:ident| $read:expr, expect |$v:ident| $expect:expr;)*) => {$(
         #[tokio::test]
         #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
         async fn $test() {
             let readers = Readers::open().await;
             let $r = &readers;
+            let clean = $read.await;
+            let $v = &clean;
+            assert!($expect, "{}: {:?}", $reader, clean);
             barrier_contract($reader, &$r.admin, &$r.app, &$r.started, || async move {
                 format!("{:?}", $read.await)
             })
@@ -303,23 +456,44 @@ macro_rules! reader_barrier_tests {
 
 reader_barrier_tests! {
     resource_authority_retries_a_transient_barrier: "resource authority" =>
-        |r| r.store.resource_access_snapshot(&r.target);
+        |r| r.store.resource_access_snapshot(&r.target),
+        expect |v| v.as_ref().is_ok_and(|s| agent_ids(std::slice::from_ref(s)) == [r.agent()]);
     organization_sandboxes_retry_a_transient_barrier: "organization Sandboxes" =>
-        |r| r.store.organization_sandboxes(&r.organizations[0], &r.sandboxes);
+        |r| r.store.organization_sandboxes(&r.organizations[0], &r.sandboxes),
+        expect |v| v.as_ref().is_ok_and(|rows| sandbox_ids(rows) == [r.sandbox()]);
     shared_sandboxes_retry_a_transient_barrier: "shared Sandboxes" =>
-        |r| r.store.shared_sandboxes(r.subject(), &r.organizations, &r.sandboxes);
+        |r| r.store.shared_sandboxes(&r.recipient, &r.organizations, &r.sandboxes),
+        expect |v| v.as_ref().is_ok_and(|rows| sandbox_ids(rows) == [r.sandbox()]);
     organization_agents_retry_a_transient_barrier: "organization Agents" =>
-        |r| r.store.organization_agents(&r.organizations[0], &r.agents, &r.page);
+        |r| r.store.organization_agents(&r.organizations[0], &r.agents, &r.page),
+        expect |v| v.as_ref().is_ok_and(|rows| agent_ids(rows) == [r.agent()]);
     multi_target_authority_retries_a_transient_barrier: "multi-target authority" =>
-        |r| r.store.resource_access_snapshots(std::slice::from_ref(&r.target));
+        |r| r.store.resource_access_snapshots(&r.mixed_targets()),
+        // One transaction: every row reads the same Sandbox revision.
+        expect |v| v.as_ref().is_ok_and(|rows| rows.len() == 3
+            && rows.iter().all(|row| row.lineage.sandbox == rows[0].lineage.sandbox)
+            && rows[0].lineage.agent.as_ref().map(|a| &a.id) == Some(r.agent())
+            && rows[2].lineage.agent.is_none());
     sandbox_hierarchy_retries_a_transient_barrier: "Sandbox hierarchy" =>
-        |r| r.store.read_sandbox_hierarchy(&r.lineage.sandbox.id);
+        |r| r.store.read_sandbox_hierarchy(r.sandbox()),
+        expect |v| matches!(v, Ok(Some(record)) if &record.sandbox.id == r.sandbox()
+            && record.agents.iter().map(|agent| &agent.id).eq([r.agent()]));
     workspace_hierarchy_retries_a_transient_barrier: "Workspace hierarchy" =>
-        |r| r.store.read_workspace_hierarchy(&r.lineage.workspace.as_ref().unwrap().id);
+        |r| r.store.read_workspace_hierarchy(r.workspace()),
+        expect |v| matches!(v, Ok(Some(record)) if &record.workspace.id == r.workspace());
     agent_provenance_retries_a_transient_barrier: "Agent provenance" =>
-        |r| r.store.agent_provenance_snapshot(r.agent());
+        |r| r.store.agent_provenance_snapshot(r.agent()),
+        expect |v| v.as_ref().is_ok_and(|s| agent_ids(std::slice::from_ref(&s.resource)) == [r.agent()]);
+    missing_agent_provenance_retries_a_transient_barrier: "missing Agent provenance" =>
+        |r| r.store.agent_provenance_snapshot(&AgentId("agt_missing".into())),
+        expect |v| matches!(v, Err(SandboxStoreError::NotFound));
     agent_provenance_inventory_retries_a_transient_barrier: "Agent provenance inventory" =>
-        |r| r.store.scan_agent_provenance_inventory(&r.owner, &r.agents, &r.page);
+        |r| r.store.scan_agent_provenance_inventory(&r.person(), &r.agents, &r.page),
+        expect |v| v.as_ref().is_ok_and(|rows| usage_agent_ids(rows) == [r.agent()]);
+    organization_agent_provenance_inventory_retries_a_transient_barrier:
+        "organization Agent provenance inventory" =>
+        |r| r.store.scan_agent_provenance_inventory(&r.organization(), &r.agents, &r.page),
+        expect |v| v.as_ref().is_ok_and(|rows| usage_agent_ids(rows) == [r.agent()]);
     personal_agent_provenance_inventory_retries_a_transient_barrier:
         "personal Agent provenance inventory" =>
         |r| async {
@@ -328,11 +502,17 @@ reader_barrier_tests! {
                 .scan_personal_agent_provenance_inventory(r.subject(), &r.agents, &r.page)
                 .await
                 .map(|scan| (scan.complete, scan.omitted.len()))
-        };
+        },
+        expect |v| v.as_ref().is_ok_and(|(rows, omitted)| usage_agent_ids(rows) == [r.agent()]
+            && *omitted == 0);
     shared_agent_provenance_inventory_retries_a_transient_barrier:
         "shared Agent provenance inventory" =>
         |r| r.store.scan_shared_agent_provenance_inventory(
-            r.subject(), &r.organizations, &r.agents, &r.page);
+            &r.recipient, &r.organizations, &r.agents, &r.page),
+        expect |v| v.as_ref().is_ok_and(|rows| usage_agent_ids(rows) == [r.agent()]);
     agent_provider_associations_retry_a_transient_barrier: "Agent provider associations" =>
-        |r| r.store.agent_provider_associations(r.subject(), r.agent(), &r.page);
+        |r| r.store.agent_provider_associations(r.subject(), r.agent(), &r.page),
+        // The fixture binds no provider conversation: an authorized, empty page.
+        expect |v| v.as_ref().is_ok_and(|s| s.records.is_empty()
+            && agent_ids(std::slice::from_ref(&s.provenance.resource)) == [r.agent()]);
 }
