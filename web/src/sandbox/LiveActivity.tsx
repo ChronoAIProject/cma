@@ -15,12 +15,14 @@ const localDateTime = new Intl.DateTimeFormat(undefined, {
 
 export function LiveActivity({
   entries,
+  agentNames,
   syncedAt,
   stale = false,
   loading = false,
   status,
 }: {
   readonly entries: readonly ActivityEntry[];
+  readonly agentNames?: ReadonlyMap<string, string>;
   readonly syncedAt?: string;
   readonly stale?: boolean;
   readonly loading?: boolean;
@@ -77,12 +79,17 @@ export function LiveActivity({
           <p>No activity recorded yet.</p>
         ) : (
           <ol>
-            {displayed.map((entry) => (
-              <li key={entry.id}>
-                <time dateTime={entry.at}>{localDateTime.format(new Date(entry.at))}</time>
-                <span>{entry.message}</span>
-              </li>
-            ))}
+            {displayed.map((entry) => {
+              const { agentId, message } = entry;
+              const name = agentId === undefined ? undefined : agentNames?.get(agentId);
+              const subject = name ? `${name} (${agentId})` : `Agent ${agentId}`;
+              return (
+                <li key={entry.id}>
+                  <time dateTime={entry.at}>{localDateTime.format(new Date(entry.at))}</time>
+                  <span>{agentId === undefined ? message : `${subject}: ${message}`}</span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>

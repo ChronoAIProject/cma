@@ -7,6 +7,7 @@ export interface ActivityEntry {
   readonly id: string;
   readonly at: string;
   readonly message: string;
+  readonly agentId?: string;
 }
 
 const steps: Readonly<Record<string, string>> = {
@@ -77,6 +78,7 @@ export function activityEntry(
   if (!Number.isFinite(timestamp) || !Number.isSafeInteger(event.seq) || event.seq < 1) return;
   const kind = event.kind;
   let message: string | undefined;
+  let agentId: string | undefined;
   if (kind.type === 'work_step_completed' || kind.type === 'work_step_failed') {
     const step =
       typeof kind.step === 'object' && kind.step !== null
@@ -105,8 +107,13 @@ export function activityEntry(
     (source === 'sandbox' && kind.type === 'agent_status_changed')
   ) {
     const label = known(statuses, kind.to);
-    if (label !== undefined)
-      message = `${source === 'agent' || kind.type === 'agent_status_changed' ? 'Agent' : 'Sandbox'}: ${label}`;
+    if (label !== undefined) {
+      const agentTransition = source === 'sandbox' && kind.type === 'agent_status_changed';
+      if (agentTransition && typeof kind.agent_id === 'string')
+        agentId = kind.agent_id.trim() || undefined;
+      const subject = source === 'agent' || agentTransition ? 'Agent' : 'Sandbox';
+      message = agentId === undefined ? `${subject}: ${label}` : label;
+    }
   } else if (source === 'sandbox' && sandboxKinds.has(kind.type)) {
     message = eventLabel(kind.type);
   } else if (source === 'agent' && kind.type === 'deleted') {
@@ -116,7 +123,12 @@ export function activityEntry(
   }
   return message === undefined
     ? undefined
-    : { id: `${source}-${event.seq}`, at: new Date(timestamp).toISOString(), message };
+    : {
+        id: `${source}-${event.seq}`,
+        at: new Date(timestamp).toISOString(),
+        message,
+        ...(agentId === undefined ? {} : { agentId }),
+      };
 }
 
 export function activityEntries(
