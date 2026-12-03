@@ -536,25 +536,22 @@ fn millis(time: SystemTime) -> i64 {
     i64::try_from(time.duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap()
 }
 
-fn removal_lease(child: &Workspace, op: &str, admitted_ms: i64) -> Document {
-    let lease = ActiveOpLease::successor(
+/// Numbered removal custody in the shape removal admission publishes.
+fn removal_lease(child: &Workspace, admitted_ms: i64) -> Document {
+    let mut lease = ActiveOpLease::successor(
         None,
-        format!("workspace:{}:{op}", child.id),
+        format!("workspace:{}:remove:{}", child.id, child.revision),
         MajorOpKind::RemoveWorkspace,
         "workspace-admission".into(),
         admitted_ms,
     )
     .unwrap();
+    lease.lease_until_ms = admitted_ms;
+    assert!(child.has_valid_removal_lease(&lease));
     mongodb::bson::serialize_to_document(&lease).unwrap()
 }
 
-/// Seed numbered RemoveWorkspace custody admitted at `admitted_ms`.
-async fn seed_removal_custody(
-    store: &MongoSandboxStore,
-    child: &Workspace,
-    admitted_ms: i64,
-) -> Document {
-    let lease = removal_lease(child, "remove", admitted_ms);
+async fn seed_custody(store: &MongoSandboxStore, child: &Workspace, lease: &Document) {
     let seeded = store
         .workspaces
         .update_one(
@@ -564,7 +561,6 @@ async fn seed_removal_custody(
         .await
         .unwrap();
     assert_eq!(seeded.modified_count, 1);
-    lease
 }
 
 async fn op_lease(store: &MongoSandboxStore, child: &Workspace) -> Option<Document> {
@@ -579,11 +575,41 @@ async fn op_lease(store: &MongoSandboxStore, child: &Workspace) -> Option<Docume
         .cloned()
 }
 
+/// Place the parent on its shard, as scoped claims require.
+async fn place_parent(store: &MongoSandboxStore, parent: &Sandbox) {
+    let shard = i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()));
+    let pinned = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": shard}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(pinned.matched_count, 1);
+}
+
+/// Change only the parent's owner, keeping its event sequence and placement.
+async fn set_parent_owner(store: &MongoSandboxStore, parent: &Sandbox, owner: &str) {
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"owner": owner, "record.owner": owner}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn scoped_orphan_claims_back_off_by_mongo_clock_under_exact_custody() {
     let (client, name) = database("orphan_scoped").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let (peer_client, _) = database("orphan_scoped_peer").await;
+    let peer_store = Arc::new(MongoSandboxStore::open(&peer_client, &name).await.unwrap());
 
     // A due first Preparing Workspace whose Sandbox is missing, claimed by a
     // manager whose clock is 45 seconds behind Mongo.
@@ -607,26 +633,43 @@ async fn scoped_orphan_claims_back_off_by_mongo_clock_under_exact_custody() {
         .await
         .is_some());
 
-    // Numbered removal custody under a wrong-owner parent backs off and keeps
-    // its exact expired lease.
-    let parent = sandbox("sbx_scoped_orphan_foreign");
-    let mut foreign = parent.clone();
-    foreign.owner = SubjectId("other-owner".into());
-    store.create_sandbox(foreign).await.unwrap();
-    let removal = removing(&parent, "wks_scoped_removal");
-    insert(&store, &removal).await;
-    let expired_ms = millis(mongo_time(&store).await) - 3_600_000;
-    let expired = seed_removal_custody(&store, &removal, expired_ms).await;
+    // Removal admission publishes numbered custody and the Sandbox then
+    // retires, so the removal settles offline. When the parent row changes
+    // owner, the claim backs off and keeps the exact expired lease.
+    let parent = sandbox("sbx_scoped_orphan_removal");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let admitted = workspace(&parent, "wks_scoped_removal", "scoped-removal");
+    insert(&store, &admitted).await;
+    store
+        .begin_workspace_removal(&admitted.id, &admitted.owner, NOW.into())
+        .await
+        .unwrap();
+    let active = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let mut retired = retired_sandbox(parent.id.as_str());
+    retired.revision = active.revision + 1;
+    store
+        .save_sandbox(active.revision, retired.clone())
+        .await
+        .unwrap();
+    place_parent(&store, &retired).await;
+    let removal = store.get_workspace(&admitted.id).await.unwrap().unwrap();
+    assert_eq!(removal.status, WorkspaceStatus::Removing);
+    let expired = op_lease(&store, &removal).await.unwrap();
+    let custody: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(Bson::Document(expired.clone())).unwrap();
+    assert!(removal.has_valid_removal_lease(&custody));
+    set_parent_owner(&store, &parent, "other-owner").await;
     let candidate = scoped_candidate(&store, &removal, &now).await.unwrap();
     let before = mongo_time(&store).await;
     assert_eq!(scoped_claim(&store, &candidate, &now).await, None);
-    assert_deferred(&store, &removal, before).await;
-    assert_eq!(op_lease(&store, &removal).await, Some(expired));
+    let delayed = assert_deferred(&store, &removal, before).await;
+    assert_eq!(op_lease(&store, &removal).await, Some(expired.clone()));
 
     // Live numbered custody is never deferred.
     let live_child = removing(&parent, "wks_scoped_live");
     insert(&store, &live_child).await;
-    let live = seed_removal_custody(&store, &live_child, millis(mongo_time(&store).await)).await;
+    let live = removal_lease(&live_child, millis(mongo_time(&store).await) + 3_600_000);
+    seed_custody(&store, &live_child, &live).await;
     let candidate = scoped_candidate(&store, &live_child, &now).await.unwrap();
     assert_eq!(scoped_claim(&store, &candidate, &now).await, None);
     assert_eq!(
@@ -636,11 +679,14 @@ async fn scoped_orphan_claims_back_off_by_mongo_clock_under_exact_custody() {
     assert_eq!(op_lease(&store, &live_child).await, Some(live));
 
     // The deferral compares the exact captured lease, including its absence.
+    // A renewed lease for the same operation defeats an older observation.
     let replaced = removing(&parent, "wks_scoped_replaced");
     insert(&store, &replaced).await;
-    let current = seed_removal_custody(&store, &replaced, expired_ms).await;
-    let other = removal_lease(&replaced, "other", expired_ms);
-    for observed in [None, Some(&other)] {
+    let expired_ms = millis(mongo_time(&store).await) - 3_600_000;
+    let current = removal_lease(&replaced, expired_ms);
+    seed_custody(&store, &replaced, &current).await;
+    let older = removal_lease(&replaced, expired_ms - 1_000);
+    for observed in [None, Some(&older)] {
         assert_eq!(
             store
                 .defer_orphaned_workspace_operation(&replaced, observed)
@@ -658,5 +704,121 @@ async fn scoped_orphan_claims_back_off_by_mongo_clock_under_exact_custody() {
         .await
         .unwrap();
     assert_deferred(&store, &replaced, before).await;
+
+    // With the same-owner parent restored, the removal waits for its stored
+    // due time. Then one worker wins and publishes one removal event.
+    set_parent_owner(&store, &parent, parent.owner.as_str()).await;
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
+    let first = worker(store.clone(), adapter.clone(), "first");
+    let peer = worker(peer_store.clone(), adapter, "peer");
+    assert!(!first
+        .run_one(&removal.id, mongo_time(&store).await)
+        .await
+        .unwrap());
+    assert_eq!(
+        store.get_workspace(&removal.id).await.unwrap(),
+        Some(delayed.clone())
+    );
+    assert_eq!(op_lease(&store, &removal).await, Some(expired));
+    let retry =
+        UNIX_EPOCH + Duration::from_secs(seconds_from_rfc3339(&delayed.work.ready_at).unwrap());
+    tokio::time::sleep(
+        retry
+            .duration_since(mongo_time(&store).await)
+            .unwrap_or_default(),
+    )
+    .await;
+    let due = mongo_time(&store).await;
+    let (first_result, peer_result) = tokio::join!(
+        first.run_one(&removal.id, due),
+        peer.run_one(&removal.id, due),
+    );
+    assert_ne!(first_result.unwrap(), peer_result.unwrap());
+    let completed = store.get_workspace(&removal.id).await.unwrap().unwrap();
+    assert_eq!(completed.status, WorkspaceStatus::Removed);
+    let events = peer_store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.kind,
+                SandboxEventKind::WorkspaceRemoved { workspace_id } if workspace_id == &removal.id
+            ))
+            .count(),
+        1
+    );
+    assert!(backend.requests().await.is_empty());
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn numbered_orphan_deferral_refuses_malformed_expiry_and_mismatched_kind() {
+    let (client, name) = database("orphan_malformed").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let missing = sandbox("sbx_orphan_malformed");
+    let expired_ms = millis(mongo_time(&store).await) - 3_600_000;
+
+    let mut refused = Vec::new();
+    // A null or absent expiry would sort below the numeric Mongo clock.
+    for (id, expiry) in [
+        ("wks_null_expiry", Some(Bson::Null)),
+        ("wks_absent_expiry", None),
+    ] {
+        let child = removing(&missing, id);
+        let mut lease = removal_lease(&child, expired_ms);
+        match expiry {
+            Some(value) => lease.insert("lease_until_ms", value),
+            None => lease.remove("lease_until_ms"),
+        };
+        refused.push((child, lease));
+    }
+    // Expired custody of the wrong operation kind for the Workspace status.
+    let removing_with_create = removing(&missing, "wks_removing_create");
+    let create = ActiveOpLease::successor(
+        None,
+        format!("workspace:{}:create", removing_with_create.id),
+        MajorOpKind::CreateWorkspace,
+        "workspace-admission".into(),
+        expired_ms,
+    )
+    .unwrap();
+    refused.push((
+        removing_with_create,
+        mongodb::bson::serialize_to_document(&create).unwrap(),
+    ));
+    let preparing = workspace(&missing, "wks_preparing_remove", "preparing-remove");
+    let mut removing_twin = preparing.clone();
+    removing_twin.status = WorkspaceStatus::Removing;
+    refused.push((preparing, removal_lease(&removing_twin, expired_ms)));
+
+    for (child, lease) in &refused {
+        insert(&store, child).await;
+        seed_custody(&store, child, lease).await;
+        assert_eq!(
+            store
+                .defer_orphaned_workspace_operation(child, Some(lease))
+                .await,
+            Ok(OrphanDeferral::Skipped)
+        );
+        assert_eq!(
+            store.get_workspace(&child.id).await.unwrap(),
+            Some(child.clone())
+        );
+        assert_eq!(op_lease(&store, child).await.as_ref(), Some(lease));
+    }
+
+    // The same observation path defers well-formed expired custody.
+    let valid = removing(&missing, "wks_valid_expiry");
+    insert(&store, &valid).await;
+    let lease = removal_lease(&valid, expired_ms);
+    seed_custody(&store, &valid, &lease).await;
+    let before = mongo_time(&store).await;
+    store
+        .defer_orphaned_workspace_operation(&valid, Some(&lease))
+        .await
+        .unwrap();
+    assert_deferred(&store, &valid, before).await;
     client.database(&name).drop().await.unwrap();
 }

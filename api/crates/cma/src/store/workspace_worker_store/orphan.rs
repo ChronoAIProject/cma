@@ -62,10 +62,24 @@ impl MongoSandboxStore {
             // An unadmitted observation must not defer custody acquired since its read.
             None => doc! {"op_lease": {"$exists": false}},
             // Admitted custody is deferred only while its exact captured lease
-            // is still current and has expired by Mongo time.
+            // is current, matches the Workspace status, and has an integer
+            // expiry that has passed by Mongo time.
             Some(lease) => doc! {
                 "op_lease": lease.clone(),
-                "$expr": {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
+                    {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$or": [
+                        {"$and": [
+                            {"$eq": ["$status", "preparing"]},
+                            {"$eq": ["$op_lease.op_kind", "create_workspace"]},
+                        ]},
+                        {"$and": [
+                            {"$eq": ["$status", "removing"]},
+                            {"$eq": ["$op_lease.op_kind", "remove_workspace"]},
+                        ]},
+                    ]},
+                ]},
             },
         };
         let result = self
