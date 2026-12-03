@@ -62,6 +62,9 @@ export function usePublisherRead<Value>(
   };
 }
 
+// TanStack uses one signal for all pages in a fetch, including a full refetch.
+const traversalCursors = new WeakMap<AbortSignal, Set<string | undefined>>();
+
 export function usePublisherPages<Item>(
   client: TriggerPublisherClient,
   key: readonly (string | number | null)[],
@@ -78,13 +81,20 @@ export function usePublisherPages<Item>(
       queryKey,
       enabled,
       initialPageParam: undefined as string | undefined,
-      queryFn: async ({ signal, pageParam }) => {
+      queryFn: async ({ signal, pageParam, client: cache, queryKey: key }) => {
+        let visited = traversalCursors.get(signal);
+        if (!visited) {
+          // A continuation extends the accepted pages. A refetch rebuilds them from the first page.
+          const accepted =
+            pageParam === undefined
+              ? undefined
+              : cache.getQueryData<InfiniteData<ResourcePage<Item>, string | undefined>>(key);
+          visited = new Set(accepted?.pageParams);
+          traversalCursors.set(signal, visited);
+        }
+        visited.add(pageParam);
         const page = await readPublisher(signal, session, (request) => read(pageParam, request));
-        const previous =
-          queryClient?.getQueryData<InfiniteData<ResourcePage<Item>, string | undefined>>(queryKey);
-        const current = previous?.pageParams.indexOf(pageParam) ?? -1;
-        const earlier = current < 0 ? previous?.pageParams : previous?.pageParams.slice(0, current);
-        if (page.next !== undefined && (page.next === pageParam || earlier?.includes(page.next)))
+        if (page.next !== undefined && visited.has(page.next))
           throw new Error('Publisher pagination did not advance.');
         return page;
       },

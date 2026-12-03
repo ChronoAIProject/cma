@@ -191,3 +191,50 @@ it('clears a former list for a refused new owner and reads again on explicit ret
   );
   expect(fetchPage).toHaveBeenCalledTimes(3);
 });
+
+it('accepts a cursor from the cached pages when the refreshed traversal has not used it', async () => {
+  const { client } = publisherFixture();
+  const cache = createQueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+  );
+  const read = vi
+    .fn<(cursor: string | undefined) => Promise<{ items: string[]; next?: string }>>()
+    .mockResolvedValueOnce({ items: ['old first'], next: 'a' })
+    .mockResolvedValueOnce({ items: ['old second'], next: 'b' })
+    .mockResolvedValueOnce({ items: ['old third'] })
+    .mockResolvedValueOnce({ items: ['new first'], next: 'new' })
+    .mockResolvedValueOnce({ items: ['new second'], next: 'a' })
+    .mockResolvedValueOnce({ items: ['new third'] });
+  const { result } = renderHook(() => usePublisherPages(client, ['pages'], read, (item) => item), {
+    wrapper,
+  });
+
+  await waitFor(() => expect(result.current.items).toEqual(['old first']));
+  await act(async () => {
+    await result.current.more();
+  });
+  await waitFor(() => expect(result.current.items).toHaveLength(2));
+  await act(async () => {
+    await result.current.more();
+  });
+  await waitFor(() => expect(result.current.items).toHaveLength(3));
+
+  await act(async () => {
+    await cache.invalidateQueries();
+  });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current).toMatchObject({
+    failed: false,
+    hasMore: false,
+    items: ['new first', 'new second', 'new third'],
+  });
+  expect(read.mock.calls.map(([cursor]) => cursor)).toEqual([
+    undefined,
+    'a',
+    'b',
+    undefined,
+    'new',
+    'a',
+  ]);
+});
