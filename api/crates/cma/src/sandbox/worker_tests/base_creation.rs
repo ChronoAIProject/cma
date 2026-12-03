@@ -5,6 +5,7 @@ use std::future::Future;
 use std::sync::Mutex;
 
 mod retained;
+mod settled_lease;
 
 pub(super) enum ColdAllocationInterruption {
     BeforeProviderCall,
