@@ -200,7 +200,7 @@ impl MongoSandboxStore {
                 },
             })
             .map_err(ApplyError::Domain)?;
-            let attachments = revive_attachment_fields(&mutation, attachments)?;
+            let attachments = revive_attachment_fields(&rows, &agents, &mutation, attachments)?;
             let predecessor: Option<ActiveOpLease> = bson::deserialize_from_bson(
                 row.get("op_revive_predecessor_operation").cloned().ok_or_else(conflict)?,
             ).map_err(|error| corrupt(error.to_string()))?;
@@ -429,6 +429,8 @@ pub(in crate::store) fn retained_revive_fields(
 }
 
 fn revive_attachment_fields(
+    rows: &[Document],
+    current: &[layer2_core::sandbox::Agent],
     mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
     attachments: Vec<(
         layer2_core::AgentId,
@@ -464,6 +466,15 @@ fn revive_attachment_fields(
         {
             return Err(conflict());
         }
+        let (row, previous) = rows
+            .iter()
+            .zip(current)
+            .find(|(_, previous)| previous.id == id)
+            .ok_or_else(conflict)?;
+        let stream_id = crate::store::agent_conversation_store::checkpoint::reopened_stream(
+            row, previous, agent, generation,
+        )
+        .map_err(ApplyError::Domain)?;
         let attachment = doc! {
             "version": 1_i64,
             "runtime_id": proof.runtime.0,
@@ -473,7 +484,7 @@ fn revive_attachment_fields(
             "authority_fence": signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
             "conversation_id": proof.conversation_id.0.as_ref(),
             "conversation_generation": generation_bson,
-            "stream_id": proof.stream_id.map(|stream| stream.to_string()),
+            "stream_id": stream_id,
         };
         if fields.insert(id, attachment).is_some() {
             return Err(conflict());

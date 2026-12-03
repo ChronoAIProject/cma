@@ -176,7 +176,10 @@ impl MongoSandboxStore {
         // A currently matched checkpoint corroborates the stream after initial
         // attachment. A disagreement cannot authorize choosing a different stream.
         if let Some(output) = super::agent_conversation_store::checkpoint::read(&row)?
-            .filter(|checkpoint| checkpoint.matches(&agent))
+            .filter(|checkpoint| {
+                checkpoint.runtime_generation == attachment.provision_generation
+                    && checkpoint.matches(&agent)
+            })
             .and_then(|checkpoint| checkpoint.output)
         {
             let stream = parse_stream(&output.stream_id)?;
