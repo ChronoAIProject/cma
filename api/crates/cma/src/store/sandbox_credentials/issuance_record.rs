@@ -2,9 +2,12 @@
 use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-use crate::store::sandbox_transactions::{ApplyError, ReviveIssuanceDisposition};
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_transient, start_transaction, CommitOutcome,
+};
+use crate::store::sandbox_transactions::{abort_attempt, ApplyError, ReviveIssuanceDisposition};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
@@ -23,6 +26,8 @@ mod acceptance;
 mod create;
 mod rejected_mint;
 mod revive;
+mod transaction;
+use transaction::{finish_issuance, finish_measurement};
 
 enum IssuanceWriteError {
     Custody(CredentialCustodyError),
@@ -225,7 +230,7 @@ impl MongoSandboxCredentialStore {
         intent: &CredentialIssuance,
     ) -> Result<bool, CredentialCustodyError> {
         validate_admitted_issuance(sandbox, authority, intent)?;
-        let mut session = self
+        let (mut session, measurement) = self
             .begin_admitted_issuance(sandbox, authority, intent.generation)
             .await?
             .ok_or_else(corrupt)?;
@@ -293,7 +298,7 @@ impl MongoSandboxCredentialStore {
             Ok(result.matched_count == 1 || result.upserted_id.is_some())
         }
         .await;
-        finish_issuance(&mut session, result).await
+        finish_issuance(&mut session, measurement, result).await
     }
 
     async fn begin_admitted_issuance(
@@ -301,18 +306,39 @@ impl MongoSandboxCredentialStore {
         sandbox: &Sandbox,
         authority: CredentialIssuanceFence<'_>,
         generation: u64,
-    ) -> Result<Option<ClientSession>, CredentialCustodyError> {
+    ) -> Result<Option<(ClientSession, Option<Transaction>)>, CredentialCustodyError> {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
+        let measurement = match authority {
+            CredentialIssuanceFence::Create(ctx) | CredentialIssuanceFence::Revive(ctx) => Some(
+                Transaction::begin(ctx.lease.op_kind, TransactionPhase::Admission),
+            ),
+            CredentialIssuanceFence::Active(_) => None,
+        };
+        if let Err(error) = start_transaction(&mut session).await {
+            finish_measurement(
+                measurement,
+                if is_transient(&error) {
+                    TransactionOutcome::Aborted
+                } else {
+                    TransactionOutcome::Unconfirmed
+                },
+            );
+            return Err(unavailable(error));
+        }
         let refusal = match self
             .write_admitted_issuance(&mut session, sandbox, authority, generation)
             .await
         {
-            Ok(TransitionOutcome::Applied) => return Ok(Some(session)),
+            Ok(TransitionOutcome::Applied) => return Ok(Some((session, measurement))),
             Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => Ok(None),
             Err(error) => Err(error.into()),
         };
-        let _ = session.abort_guarded().await;
+        let outcome = if refusal.is_ok() {
+            TransactionOutcome::Refused
+        } else {
+            TransactionOutcome::Unconfirmed
+        };
+        let _ = abort_attempt(&mut session, measurement, outcome).await;
         refusal
     }
 
@@ -440,29 +466,6 @@ fn intent_document(intent: &CredentialIssuance) -> Result<Document, CredentialCu
         "document_schema_version": 1_i64,
         "record": bson::serialize_to_document(intent).map_err(unavailable)?,
     })
-}
-
-async fn finish_issuance(
-    session: &mut ClientSession,
-    result: Result<bool, CredentialCustodyError>,
-) -> Result<bool, CredentialCustodyError> {
-    match result {
-        Ok(true) => {}
-        Ok(false) => {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return Ok(false);
-        }
-        Err(error) => {
-            let _ = session.abort_guarded().await;
-            return Err(error);
-        }
-    }
-    match commit_transaction(session).await {
-        CommitOutcome::Committed => Ok(true),
-        CommitOutcome::Retry(error)
-        | CommitOutcome::Failed(error)
-        | CommitOutcome::Unknown(error) => Err(unavailable(error)),
-    }
 }
 
 fn unavailable(error: impl std::fmt::Display) -> CredentialCustodyError {

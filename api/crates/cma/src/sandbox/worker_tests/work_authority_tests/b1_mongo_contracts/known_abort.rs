@@ -17,6 +17,10 @@ fn failpoint_count(reply: &Document) -> i64 {
 }
 
 async fn fail_once(fixture: &Fixture, command: &str) -> i64 {
+    fail_command_once(fixture, command, 112, &["TransientTransactionError"]).await
+}
+
+async fn fail_command_once(fixture: &Fixture, command: &str, code: i32, labels: &[&str]) -> i64 {
     let reply = fixture
         .client
         .database("admin")
@@ -25,8 +29,8 @@ async fn fail_once(fixture: &Fixture, command: &str) -> i64 {
             "data": {
                 "failCommands": [command],
                 "appName": fixture.rows.namespace().db,
-                "errorCode": 112_i32,
-                "errorLabels": ["TransientTransactionError"],
+                "errorCode": code,
+                "errorLabels": labels,
             },
         })
         .await
@@ -108,6 +112,8 @@ async fn sandbox_lease_renewal_retries_known_abort_at_original_fence() {
             .max(fixture.now_ms + 1);
         let expected = fixture.ctx.lease.renew(renewed_at).unwrap();
         assert!(expected.lease_until_ms > fixture.ctx.lease.lease_until_ms);
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let _recorder = metrics::set_default_local_recorder(&recorder);
         let before = fail_once(&fixture, command).await;
         let outcome = phases.renew_operation_lease(&fixture.ctx, renewed_at).await;
         assert_fault_consumed(&fixture, before).await;
@@ -116,6 +122,10 @@ async fn sandbox_lease_renewal_retries_known_abort_at_original_fence() {
             Confirmed::Applied(expected.clone()),
             "{command}"
         );
+        let rendered = recorder.handle().render();
+        assert_renewal_measurement(&rendered, "aborted");
+        assert_renewal_measurement(&rendered, "committed");
+        assert!(!rendered.contains("outcome=\"unconfirmed\""), "{rendered}");
         expected_row.insert("op_lease", bson::serialize_to_document(&expected).unwrap());
         assert_single_row(&fixture, &expected_row).await;
         let mut renewed = fixture.ctx.clone();
@@ -141,6 +151,89 @@ async fn sandbox_lease_renewal_retries_known_abort_at_original_fence() {
         assert_single_row(&fixture, &expected_row).await;
         fixture.drop_database().await;
     }
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+    let expected_row = row(&fixture).await;
+    let phases = fixture.store.sandbox_phases("reviving");
+    let renewed_at = phases
+        .server_time_ms()
+        .await
+        .unwrap()
+        .max(fixture.now_ms + 1);
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let before = fail_command_once(&fixture, "commitTransaction", 2, &[]).await;
+    let outcome = phases.renew_operation_lease(&fixture.ctx, renewed_at).await;
+    assert_fault_consumed(&fixture, before).await;
+    assert!(matches!(outcome, Err(SandboxStoreError::Unavailable(_))));
+    let rendered = recorder.handle().render();
+    assert_renewal_measurement(&rendered, "unconfirmed");
+    assert!(!rendered.contains("outcome=\"aborted\""), "{rendered}");
+    assert!(!rendered.contains("outcome=\"committed\""), "{rendered}");
+    assert_single_row(&fixture, &expected_row).await;
+    fixture.drop_database().await;
+}
+
+fn assert_renewal_measurement(rendered: &str, outcome: &str) {
+    let outcome = format!("outcome=\"{outcome}\"");
+    assert!(
+        rendered.lines().any(
+            |line| line.starts_with("cma_lifecycle_transaction_seconds_count{")
+                && line.contains("operation=\"revive_sandbox\"")
+                && line.contains("phase=\"a\"")
+                && line.contains(&outcome)
+                && line.ends_with("} 1")
+        ),
+        "{rendered}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn sandbox_lease_refusal_reports_unconfirmed_when_abort_is_unacknowledged() {
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+    let phases = fixture.store.sandbox_phases("reviving");
+    let renewed_at = phases
+        .server_time_ms()
+        .await
+        .unwrap()
+        .max(fixture.now_ms + 1);
+    let expected = fixture.ctx.lease.renew(renewed_at).unwrap();
+    assert_eq!(
+        phases
+            .renew_operation_lease(&fixture.ctx, renewed_at)
+            .await
+            .unwrap(),
+        Confirmed::Applied(expected)
+    );
+    let renewed_row = row(&fixture).await;
+    for fail_abort in [false, true] {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let _recorder = metrics::set_default_local_recorder(&recorder);
+        let fault = if fail_abort {
+            Some(fail_command_once(&fixture, "abortTransaction", 2, &[]).await)
+        } else {
+            None
+        };
+        let outcome = phases.renew_operation_lease(&fixture.ctx, renewed_at).await;
+        if let Some(before) = fault {
+            assert_fault_consumed(&fixture, before).await;
+        }
+        assert_eq!(outcome.unwrap(), Confirmed::Superseded);
+        let rendered = recorder.handle().render();
+        let (reported, excluded) = if fail_abort {
+            ("unconfirmed", "refused")
+        } else {
+            ("refused", "unconfirmed")
+        };
+        assert_renewal_measurement(&rendered, reported);
+        assert!(
+            !rendered.contains(&format!("outcome=\"{excluded}\"")),
+            "{rendered}"
+        );
+        assert_single_row(&fixture, &renewed_row).await;
+    }
+    fixture.drop_database().await;
 }
 
 #[tokio::test]

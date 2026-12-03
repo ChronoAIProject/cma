@@ -3,16 +3,20 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
-use crate::store::transaction_terminal::GuardedTerminal;
 use crate::store::work_schema::sandbox_phase_filter;
+use crate::telemetry::work::lifecycle::TransactionPhase;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Document};
 use mongodb::{ClientSession, Collection};
+
+#[path = "operation_phase/phase_write.rs"]
+mod phase_write;
+pub(in crate::store) use phase_write::abort_attempt;
+pub(in crate::store::sandbox_transactions) use phase_write::{finish_readback, PhaseWrite};
 
 pub(in crate::store::sandbox_transactions) const CAUSE: &str = "op_rollback_cause";
 const RETRY_AT: &str = "op_retry_at_ms";
@@ -20,15 +24,6 @@ const RETRY_AT: &str = "op_retry_at_ms";
 pub(crate) struct MongoSandboxPhases<'a> {
     pub(in crate::store::sandbox_transactions) store: &'a MongoSandboxStore,
     pub(in crate::store::sandbox_transactions) status: &'static str,
-}
-
-pub(in crate::store::sandbox_transactions) enum PhaseWrite<T> {
-    Known(Confirmed<T>),
-    Unknown {
-        session: Box<ClientSession>,
-        error: mongodb::error::Error,
-        applied: T,
-    },
 }
 
 struct RollbackMarker {
@@ -332,69 +327,6 @@ impl MongoSandboxPhases<'_> {
         )
         .await
     }
-
-    pub(in crate::store::sandbox_transactions) async fn run_phase_write<T: Send>(
-        &self,
-        ctx: &OperationContext,
-        write: impl for<'tx> Fn(
-                &'tx Self,
-                &'tx OperationContext,
-                &'tx mut ClientSession,
-            ) -> BoxFuture<'tx, Result<Confirmed<T>, ApplyError>>
-            + Send,
-    ) -> Result<PhaseWrite<T>, SandboxStoreError> {
-        let mut last_error = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
-            let mut session = self
-                .store
-                .client
-                .start_session()
-                .await
-                .map_err(unavailable)?;
-            match start_transaction(&mut session).await {
-                Ok(()) => {}
-                Err(error) if is_transient(&error) => {
-                    last_error = Some(error);
-                    continue;
-                }
-                Err(error) => return Err(unavailable(error)),
-            }
-            let applied = match write(self, ctx, &mut session).await {
-                Ok(Confirmed::Applied(applied)) => applied,
-                Ok(refusal) => {
-                    session.abort_guarded().await.map_err(unavailable)?;
-                    return Ok(PhaseWrite::Known(refusal));
-                }
-                Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    last_error = Some(error);
-                    continue;
-                }
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(domain_error(error));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    return Ok(PhaseWrite::Known(Confirmed::Applied(applied)))
-                }
-                CommitOutcome::Unknown(error) => {
-                    return Ok(PhaseWrite::Unknown {
-                        session: Box::new(session),
-                        error,
-                        applied,
-                    });
-                }
-                CommitOutcome::Retry(error) => last_error = Some(error),
-                CommitOutcome::Failed(error) => return Err(unavailable(error)),
-            }
-        }
-        Err(unavailable(
-            last_error.expect("each phase retry records its error"),
-        ))
-    }
 }
 
 #[async_trait::async_trait]
@@ -405,7 +337,7 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
         match self
-            .run_phase_write(ctx, |phases, ctx, session| {
+            .run_phase_write(ctx, TransactionPhase::Rollback, |phases, ctx, session| {
                 Box::pin(phases.apply_marker(ctx, session, cause))
             })
             .await?
@@ -420,14 +352,22 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
                 session,
                 error,
                 applied,
+                measurement,
             } => {
-                let predicate =
-                    applied.qualify(self.filters(ctx, OpExecPhase::FencingRollback, true)?)?;
-                let row = self
-                    .store
-                    .read_sandbox_operation_commit(&session, predicate, error)
-                    .await?;
-                Ok(Confirmed::Replayed(Self::cause(&row)?))
+                let result = async {
+                    let predicate = applied.qualify(self.filters(
+                        ctx,
+                        OpExecPhase::FencingRollback,
+                        true,
+                    )?)?;
+                    let row = self
+                        .store
+                        .read_sandbox_operation_commit(&session, predicate, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(Self::cause(&row)?))
+                }
+                .await;
+                finish_readback(measurement, result)
             }
         }
     }
@@ -451,19 +391,28 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             ))?;
         let next_attempt = next.attempt;
         match self
-            .run_phase_write(ctx, |phases, ctx, session| {
+            .run_phase_write(ctx, TransactionPhase::Commit, |phases, ctx, session| {
                 Box::pin(phases.apply_retry(ctx, session, ready_at_ms, next_attempt))
             })
             .await?
         {
             PhaseWrite::Known(result) => Ok(result),
-            PhaseWrite::Unknown { session, error, .. } => {
-                let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
-                predicate.insert(RETRY_AT, ready_at_ms);
-                self.store
-                    .read_sandbox_operation_commit(&session, predicate, error)
-                    .await?;
-                Ok(Confirmed::Replayed(()))
+            PhaseWrite::Unknown {
+                session,
+                error,
+                measurement,
+                ..
+            } => {
+                let result = async {
+                    let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
+                    predicate.insert(RETRY_AT, ready_at_ms);
+                    self.store
+                        .read_sandbox_operation_commit(&session, predicate, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(()))
+                }
+                .await;
+                finish_readback(measurement, result)
             }
         }
     }

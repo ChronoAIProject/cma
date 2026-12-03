@@ -32,6 +32,7 @@ mod readback;
 pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
+pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 mod validation;
 mod workspace_ready;
@@ -112,9 +113,10 @@ impl From<TransitionOutcome> for Confirmed<()> {
 
 mod operation_renewal {
     use super::atomic_retire::guard_error;
-    use super::sandbox_save::operation_phase::{MongoSandboxPhases, PhaseWrite};
+    use super::sandbox_save::operation_phase::{finish_readback, MongoSandboxPhases, PhaseWrite};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+    use crate::telemetry::work::lifecycle::TransactionPhase;
     use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
@@ -125,7 +127,7 @@ mod operation_renewal {
             now_ms: i64,
         ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
             match self
-                .run_phase_write(ctx, |phases, ctx, session| {
+                .run_phase_write(ctx, TransactionPhase::Admission, |phases, ctx, session| {
                     Box::pin(phases.renew_in_session(ctx, now_ms, session))
                 })
                 .await?
@@ -135,15 +137,20 @@ mod operation_renewal {
                     session,
                     error,
                     applied: renewed,
+                    measurement,
                 } => {
-                    let mut receipt = ctx.clone();
-                    receipt.lease = renewed.clone();
-                    let mut predicate = self.filters(&receipt, renewed.phase, true)?;
-                    predicate.insert("op_lease.lease_until_ms", renewed.lease_until_ms);
-                    self.store
-                        .read_sandbox_operation_commit(&session, predicate, error)
-                        .await?;
-                    Ok(Confirmed::Replayed(renewed))
+                    let result = async {
+                        let mut receipt = ctx.clone();
+                        receipt.lease = renewed.clone();
+                        let mut predicate = self.filters(&receipt, renewed.phase, true)?;
+                        predicate.insert("op_lease.lease_until_ms", renewed.lease_until_ms);
+                        self.store
+                            .read_sandbox_operation_commit(&session, predicate, error)
+                            .await?;
+                        Ok(Confirmed::Replayed(renewed))
+                    }
+                    .await;
+                    finish_readback(measurement, result)
                 }
             }
         }

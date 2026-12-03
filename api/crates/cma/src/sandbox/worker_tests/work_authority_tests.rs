@@ -5,165 +5,20 @@ use layer2_core::sandbox::store::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
 mod workspace;
 
 mod b1_mongo_contracts {
+    mod credential_fixtures;
     mod known_abort;
 
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::cold_dispatch;
     use super::super::runtime_attachment_tests::fenced_rollback;
-    use crate::agent_manager::takeover::SandboxOperationAuthority;
-    use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
-    use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
-    };
-    use crate::sandbox::worker::SandboxReceiverCustody;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use layer2_core::agent_ownership::WorkScope;
+    use credential_fixtures::{ActiveCredentialReceiver, CredentialDeliveryAdapter};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::SandboxStoreError;
     use layer2_core::sandbox::Sandbox;
-    use layer3_adapter::wire::v4::{
-        RotateCredentialReceipt, RotateCredentialRequest, RotateCredentialResponse, RuntimeIdentity,
-    };
     use mongodb::bson::{self, doc};
-
-    #[derive(Default)]
-    struct ActiveCredentialReceiver {
-        stale: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    }
-
-    #[async_trait::async_trait]
-    impl SandboxReceiverCustody for ActiveCredentialReceiver {
-        async fn confirm_operation(
-            &self,
-            _: &WorkScope<'_>,
-            _: &OperationContext,
-        ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-            panic!("credential maintenance must not claim a Sandbox lifecycle operation");
-        }
-
-        async fn confirm_active_credential_receiver(
-            &self,
-            scope: &WorkScope<'_>,
-            sandbox: &Sandbox,
-            owner_epoch: u64,
-        ) -> Result<Option<CredentialReceiverProof>, SandboxStoreError> {
-            assert_eq!(scope.member_instance_id, "fixture-member");
-            assert!(matches!(owner_epoch, 0 | 2));
-            let binding = sandbox.runtime.as_ref().unwrap();
-            Ok(Some(CredentialReceiverProof {
-                runtime: RuntimeIdentity {
-                    sandbox_id: sandbox.id.to_string(),
-                    generation: binding.provision_generation.unwrap()
-                        - u64::from(self.stale.load(std::sync::atomic::Ordering::Relaxed)),
-                    boot_id: binding.boot_id.clone().unwrap(),
-                    home_identity: "fixture-home".into(),
-                },
-                owner_epoch: 2,
-            }))
-        }
-    }
-
-    struct CredentialDeliveryAdapter {
-        rows: mongodb::Collection<bson::Document>,
-        calls: std::sync::atomic::AtomicUsize,
-    }
-
-    impl CredentialDeliveryAdapter {
-        fn new(rows: mongodb::Collection<bson::Document>) -> Self {
-            Self {
-                rows,
-                calls: 0.into(),
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
-        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
-            Default::default()
-        }
-
-        async fn provision(
-            &self,
-            _: &layer3_adapter::SandboxSpec,
-        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
-            panic!("credential maintenance must retain the existing runtime");
-        }
-
-        async fn resources(
-            &self,
-            _: &layer3_adapter::RuntimeHandle,
-        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
-            panic!("credential maintenance uses confirmed receiver custody");
-        }
-
-        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
-            panic!("credential maintenance must retain the existing runtime");
-        }
-
-        async fn reconnect_agent(
-            &self,
-            _: &layer3_adapter::RuntimeHandle,
-            _: u64,
-            _: &layer3_adapter::AgentOpenRequest,
-            _: &str,
-            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
-        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
-            panic!("credential maintenance must not reconnect an agent");
-        }
-
-        async fn rotate_credential(
-            &self,
-            handle: &layer3_adapter::RuntimeHandle,
-            request: &RotateCredentialRequest,
-        ) -> layer3_adapter::Result<RotateCredentialResponse> {
-            self.calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let runtime = &request.provenance.as_ref().unwrap().runtime;
-            assert_eq!(handle.0, "credential-test-runtime");
-            assert_eq!(runtime.generation, 3);
-            assert_eq!(runtime.boot_id, "b".repeat(32));
-            let row = self
-                .rows
-                .find_one(doc! { "_id": &runtime.sandbox_id })
-                .await
-                .unwrap()
-                .unwrap();
-            let generation = row
-                .get_document("record")
-                .unwrap()
-                .get_document("credential")
-                .unwrap()
-                .get_document("pending")
-                .unwrap()
-                .get_i64("generation")
-                .unwrap();
-            assert_eq!(
-                request.request.credential.custody_generation,
-                u64::try_from(generation).ok()
-            );
-            let grant = row.get_document("credential_maintenance").unwrap();
-            assert_eq!(grant.get_str("member").unwrap(), "fixture-member");
-            assert_eq!(grant.get_i64("owner_epoch").unwrap(), 2);
-            let keys = layer2_core::DeterministicKeyTree::new(
-                &runtime.sandbox_id,
-                format!("credential-maintenance:{generation}"),
-                request.authority_fence,
-            );
-            assert_eq!(
-                request.request.rt_op_id,
-                keys.supervisor_operation_key("rotate_credential").as_str(),
-            );
-            Ok(RotateCredentialResponse::new(
-                request.authority_fence,
-                RotateCredentialReceipt {
-                    rt_op_id: request.request.rt_op_id.clone(),
-                    installed: true,
-                },
-            ))
-        }
-    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -1833,7 +1688,35 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
     async fn b1_recovery_resolves_ambiguous_r1_commit_and_refuses_late_c() {
-        let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+        use crate::store::MongoSandboxStore;
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        use std::sync::{Arc, Mutex};
+
+        const URI: &str = "CHRONO_TEST_MONGODB_FAILPOINT_URI";
+        let fixture = Fixture::open(URI, ActiveBudget).await;
+        let database = &fixture.rows.namespace().db;
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&commands);
+        let monitor = EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            let begins = event.command.get_bool("startTransaction").ok() == Some(true);
+            if begins || event.command_name == "commitTransaction" {
+                let identity = (
+                    event.command["lsid"].clone(),
+                    event.command["txnNumber"].clone(),
+                );
+                observed.lock().unwrap().push((begins, identity));
+            }
+        });
+        let mut options = mongodb::options::ClientOptions::parse(std::env::var(URI).unwrap())
+            .await
+            .unwrap();
+        options.app_name = Some(database.clone());
+        options.command_event_handler = Some(monitor);
+        let client = mongodb::Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, database).await.unwrap();
         let admin = fixture.client.database("admin");
         admin.run_command(doc! {
             "configureFailPoint": "failCommand", "mode": { "times": 15_i32 },
@@ -1844,7 +1727,11 @@ mod b1_mongo_contracts {
                 "errorLabels": ["UnknownTransactionCommitResult"],
             },
         }).await.unwrap();
-        let phases = fixture.store.sandbox_phases("reviving");
+        commands.lock().unwrap().clear();
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let metrics = recorder.handle();
+        let _recorder = metrics::set_default_local_recorder(&recorder);
+        let phases = store.sandbox_phases("reviving");
         let marker = phases
             .mark_fencing_rollback(&fixture.ctx, Some(RollbackCause::EffectRefused))
             .await;
@@ -1856,6 +1743,14 @@ mod b1_mongo_contracts {
             marker.unwrap(),
             Confirmed::Replayed(RollbackCause::EffectRefused)
         );
+        let commands = std::mem::take(&mut *commands.lock().unwrap());
+        let (attempts, commits): (Vec<_>, Vec<_>) =
+            commands.into_iter().partition(|(begins, _)| *begins);
+        assert_eq!(attempts.len(), 1);
+        assert!(commits.len() > 1);
+        assert!(commits
+            .iter()
+            .all(|(_, identity)| *identity == attempts[0].1));
         let lease = fixture.read_lease().await;
         assert_eq!(lease.op_fence, fixture.ctx.lease.op_fence);
         assert_eq!(lease.phase, OpExecPhase::FencingRollback);
@@ -1867,6 +1762,24 @@ mod b1_mongo_contracts {
             Confirmed::Superseded
         );
         assert_eq!(fixture.read_lease().await, lease);
+        let rendered = metrics.render();
+        assert!(
+            rendered.lines().any(|line| line
+                .starts_with("cma_lifecycle_transaction_seconds_count{")
+                && line.contains("operation=\"revive_sandbox\"")
+                && line.contains("phase=\"r\"")
+                && line.contains("outcome=\"reconciled\"")
+                && line.ends_with("} 1")),
+            "{rendered}"
+        );
+        assert!(
+            rendered.lines().any(|line| line
+                .starts_with("cma_lifecycle_transaction_external_io_total{")
+                && line.contains("operation=\"revive_sandbox\"")
+                && line.contains("phase=\"r\"")
+                && line.ends_with("} 0")),
+            "{rendered}"
+        );
         fixture.drop_database().await;
     }
 
