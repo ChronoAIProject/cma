@@ -79,6 +79,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     );
     assert!(row.get(STOP_RECEIPT_FIELD).is_none());
     assert!(read_control_receipts(&row, &starting).is_ok());
+    let settled_lease = lease.clone();
     let mut ready_again = starting;
     ready_again.work.settle(TWO_MINUTES.into());
     ready_again.conversation.runtime_generation = Some(2);
@@ -90,10 +91,17 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         .agents
         .update_one(
             doc! {"_id": ready_again.id.as_str()},
-            doc! {"$unset": {"control_restart_active_v1": ""}},
+            doc! {
+                "$set": {"agent_settled_operation": {"operation_id": &settled_lease.op_id, "op_fence": i64::try_from(settled_lease.op_fence).unwrap(), "observation_generation": i64::try_from(ready_again.revision).unwrap()}},
+                "$unset": {"control_restart_active_v1": ""},
+            },
         )
         .await
         .unwrap();
+    assert_eq!(
+        store.get_agent(&ready_again.id).await.unwrap().as_ref(),
+        Some(&ready_again)
+    );
     replay.target = AgentControlTarget::from(&ready_again);
     replay.observed_process = None;
     assert_eq!(
