@@ -341,7 +341,9 @@ where
     complete_with_version(api).await.map(|(objects, _)| objects)
 }
 
-async fn complete_with_version<K>(api: &Api<K>) -> Result<(Vec<K>, String)>
+pub(in crate::agent_sandbox) async fn complete_with_version<K>(
+    api: &Api<K>,
+) -> Result<(Vec<K>, String)>
 where
     K: Clone + std::fmt::Debug + serde::de::DeserializeOwned + kube::Resource,
 {

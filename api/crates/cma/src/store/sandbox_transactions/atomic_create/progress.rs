@@ -168,7 +168,7 @@ impl MongoSandboxStore {
         expected_revision: u64,
         next: &Sandbox,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let marker = cold_allocation_dispatch(ctx)?;
+        let markers = cold_allocation_dispatch_forms(ctx)?;
         if ctx.lease.phase != OpExecPhase::Executing
             || next.id != ctx.sandbox_id
             || next.status != SandboxStatus::Provisioning
@@ -190,7 +190,7 @@ impl MongoSandboxStore {
         let predicate = doc! {"$and": [authority, {"$expr": {"$and": [
             {"$eq": ["$revision", revision]},
             {"$eq": ["$owner", {"$literal": next.owner.as_str()}]},
-            {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]},
+            {"$in": ["$op_create_allocation_dispatch", {"$literal": markers}]},
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
             {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
         ]}}]};
@@ -315,6 +315,15 @@ pub(in crate::store) fn journaled_cold_allocation_dispatch(
     let mut marker = cold_allocation_dispatch(ctx)?;
     marker.insert("provider_post_version", 1_i32);
     Ok(marker)
+}
+
+pub(in crate::store) fn cold_allocation_dispatch_forms(
+    ctx: &OperationContext,
+) -> Result<[Document; 2], SandboxStoreError> {
+    Ok([
+        cold_allocation_dispatch(ctx)?,
+        journaled_cold_allocation_dispatch(ctx)?,
+    ])
 }
 
 /// Recover the actual timestamp of the committed result so B1 can compare
