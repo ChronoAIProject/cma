@@ -367,9 +367,22 @@ async fn stored_operation(store: &MongoSandboxStore, id: &AgentId) -> Option<Act
         .await
         .unwrap()
         .unwrap();
-    row.get_document("op_lease")
-        .ok()
-        .map(|lease| mongodb::bson::deserialize_from_document(lease.clone()).unwrap())
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::Document(lease)) if lease.len() == 1 => {
+            // Ready settles startup custody while retaining its allocated fence.
+            let fence = lease
+                .get_i64("op_fence")
+                .or_else(|_| lease.get_i32("op_fence").map(i64::from))
+                .expect("settled Agent operation must store an integer fence");
+            assert!(fence > 0);
+            None
+        }
+        Some(Bson::Document(lease)) => {
+            Some(mongodb::bson::deserialize_from_document(lease.clone()).unwrap())
+        }
+        Some(other) => panic!("unexpected stored Agent operation: {other:?}"),
+    }
 }
 
 async fn assert_stop_finality(store: &MongoSandboxStore, id: &AgentId, admitted: &ActiveOpLease) {
