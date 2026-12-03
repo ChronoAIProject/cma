@@ -330,12 +330,14 @@ export function rememberConnectionReturn(
 ): void {
   if (generation !== tabRecoveryGeneration()) return;
   try {
+    const scope = tabRecoveryScope();
+    if (!scope) return;
     tabStorage().setItem(
       connectionReturnKey(request, service),
       JSON.stringify({
         handoff_id: value.handoff_id,
         expires_at: value.expires_at,
-        scope: tabRecoveryScope(),
+        scope,
       }),
     );
   } catch {

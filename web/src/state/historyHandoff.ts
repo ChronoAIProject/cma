@@ -18,10 +18,10 @@ export function isRetainableHistoryState(value: unknown, seen = new Set<object>(
 }
 
 export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
-  const stored = tabStorage().getItem(handoffPrefix + id);
-  if (stored === null) return;
   let parsed: unknown;
   try {
+    const stored = tabStorage().getItem(handoffPrefix + id);
+    if (stored === null) return;
     parsed = JSON.parse(stored);
   } catch {
     return;
@@ -46,10 +46,9 @@ export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
 }
 
 export function saveHistoryHandoff(id: string, snapshot: HistoryHandoff): void {
-  tabStorage().setItem(
-    handoffPrefix + id,
-    JSON.stringify({ ...snapshot, scope: tabRecoveryScope() }),
-  );
+  const scope = tabRecoveryScope();
+  if (!scope) throw new Error('History recovery scope is unavailable.');
+  tabStorage().setItem(handoffPrefix + id, JSON.stringify({ ...snapshot, scope }));
 }
 
 export function clearHistoryHandoff(id: string): void {

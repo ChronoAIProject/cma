@@ -3,7 +3,20 @@ import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
 import { documentDraft, retainDocumentDraft } from '../state/documents';
 import { entryFor } from '../data/reportCache';
 import { metricsClient, reportFixture } from '../usage/metrics/testFixtures';
-import { tabStorage } from '../state/persisted';
+import {
+  agentShareHandoffPrefix,
+  botSetupHandoffKey,
+  documentShareHandoffPrefix,
+  tabStorage,
+} from '../state/persisted';
+import { publishSignOutNotice } from '../state/authRecovery';
+import {
+  handoffGeneration,
+  stageVerifiedHandoff,
+  readVerifiedHandoff,
+  resetVerifiedHandoffOwner,
+  suspendVerifiedHandoffOwner,
+} from '../state/verifiedHandoff';
 
 const records = ['cma:fixture-recovery', 'cma.fixture-recovery', 'cma-fixture-recovery'];
 const draft = { title: 'Fixture', markdown: 'Fixture text', sourceRevision: 1 };
@@ -71,4 +84,32 @@ it('continues cleanup after a refused deletion and blocks reads until retry succ
   expect(() => tabStorage()).toThrow('cleanup is pending');
   blocked.mockRestore();
   expect(tabStorage().getItem(records[0]!)).toBeNull();
+});
+
+it('retains a fresh pending setup after the browser sign-out notice advances', () => {
+  retainVerifiedTabOwner('fixture-owner');
+  sessionStorage.setItem(records[0]!, 'fixture');
+  publishSignOutNotice();
+  suspendVerifiedHandoffOwner();
+  const setup = JSON.stringify({ v: 1, name: 'Fixture', instructions: 'Review the fixture.' });
+  stageVerifiedHandoff(botSetupHandoffKey, setup, handoffGeneration());
+  retainVerifiedTabOwner('fixture-owner');
+  expect(sessionStorage.getItem(records[0]!)).toBeNull();
+  expect(readVerifiedHandoff(botSetupHandoffKey, 'fixture-owner')).toBe(setup);
+});
+
+it('claims fresh handoffs on the next verified sign-in during notice reconciliation', () => {
+  retainVerifiedTabOwner('fixture-owner');
+  publishSignOutNotice();
+  // Simulate the new document after leaving to authenticate.
+  resetVerifiedHandoffOwner();
+  const handoffs = [
+    [agentShareHandoffPrefix + 'fixture', 'a'.repeat(64)],
+    [documentShareHandoffPrefix + 'fixture', 'b'.repeat(64)],
+    [botSetupHandoffKey, JSON.stringify({ v: 1, name: 'Fixture', instructions: 'Review.' })],
+  ] as const;
+  for (const [key, payload] of handoffs) stageVerifiedHandoff(key, payload, handoffGeneration());
+  retainVerifiedTabOwner('next-owner');
+  for (const [key, payload] of handoffs)
+    expect(readVerifiedHandoff(key, 'next-owner')).toBe(payload);
 });
