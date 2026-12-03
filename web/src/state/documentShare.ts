@@ -5,7 +5,7 @@ import {
   isVerifiedHandoffOwner,
   readVerifiedHandoff,
   stageVerifiedHandoff,
-  validDocumentShareToken,
+  validShareToken as validDocumentShareToken,
 } from './verifiedHandoff';
 
 export { validDocumentShareToken };
