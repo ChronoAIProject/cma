@@ -246,6 +246,7 @@ export async function setupChannelList(
   const diagnostics = await captureActivityErrors(page, baseURL);
   const state = {
     snapshot,
+    followingSnapshots: [] as unknown[],
     reads: [] as string[],
     writes: [] as string[],
     status: 200,
@@ -270,7 +271,7 @@ export async function setupChannelList(
       return route.fulfill({ json: { items: [] } });
     if (path.endsWith('/activity/stream')) {
       state.reads.push(path);
-      const snapshot = structuredClone(state.snapshot),
+      const snapshots = structuredClone([state.snapshot, ...state.followingSnapshots]),
         status = state.status,
         transportFailure = state.transportFailure;
       await state.hold;
@@ -278,7 +279,9 @@ export async function setupChannelList(
       return route.fulfill({
         status,
         contentType: 'text/event-stream',
-        body: `event: activity\ndata: ${JSON.stringify(snapshot)}\n\n`,
+        body: snapshots
+          .map((frame) => `event: activity\ndata: ${JSON.stringify(frame)}\n\n`)
+          .join(''),
       });
     }
     if (path.endsWith('/v1/channels'))
