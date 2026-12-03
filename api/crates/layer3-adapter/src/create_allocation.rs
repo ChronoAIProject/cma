@@ -53,6 +53,7 @@ pub enum AllocationSend {
     Send,
     /// A prior invocation may have sent the request. Only observation is allowed.
     Observe(Option<AllocationObject>),
+    Refused,
     Closed,
 }
 
@@ -71,13 +72,14 @@ pub struct CreateAllocationRollback {
 pub struct RecordedAllocationPost {
     pub post: AllocationPost,
     pub object: Option<AllocationObject>,
+    pub refused: bool,
 }
 
 /// Provider observations made after all sends for this allocation have settled.
 #[derive(Debug)]
 pub struct CreateAllocationFinality {
     pub(crate) rollback: CreateAllocationRollback,
-    pub(crate) controller: AllocationObject,
+    pub(crate) controller: Option<AllocationObject>,
     pub(crate) controller_list_version: String,
     pub(crate) pod_list_version: String,
 }
@@ -87,8 +89,8 @@ impl CreateAllocationFinality {
         self.rollback == *rollback
     }
 
-    pub fn controller(&self) -> &AllocationObject {
-        &self.controller
+    pub fn controller(&self) -> Option<&AllocationObject> {
+        self.controller.as_ref()
     }
 
     pub fn inventory_versions(&self) -> (&str, &str) {
@@ -115,6 +117,9 @@ pub trait AllocationDispatchJournal: Send + Sync {
     /// Record an exact authenticated response or readback of the original POST.
     /// This may settle a pending send after rollback has closed authorization.
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()>;
+
+    /// Record a definitive provider refusal of the single admitted POST.
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()>;
 }
 
 pub(crate) struct AllocationDispatch {

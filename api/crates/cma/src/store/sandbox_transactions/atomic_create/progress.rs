@@ -268,6 +268,15 @@ pub(in crate::store) fn journaled_cold_allocation_dispatch(
     Ok(marker)
 }
 
+pub(in crate::store) fn cold_allocation_dispatch_forms(
+    ctx: &OperationContext,
+) -> Result<[Document; 2], SandboxStoreError> {
+    Ok([
+        cold_allocation_dispatch(ctx)?,
+        journaled_cold_allocation_dispatch(ctx)?,
+    ])
+}
+
 /// Recover the actual timestamp of the committed result so B1 can compare
 /// the same mutation and companion receipt when the caller retries.
 pub(in crate::store) async fn create_publication_at(

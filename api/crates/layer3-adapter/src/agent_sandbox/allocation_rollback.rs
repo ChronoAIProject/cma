@@ -34,6 +34,11 @@ impl AgentSandboxClient {
                 "Create rollback belongs to another provider allocation",
             ));
         }
+        if record.refused {
+            return self
+                .finalize_refused_create(rollback, journal, &record)
+                .await;
+        }
         let actual = self
             .sandboxes
             .get_opt(&post.name)
@@ -102,7 +107,57 @@ impl AgentSandboxClient {
         }
         Ok(Some(CreateAllocationFinality {
             rollback: rollback.clone(),
-            controller: controller.clone(),
+            controller: Some(controller.clone()),
+            controller_list_version,
+            pod_list_version,
+        }))
+    }
+
+    async fn finalize_refused_create(
+        &self,
+        rollback: &CreateAllocationRollback,
+        journal: &dyn AllocationRollbackJournal,
+        record: &RecordedAllocationPost,
+    ) -> Result<Option<CreateAllocationFinality>> {
+        if record.object.is_some() || rollback.original_runtime.is_some() {
+            return Err(rejected("refused Create has an allocation identity"));
+        }
+        let name = &record.post.name;
+        if self.absent_allocation_name(name).await?.is_none() {
+            return Ok(None);
+        }
+        let (pods, pod_list_version) =
+            super::pool::cleanup_inventory::complete_with_version(&self.pods).await?;
+        let tracking = super::pods::name_hash(name);
+        if pod_list_version == "0"
+            || pods.iter().any(|pod| {
+                pod.namespace().as_deref() != Some(self.config.namespace.as_str())
+                    || pod.name_any() == *name
+                    || pod.labels().get(super::pods::TRACKING_LABEL) == Some(&tracking)
+                    || pod
+                        .metadata
+                        .owner_references
+                        .iter()
+                        .flatten()
+                        .any(|owner| owner.kind == "Sandbox" && owner.name == *name)
+            })
+        {
+            return Ok(None);
+        }
+        let Some(controller_list_version) = self.absent_allocation_name(name).await? else {
+            return Ok(None);
+        };
+        if journal
+            .fenced_post(rollback, AllocationResource::Sandbox)
+            .await?
+            .as_ref()
+            != Some(record)
+        {
+            return Ok(None);
+        }
+        Ok(Some(CreateAllocationFinality {
+            rollback: rollback.clone(),
+            controller: None,
             controller_list_version,
             pod_list_version,
         }))
