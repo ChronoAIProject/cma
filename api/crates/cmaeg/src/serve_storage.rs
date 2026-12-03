@@ -8,6 +8,20 @@ use cma_effective_config::Origin;
 use cma_service_auth::mongodb_authority::MongoAuthorityMode;
 use std::{env::VarError, sync::Arc};
 type Error = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) async fn sender_stop(
+    config: &Config,
+    records: &records::RecordClient,
+) -> Result<Arc<crate::tools::SenderStopCoordinator>, Error> {
+    Ok(Arc::new(
+        crate::tools::SenderStopCoordinator::open(
+            records.clone(),
+            config.management.master_keys.clone(),
+            &config.management.nyxid_base_url,
+        )
+        .await?,
+    ))
+}
+
 pub(crate) fn mongo_authority() -> Result<MongoAuthorityMode, &'static str> {
     let input = capture::unicode(&registry::CMAEG_MONGODB_AUTHORITY_MODE);
     let source = capture::origin(&input);

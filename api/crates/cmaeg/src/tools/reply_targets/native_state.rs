@@ -3,7 +3,7 @@ use crate::{
     channels::resolver::ChannelResolver,
     http,
     records::RecordClient,
-    tools::ToolsState,
+    tools::{ToolsRouterState, ToolsState},
     turns::{routed::adapter_test_server::HttpServer, TurnTracker},
 };
 use cmaeg_core::seal::MasterKeyRing;
@@ -15,7 +15,7 @@ pub(crate) fn state(
     provider: &HttpServer,
 ) -> ToolsState {
     let (delivery, _) = tokio::sync::mpsc::channel(16);
-    ToolsState {
+    let tools = ToolsState {
         commonmark_relay: Default::default(),
         discord_thread_history: None,
         telegram_topics: None,
@@ -76,5 +76,14 @@ pub(crate) fn state(
         advertise_public_api_url: true,
         media: None,
         downloads: Default::default(),
+    };
+    ToolsRouterState {
+        tools,
+        sender_stop: Arc::new(crate::tools::SenderStopCoordinator::new(
+            records.clone(),
+            keys.clone(),
+            "https://issuer.example",
+        )),
     }
+    .into_tools()
 }
