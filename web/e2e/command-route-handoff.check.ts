@@ -14,8 +14,8 @@ for (const activation of ['keyboard', 'pointer'] as const) {
     );
     await page.goto('/docs');
     await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeVisible();
-    // Hold exit motion to prove it cannot gate the route command. Ordinary
-    // dismissal still uses the shared modal animation.
+    // Hold exit motion to prove it cannot gate the route command. This
+    // must not delay a selected command.
     await page.addStyleTag({
       content: '.react-aria-ModalOverlay[data-exiting] { animation-duration: 60s !important; }',
     });
@@ -37,15 +37,17 @@ for (const activation of ['keyboard', 'pointer'] as const) {
 }
 
 for (const fails of [false, true]) {
-  test(`LOCAL cold Gateway command retains the page and handles module failure=${String(fails)}`, async ({
+  test(`LOCAL cold Gateway command exposes loading and handles module failure=${String(fails)}`, async ({
     page,
     baseURL,
   }) => {
     const fixture = new LocalStartup();
     await fixture.route(page, baseURL!);
     await page.route('**/api/v1/telemetry/browser', (route) => route.fulfill({ status: 204 }));
+    const gatewayReads: string[] = [];
     await page.route('**/api/event-gateway/**', (route) => {
       const path = new URL(route.request().url()).pathname;
+      gatewayReads.push(path);
       return route.fulfill({
         json: path.endsWith('/auth/session')
           ? gatewaySession
@@ -84,7 +86,8 @@ for (const fails of [false, true]) {
     try {
       await field.press('Enter');
       await request;
-      await expect(docs).toBeVisible();
+      await expect(page.getByRole('status', { name: 'Loading Event Gateway' })).toBeVisible();
+      expect(gatewayReads).toEqual([]);
       await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
     } finally {
       release();

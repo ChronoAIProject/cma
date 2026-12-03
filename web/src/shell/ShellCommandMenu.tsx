@@ -1,6 +1,7 @@
 import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { isBotRoute, type AppRoute } from '../routing/routes';
-import { EventGatewayPortal, Operations } from '../ConsolePages';
+import { Operations } from '../ConsolePages';
+import { gatewayPortalModule } from '../services/GatewayPortalRoute';
 import { lazyRoute } from '../routing/lazyRoute';
 import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import { setAppearance } from '../theme/appearance';
@@ -15,7 +16,7 @@ const CommandMenu = lazyRoute(() =>
 
 function commandRouteModule(route: AppRoute) {
   if (route.kind === 'operations') return Operations;
-  if (route.kind === 'event_gateway' || isBotRoute(route)) return EventGatewayPortal;
+  if (route.kind === 'event_gateway' || isBotRoute(route)) return gatewayPortalModule;
 }
 
 /**
@@ -48,7 +49,7 @@ export function ShellCommandMenu({
   useEffect(() => {
     // Opening global navigation is intent to cross services. Prepare the shared
     // Gateway shell alongside the menu; no route data is read until navigation.
-    if (open && enabled) EventGatewayPortal.preload();
+    if (open && enabled) gatewayPortalModule.preload();
   }, [open, enabled]);
   const navigate = useCallback(
     (route: AppRoute) => {

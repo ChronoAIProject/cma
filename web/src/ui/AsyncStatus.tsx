@@ -12,14 +12,20 @@ interface AsyncStatusProps {
 
 type StatusRegionProps = Omit<ComponentPropsWithoutRef<'div'>, 'role'> & {
   readonly as?: 'div' | 'p' | 'span' | 'section';
-  readonly live: 'polite';
+  readonly live: 'polite' | 'assertive';
 };
 
 export function AsyncStatus(props: AsyncStatusProps | StatusRegionProps) {
   if ('live' in props) {
     const { as: Element = 'div', live, ...region } = props;
     // A persistent region lets assistive technology observe updates to rich or named content.
-    return <Element {...region} role="status" aria-live={live} />;
+    return (
+      <Element
+        {...region}
+        role={live === 'assertive' ? 'alert' : 'status'}
+        aria-live={live === 'polite' ? live : undefined}
+      />
+    );
   }
   // A new settled revision can repeat the same text.
   return (

@@ -1,6 +1,5 @@
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
-import { EventGatewayPortal } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { BrandLoading } from './landing/LandingCharacter';
@@ -10,7 +9,7 @@ import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
-import { RouteBoundary, RouteContentBoundary, RouteLoading } from './routing/RouteBoundary';
+import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { isBotRoute, parseRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
@@ -42,6 +41,7 @@ const PublicJourney = lazyRoute(() =>
 
 import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
+import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
@@ -277,37 +277,16 @@ function AppContent({
           />
         </ServiceBody>
       ) : null}
-      {/* A mounted boundary lets command transitions retain the current page
-          while the first Gateway module loads, without a timed fallback reveal. */}
-      <RouteContentBoundary
-        resetKey={routePath(gatewayRoute)}
-        visible={service === 'event-gateway'}
-        fallback={
-          <ServiceBody visible={service === 'event-gateway'}>
-            <main className="service-page" data-layout="workspace">
-              <ShellLoading label="Loading Event Gateway" />
-            </main>
-          </ServiceBody>
-        }
-      >
-        {visitedGateway ? (
-          identity.status === 'checking' ? (
-            <ServiceBody visible={service === 'event-gateway'}>
-              <main className="service-page" data-layout="workspace">
-                <ShellLoading label="Signing you in" />
-              </main>
-            </ServiceBody>
-          ) : (
-            <EventGatewayPortal
-              key={`event-gateway:${portalOwner.generation}`}
-              visible={service === 'event-gateway'}
-              route={gatewayRoute}
-              onNavigate={navigateService}
-              {...sidebar}
-            />
-          )
-        ) : null}
-      </RouteContentBoundary>
+      {visitedGateway ? (
+        <GatewayPortalRoute
+          checkingIdentity={identity.status === 'checking'}
+          ownerGeneration={portalOwner.generation}
+          visible={service === 'event-gateway'}
+          route={gatewayRoute}
+          onNavigate={navigateService}
+          {...sidebar}
+        />
+      ) : null}
     </div>
   );
   return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;

@@ -56,7 +56,13 @@ export function RecordControls({
 }) {
   return (
     <div className="operator-actions">
-      <ActionButton action={refresh} ref={refreshRef} size="sm" icon={<IconRefreshOutline16 />}>
+      <ActionButton
+        action={refresh}
+        ref={refreshRef}
+        size="sm"
+        icon={<IconRefreshOutline16 />}
+        showPendingLabel
+      >
         Refresh records
       </ActionButton>
       <PageButton

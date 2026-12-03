@@ -82,6 +82,12 @@
   margin-bottom: var(--space-2);
 }
 
+.catalogue-toolbar {
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--dsw-static-zinc-960);
+}
+
 .catalogue-icons {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
