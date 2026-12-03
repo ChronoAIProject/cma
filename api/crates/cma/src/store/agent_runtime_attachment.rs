@@ -173,12 +173,19 @@ impl MongoSandboxStore {
         }) {
             return Ok(None);
         }
-        // A currently matched checkpoint corroborates the stream after initial
-        // attachment. A disagreement cannot authorize choosing a different stream.
+        // A Sandbox reopen uses the replacement boot's generation for the
+        // conversation. An Agent Restart increments its own conversation generation.
+        let sandbox_reopen = crate::sandbox::worker::belongs_to_sandbox_reopen(
+            &sandbox,
+            &attachment.rt_op_id,
+            attachment.authority_fence,
+        );
         if let Some(output) = super::agent_conversation_store::checkpoint::read(&row)?
             .filter(|checkpoint| {
-                checkpoint.runtime_generation == attachment.provision_generation
-                    && checkpoint.matches(&agent)
+                checkpoint.matches(&agent)
+                    && checkpoint.runtime_generation == attachment.conversation_generation
+                    && (!sandbox_reopen
+                        || checkpoint.runtime_generation == attachment.provision_generation)
             })
             .and_then(|checkpoint| checkpoint.output)
         {
