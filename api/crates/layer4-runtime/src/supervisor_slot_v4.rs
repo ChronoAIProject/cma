@@ -181,7 +181,10 @@ impl Supervisor {
         _started: bool,
         request: StopAgentPayload,
     ) -> Fenced<StopAgentReceipt> {
-        if matches!(permit.scope(), MutationScope::Sandbox) {
+        if matches!(
+            permit.scope(),
+            MutationScope::Sandbox | MutationScope::Credential
+        ) {
             return Err(invalid_slot_record());
         }
         if let Err(refusal) = self.check_slot_publication(permit).await? {
@@ -289,6 +292,7 @@ impl Supervisor {
             MutationScope::Sandbox => None,
             MutationScope::Workspace { workspace } => Some(workspace.as_str()),
             MutationScope::AgentSlot { .. } => Some(slot_workspace(permit, slot)?),
+            MutationScope::Credential => return Err(invalid_slot_record()),
         };
         let mut binding = SlotBinding::read(&self.config, slot)?;
         if let Some(binding) = &binding {

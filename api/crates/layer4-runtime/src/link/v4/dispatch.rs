@@ -32,7 +32,7 @@ pub(super) fn observe<P: IdentifiedPayload>(
 ) -> MutationObservation {
     let slot = match target {
         Target::Slot(slot, _) | Target::Reopen(slot, _) => Some(slot.as_str()),
-        Target::Sandbox | Target::Workspace(..) => None,
+        Target::Sandbox | Target::Credential | Target::Workspace(..) => None,
     };
     MutationObservation::new(
         supervisor,

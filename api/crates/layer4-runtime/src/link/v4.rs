@@ -385,7 +385,7 @@ pub(super) async fn control(
             ));
             dispatch_control!(
                 request,
-                Target::Sandbox,
+                Target::Credential,
                 fingerprint,
                 action!(
                     "rotate_credential",

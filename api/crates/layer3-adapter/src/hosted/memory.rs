@@ -381,7 +381,7 @@ impl HostedBackend for InMemoryHostedBackend {
         }
         self.mutate(
             handle,
-            MutationScope::Runtime,
+            MutationScope::Credential,
             "rotate_credential",
             request,
             |runtime, request| {

@@ -160,7 +160,10 @@ impl Historical<'_> {
     ) -> Result<()> {
         use super::{Descendants, MutationScope};
 
-        let unresolved = if matches!(mutation.scope, MutationScope::Sandbox) {
+        let unresolved = if matches!(
+            mutation.scope,
+            MutationScope::Sandbox | MutationScope::Credential
+        ) {
             mutation.descendants == Descendants::Invalidate
                 && db
                     .query_row(
@@ -229,7 +232,7 @@ pub(super) fn historical<'a>(
     let slot = match &mutation.scope {
         MutationScope::AgentSlot { slot, .. } => Some(slot.as_str()),
         MutationScope::Workspace { .. } => None,
-        MutationScope::Sandbox => {
+        MutationScope::Sandbox | MutationScope::Credential => {
             return Ok(Historical {
                 fence: 0,
                 held: false,

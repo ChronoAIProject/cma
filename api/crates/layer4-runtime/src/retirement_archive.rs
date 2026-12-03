@@ -229,7 +229,9 @@ impl Archive {
                     .zip(mutation.historical_worktree.as_deref())
                     .map(|(workspace, worktree)| ledger_retired_worktree_key(workspace, worktree)),
             ),
-            MutationScope::Workspace { .. } | MutationScope::Sandbox => (None, None),
+            MutationScope::Workspace { .. }
+            | MutationScope::Sandbox
+            | MutationScope::Credential => (None, None),
         };
         // The retained operation index uses scope zero for home effects and the
         // runtime generation for historical process effects.
