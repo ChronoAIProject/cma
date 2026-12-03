@@ -197,6 +197,15 @@ pub fn apply_suspended_reopen(
         });
     }
     parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
+    let recovered = changes
+        .iter()
+        .map(|change| change.agent.clone())
+        .collect::<Vec<_>>();
+    parent.lifecycle.runtime_generation_high_water = super::next_replacement_runtime_generation(
+        parent.lifecycle.runtime_generation_high_water,
+        &recovered,
+    )
+    .map_err(|_| refused())?;
     let accepted = RetainedReopenAccepted {
         operation_id,
         revision: parent.revision,

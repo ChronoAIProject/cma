@@ -228,3 +228,61 @@ fn reopen_lease(request: &RetainedReopenRequest) -> ActiveOpLease {
     )
     .unwrap()
 }
+
+#[test]
+fn suspended_reopen_reserves_strictly_newer_runtime_generation_above_source_and_children() {
+    let mut base = fixture();
+    let parent = &mut base.snapshot.retained.sandbox;
+    let source_generation = parent
+        .runtime
+        .as_ref()
+        .unwrap()
+        .provision_generation
+        .unwrap();
+    parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:fixture".into();
+    let child = &mut base.snapshot.retained.agents[0];
+    child.status = AgentStatus::Ready;
+    child.conversation.runtime_generation = Some(source_generation);
+    let source = base.snapshot.suspended_source().unwrap();
+    let request = RetainedSuspendedReopenRequest {
+        proof: RetainedSuspendedReopenProof {
+            binding: source.binding.clone(),
+            home_identity: source.home_identity,
+        },
+        snapshot: base.snapshot.clone(),
+        key_sha256: base.key_sha256.clone(),
+        requested_at: base.requested_at.clone(),
+        repeat_authorized: false,
+    };
+    let lease = reopen_lease(&base);
+    let (settlement, receipt) = apply_suspended_reopen(&base.snapshot, &request, lease).unwrap();
+    let reviving = &settlement.sandbox;
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert!(reviving.runtime.is_none());
+    assert_eq!(
+        reviving.lifecycle.suspended_runtime.as_deref(),
+        Some(&request.proof.binding)
+    );
+    let recovery = reviving.retained_home_recovery().unwrap();
+    assert_eq!(recovery.source_generation, source_generation);
+    assert_eq!(settlement.agents.len(), 1);
+    assert_eq!(settlement.agents[0].agent.status, AgentStatus::Paused);
+    assert_eq!(
+        settlement.agents[0].agent.conversation.runtime_generation,
+        Some(source_generation + 1)
+    );
+    assert_eq!(
+        reviving.lifecycle.runtime_generation_high_water,
+        source_generation + 2
+    );
+    assert!(recovery.source_generation < reviving.lifecycle.runtime_generation_high_water);
+    assert!(
+        settlement.agents[0]
+            .agent
+            .conversation
+            .runtime_generation
+            .unwrap()
+            < reviving.lifecycle.runtime_generation_high_water
+    );
+    assert_eq!(receipt.accepted.revision, reviving.revision);
+}

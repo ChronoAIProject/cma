@@ -331,6 +331,13 @@ async fn apply(
     )
     .await?;
     transaction::fence_membership(store, &current, session).await?;
+    let next_generation = settlement.sandbox.lifecycle.runtime_generation_high_water;
+    match row.get("runtime_generation") {
+        None | Some(Bson::Null) => {}
+        Some(Bson::Int32(v)) if u64::try_from(*v).is_ok_and(|g| g < next_generation) => {}
+        Some(Bson::Int64(v)) if u64::try_from(*v).is_ok_and(|g| g < next_generation) => {}
+        _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    }
     let epoch = retained_command_epoch(&row, &durable).map_err(admission_error)?;
     let mut next = retained_revive_fields(&row, &durable, &settlement.sandbox, &lease, epoch)
         .map_err(admission_error)?;
@@ -347,14 +354,14 @@ async fn apply(
         "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": number(parent.revision)?,
         "status": "failed", "last_seq": number(last_seq)?,
         "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+        "runtime_generation": row.get("runtime_generation").cloned().unwrap_or(Bson::Null),
         "op_lease": match row.get("op_lease") {
             Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
             Some(lease) => lease.clone(),
             None => Bson::Document(doc! { "$exists": false }),
         },
         "$expr": { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "channel_retirement_finalization": { "$exists": false },
+        "channel_reuse_cleanup_execution": { "$exists": false }, "channel_retirement_finalization": { "$exists": false },
     };
     let event_receipt = if repeat {
         Some(history::Receipt::Suspended(receipt.clone()).document(receipt.event_seq)?)
@@ -364,18 +371,12 @@ async fn apply(
             version: 2,
             receipt_sha256: receipt_digest(&receipt).map_err(ApplyError::Domain)?,
         };
-        next.insert(
-            FIELD,
-            record_bson(&marker)
-                .map_err(|_| domain("suspended reopening marker cannot be encoded"))?,
-        );
-        next.insert(
-            SUSPENDED_FIELD,
-            record_bson(&receipt)
-                .map_err(|_| domain("suspended reopening receipt cannot be encoded"))?,
-        );
-        filter.insert(FIELD, doc! { "$exists": false });
-        filter.insert(SUSPENDED_FIELD, doc! { "$exists": false });
+        let encode = |msg| move |_| domain(msg);
+        next.extend(doc! {
+            FIELD: record_bson(&marker).map_err(encode("suspended reopening marker cannot be encoded"))?,
+            SUSPENDED_FIELD: record_bson(&receipt).map_err(encode("suspended reopening receipt cannot be encoded"))?,
+        });
+        filter.extend(doc! { FIELD: { "$exists": false }, SUSPENDED_FIELD: { "$exists": false } });
         None
     };
     let mut change = crate::store::work_lease_update::replacement(next);

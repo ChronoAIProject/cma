@@ -779,3 +779,178 @@ async fn suspended_reopen_stamps_revive_routing_fields_for_discovery_and_takeove
 
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_resume() {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let (client, name, store) = database().await;
+    let child = live(&store, "sbx_suspended_provider_readback", false).await;
+    let id = &child.sandbox_id;
+    let shard = sandbox_shard_id(id.as_str());
+    let before = row(&store, id).await;
+    assert!(!before.contains_key("shard_id"));
+    assert!(!before.contains_key("owner_epoch"));
+
+    let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
+    let source = snapshot.retained.sandbox.runtime.clone().unwrap();
+    let source_generation = source.provision_generation.unwrap();
+    let controller_uid = snapshot
+        .retained
+        .sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .sandbox_uid
+        .clone();
+    let request = RetainedSuspendedReopenRequest {
+        repeat_authorized: false,
+        proof: proof(&snapshot).unwrap(),
+        snapshot,
+        key_sha256: "f".repeat(64),
+        requested_at: AT.into(),
+    };
+    let accepted = store.admit_suspended_reopen(request).await.unwrap();
+
+    let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let persisted = row(&reader, id).await;
+    let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
+    let expected_generation = source_generation + 2;
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert!(reviving.runtime.is_none());
+    assert_eq!(
+        reviving.retained_home_recovery().unwrap().source_generation,
+        source_generation
+    );
+
+    let ctx = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .expect("admitted suspended reopen must read back cleanly");
+    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.lease.op_id, accepted.operation_id);
+
+    let buckets = [shard];
+    let now_ms = reader
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let owner_scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let due = reader
+        .due_sandbox_operations(&owner_scope, now_ms, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(due.candidates.len(), 1);
+    assert_eq!(due.candidates[0].id, *id);
+
+    // Exercise atomic_pause_revive/readback.rs:86 (recovery.source_generation < ctx.runtime_generation)
+    // before checking the exact numeric generation so a reverted negative control hits readback.rs:86 Conflict.
+    let unlaunched = reader
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .unwrap()
+        .expect("provider readback must accept strictly newer runtime_generation");
+    assert_eq!(unlaunched, reviving);
+    assert_eq!(ctx.runtime_generation, expected_generation);
+    assert_eq!(
+        reviving.lifecycle.runtime_generation_high_water,
+        expected_generation
+    );
+    assert_eq!(
+        persisted.get_i64("runtime_generation").unwrap(),
+        i64::try_from(expected_generation).unwrap()
+    );
+    let inputs = reader
+        .read_retained_revive_inputs(&ctx)
+        .await
+        .unwrap()
+        .expect("retained revive inputs must read back cleanly");
+    assert_eq!(inputs.sandbox, reviving);
+    assert_eq!(inputs.slots.len(), 1);
+    assert_eq!(
+        inputs.slots[0].0.conversation.runtime_generation,
+        Some(source_generation + 1)
+    );
+    assert!(inputs.slots[0].0.conversation.runtime_generation.unwrap() < ctx.runtime_generation);
+
+    // Expire lease, take over on a successor member, then run provider readback and Resume permit.
+    reader
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
+        )
+        .await
+        .unwrap();
+    let expired_ctx = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(successor) = reader
+        .sandbox_phases("reviving")
+        .claim_expired_operation(
+            &expired_ctx,
+            "fixture-successor",
+            expired_ctx.owner_epoch + 1,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("successor takeover must succeed");
+    };
+    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.runtime_generation, expected_generation);
+
+    let after_takeover = reader
+        .read_revive_unlaunched_source(&successor)
+        .await
+        .unwrap()
+        .expect("provider readback at readback.rs:86 must pass after takeover");
+    let permit = RuntimeTransitionPermit {
+        operation_id: successor
+            .keys()
+            .supervisor_operation_key("revive.resume")
+            .to_string(),
+        action: RuntimeTransitionAction::Resume,
+        runtime: RuntimeHandle::new(source.runtime_id.clone()),
+        generation: source_generation,
+        controller_uid,
+        resource_version: "rv-suspended-resume-1".into(),
+    };
+    assert_eq!(
+        reader
+            .retained_transition_permit(&successor, &after_takeover, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(permit.clone()))
+    );
+    assert_eq!(
+        reader.read_revive_resume_replay(&successor).await.unwrap(),
+        Some(permit)
+    );
+    assert!(reader
+        .read_revive_unlaunched_source(&successor)
+        .await
+        .unwrap()
+        .is_none());
+
+    client.database(&name).drop().await.unwrap();
+}
