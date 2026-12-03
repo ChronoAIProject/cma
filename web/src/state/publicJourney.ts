@@ -1,4 +1,4 @@
-import { tabRecoveryGeneration, tabStorage } from './persisted';
+import { draftCredentialRecoveryPrefix, tabRecoveryGeneration, tabStorage } from './persisted';
 import { matchesTabRecoveryScope, tabRecoveryScope } from './recoveryScope';
 import type { CreateLaunchRequest, LaunchRepeatChoice, StartLaunchRequest } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
@@ -203,7 +203,7 @@ export interface DraftCredentialRecovery {
 }
 
 function draftRecoveryKey(launchId: string) {
-  return `cma:draft-credential-recovery:${encodeURIComponent(launchId)}`;
+  return `${draftCredentialRecoveryPrefix}${encodeURIComponent(launchId)}`;
 }
 
 export interface DraftRecoverySnapshot {
