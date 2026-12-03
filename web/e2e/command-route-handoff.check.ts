@@ -2,6 +2,64 @@ import { expect, test } from '@playwright/test';
 import { gatewaySession, channelCapabilities } from '../build/fixtures/eventGateway';
 import { LocalStartup } from './agent-startup-fixtures';
 
+for (const motion of ['no-preference', 'reduce'] as const) {
+  for (const dismissal of ['Escape', 'backdrop', 'appearance'] as const) {
+    test(`LOCAL ordinary command dismissal preserves shared motion (${dismissal}, ${motion})`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalStartup();
+      await fixture.route(page, baseURL!);
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+      await page.goto('/docs');
+      await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeVisible();
+      // Retain the real exit animation so immediate teardown cannot pass by timing luck.
+      await page.addStyleTag({
+        content:
+          '@media (prefers-reduced-motion: no-preference) { .react-aria-ModalOverlay[data-exiting] { animation-duration: 60s !important; } }',
+      });
+      const opener = page.getByRole('button', { name: 'Search', exact: true });
+      await opener.press('Enter');
+      const field = page.getByRole('combobox', { name: 'Search commands' });
+      const overlay = page.locator('.react-aria-ModalOverlay');
+      await expect(field).toBeFocused();
+      await expect(overlay).not.toHaveAttribute('data-entering');
+      await field.fill(dismissal === 'appearance' ? 'Appearance: Light' : 'Gateway');
+      if (dismissal === 'Escape') await field.press('Escape');
+      else if (dismissal === 'backdrop') await page.mouse.click(4, 4);
+      else {
+        await field.press('Enter');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+      }
+      await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
+      await expect(page).toHaveURL('/docs');
+      if (motion === 'no-preference') {
+        await expect(overlay).toHaveCount(1);
+        await expect(overlay).toHaveAttribute('data-exiting');
+        await expect(overlay).toHaveAttribute('inert');
+        await expect(overlay).toHaveAttribute('aria-hidden', 'true');
+        await expect(overlay).toHaveCSS('pointer-events', 'none');
+        await page.keyboard.press('Control+k');
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue('');
+        await expect(overlay).not.toHaveAttribute('data-exiting');
+        await expect(overlay).not.toHaveAttribute('data-entering');
+        await field.press('Escape');
+        await expect(overlay).toHaveAttribute('data-exiting');
+        await overlay.evaluate((element) => {
+          for (const animation of element.getAnimations()) animation.finish();
+        });
+      }
+      await expect(overlay).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.unexpected).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    });
+  }
+}
+
 for (const activation of ['keyboard', 'pointer'] as const) {
   test(`LOCAL route commands release focus without waiting for exit motion (${activation})`, async ({
     page,
@@ -29,6 +87,19 @@ for (const activation of ['keyboard', 'pointer'] as const) {
     await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeFocused();
     await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeFocused();
+    // A prior immediate handoff must not suppress a later ordinary dismissal.
+    await page.keyboard.press('Control+k');
+    await expect(field).toBeFocused();
+    const overlay = page.locator('.react-aria-ModalOverlay');
+    await expect(overlay).not.toHaveAttribute('data-entering');
+    await field.press('Escape');
+    await expect(overlay).toHaveAttribute('data-exiting');
+    await expect(overlay).toHaveAttribute('inert');
+    await overlay.evaluate((element) => {
+      for (const animation of element.getAnimations()) animation.finish();
+    });
+    await expect(overlay).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeFocused();
     expect(fixture.writes).toEqual([]);
     expect(fixture.unexpected).toEqual([]);

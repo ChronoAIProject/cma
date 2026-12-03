@@ -24,7 +24,7 @@ import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
-import { botSetupGeneration } from '../state/botRecovery';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
 import { publishSignOutNotice } from './signOutNotice';
 
@@ -198,10 +198,10 @@ export function createNyxidAuthProvider(): AuthProvider {
   // Whether the control plane last said it implements silent sign-in. An older
   // one would refuse the request, so the client never assumes it.
   let silentSignInOffered = false;
-  let setupGeneration = botSetupGeneration();
+  let setupGeneration = handoffGeneration();
   return {
     async current(signal?: AbortSignal): Promise<AuthState> {
-      setupGeneration = botSetupGeneration();
+      setupGeneration = handoffGeneration();
       silentSignInOffered = false;
       let response: Response;
       const timeout = AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
@@ -361,7 +361,7 @@ export function createNyxidAuthProvider(): AuthProvider {
     },
 
     signInSilently(): boolean {
-      if (!silentSignInOffered || setupGeneration !== botSetupGeneration()) return false;
+      if (!silentSignInOffered || setupGeneration !== handoffGeneration()) return false;
       const returnTo = silentReturnTarget(window.location);
       const botSetup = window.location.pathname === '/bots/new';
       if (

@@ -4,20 +4,21 @@ import { clearFatherDraftLink } from '../bots/fatherDraft';
 import { retainTaskViewer } from '../create/taskIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
-import { invalidateBotSetupDraft, retainBotSetupOwner } from '../state/botRecovery';
 import { clearPersistedOnSignOut, retainPersistedOwner, tabStorage } from '../state/persisted';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
+import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 
 export function retainVerifiedTabOwner(owner: string) {
   retainAgentDraftOwner(owner);
-  if (retainBotSetupOwner(owner)) clearFatherDraftLink();
   retainPersistedOwner(owner);
+  if (retainVerifiedHandoffOwner(owner)) clearFatherDraftLink();
   retainPreparationDraftOwner(owner);
+  retainTaskViewer(owner);
 }
 
 export function clearSignedOutTab() {
   releaseNavigationGuard();
-  invalidateBotSetupDraft();
+  resetVerifiedHandoffOwner();
   clearFatherDraftLink();
   clearPersistedOnSignOut();
   retainTaskViewer();

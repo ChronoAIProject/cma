@@ -1,9 +1,10 @@
+import { botSetupHandoffKey } from '../state/persisted';
 import {
-  botSetupGeneration,
-  clearBotSetupDraft,
-  readBotSetupDraft,
-  stageBotSetupDraft,
-} from '../state/botRecovery';
+  clearVerifiedHandoff,
+  handoffGeneration,
+  readVerifiedHandoff,
+  stageVerifiedHandoff,
+} from '../state/verifiedHandoff';
 
 /** An untrusted suggestion, never an identity, permission grant, or creation command. */
 export interface FatherDraft {
@@ -53,16 +54,17 @@ let discardedLink: string | undefined;
 
 /** Capture the suggestion before OAuth leaves for a clean return path. */
 export function retainFatherDraftForSignIn(generation: number): void {
-  if (generation !== botSetupGeneration()) return;
+  if (generation !== handoffGeneration()) return;
   if (window.location.pathname !== '/bots/new') return;
   const draft = readSetupLink();
-  if (draft !== undefined) stageBotSetupDraft(JSON.stringify(draft), generation);
+  if (draft !== undefined)
+    stageVerifiedHandoff(botSetupHandoffKey, JSON.stringify(draft), generation);
 }
 
 export function readFatherDraft(owner: string): FatherDraft | undefined {
   const linked = readSetupLink();
   if (linked !== undefined) return linked;
-  const saved = readBotSetupDraft(owner);
+  const saved = readVerifiedHandoff(botSetupHandoffKey, owner);
   return saved === undefined ? undefined : validateFatherDraft(JSON.parse(saved));
 }
 
@@ -91,7 +93,7 @@ export function clearFatherDraftLink(): void {
 }
 
 export function clearFatherDraft(generation: number): void {
-  if (generation !== botSetupGeneration()) return;
-  clearBotSetupDraft();
+  if (generation !== handoffGeneration()) return;
+  clearVerifiedHandoff(botSetupHandoffKey, generation);
   clearFatherDraftLink();
 }

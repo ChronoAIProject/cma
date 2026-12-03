@@ -192,6 +192,30 @@ function mapMeasurements(initialWidth = 720) {
   };
 }
 
+it('commits a stacked layout only after the resize notification finishes', () => {
+  const measurements = mapMeasurements();
+  const { container, unmount } = render(<DeliveryFlowCanvas groups={groups} />);
+  const map = container.querySelector<HTMLElement>('.delivery-flow')!;
+  measurements.flush();
+
+  measurements.width(390);
+  measurements.resize(map);
+  expect(map.style.minHeight).toBe('');
+  measurements.flush();
+  expect(map.style.minHeight).toBe('480px');
+
+  measurements.width(720);
+  measurements.resize(map);
+  expect(map.style.minHeight).toBe('480px');
+  measurements.flush();
+  expect(map.style.minHeight).toBe('');
+
+  measurements.width(390);
+  measurements.resize(map);
+  unmount();
+  expect(measurements.frames.size).toBe(0);
+});
+
 it('updates the stacked map height after the overlay resize delivery', () => {
   const measurements = mapMeasurements(390);
   const { container } = render(

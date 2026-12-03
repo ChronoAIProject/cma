@@ -1,3 +1,4 @@
+import { clearSignedOutTab } from '../auth/tabRecovery';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth } from '../auth/context';
@@ -5,7 +6,7 @@ import type { AuthState } from '../auth/types';
 import { creationClient } from '../test/creation';
 import { profileClient } from '../test/profiles';
 import { renderWithQueryClient } from '../test/query';
-import { botSetupGeneration, invalidateBotSetupDraft } from '../state/botRecovery';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import { BotNew } from './BotNew';
 import { retainFatherDraftForSignIn } from './fatherDraft';
 import { botClient } from './fixtures.test-support';
@@ -16,7 +17,7 @@ const account = (id: string): AuthState => ({
   user: { id, handle: id, visitor: false, capabilities: [] },
 });
 
-beforeEach(invalidateBotSetupDraft);
+beforeEach(clearSignedOutTab);
 afterEach(() => {
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
@@ -30,7 +31,7 @@ it.each(['switch', 'sign out', 'sign out with storage refusal'] as const)(
       '',
       '/bots/new?setup=' + encodeURIComponent(JSON.stringify(draft)),
     );
-    retainFatherDraftForSignIn(botSetupGeneration());
+    retainFatherDraftForSignIn(handoffGeneration());
     window.history.replaceState(null, '', '/bots/new');
 
     let identity = account('first');

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { CreationClient } from '../create/client';
 import type { AgentProfileContent, ProfileEditorClient } from '../profiles/client';
 import type { AppRoute } from '../routing/routes';
-import { botSetupGeneration } from '../state/botRecovery';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import { BotCreate, type CreationIntent } from './BotCreate';
 import { BotFatherProfile } from './BotFatherProfile';
 import { clearFatherDraft, readFatherDraft } from './fatherDraft';
@@ -35,7 +35,7 @@ export function BotNew({
       return {
         receipt,
         draft: receipt?.draft ?? readFatherDraft(viewer),
-        generation: botSetupGeneration(),
+        generation: handoffGeneration(),
         error: undefined,
       };
     } catch {

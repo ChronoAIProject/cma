@@ -8,19 +8,18 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
-import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
-import { retainDocumentShareToken } from '../documents/shareToken';
+import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
-import { retainTaskViewer } from '../create/taskIdentity';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
-import { botSetupGeneration } from '../state/botRecovery';
+import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
 import {
   consumeConfirmedSignOut,
@@ -29,12 +28,6 @@ import {
   readSignOutNotice,
   SIGN_OUT_NOTICE_KEY,
 } from './signOutNotice';
-
-/**
- * Wires an AuthProvider into React. Components consume `useAuth()` and never
- * reference a concrete provider, so the mock and the real NyxID adapter are
- * interchangeable without touching a single consumer.
- */
 
 interface AuthContextValue {
   readonly state: AuthState;
@@ -200,6 +193,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             if (next.status === 'authenticated') {
               retainVerifiedTabOwner(next.user.id);
             } else if (next.status === 'anonymous') {
+              suspendVerifiedHandoffOwner();
               releaseNavigationGuard();
               // A lapsed session hides the composer until the owner is verified again.
               // Explicit sign-out and a different verified owner clear the saved Agent draft.
@@ -224,7 +218,6 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
               }, SILENT_SIGN_IN_TIMEOUT_MS);
               return;
             }
-            if (next.status === 'authenticated') retainTaskViewer(next.user.id);
             allowSessionReads(next.status === 'authenticated');
             if (
               next.status === 'error' &&
@@ -345,7 +338,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     };
   }, [provider, allowSessionReads]);
 
-  const setupGeneration = botSetupGeneration();
+  const signInGeneration = handoffGeneration();
   const signIn = useCallback(
     async (returnTo?: string, options?: SignInOptions) => {
       const resume = suspendRecoveryRef.current();
@@ -359,11 +352,11 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           returnTo = routePath(current);
         }
         if (current.kind === 'document') {
-          retainDocumentShareToken(current.documentId, true);
+          retainDocumentShareForSignIn(current.documentId, signInGeneration);
           returnTo = routePath(current);
         }
         if (state.status === 'anonymous' && current.kind === 'bot_new') {
-          retainFatherDraftForSignIn(setupGeneration);
+          retainFatherDraftForSignIn(signInGeneration);
           returnTo = routePath(current);
         }
         await provider.signIn(returnTo, options);
@@ -373,9 +366,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (next.status === 'authenticated') {
           signedOut.current = false;
           setExplicitlySignedOut(false);
-          retainTaskViewer(next.user.id);
           retainVerifiedTabOwner(next.user.id);
         } else if (next.status === 'anonymous') {
+          suspendVerifiedHandoffOwner();
           retainPreparationDraftOwner();
         }
         allowSessionReads(next.status === 'authenticated');
@@ -391,7 +384,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (version === currentRead.current) resume(next);
       }
     },
-    [provider, allowSessionReads, setupGeneration, state.status],
+    [provider, allowSessionReads, signInGeneration, state.status],
   );
 
   const signOut = useCallback(

@@ -1,10 +1,7 @@
+import { clearSignedOutTab } from '../auth/tabRecovery';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SIGN_OUT_NOTICE_KEY } from '../state/authRecovery';
-import {
-  botSetupGeneration,
-  invalidateBotSetupDraft,
-  retainBotSetupOwner,
-} from '../state/botRecovery';
+import { handoffGeneration, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import {
   clearFatherDraft,
   parseFatherDraft,
@@ -16,7 +13,7 @@ import {
 const draft = { v: 1, name: '研究助手', instructions: 'Explain papers.\n请用中文回答。' };
 const search = (value: unknown) => `?setup=${encodeURIComponent(JSON.stringify(value))}`;
 const owner = 'fixture-owner';
-beforeEach(invalidateBotSetupDraft);
+beforeEach(clearSignedOutTab);
 afterEach(() => {
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
@@ -55,20 +52,20 @@ it('rejects ambiguous and oversized links', () => {
 it('preserves only the reviewed suggestion through a clean sign-in return path', () => {
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
   expect(sessionStorage.length).toBe(0);
-  retainFatherDraftForSignIn(botSetupGeneration());
+  retainFatherDraftForSignIn(handoffGeneration());
   window.history.replaceState(null, '', '/bots/new');
   expect(readFatherDraft(owner)).toBeUndefined();
-  retainBotSetupOwner(owner);
+  retainVerifiedHandoffOwner(owner);
   expect(readFatherDraft(owner)).toEqual(draft);
   expect(readFatherDraft('another-owner')).toBeUndefined();
-  clearFatherDraft(botSetupGeneration());
+  clearFatherDraft(handoffGeneration());
   expect(readFatherDraft(owner)).toBeUndefined();
   expect(sessionStorage.length).toBe(0);
 });
 
 it('does not capture setup data on unrelated routes or erase unrelated URL parameters', () => {
   window.history.replaceState(null, '', `/profiles${search(draft)}`);
-  retainFatherDraftForSignIn(botSetupGeneration());
+  retainFatherDraftForSignIn(handoffGeneration());
   expect(sessionStorage.length).toBe(0);
   const state = {
     cmaNavigation: { session: 'prepared-document', index: 2, documentBoundary: true },
@@ -76,7 +73,7 @@ it('does not capture setup data on unrelated routes or erase unrelated URL param
     unrelated: { retained: true },
   };
   window.history.replaceState(state, '', `/bots/new${search(draft)}&from=telegram#review`);
-  clearFatherDraft(botSetupGeneration());
+  clearFatherDraft(handoffGeneration());
   expect(window.location.search).toBe('?from=telegram');
   expect(window.location.hash).toBe('#review');
   expect(window.history.state).toEqual(state);
@@ -88,19 +85,19 @@ it.each(['expired', 'signed out elsewhere'] as const)(
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     window.history.replaceState(null, '', `/bots/new${search(draft)}`);
-    retainFatherDraftForSignIn(botSetupGeneration());
+    retainFatherDraftForSignIn(handoffGeneration());
     window.history.replaceState(null, '', '/bots/new');
     if (boundary === 'expired') clock.mockReturnValue(now + 30 * 60 * 1000);
     else window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
-    retainBotSetupOwner(owner);
+    retainVerifiedHandoffOwner(owner);
     expect(readFatherDraft(owner)).toBeUndefined();
   },
 );
 
 it('fences a stale sign-in writer after a verified owner replaces the previous owner', () => {
-  retainBotSetupOwner(owner);
-  const previous = botSetupGeneration();
-  retainBotSetupOwner('another-owner');
+  retainVerifiedHandoffOwner(owner);
+  const previous = handoffGeneration();
+  retainVerifiedHandoffOwner('another-owner');
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
   retainFatherDraftForSignIn(previous);
   window.history.replaceState(null, '', '/bots/new');
@@ -111,27 +108,27 @@ it('fences a stale sign-in writer after a verified owner replaces the previous o
 it('requires a durable claim before allowing recovery and ignores legacy drafts', () => {
   const legacyKey = 'cma:bot-father-draft:v1';
   sessionStorage.setItem(legacyKey, JSON.stringify(draft));
-  retainBotSetupOwner(owner);
+  retainVerifiedHandoffOwner(owner);
   expect(readFatherDraft(owner)).toBeUndefined();
   expect(sessionStorage.getItem(legacyKey)).toBeNull();
 
-  invalidateBotSetupDraft();
+  clearSignedOutTab();
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
-  retainFatherDraftForSignIn(botSetupGeneration());
+  retainFatherDraftForSignIn(handoffGeneration());
   window.history.replaceState(null, '', '/bots/new');
   vi.spyOn(Object.getPrototypeOf(sessionStorage), 'setItem').mockImplementation(() => {
     throw new DOMException('Storage write refused', 'SecurityError');
   });
-  retainBotSetupOwner(owner);
+  retainVerifiedHandoffOwner(owner);
   expect(readFatherDraft(owner)).toBeUndefined();
   expect(sessionStorage.getItem('cma:bot-father-draft:v2')).toBeNull();
 });
 
 it('keeps a signed-out handoff revoked when both removal and replacement are refused', () => {
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
-  retainFatherDraftForSignIn(botSetupGeneration());
+  retainFatherDraftForSignIn(handoffGeneration());
   window.history.replaceState(null, '', '/bots/new');
-  retainBotSetupOwner(owner);
+  retainVerifiedHandoffOwner(owner);
   expect(readFatherDraft(owner)).toEqual(draft);
   const storage = Object.getPrototypeOf(sessionStorage);
   for (const method of ['removeItem', 'setItem'] as const) {
@@ -140,11 +137,13 @@ it('keeps a signed-out handoff revoked when both removal and replacement are ref
     });
   }
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  invalidateBotSetupDraft();
+  clearSignedOutTab();
   vi.mocked(storage.removeItem).mockRestore();
   vi.mocked(storage.setItem).mockRestore();
 
-  retainBotSetupOwner(owner);
+  retainVerifiedHandoffOwner(owner);
   expect(readFatherDraft(owner)).toBeUndefined();
-  expect(warning).toHaveBeenCalledWith('Could not invalidate saved Bot setup in tab storage.');
+  expect(warning).toHaveBeenCalledWith(
+    'Could not clear persisted tab state. Cleanup will be retried.',
+  );
 });

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { MAX_LOGIN_URL_BYTES } from '@cma/client';
 import { createNyxidAuthProvider, signInPath, silentReturnTarget } from './nyxid';
 import { readFatherDraft } from '../bots/fatherDraft';
-import { retainBotSetupOwner } from '../state/botRecovery';
+import { retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 
 const budget = JSON.parse(
   readFileSync(
@@ -83,7 +83,7 @@ it('keeps a maximal encoded draft in its tab and falls back before any 414 reque
   expect(nav.assign).toHaveBeenCalledWith('/auth/login?return_to=%2Fbots%2Fnew&screen=register');
   expect(window.location.search).toContain('setup=');
   location('/bots/new');
-  retainBotSetupOwner('fixture-owner');
+  retainVerifiedHandoffOwner('fixture-owner');
   expect(readFatherDraft('fixture-owner')).toEqual(draft);
 });
 it.each(['/bots/new?setup=界', '/sandboxes/a?tab=é', '/bots/new?setup=x?ignored=1&token=secret'])(

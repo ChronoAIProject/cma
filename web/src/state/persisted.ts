@@ -16,6 +16,9 @@ export function browserStorage(): Storage {
 export const firstOpen = -1;
 const ownedKey = /^cma:[a-z][a-z0-9-]*:user:/;
 export const agentShareHandoffPrefix = 'cma:agent-share:';
+export const documentShareHandoffPrefix = 'cma:document-share:';
+export const botSetupHandoffKey = 'cma:bot-father-draft:v2';
+export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
 const openStores = new Map<() => void, string>();
 let cleanupPending = false;
 
@@ -30,12 +33,31 @@ interface Persistence<State, Snapshot extends Partial<State>> {
   readonly migrate: (stored: unknown, version: number, storage: Storage) => Snapshot;
 }
 
+function isVerifiedHandoffKey(key: string) {
+  return (
+    key.startsWith(documentShareHandoffPrefix) ||
+    key === botSetupHandoffKey ||
+    key === legacyBotSetupHandoffKey
+  );
+}
+
+export function removeVerifiedHandoffRecord(storage: Storage, key: string) {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // An empty record also invalidates the handoff after reload.
+    storage.setItem(key, '');
+  }
+}
+
 function clearSessionRecords() {
   try {
     const storage = tabStorage();
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
     for (const key of keys) {
-      if (
+      if (key !== null && isVerifiedHandoffKey(key)) {
+        removeVerifiedHandoffRecord(storage, key);
+      } else if (
         key !== null &&
         (ownedKey.test(key) ||
           key.startsWith(agentShareHandoffPrefix) ||
