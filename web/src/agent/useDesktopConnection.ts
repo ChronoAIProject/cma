@@ -1,8 +1,9 @@
 import { recoverFocus } from '../ui/plate';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import { useCmaClient } from '../api/context';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type RFB from '@novnc/novnc';
 import {
   desktopSocketUrl,
@@ -57,9 +58,20 @@ export function useDesktopConnection(
   const discovery = useCmaClient().resourceViews?.agents;
   const read = useTransientRead();
   const { context, owner } = preparation ?? {};
+  const { subject, epoch, ready: sessionReady, signal: sessionSignal } = useQuerySession();
+  const allowed =
+    sessionReady && (subject === undefined || owner === undefined || subject === owner);
+  const authority = useRef({ read, allowed, signal: sessionSignal });
+  const authorityChanged = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    authority.current = { read, allowed, signal: sessionSignal };
+    authorityChanged.current?.();
+  }, [read, allowed, sessionSignal]);
   const recovery = useRef({
     agentId,
     owner,
+    subject,
+    epoch,
     attempt,
     runtimeReady,
     runtimeVersion,
@@ -74,11 +86,17 @@ export function useDesktopConnection(
   const [generation, setGeneration] = useState({
     agentId,
     owner,
+    subject,
+    epoch,
     attempt,
     runtimeReady,
     runtimeVersion,
   });
-  const sameGeneration = generation.agentId === agentId && generation.owner === owner;
+  const sameGeneration =
+    generation.agentId === agentId &&
+    generation.owner === owner &&
+    generation.subject === subject &&
+    generation.epoch === epoch;
   // A refresh may briefly withhold the version. Treat that as the same admitted
   // runtime, as the reconnect effect does, so a waiting retry keeps its status.
   const admittedVersion = sameGeneration
@@ -90,7 +108,15 @@ export function useDesktopConnection(
     generation.runtimeReady !== runtimeReady ||
     generation.runtimeVersion !== admittedVersion
   ) {
-    setGeneration({ agentId, owner, attempt, runtimeReady, runtimeVersion: admittedVersion });
+    setGeneration({
+      agentId,
+      owner,
+      subject,
+      epoch,
+      attempt,
+      runtimeReady,
+      runtimeVersion: admittedVersion,
+    });
     setPhase(runtimeReady ? 'connecting' : 'waiting');
     setError('');
     setStop(undefined);
@@ -98,16 +124,20 @@ export function useDesktopConnection(
   useLayoutEffect(() => {
     const current = connection.current;
     if (!current) return;
-    const viewOnly = !inputAllowed || phase !== 'ready';
+    const viewOnly = !allowed || !inputAllowed || phase !== 'ready';
     if (viewOnly && !current.viewOnly) input.current?.release();
     const gainedControl = current.viewOnly && !viewOnly;
     current.viewOnly = viewOnly;
     if (gainedControl) recoverFocus(screen.current?.querySelector('canvas'));
-  }, [inputAllowed, phase]);
+  }, [allowed, inputAllowed, phase]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = recovery.current;
-    const sameResource = previous.agentId === agentId && previous.owner === owner;
+    const sameResource =
+      previous.agentId === agentId &&
+      previous.owner === owner &&
+      previous.subject === subject &&
+      previous.epoch === epoch;
     // An authority refresh temporarily withholds the version. Remember the
     // last admitted runtime so restoring the same one cannot renew its budget.
     const admittedVersion = sameResource
@@ -120,6 +150,8 @@ export function useDesktopConnection(
     recovery.current = {
       agentId,
       owner,
+      subject,
+      epoch,
       attempt,
       runtimeReady,
       runtimeVersion: admittedVersion,
@@ -207,7 +239,16 @@ export function useDesktopConnection(
       schedule();
     };
     const begin = async () => {
-      if (disposed || session.policy.terminal || hidden() || started) return;
+      const readAuthority = authority.current;
+      if (
+        disposed ||
+        session.policy.terminal ||
+        hidden() ||
+        started ||
+        !readAuthority.allowed ||
+        readAuthority.signal?.aborted
+      )
+        return;
       const before = session.policy;
       session.policy = startDesktopAttempt(before, Date.now());
       if (stopped()) return;
@@ -225,7 +266,9 @@ export function useDesktopConnection(
         const prepared = takePreparedDesktop({ context, owner }, agentId);
         preparedSocket = prepared?.socket;
         if (!prepared && discovery) {
-          const request = read(owner, (signal) => discovery.desktop(agentId, { signal }));
+          const request = readAuthority.read(owner, (signal) =>
+            discovery.desktop(agentId, { signal }),
+          );
           cancelRead = request.cancel;
           await request.result;
         }
@@ -233,11 +276,13 @@ export function useDesktopConnection(
           prepared?.socket.close();
           return;
         }
+        readAuthority.signal?.throwIfAborted();
         const { default: Client } = await import('@novnc/novnc');
         if (!valid() || !screen.current) {
           prepared?.socket.close();
           return;
         }
+        readAuthority.signal?.throwIfAborted();
         const target = screen.current;
         try {
           rfb = new Client(target, prepared?.socket ?? desktopSocketUrl(agentId));
@@ -290,14 +335,20 @@ export function useDesktopConnection(
         });
         prepared?.replay();
       } catch (cause) {
-        if (valid()) failed('Desktop is temporarily unavailable.', cause);
+        if (!valid()) return;
+        if (isTransientReadCancellation(cause, readAuthority.signal)) {
+          supersede();
+          release();
+          schedule();
+        } else failed('Desktop is temporarily unavailable.', cause);
       }
     };
     function schedule() {
       clearTimeout(retry);
       if (disposed || started) return;
       session.policy = checkDesktopBudget(session.policy, Date.now());
-      if (stopped() || hidden()) return;
+      if (stopped() || hidden() || !authority.current.allowed || authority.current.signal?.aborted)
+        return;
       // Availability refreshes may rebuild the viewer during an existing backoff.
       if (session.policy.started) setPhase('recovering');
       clearTimeout(budget);
@@ -323,15 +374,27 @@ export function useDesktopConnection(
         setPhase('recovering');
       } else schedule();
     };
+    authorityChanged.current = () => {
+      if (!authority.current.allowed || authority.current.signal?.aborted) {
+        // An unfinished discovery is superseded; an established stream has its own lifetime.
+        if (started && !rfb) {
+          supersede();
+          release();
+        }
+        return;
+      }
+      schedule();
+    };
     const unsubscribe = subscribeToPageFocus(visibility);
     schedule();
     return () => {
       disposed = true;
+      authorityChanged.current = undefined;
       supersede();
       release();
       unsubscribe();
     };
-  }, [agentId, attempt, context, discovery, owner, read, runtimeReady, runtimeVersion]);
+  }, [agentId, attempt, context, discovery, owner, subject, epoch, runtimeReady, runtimeVersion]);
 
   return { screen, phase, error, stop };
 }
