@@ -228,9 +228,12 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(unsaved.closest('[inert], [hidden]')).toBeNull();
   fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
-  openSettings('Alpha');
-  await clickAndSettle(alphaSettings.getByText('Save channel', { selector: 'button' }));
-  const alphaRetry = alphaSettings.getByText('Retry same request', { selector: 'button' });
+  const reopenedAlpha = within(openSettings('Alpha'));
+  const saveAlpha = reopenedAlpha.getByRole('button', { name: 'Save channel' });
+  expect(saveAlpha).toBeVisible();
+  await clickAndSettle(saveAlpha);
+  const alphaRetry = reopenedAlpha.getByRole('button', { name: 'Retry same request' });
+  expect(alphaRetry).toBeVisible();
   expect(alphaRetry).toBeEnabled();
   // The first request may have committed before its response was lost.
   // Refreshing its new version must preserve the original idempotent retry.
@@ -253,8 +256,10 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(proceed).not.toHaveBeenCalled();
   const resumedDialog = openSettings('Renamed Alpha');
   const resumedSettings = within(resumedDialog);
-  expect(resumedSettings.getByText('Retry same request', { selector: 'button' })).toBe(alphaRetry);
-  await clickAndSettle(alphaRetry);
+  const resumedRetry = resumedSettings.getByRole('button', { name: 'Retry same request' });
+  expect(resumedRetry).toBe(alphaRetry);
+  expect(resumedRetry).toBeVisible();
+  await clickAndSettle(resumedRetry);
   expect(renamedHeading).toBeVisible();
   expect(renamedHeading).toHaveTextContent(/^Renamed Alpha$/);
   const requests = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
@@ -265,7 +270,9 @@ it('retains an uncertain edit while switching channels and retries the original 
     expected_version: 7,
     name: 'Renamed Alpha',
   });
-  expect(resumedSettings.getByText('Save channel', { selector: 'button' })).toBeEnabled();
+  const restoredSave = resumedSettings.getByRole('button', { name: 'Save channel' });
+  expect(restoredSave).toBeVisible();
+  expect(restoredSave).toBeEnabled();
   expect(resumedSettings.getByText('Changes saved.')).toBeVisible();
   expect(reloadBlocked()).toBe(false);
   expect(needsNavigationConfirmation(destination)).toBe(false);
