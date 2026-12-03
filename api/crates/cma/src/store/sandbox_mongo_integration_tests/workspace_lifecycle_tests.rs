@@ -200,6 +200,16 @@ async fn claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let sandbox = provisioning_sandbox("sbx_claims");
     store.create_sandbox(sandbox.clone()).await.unwrap();
+    // Model a retained ordinary queue entry that has yet to be claimed.
+    let queued = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str(), "work_pending": false},
+            doc! {"$set": {"work_pending": true}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(queued.modified_count, 1);
 
     let first =
         store.claim_sandbox_work(&sandbox.id, "worker-a", NOW.into(), work_lease_deadline());
