@@ -8,15 +8,16 @@ const SCHEDULING_INTERVAL: Duration = Duration::from_secs(1);
 
 impl SandboxReconciler {
     pub(crate) fn spawn_supervised(
-        self,
+        mut self,
         shutdown: watch::Receiver<bool>,
         activity: crate::worker_supervision::Activity,
     ) -> JoinHandle<()> {
+        let startup_work = self.startup_work.take();
         crate::worker_supervision::spawn(
-            (Arc::new(self), JoinSet::new()),
+            (Arc::new(self), JoinSet::new(), startup_work),
             activity,
             shutdown,
-            |(reconciler, tasks), activity, mut shutdown| {
+            |(reconciler, tasks, startup_work), activity, mut shutdown| {
                 Box::pin(async move {
                     let telemetry =
                         crate::telemetry::worker::Worker::start("sandbox_reconciliation");
@@ -69,12 +70,16 @@ impl SandboxReconciler {
                                     let reconciler = Arc::clone(reconciler);
                                     let activity = activity.clone();
                                     let child_shutdown = shutdown.clone();
+                                    // The owned child returns the reservation when
+                                    // its one attempt ends, even after supervisor restart.
+                                    let work = startup_work.take()
+                                        .unwrap_or_else(|| reconciler.background_work.clone());
                                     tasks.spawn(async move {
                                         let _phase = activity.reconciliation();
                                         // The owned child runs outside the cancellable wait.
                                         // Busy/yield/backoff timing comes from BackgroundWork;
                                         // shutdown still drains its bounded durable operation.
-                                        reconciler.background_work.run_resumable(|| {
+                                        work.run_resumable(|| {
                                             reconciler.run_due_supervised(SystemTime::now(), &child_shutdown)
                                         }).await
                                     });
@@ -85,7 +90,7 @@ impl SandboxReconciler {
                     }
                 })
             },
-            |(_, tasks)| {
+            |(_, tasks, _)| {
                 Box::pin(async move {
                     // The existing coordinator bounds total shutdown. Scheduling
                     // recovery never cancels an effectful reconciliation batch.

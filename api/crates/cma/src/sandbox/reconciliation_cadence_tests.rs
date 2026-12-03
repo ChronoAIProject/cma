@@ -25,6 +25,60 @@ fn spawn(reconciler: SandboxReconciler) -> (watch::Sender<bool>, tokio::task::Jo
 }
 
 #[tokio::test(start_paused = true)]
+async fn startup_pass_under_contention_returns_its_slot_and_later_passes_share_the_budget() {
+    let (store, reconciler) = setup(1, Duration::ZERO).await;
+    let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
+    let reconciler = reconciler
+        .with_background_work(work.clone())
+        .reserve_startup_attempt()
+        .unwrap();
+    let optional = BackgroundWork::new(
+        shared.clone(),
+        "fixture_optional",
+        Duration::from_secs(60),
+        Duration::ZERO,
+    );
+    let release = Arc::new(Notify::new());
+    let released = release.clone();
+    let occupied = tokio::spawn(async move {
+        optional
+            .run(|| async {
+                released.notified().await;
+                Ok(())
+            })
+            .await
+    });
+    settle().await;
+    let foreground = shared.foreground();
+    let (stop, scheduler) = spawn(reconciler);
+    settle().await;
+    assert_eq!(store.keys("authority"), ["start"]);
+
+    drop(foreground);
+    let capacity_probe = BackgroundWork::new(
+        shared.clone(),
+        "fixture_capacity_probe",
+        Duration::from_secs(1),
+        Duration::ZERO,
+    );
+    assert_eq!(
+        capacity_probe.run(|| async { Ok(()) }).await.unwrap(),
+        Some(())
+    );
+
+    let _foreground = shared.foreground();
+    tokio::time::advance(Duration::from_secs(15)).await;
+    settle().await;
+    assert_eq!(store.keys("authority"), ["start"]);
+    assert!(work.next_run_at() > Instant::now());
+    release.notify_one();
+    assert_eq!(occupied.await.unwrap().unwrap(), Some(()));
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn budget_denial_resumes_at_work_deadline_while_disabled_mode_keeps_its_tick() {
     for enabled in [false, true] {
         let shared = BackgroundBudget::new();

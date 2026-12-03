@@ -196,6 +196,13 @@ impl SandboxLifecycleComposition {
         .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))
         .with_platform_spend(dependencies.store.clone());
+        let reconciliation = if config.sandbox_reconciliation_reserved_lane {
+            reconciliation
+        } else {
+            // Workers start after provider verification. Hold one shared slot for
+            // their first reconciliation attempt before other chains can take it.
+            reconciliation.reserve_startup_attempt()?
+        };
         let reconciliation = if dependencies.pending_homes.enabled() {
             reconciliation.with_pending_homes(dependencies.pending_homes.clone())
         } else {

@@ -124,6 +124,13 @@ impl BackgroundWork {
         self.progress.lock().unwrap().next
     }
 
+    pub(crate) fn reserve_startup_attempt(&self) -> Option<Self> {
+        Some(Self {
+            budget: self.budget.reserve(1)?,
+            ..self.clone()
+        })
+    }
+
     fn try_start(&self) -> Option<Attempt> {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
