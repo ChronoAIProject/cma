@@ -2,13 +2,13 @@ use super::*;
 use std::sync::atomic::AtomicUsize;
 
 mod finality;
-mod fixture;
 mod held;
 mod receiver;
 mod refusal;
+mod setup;
 
 use finality::fenced_retirement_finality;
-use fixture::{fenced_reopen_with_provider, mongo_hierarchy};
+use setup::{fenced_reopen_with_provider, mongo_hierarchy};
 use held::fenced_delete_during_reopen;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) use receiver::reopen_worker;
 use receiver::ReopenReceiver;
