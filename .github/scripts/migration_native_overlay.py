@@ -166,10 +166,15 @@ def render(objects, *, enabled=False, cluster=None, node=None, runtime=None,
                 nodeSelector={'kubernetes.io/hostname': node})
     container['startupProbe'] = {'httpGet': {'path': '/livez', 'port': 8080},
                                  'periodSeconds': 2, 'failureThreshold': 90}
-    container['env'] = [{'name': name, 'valueFrom': {'fieldRef': {'fieldPath': field}}}
-                        for name, field in [('CHRONO_AGENT_MANAGER_POD_NAME', 'metadata.name'),
-                                            ('CHRONO_AGENT_MANAGER_POD_NAMESPACE', 'metadata.namespace'),
-                                            ('CHRONO_AGENT_MANAGER_POD_UID', 'metadata.uid')]]
+    container['env'] = [
+        {'name': name, 'valueFrom': {'fieldRef': {'fieldPath': field}}}
+        for name, field in (
+            ('MATRIX_POD_IP', 'status.podIP'),
+            ('CHRONO_AGENT_MANAGER_POD_NAME', 'metadata.name'),
+            ('CHRONO_AGENT_MANAGER_POD_NAMESPACE', 'metadata.namespace'),
+            ('CHRONO_AGENT_MANAGER_POD_UID', 'metadata.uid'))]
+    container['env'].append({'name': 'CHRONO_AGENT_MANAGER_RELAY_ADDRESS',
+                             'value': 'http://$(MATRIX_POD_IP):8080'})
     binding = select(rendered, 'RoleBinding', ROLE_NAME)
     binding['subjects'] = [{'kind': 'ServiceAccount', 'name': AM_ACCOUNT, 'namespace': NAMESPACE}]
     rendered.extend([account(AM_ACCOUNT, True), account(RUNTIME_ACCOUNT, False), *native, *endpoints])

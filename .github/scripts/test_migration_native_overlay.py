@@ -54,8 +54,16 @@ class NativeOverlayTests(unittest.TestCase):
         self.assertEqual(spec['serviceAccountName'], 'cma-migration-am')
         self.assertEqual(spec['nodeSelector'], {'kubernetes.io/hostname': NODE})
         self.assertEqual(spec['containers'][0]['startupProbe']['httpGet']['path'], '/livez')
-        self.assertEqual({e['name'] for e in spec['containers'][0]['env']}, {
-            'CHRONO_AGENT_MANAGER_POD_NAME', 'CHRONO_AGENT_MANAGER_POD_NAMESPACE', 'CHRONO_AGENT_MANAGER_POD_UID'})
+        env = spec['containers'][0]['env']
+        self.assertEqual([entry['name'] for entry in env], [
+            'MATRIX_POD_IP',
+            'CHRONO_AGENT_MANAGER_POD_NAME',
+            'CHRONO_AGENT_MANAGER_POD_NAMESPACE',
+            'CHRONO_AGENT_MANAGER_POD_UID',
+            'CHRONO_AGENT_MANAGER_RELAY_ADDRESS',
+        ])
+        self.assertEqual(env[0]['valueFrom'], {'fieldRef': {'fieldPath': 'status.podIP'}})
+        self.assertEqual(env[-1]['value'], 'http://$(MATRIX_POD_IP):8080')
         native = [obj for obj in rendered if obj['kind'] == 'CustomResourceDefinition'
                   and obj['spec']['group'] in ('agents.x-k8s.io', 'extensions.agents.x-k8s.io')]
         self.assertEqual(len(native), 4)
