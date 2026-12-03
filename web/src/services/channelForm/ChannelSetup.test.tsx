@@ -50,9 +50,11 @@ it('removes an added producer and keeps the surviving draft and its alternate co
 
   enterChannelField('Channel name', 'Team channel', connection);
   enterChannelField('NyxID channel key', 'fixture-key', connection);
-  const addProducer = connectionFields.getByText('Add producer', { selector: 'button' });
-  fireEvent.click(addProducer);
-  fireEvent.click(addProducer);
+  for (let added = 0; added < 2; added++) {
+    const addProducer = connectionFields.getByRole('button', { name: 'Add producer' });
+    expect(addProducer).toBeVisible();
+    fireEvent.click(addProducer);
+  }
   const first = within(producer('Producer 1'));
   expect(first.queryByRole('button', { name: 'Remove producer 1' })).not.toBeInTheDocument();
   const secondProducer = producer('Producer 2');
@@ -64,7 +66,9 @@ it('removes an added producer and keeps the surviving draft and its alternate co
   fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
   enterChannelField('Bot ID', '123', thirdProducer);
 
-  fireEvent.click(within(secondProducer).getByRole('button', { name: 'Remove producer 2' }));
+  const removeProducer = within(secondProducer).getByRole('button', { name: 'Remove producer 2' });
+  expect(removeProducer).toBeVisible();
+  fireEvent.click(removeProducer);
   expect(
     connectionFields.queryByText('Producer 3', { selector: 'legend' }),
   ).not.toBeInTheDocument();
