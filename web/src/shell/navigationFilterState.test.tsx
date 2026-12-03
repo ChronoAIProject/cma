@@ -131,6 +131,8 @@ it('clears mounted and unopened navigation scopes after confirmed sign-out', () 
   act(() => staleSelect('agent', 'working'));
   expect(sessionStorage.getItem(key())).toBeNull();
   expect(sessionStorage.getItem(otherScope)).toBeNull();
+  // Confirmed sign-out retires all application records, including keys that
+  // the current navigation reader would never restore.
   for (const name of [foreignOrigin, otherVersion, malformed])
-    expect(sessionStorage.getItem(name)).toBe(saved);
+    expect(sessionStorage.getItem(name)).toBeNull();
 });
