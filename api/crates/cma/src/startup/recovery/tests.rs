@@ -71,14 +71,23 @@ pub(super) mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
-        const COUNT: u32 = 50_000;
         if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
             super::run_fixture_process().await;
             return;
         }
+        readyz_while_reconciliation_is_held(50_000).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn readyz_128_reaches_200_while_reconciliation_is_held() {
+        readyz_while_reconciliation_is_held(128).await;
+    }
+
+    async fn readyz_while_reconciliation_is_held(count: u32) {
         authority_log_overlap::check().await;
-        let fixture = Fixture::start(COUNT, false).await;
-        fixture.seed_migrated_runtime_routes(COUNT).await;
+        let fixture = Fixture::start(count, false).await;
+        fixture.seed_migrated_runtime_routes(count).await;
         let before = fixture
             .db
             .collection::<Document>("sandboxes")
@@ -141,23 +150,28 @@ pub(super) mod mongo {
         );
         authority_log.check_control(&fixture.db, &fixture.uri).await;
         profile::mark_inventory(&fixture.db, false).await.unwrap();
+        let releasing = Instant::now();
         release.send_replace(true);
         let authority = timeout(Duration::from_secs(10), async {
             while !authority_log.saw_released_page().await? {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            Ok::<(), &'static str>(())
+            Ok::<Duration, &'static str>(releasing.elapsed())
         })
         .await;
         authority_log.restore().await;
-        authority
+        let elapsed = authority
             .expect("reconciliation reads authority after inventory is released")
             .expect("reconciliation authority ordering");
         let authority_read = profile::clock(&fixture.db).await;
         profile::assert_no_startup_ddl(&fixture.db, launched, authority_read).await;
         println!("readyz_ddl_absent_through_authority_read");
         println!(
-            "records={COUNT} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
+            "readyz_authority_observed_after_release_us={}",
+            elapsed.as_micros()
+        );
+        println!(
+            "records={count} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
             process.id().unwrap(),
             first.as_millis(),
             ready.as_millis()

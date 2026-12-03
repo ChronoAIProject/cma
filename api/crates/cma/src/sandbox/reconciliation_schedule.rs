@@ -126,26 +126,31 @@ impl SandboxReconciler {
     }
 
     async fn renew_orphan_claim(&self, view: &ShardView) -> Result<Option<u64>, SandboxStoreError> {
-        let Some(scope) = view.work_scope().filter(|_| view.is_rank_zero()) else {
+        let revision = view.placement_revision();
+        let Some(view) = self.rank_zero(revision) else {
+            return Ok(None);
+        };
+        let Some(scope) = view.work_scope() else {
             return Ok(None);
         };
         let result = self
             .store
             .claim_global_reconciliation(&self.deployment_id, &scope)
             .await?;
-        Ok(result.filter(|_| self.rank_zero(view.placement_revision()).is_some()))
+        Ok(result.filter(|_| self.rank_zero(revision).is_some()))
     }
 
     #[cfg(test)]
     pub(crate) async fn run_due(&self, now: SystemTime) -> Result<bool, SandboxStoreError> {
         let (_signal, shutdown) = tokio::sync::watch::channel(false);
-        self.run_due_supervised(now, &shutdown).await
+        self.run_due_supervised(now, &shutdown, None).await
     }
 
     pub(in crate::sandbox::reconciliation) async fn run_due_supervised(
         &self,
         now: SystemTime,
         shutdown: &tokio::sync::watch::Receiver<bool>,
+        startup_placement: Option<Arc<ShardView>>,
     ) -> Result<bool, SandboxStoreError> {
         if *shutdown.borrow() {
             return Ok(true);
@@ -155,7 +160,7 @@ impl SandboxReconciler {
             .runtime_loss_bounded_proof_enabled
             .then(|| tokio::time::Instant::now() + Duration::from_secs(25));
         let mut progress = self.progress.lock().await;
-        let placement = self.current_placement();
+        let placement = startup_placement.or_else(|| self.current_placement());
         if placement.is_none() && (self.routing.is_some() || !cfg!(test)) {
             *progress = None;
             return Ok(false);
