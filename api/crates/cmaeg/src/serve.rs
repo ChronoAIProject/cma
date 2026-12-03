@@ -26,6 +26,21 @@ pub(crate) async fn serve(
     telegram_media_effects: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let replicas = crate::replicas::config::Config::from_env()?;
+    let kubernetes_service_host =
+        crate::effective_config::native(&registry::KUBERNETES_SERVICE_HOST);
+    crate::effective_config::masked(
+        &registry::KUBERNETES_SERVICE_HOST,
+        if kubernetes_service_host.is_some() {
+            cma_effective_config::Origin::Env
+        } else {
+            cma_effective_config::Origin::Default
+        },
+    );
+    listener::validate_replica_mode(
+        replicas.enabled,
+        config.listen,
+        kubernetes_service_host.as_deref(),
+    )?;
     config.console.validate_replica_mode(replicas.enabled)?;
     let http_listener = listener::Http::prepare(&mut config).await?;
     let service_auth = service_auth::ServiceAuth::from_config(&config)?;

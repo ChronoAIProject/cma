@@ -29,7 +29,12 @@ impl Runtime {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if state.records.database().is_some() {
             let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
-            super::protocol::enforce(&store,origin,false).await.map_err(|_|"replica protocol floor requires replica mode and a compatible deployment identity")?;
+            super::protocol::enforce(&store, origin, false)
+                .await
+                .map_err(|error| match error {
+                    super::Error::Corrupt => "replica protocol floor or retained replica membership requires CMAEG_REPLICAS_ENABLED=true and a compatible deployment identity",
+                    _ => "cannot verify absence of replica protocol floor and membership; refusing non-replica startup",
+                })?;
         }
         Ok(())
     }
