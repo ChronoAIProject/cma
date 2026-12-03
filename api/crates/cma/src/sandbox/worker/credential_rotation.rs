@@ -10,7 +10,10 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
-use layer3_adapter::wire::v4::{CredentialPlan, RotateCredentialPayload, RuntimeIdentity};
+use layer3_adapter::wire::v4::{
+    CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
+    RuntimeIdentity,
+};
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{RuntimeCredential, RuntimeHandle};
 use std::sync::Arc;
@@ -298,34 +301,24 @@ impl SandboxWorker {
             {
                 return Ok(false);
             }
-            let keys = grant.effect_keys(sandbox, pending.generation)?;
-            let action = keys
-                .supervisor_operation_key("rotate_credential")
-                .to_string();
-            let request = FencedRequest::new_v4(
-                write_fence,
-                RotateCredentialPayload {
-                    rt_op_id: action.clone(),
-                    credential: CredentialPlan {
-                        value: RuntimeCredential::new(material.value.expose()),
-                        custody_generation: Some(pending.generation),
-                        github_route: material.github_route,
-                    },
+            let request = active_rotation_request(
+                sandbox.id.as_str(),
+                pending.generation,
+                runtime,
+                CredentialPlan {
+                    value: RuntimeCredential::new(material.value.expose()),
+                    custody_generation: Some(pending.generation),
+                    github_route: material.github_route,
                 },
-                layer3_adapter::wire::v4::MutationProvenance {
-                    originating_fence: write_fence,
-                    runtime,
-                    workspace_id: None,
-                },
-            );
+            )?;
             let receipt = self
                 .dependencies
                 .adapter
                 .rotate_credential(&RuntimeHandle::new(&binding.runtime_id), &request)
                 .await
                 .map_err(unavailable)?;
-            if receipt.authority_fence != write_fence
-                || receipt.receipt.rt_op_id != action
+            if receipt.authority_fence != request.authority_fence
+                || receipt.receipt.rt_op_id != request.request.rt_op_id
                 || !receipt.receipt.installed
             {
                 return Err(SandboxStoreError::Conflict);
@@ -349,6 +342,43 @@ impl SandboxWorker {
         }
     }
 }
+
+/// Active maintenance does not advance the major-operation fence, so the
+/// runtime's credential scope is fenced by the custody generation instead.
+/// Each delivery generation therefore has its own fence, origin and key.
+pub(crate) fn active_rotation_request(
+    sandbox_id: &str,
+    generation: u64,
+    runtime: RuntimeIdentity,
+    credential: CredentialPlan,
+) -> Result<RotateCredentialRequest, SandboxStoreError> {
+    if generation == 0 {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let action = DeterministicKeyTree::new(
+        sandbox_id,
+        format!("credential-maintenance:{generation}"),
+        generation,
+    )
+    .supervisor_operation_key("rotate_credential")
+    .to_string();
+    Ok(FencedRequest::new_v4(
+        generation,
+        RotateCredentialPayload {
+            rt_op_id: action,
+            credential,
+        },
+        MutationProvenance {
+            originating_fence: generation,
+            runtime,
+            workspace_id: None,
+        },
+    ))
+}
+
+#[cfg(test)]
+#[path = "credential_rotation_tests.rs"]
+mod tests;
 
 fn system_time(ms: i64) -> Result<SystemTime, SandboxStoreError> {
     SystemTime::UNIX_EPOCH

@@ -231,6 +231,7 @@ impl MutationOwner {
 
 pub(super) enum MutationTarget {
     Sandbox,
+    Credential,
     Workspace(String, String),
     Slot(String, Option<layer3_adapter::wire::v4::WorktreeTarget>),
     Reopen(String, String),
@@ -251,15 +252,15 @@ impl MutationTarget {
     ) -> crate::failure::Result<ResolvedMutationTarget> {
         use crate::mutation_ledger::MutationScope;
 
+        let unscoped = |scope| ResolvedMutationTarget {
+            scope,
+            slot: None,
+            workspace: None,
+            worktree: None,
+        };
         let (slot, worktree) = match self {
-            Self::Sandbox => {
-                return Ok(ResolvedMutationTarget {
-                    scope: MutationScope::Sandbox,
-                    slot: None,
-                    workspace: None,
-                    worktree: None,
-                })
-            }
+            Self::Sandbox => return Ok(unscoped(MutationScope::Sandbox)),
+            Self::Credential => return Ok(unscoped(MutationScope::Credential)),
             Self::Workspace(workspace, name) => {
                 return Ok(ResolvedMutationTarget {
                     scope: MutationScope::Workspace { workspace },

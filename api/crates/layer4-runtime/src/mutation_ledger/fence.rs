@@ -36,12 +36,16 @@ impl Descendants {
     }
 }
 
+/// Each scope has its own fence sequence. Active credential delivery advances
+/// with custody generations rather than major-operation fences, so
+/// `Credential` is fenced apart from `Sandbox` while honoring its barrier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum MutationScope {
     Sandbox,
     Workspace { workspace: String },
     AgentSlot { workspace: String, slot: String },
+    Credential,
 }
 
 impl MutationScope {
@@ -76,7 +80,7 @@ impl MutationScope {
         };
         match self {
             Self::Sandbox => Ok([0, 0]),
-            Self::Workspace { .. } => Ok([barrier(Self::Sandbox)?, 0]),
+            Self::Workspace { .. } | Self::Credential => Ok([barrier(Self::Sandbox)?, 0]),
             Self::AgentSlot { workspace, .. } => Ok([
                 barrier(Self::Sandbox)?,
                 barrier(Self::Workspace {
