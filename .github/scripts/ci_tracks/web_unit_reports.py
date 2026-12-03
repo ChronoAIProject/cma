@@ -6,6 +6,8 @@ from pathlib import Path
 SHARDS = (1, 2, 3, 4)
 CRITICAL_SOURCES = {"src/auth/context.tsx", "src/agent/transport/projection.ts"}
 METRICS = ("lines", "branches", "functions", "statements")
+REPORT_JOBS = {f"Web units ({number}/4)": f"shard-{number}" for number in SHARDS}
+REPORT_JOBS["Web critical coverage"] = "coverage"
 
 
 def read_json(folder, name):
@@ -36,16 +38,42 @@ def read_test_files(folder, revision):
     return inventory((result["name"] for result in results), root), root
 
 
-def require_reports(folder, attempt, revision):
-    prefix = f"web-unit-report-{attempt}-"
-    covered_folder = folder / f"{prefix}coverage"
+def report_attempts(pages, run_id, current_attempt):
+    """Find the latest execution of each job, including jobs retained on a rerun."""
+    latest = {}
+    seen = set()
+    for page in pages:
+        for job in page["jobs"]:
+            name = job["name"].rsplit(" / ", 1)[-1]
+            if name not in REPORT_JOBS:
+                continue
+            attempt = job["run_attempt"]
+            if (job["run_id"] != run_id or type(attempt) is not int
+                    or not 1 <= attempt <= current_attempt or (name, attempt) in seen):
+                raise ValueError(f"Unexpected Web job execution for {name}")
+            seen.add((name, attempt))
+            if name not in latest or latest[name]["run_attempt"] < attempt:
+                latest[name] = job
+
+    attempts = {}
+    for name, receipt in REPORT_JOBS.items():
+        job = latest.get(name)
+        if job is None or job["status"] != "completed" or job["conclusion"] != "success":
+            raise ValueError(f"Latest execution of {name} did not succeed")
+        attempts[receipt] = job["run_attempt"]
+    return attempts
+
+
+def require_reports(folder, attempts, revision):
+    covered_folder = folder / f"web-unit-report-{attempts['coverage']}-coverage"
     covered_files, coverage_root = read_test_files(covered_folder, revision)
     expected_files = inventory(
         (item["file"] for item in read_json(covered_folder, "discovery.json")), coverage_root,
     )
     seen = set()
     for number in SHARDS:
-        files, _ = read_test_files(folder / f"{prefix}shard-{number}", revision)
+        shard = f"shard-{number}"
+        files, _ = read_test_files(folder / f"web-unit-report-{attempts[shard]}-{shard}", revision)
         if seen & files:
             raise ValueError(f"Web unit shard {number} repeats files from another shard")
         seen.update(files)

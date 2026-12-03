@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import web_result
-from web_unit_reports import CRITICAL_SOURCES, METRICS
+from web_unit_reports import CRITICAL_SOURCES, METRICS, REPORT_JOBS
 
 
 def needs(**overrides):
@@ -56,8 +56,10 @@ class WebResultTests(unittest.TestCase):
         for case, payload, exit_code, message in cases:
             with self.subTest(case=case):
                 output = StringIO()
-                with (patch.dict(os.environ, {"NEEDS": payload, "WEB_UNIT_REPORTS": "/reports",
-                                              "WEB_UNIT_ATTEMPT": "1", "GITHUB_SHA": "revision"}),
+                with (patch.dict(os.environ, {"NEEDS": payload, "RUNNER_TEMP": "/reports",
+                                              "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+                                              "GITHUB_SHA": "revision"}),
+                      patch.object(web_result, "read_json"), patch.object(web_result, "report_attempts"),
                       patch.object(web_result, "require_reports", return_value=4), redirect_stdout(output)):
                     self.assertEqual(web_result.main(), exit_code)
                 diagnostic = output.getvalue()
@@ -72,7 +74,10 @@ class WebReportTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.folder = Path(directory.name)
+        self.temp = Path(directory.name)
+        self.folder = self.temp / "web-unit-reports"
+        self.folder.mkdir()
+        self.jobs = [self.job(name) for name in REPORT_JOBS]
         self.root = self.folder / "workspace" / "web"
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
         self.coverage_folder = self.receipt("coverage", self.files[0])
@@ -89,8 +94,12 @@ class WebReportTests(unittest.TestCase):
     def write(self, path, value):
         path.write_text(json.dumps(value), encoding="utf-8")
 
-    def receipt(self, name, file):
-        folder = self.folder / f"web-unit-report-1-{name}"
+    def job(self, name, attempt=1, conclusion="success"):
+        return {"name": f"Web checks / {name}", "run_id": 123, "run_attempt": attempt,
+                "status": "completed", "conclusion": conclusion}
+
+    def receipt(self, name, file, attempt=1):
+        folder = self.folder / f"web-unit-report-{attempt}-{name}"
         folder.mkdir(exist_ok=True)
         self.write(folder / "environment.json", {"root": str(self.root), "revision": "revision"})
         self.write(folder / "tests.json", {
@@ -100,8 +109,9 @@ class WebReportTests(unittest.TestCase):
         })
         return folder
 
-    def check(self):
-        return web_result.require_reports(self.folder, "1", "revision")
+    def check(self, attempt=1):
+        attempts = web_result.report_attempts([{"jobs": self.jobs}], 123, attempt)
+        return web_result.require_reports(self.folder, attempts, "revision")
 
     def test_disjoint_discovery_and_coverage_pass(self):
         self.assertEqual(self.check(), 4)
@@ -109,11 +119,38 @@ class WebReportTests(unittest.TestCase):
     def test_missing_shard_fails_even_when_matrix_reports_success(self):
         (self.folder / "web-unit-report-1-shard-4" / "tests.json").unlink()
         output = StringIO()
-        with (patch.dict(os.environ, {"NEEDS": json.dumps(needs()), "WEB_UNIT_REPORTS": str(self.folder),
-                                      "WEB_UNIT_ATTEMPT": "1", "GITHUB_SHA": "revision"}),
+        self.write(self.temp / "web-unit-jobs.json", [{"jobs": self.jobs}])
+        with (patch.dict(os.environ, {"NEEDS": json.dumps(needs()), "RUNNER_TEMP": str(self.temp),
+                                      "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+                                      "GITHUB_SHA": "revision"}),
               redirect_stdout(output)):
             self.assertEqual(web_result.main(), 1)
         self.assertIn("Web reports incomplete", output.getvalue())
+
+    def test_browser_only_rerun_retains_successful_unit_reports(self):
+        self.jobs.append(self.job("Web browser: harness and journeys", attempt=2))
+        self.assertEqual(self.check(attempt=2), 4)
+
+    def test_single_shard_rerun_requires_its_new_report(self):
+        self.jobs.insert(0, self.job("Web units (4/4)", attempt=2))
+        with self.assertRaisesRegex(FileNotFoundError, "web-unit-report-2-shard-4"):
+            self.check(attempt=2)
+        self.receipt("shard-4", self.files[3], attempt=2)
+        self.assertEqual(self.check(attempt=2), 4)
+
+    def test_latest_failed_cancelled_or_skipped_shard_rejects_older_success(self):
+        for conclusion in ("failure", "cancelled", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                rerun = self.job("Web units (4/4)", attempt=2, conclusion=conclusion)
+                self.jobs.append(rerun)
+                with self.assertRaisesRegex(ValueError, r"Web units \(4/4\) did not succeed"):
+                    self.check(attempt=2)
+                self.jobs.remove(rerun)
+
+    def test_missing_job_is_rejected_even_with_a_report(self):
+        self.jobs.pop()
+        with self.assertRaisesRegex(ValueError, "Web critical coverage did not succeed"):
+            self.check()
 
     def test_overlapping_or_incomplete_shards_fail(self):
         self.receipt("shard-4", self.files[0])

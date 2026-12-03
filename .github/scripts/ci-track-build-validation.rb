@@ -120,13 +120,15 @@ def check_web_result(documents)
     'name' => 'Download Web unit and coverage reports',
     'timeout-minutes' => 2,
     'env' => {'GH_TOKEN' => '${{ github.token }}'},
-    'run' => 'gh run download "$GITHUB_RUN_ID" --pattern "web-unit-report-$GITHUB_RUN_ATTEMPT-*" --dir "$RUNNER_TEMP/web-unit-reports"'
+    'run' => <<~BASH
+      gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-unit-jobs.json"
+      gh run download "$GITHUB_RUN_ID" --pattern 'web-unit-report-*' --dir "$RUNNER_TEMP/web-unit-reports"
+    BASH
   }
   gate = {
     'name' => 'Require every Web job to succeed',
     'if' => 'always()',
-    'env' => {'NEEDS' => '${{ toJSON(needs) }}', 'WEB_UNIT_REPORTS' => '${{ runner.temp }}/web-unit-reports',
-      'WEB_UNIT_ATTEMPT' => '${{ github.run_attempt }}'},
+    'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
     'run' => 'python3 -B .github/scripts/ci_tracks/web_result.py'
   }
   require_check(result.fetch('steps') == [all.fetch('web').fetch('steps').first, downloads, gate] &&
