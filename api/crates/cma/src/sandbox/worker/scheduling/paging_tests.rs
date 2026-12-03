@@ -59,7 +59,9 @@ impl ScopedSandboxOperations for Pages {
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         now: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
+        assert!(expected_operation.is_none());
         if let Some(expected) = self.expected_now {
             assert_eq!(now, expected);
         }

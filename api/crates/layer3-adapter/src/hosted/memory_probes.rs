@@ -5,6 +5,16 @@ use crate::wire::{RequestFrame, WireFailure, WireOperation};
 use crate::{AdapterError, AgentSlot, ConversationUpdate, RuntimeHandle};
 
 impl InMemoryHostedBackend {
+    /// Enable recording of applied RestoreAndReopen effects and read the history so far.
+    #[doc(hidden)]
+    pub fn applied_reopen_effects(&self) -> Vec<(String, crate::wire::v4::RuntimeIdentity)> {
+        self.applied_reopens
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .clone()
+    }
+
     /// Route a fixture attachment from its provider handle to its in-memory Pod.
     #[doc(hidden)]
     pub async fn with_routed_attachment<T>(

@@ -71,6 +71,14 @@ pub(super) async fn runtime_loss_image(
 
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for MongoSandboxStore {
+    async fn recover_lost_revive(
+        &self,
+        sandbox: &Sandbox,
+        scope: &WorkScope<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        self.admit_after_lost_revive(sandbox, scope).await
+    }
+
     async fn reconciliation_sandbox(
         &self,
         id: &layer2_core::SandboxId,

@@ -12,6 +12,20 @@ pub(in crate::store) fn key(byte: u8) -> AuthEncryptionKey {
         .unwrap()
 }
 
+impl MongoAgentAccessToolSource {
+    pub(in crate::store) async fn setup_fixture_bearer(
+        &self,
+        agent: &AgentId,
+        runtime: &RuntimeHandle,
+    ) -> String {
+        let snapshot = self.store.agent_provenance_snapshot(agent).await.unwrap();
+        let scope = validation::scope(&snapshot, runtime)
+            .unwrap_or_else(|_| panic!("the fixture Agent must have the published runtime scope"));
+        self.capability(&scope)
+            .unwrap_or_else(|_| panic!("the fixture must derive its enrolled capability"))
+    }
+}
+
 fn snapshot() -> AgentProvenanceSnapshot {
     let mut sandbox = fixtures::sandbox("access");
     sandbox.runtime = Some(RuntimeBinding {

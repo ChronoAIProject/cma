@@ -48,6 +48,7 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         now: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError>;
 
     async fn execute_claimed(
@@ -114,8 +115,10 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         _: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        self.claim_operation(routing, scope, candidate).await
+        self.claim_operation(routing, scope, candidate, expected_operation)
+            .await
     }
 
     async fn execute_claimed(
@@ -150,18 +153,18 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
 }
 
 impl SandboxWorker {
-    #[cfg(test)]
-    pub(super) async fn run_fixture_operation(
+    pub(in crate::sandbox) async fn run_scoped_operation(
         &self,
         id: &SandboxId,
         routing: &DispatchRouting,
         now: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<bool, SandboxStoreError> {
         let work = self
             .scoped_operations
             .get()
             .ok_or(SandboxStoreError::InvalidTransaction(
-                "Sandbox fixture operations are unregistered",
+                "Sandbox scoped operations are unregistered",
             ))?;
         let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
             return Ok(false);
@@ -178,7 +181,10 @@ impl SandboxWorker {
         let Some(_slot) = self.scoped_inflight.reserve(id) else {
             return Ok(false);
         };
-        let Some(claim) = work.claim_in(routing, &scope, &candidate, now).await? else {
+        let Some(claim) = work
+            .claim_in(routing, &scope, &candidate, now, expected_operation)
+            .await?
+        else {
             return Ok(false);
         };
         if claim.context.sandbox_id != *id
@@ -189,6 +195,13 @@ impl SandboxWorker {
             ));
         }
         if !placement_accepts(routing, &candidate) {
+            return Ok(false);
+        }
+        if expected_operation.is_some_and(|expected| {
+            claim.context.lease.op_id != expected
+                || claim.context.lease.phase
+                    != layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
+        }) {
             return Ok(false);
         }
         super::diagnostics::executing();
@@ -325,7 +338,7 @@ impl SandboxWorker {
                     return first_error.map_or(Ok(completed), Err);
                 };
                 let claim = match work
-                    .claim_in(routing, &current_scope, &candidate, now)
+                    .claim_in(routing, &current_scope, &candidate, now, None)
                     .await
                 {
                     Ok(Some(claim)) => claim,

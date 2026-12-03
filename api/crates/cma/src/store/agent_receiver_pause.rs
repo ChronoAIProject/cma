@@ -2,12 +2,41 @@ use super::{sandboxes::read_sandbox, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
-use layer3_adapter::owner_protocol::{ReceiverPauseLookup, ReceiverSettlementFailure};
+use layer3_adapter::owner_protocol::{
+    ReceiverPauseLookup, ReceiverReplacement, ReceiverSettlementFailure,
+};
+use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[cfg(test)]
+#[path = "agent_receiver_replacement_tests.rs"]
+mod replacement_tests;
+
+pub(super) fn retain_revive_predecessor(
+    fields: &mut Document,
+    current: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Result<(), super::sandbox_transactions::ApplyError> {
+    use super::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let source = current
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let corrupt = |detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail));
+    fields.insert("op_revive_receiver_predecessor", doc! {
+        "operation_id": &lease.op_id,
+        "write_fence": super::sandbox_mongo::signed(lease.op_fence, "Revive receiver write fence").map_err(corrupt)?,
+        "binding": bson::serialize_to_document(source).map_err(|error| corrupt(error.to_string()))?,
+    });
+    Ok(())
+}
 
 pub(crate) fn pause_receipt_sha256(
     runtime: &RuntimeBinding,
@@ -40,6 +69,215 @@ impl ReceiverPauseLookup for MongoSandboxStore {
         let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
         Ok(committed_generation(&row, &sandbox, runtime))
     }
+
+    async fn committed_receiver_replacement(
+        &self,
+        sandbox_id: &str,
+        runtime: &RuntimeHandle,
+        predecessor_generation: u64,
+    ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure> {
+        let row = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": sandbox_id,
+                "status": {"$in": ["active", "retiring"]},
+                "record.runtime.runtime_id": runtime.as_str(),
+                "$or": [
+                    {"op_revive_receiver_predecessor": {"$exists": true}},
+                    {"op_image_update_result": {"$exists": true}},
+                ],
+            })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
+        Ok(replacement_lease(&row, &sandbox)
+            .and_then(|lease| committed_replacement(&row, &sandbox, &lease))
+            .filter(|(original, _)| {
+                original.runtime_id == runtime.as_str()
+                    && original.provision_generation == Some(predecessor_generation)
+            })
+            .map(|(_, successor)| successor))
+    }
+}
+
+fn committed_replacement(
+    row: &Document,
+    sandbox: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Option<(RuntimeBinding, ReceiverReplacement)> {
+    let terminal = row.get_document("op_terminal_result").ok()?;
+    if lease.phase != OpExecPhase::Executing
+        || row.get_str("op_committed_phase").ok()? != "executing"
+        || unsigned(terminal, "op_fence")? != lease.op_fence
+        || !valid_digest(terminal.get_str("sha256").ok()?)
+    {
+        return None;
+    }
+    let successor = sandbox.runtime.as_ref()?;
+    let successor_generation = successor.provision_generation?;
+    let (original, replacement) = match lease.op_kind {
+        MajorOpKind::ReviveSandbox => qualified_revive(row, lease, sandbox, successor)?,
+        MajorOpKind::UpdateSandboxImage => qualified_image_update(row, lease, sandbox, successor)?,
+        _ => return None,
+    };
+    let predecessor_generation = original.provision_generation?;
+    let original_boot = original
+        .boot_id
+        .as_deref()
+        .filter(|boot| !boot.is_empty())?;
+    let successor_boot = successor
+        .boot_id
+        .as_deref()
+        .filter(|boot| !boot.is_empty())?;
+    (predecessor_generation > 0
+        && successor.runtime_id == original.runtime_id
+        && successor_boot != original_boot
+        && successor_generation > predecessor_generation
+        && successor_generation == sandbox.lifecycle.runtime_generation_high_water)
+        .then_some((original, replacement))
+}
+
+fn qualified_revive(
+    row: &Document,
+    lease: &ActiveOpLease,
+    sandbox: &Sandbox,
+    successor: &RuntimeBinding,
+) -> Option<(RuntimeBinding, ReceiverReplacement)> {
+    let predecessor = row.get_document("op_revive_receiver_predecessor").ok()?;
+    let original: RuntimeBinding =
+        bson::deserialize_from_document(predecessor.get_document("binding").ok()?.clone()).ok()?;
+    let dispatch = row.get_document("op_revive_dispatch").ok()?;
+    if predecessor.get_str("operation_id").ok()? != lease.op_id
+        || unsigned(predecessor, "write_fence")? != lease.op_fence
+        || successor.runtime_version != original.runtime_version
+        || dispatch.get_str("runtime_id").ok()? != successor.runtime_id
+        || Some(dispatch.get_str("boot_id").ok()?) != successor.boot_id.as_deref()
+        || !valid_digest(row.get_str("op_revive_receipt_sha256").ok()?)
+        || !valid_digest(dispatch.get_str("payload_sha256").ok()?)
+    {
+        return None;
+    }
+    let identity = RuntimeIdentity {
+        sandbox_id: sandbox.id.as_str().to_owned(),
+        generation: successor.provision_generation?,
+        home_identity: dispatch.get_str("home_identity").ok()?.to_owned(),
+        boot_id: successor.boot_id.clone()?,
+    };
+    Some((original, ReceiverReplacement::Revive(identity)))
+}
+
+fn qualified_image_update(
+    row: &Document,
+    lease: &ActiveOpLease,
+    sandbox: &Sandbox,
+    successor: &RuntimeBinding,
+) -> Option<(RuntimeBinding, ReceiverReplacement)> {
+    use super::sandbox_transactions::atomic_update::ImageUpdateTarget;
+
+    let target: ImageUpdateTarget =
+        bson::deserialize_from_document(row.get_document("op_image_update_target").ok()?.clone())
+            .ok()?;
+    let result = row.get_document("op_image_update_result").ok()?;
+    let generation = successor.provision_generation?;
+    let boot_id = successor.boot_id.as_ref()?;
+    if target.operation_id != lease.op_id
+        || target.origin_fence != lease.originating_fence()
+        || target.generation != generation
+        || target.target_image != successor.runtime_version
+        || result.get_str("operation_id").ok()? != lease.op_id
+        || result.get_str("request_id").ok()? != target.request_id
+        || unsigned(result, "origin_fence")? != target.origin_fence
+        || unsigned(result, "write_fence")? != lease.op_fence
+        || unsigned(result, "generation")? != generation
+        || result.get_str("runtime_id").ok()? != successor.runtime_id
+        || result.get_str("boot_id").ok()? != boot_id
+        || result.get_str("actual_image").ok()? != successor.runtime_version
+        || result.get_str("target_image").ok()? != target.target_image
+        || result.get_str("original_image").ok()? != target.original.runtime_version
+        || result.get_bool("rollback").ok()?
+        || !valid_digest(result.get_str("receipt_sha256").ok()?)
+    {
+        return None;
+    }
+    let home_identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()?
+        .attachment()?
+        .identity()
+        .ok()?;
+    let identity = RuntimeIdentity {
+        sandbox_id: sandbox.id.as_str().to_owned(),
+        generation,
+        home_identity,
+        boot_id: boot_id.clone(),
+    };
+    Some((target.original, ReceiverReplacement::ImageUpdate(identity)))
+}
+
+fn replacement_lease(row: &Document, sandbox: &Sandbox) -> Option<ActiveOpLease> {
+    let current = sandbox.operation_lease()?;
+    match sandbox.status {
+        SandboxStatus::Active => Some(current.clone()),
+        SandboxStatus::Retiring => {
+            let seal = super::sandbox_transactions::atomic_retire::Seal::read(
+                row,
+                &sandbox.id,
+                &sandbox.owner,
+                current,
+            )
+            .ok()?;
+            let proof: RetirementReplacement = bson::deserialize_from_document(
+                row.get_document("retirement_seal")
+                    .ok()?
+                    .get_document("preceding_replacement")
+                    .ok()?
+                    .clone(),
+            )
+            .ok()?;
+            (proof.retire_op_id == seal.receipt.op_id
+                && proof.retire_fence == seal.receipt.op_fence
+                && proof.predecessor.op_id != seal.receipt.op_id
+                && proof.predecessor.op_fence < proof.retire_fence)
+                .then_some(proof.predecessor)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RetirementReplacement {
+    predecessor: ActiveOpLease,
+    retire_op_id: String,
+    retire_fence: u64,
+}
+
+impl RetirementReplacement {
+    pub(super) fn capture(
+        row: &Document,
+        sandbox: &Sandbox,
+        retire: &ActiveOpLease,
+    ) -> Option<Self> {
+        if sandbox.status != SandboxStatus::Active {
+            return None;
+        }
+        let predecessor = sandbox.operation_lease()?;
+        committed_replacement(row, sandbox, predecessor)?;
+        Some(Self {
+            predecessor: predecessor.clone(),
+            retire_op_id: retire.op_id.clone(),
+            retire_fence: retire.op_fence,
+        })
+    }
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
@@ -108,8 +346,7 @@ fn committed_pause<'a>(
     }
     let terminal = row.get_document("op_terminal_result").ok()?;
     let terminal_sha256 = terminal.get_str("sha256").ok()?;
-    if terminal_sha256.len() != 64 || !terminal_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if !valid_digest(terminal_sha256) {
         return None;
     }
     Some((

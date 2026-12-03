@@ -1,12 +1,27 @@
 //! Ownership collection startup and qualification client construction.
 
-use layer2_core::agent_ownership::OwnershipError;
 #[cfg(feature = "qualification-hooks")]
 use layer2_core::agent_ownership::OwnershipStore;
-use mongodb::{bson::doc, Client, Database};
+use layer2_core::agent_ownership::{OwnershipError, WorkScope};
+use mongodb::{
+    bson::{doc, Document},
+    Client, Database,
+};
 
 use super::{failure, unavailable, MongoAgentOwnership, MEMBERS, OWNERS};
 use crate::store::durability::majority_collection;
+
+pub(crate) fn active_member(scope: &WorkScope<'_>) -> Document {
+    doc! {
+        "_id": scope.member_instance_id,
+        "protocol": i64::from(scope.protocol),
+        "draining": false,
+        "$expr": { "$and": [
+            { "$eq": [{ "$type": "$expires_at" }, "date"] },
+            { "$gt": ["$expires_at", "$$NOW"] },
+        ] },
+    }
+}
 
 impl MongoAgentOwnership {
     #[cfg(test)]
