@@ -30,7 +30,7 @@ function protectUnrelatedEditor() {
 
 it('advances on Enter in a field, keeps invalid indexed rows focused, and retries after editing', async () => {
   const fixture = publisherFixture();
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   render(
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
   );
@@ -68,7 +68,7 @@ it('advances on Enter in a field, keeps invalid indexed rows focused, and retrie
 it('confirms a same-route new Trigger before discarding the local draft', async () => {
   protectUnrelatedEditor();
   const fixture = publisherFixture();
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   render(
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
   );
@@ -90,7 +90,7 @@ it('confirms a same-route new Trigger before discarding the local draft', async 
 it('releases the saved Trigger’s guard while other drafts still require confirmation', async () => {
   protectUnrelatedEditor();
   const fixture = publisherFixture();
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   const navigate = vi.fn();
   render(
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />,
@@ -118,7 +118,7 @@ it('reuses the original create request after reloading an unconfirmed draft', as
     committed.set(idempotencyKey, document);
     throw new TypeError('Response lost after creation');
   });
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   const page = () => (
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />
   );
@@ -148,7 +148,7 @@ it('keeps the draft editable when a create is refused and permits a new request'
   const fixture = publisherFixture();
   const create = vi.spyOn(fixture.client.triggers, 'create');
   create.mockRejectedValueOnce(new ApiError(422, 'Creation refused'));
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   render(
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
   );
@@ -182,7 +182,7 @@ it('blocks creation when tab storage cannot retain the request', async () => {
     setItem.call(this, key, value);
   });
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const actor = userEvent.setup();
+  const actor = userEvent.setup({ delay: null });
   render(
     <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
   );
