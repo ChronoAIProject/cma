@@ -9,7 +9,8 @@ export function verifyAttempt(test, description) {
 
 export function verifyBrowserReport(report, { root, config, run = false, data }) {
   assert.equal(report.config.configFile, resolve(root, config), 'Wrong browser config');
-  assert.equal(report.config.workers, 1, 'Use a single browser worker');
+  const workers = config === 'e2e/ui-primitives.config.ts' ? 2 : 1;
+  assert.equal(report.config.workers, workers, `Unexpected browser worker count for ${config}`);
   assert.equal(report.config.forbidOnly, true, 'Forbid focused browser tests');
   for (const project of report.config.projects) {
     assert.equal(project.retries, 0, `Retries enabled for ${project.name}`);

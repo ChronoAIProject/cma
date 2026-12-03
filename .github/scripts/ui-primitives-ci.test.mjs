@@ -73,6 +73,10 @@ test("Web CI executes each registered config and its inventory check", () => {
     const { report, status } = browserReport(config, false);
     assert.equal(status, 0);
     verifyBrowserReport(report, { root, config });
+    if (config === "e2e/ui-primitives.config.ts") {
+      assert.equal(report.config.workers, 2);
+      assert.equal(report.config.fullyParallel, true);
+    }
   }
 });
 
