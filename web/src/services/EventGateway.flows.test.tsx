@@ -219,16 +219,29 @@ it('retains an uncertain edit while switching channels and retries the original 
   vi.stubGlobal('EventSource', undefined);
   const view = await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
   const channels = within(screen.getByRole('region', { name: 'Channels' }));
-  const details = (name: string) => within(screen.getByRole('region', { name: `${name} details` }));
+  const details = (name: string) =>
+    within(screen.getByLabelText(`${name} details`, { selector: 'section' }));
+  // Resolve the one intended native control before computing its accessibility.
+  // Named role queries compute names for every button in a retained inspector.
+  function editorAction(dialog: HTMLElement, name: string) {
+    const button = within(dialog).getByText(name, { exact: true, selector: 'button' });
+    expect(button).toBeVisible();
+    expect(button).toHaveAccessibleName(name);
+    expect(isInaccessible(button)).toBe(false);
+    expect(button.closest('[inert]')).toBeNull();
+    return button;
+  }
   function openSettings(name: string) {
     fireEvent.click(channels.getByRole('button', { name: new RegExp(`^${name}`) }));
     const map = within(details(name).getByRole('region', { name: 'Delivery map' }));
-    fireEvent.click(map.getByRole('button', { name: new RegExp(`^Channel: ${name}`) }));
+    const node = map.getByLabelText(new RegExp(`^Channel: ${name},`), { selector: 'button' });
+    expect(node).toBeVisible();
+    fireEvent.click(node);
     return screen.getByRole('dialog', { name: 'Channel settings' });
   }
   const alphaDialog = openSettings('Alpha');
   const alphaSettings = within(alphaDialog);
-  const closeAlpha = alphaSettings.getByRole('button', { name: 'Close' });
+  const closeAlpha = alphaSettings.getByLabelText('Close', { selector: 'button' });
   enterChannelField('Channel name', 'Renamed Alpha', alphaDialog);
   const destination = { url: '/agents', state: null };
   const proceed = vi.fn();
@@ -240,12 +253,10 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(unsaved.closest('[inert], [hidden]')).toBeNull();
   fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
-  const reopenedAlpha = within(openSettings('Alpha'));
-  const saveAlpha = reopenedAlpha.getByRole('button', { name: 'Save channel' });
-  expect(saveAlpha).toBeVisible();
+  const reopenedAlpha = openSettings('Alpha');
+  const saveAlpha = editorAction(reopenedAlpha, 'Save channel');
   await clickAndSettle(saveAlpha);
-  const alphaRetry = reopenedAlpha.getByRole('button', { name: 'Retry same request' });
-  expect(alphaRetry).toBeVisible();
+  const alphaRetry = editorAction(reopenedAlpha, 'Retry same request');
   expect(alphaRetry).toBeEnabled();
   // The first request may have committed before its response was lost.
   // Refreshing its new version must preserve the original idempotent retry.
@@ -259,7 +270,7 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(isInaccessible(alphaRetry)).toBe(true);
   fireEvent.click(alphaRetry);
   expect(saves).toBe(1);
-  fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
+  fireEvent.click(betaSettings.getByLabelText('Close', { selector: 'button' }));
   expect(reloadBlocked()).toBe(true);
   act(() => requestNavigation(destination, proceed));
   const uncertain = screen.getByRole('dialog', { name: 'Leave before confirming the save?' });
@@ -268,9 +279,8 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(proceed).not.toHaveBeenCalled();
   const resumedDialog = openSettings('Renamed Alpha');
   const resumedSettings = within(resumedDialog);
-  const resumedRetry = resumedSettings.getByRole('button', { name: 'Retry same request' });
+  const resumedRetry = editorAction(resumedDialog, 'Retry same request');
   expect(resumedRetry).toBe(alphaRetry);
-  expect(resumedRetry).toBeVisible();
   await clickAndSettle(resumedRetry);
   expect(renamedHeading).toBeVisible();
   expect(renamedHeading).toHaveTextContent(/^Renamed Alpha$/);
@@ -282,8 +292,7 @@ it('retains an uncertain edit while switching channels and retries the original 
     expected_version: 7,
     name: 'Renamed Alpha',
   });
-  const restoredSave = resumedSettings.getByRole('button', { name: 'Save channel' });
-  expect(restoredSave).toBeVisible();
+  const restoredSave = editorAction(resumedDialog, 'Save channel');
   expect(restoredSave).toBeEnabled();
   expect(resumedSettings.getByText('Changes saved.')).toBeVisible();
   expect(reloadBlocked()).toBe(false);
