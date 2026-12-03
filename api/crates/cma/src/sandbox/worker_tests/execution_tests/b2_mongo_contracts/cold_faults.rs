@@ -430,7 +430,9 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     database.drop().await.unwrap();
 }
 
-pub(super) struct InstallationHome(pub(super) layer3_adapter::HomeVolumeAttachment);
+pub(in crate::sandbox::worker_tests::execution_tests) struct InstallationHome(
+    pub(in crate::sandbox::worker_tests::execution_tests) layer3_adapter::HomeVolumeAttachment,
+);
 
 #[async_trait::async_trait]
 impl layer3_adapter::HomeVolumeStore for InstallationHome {

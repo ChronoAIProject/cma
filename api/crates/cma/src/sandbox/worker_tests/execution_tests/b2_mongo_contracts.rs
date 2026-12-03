@@ -1,7 +1,7 @@
 use super::*;
-
 #[path = "b2_mongo_contracts/bootstrap.rs"]
 mod bootstrap;
+pub(super) use bootstrap::{exercise_bootstrap_policy_replay, Source};
 #[path = "b2_mongo_contracts/cold_faults.rs"]
 mod cold_faults;
 #[path = "b2_mongo_contracts/phase_c_identity.rs"]
@@ -16,7 +16,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof,
 };
 use crate::store::{MongoProfileStore, MongoSandboxStore};
-use cold_faults::InstallationHome;
+pub(super) use cold_faults::InstallationHome;
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::{doc, Document};
@@ -419,6 +419,9 @@ async fn lost_mint_reply_then_retire_closes_late_issuance() {
     rollback::lost_mint_reply_then_retire_closes_late_issuance().await;
 }
 
+#[path = "b2_mongo_contracts/k1_workspace.rs"]
+mod k1_workspace;
+pub(in crate::sandbox::worker_tests) use k1_workspace::active_workspace_policy_fixture;
 async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
