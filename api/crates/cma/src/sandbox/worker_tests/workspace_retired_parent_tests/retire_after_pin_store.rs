@@ -1,19 +1,23 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentDeleteRequest,
     AgentStopRequest, AgentStore, Page, PageRequest, SandboxLifecycleCommand,
     SandboxLifecycleCommandResult, SandboxStore, SandboxStoreError, SandboxTransaction,
-    SandboxTransactionStore, WorkLeaseGrant, WorkspaceStore, WorkspaceWorkerStore,
+    SandboxTransactionStore, WorkLeaseGrant, WorkspacePreparationCompletion, WorkspaceStore,
+    WorkspaceWorkerStore,
 };
-use layer2_core::sandbox::{Agent, InMemorySandboxStore, Sandbox, SandboxStatus, Workspace};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace};
 use layer2_core::{AgentId, SandboxId, SubjectId, WorkspaceId};
 
 /// Retires the parent immediately after pre-effect pin so a worker holding a
 /// pre-retirement `WorkAuthority::parent()` observes `Retiring` in `runtime()`.
 pub(super) struct RetireAfterPinStore {
-    pub(super) inner: Arc<InMemorySandboxStore>,
+    pub(super) inner: Arc<MongoSandboxStore>,
     pub(super) parent_id: SandboxId,
     pub(super) retire_once: AtomicBool,
 }
@@ -68,11 +72,17 @@ impl WorkspaceStore for RetireAfterPinStore {
             .save_workspace(expected_revision, workspace)
             .await?;
         if is_pin && self.retire_once.swap(false, Ordering::SeqCst) {
-            let mut parent = self.inner.get_sandbox(&self.parent_id).await?.unwrap();
-            let rev = parent.revision;
-            parent.status = SandboxStatus::Retiring;
-            parent.revision += 1;
-            self.inner.save_sandbox(rev, parent).await?;
+            let inner = self.inner.clone();
+            let parent_id = self.parent_id.clone();
+            tokio::spawn(async move {
+                let mut parent = inner.get_sandbox(&parent_id).await?.unwrap();
+                let rev = parent.revision;
+                parent.status = SandboxStatus::Retiring;
+                parent.revision += 1;
+                inner.save_sandbox(rev, parent).await
+            })
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))??;
         }
         Ok(())
     }
@@ -88,12 +98,152 @@ impl WorkspaceStore for RetireAfterPinStore {
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for RetireAfterPinStore {
+    async fn workspace_operation(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+        self.inner.workspace_operation(workspace).await
+    }
+
+    async fn settle_offline_workspace_work(
+        &self,
+        workspace: &Workspace,
+        at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        self.inner
+            .settle_offline_workspace_work(workspace, at)
+            .await
+    }
+
+    async fn advance_workspace_removal_children(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        self.inner
+            .advance_workspace_removal_children(claimed, parent, lease, at)
+            .await
+    }
+
+    async fn fence_expired_workspace_effect(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner
+            .fence_expired_workspace_effect(claimed, lease)
+            .await
+    }
+
+    async fn pin_workspace_effect_target(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+        parent: &Sandbox,
+        removal_agents: &[Agent],
+    ) -> Result<(), SandboxStoreError> {
+        self.inner
+            .pin_workspace_effect_target(claimed, lease, parent, removal_agents)
+            .await
+    }
+
+    async fn publish_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        initialized: Workspace,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        self.inner
+            .publish_workspace_initialization(claimed, parent, lease, initialized, at)
+            .await
+    }
+
+    async fn publish_workspace_initialization_discard(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        self.inner
+            .publish_workspace_initialization_discard(claimed, parent, lease, at)
+            .await
+    }
+
+    async fn publish_workspace_removal(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        self.inner
+            .publish_workspace_removal(claimed, parent, lease, at)
+            .await
+    }
+
+    async fn due_workspace_work_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: &str,
+        after: Option<&ScopedCursor<(String, WorkspaceId)>>,
+        limit: u16,
+    ) -> Result<DuePage<Workspace, (String, WorkspaceId)>, SandboxStoreError> {
+        self.inner
+            .due_workspace_work_in(scope, now, after, limit)
+            .await
+    }
+
+    async fn claim_workspace_work_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<Workspace>,
+        now: String,
+        lease_expires_at: String,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        self.inner
+            .claim_workspace_work_in(scope, candidate, now, lease_expires_at)
+            .await
+    }
+
+    async fn scope_workspace_publication<'a>(
+        &'a self,
+        work: std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<bool, SandboxStoreError>> + Send + 'a>,
+        >,
+    ) -> Result<bool, SandboxStoreError> {
+        self.inner.scope_workspace_publication(work).await
+    }
+
+    async fn prepared_workspace_completion(
+        &self,
+        sandbox: &Sandbox,
+        workspace: &Workspace,
+    ) -> Result<Option<WorkspacePreparationCompletion>, SandboxStoreError> {
+        self.inner
+            .prepared_workspace_completion(sandbox, workspace)
+            .await
+    }
+
     async fn due_workspace_work(
         &self,
         now: &str,
         limit: u16,
     ) -> Result<Vec<WorkspaceId>, SandboxStoreError> {
         self.inner.due_workspace_work(now, limit).await
+    }
+
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        after: Option<&(String, WorkspaceId)>,
+        limit: u16,
+    ) -> Result<(Vec<WorkspaceId>, Option<(String, WorkspaceId)>), SandboxStoreError> {
+        self.inner.due_workspace_work_after(now, after, limit).await
     }
 
     async fn claim_workspace_work(

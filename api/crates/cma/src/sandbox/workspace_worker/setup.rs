@@ -147,8 +147,11 @@ impl WorkspaceWorker {
             Ok(value) => value,
             Err(mut error) => {
                 // A previous dispatch may have staged or published the checkout.
-                // Runtime attachment errors carry no settlement evidence.
-                error.retryable = true;
+                // Runtime attachment errors carry no settlement evidence, except
+                // when the parent sandbox itself is already retiring or retired.
+                if error.class != "workspace_parent_retired" {
+                    error.retryable = true;
+                }
                 return self
                     .handle_failure(
                         workspace,
