@@ -67,10 +67,27 @@ for (const width of [390, 1600]) {
       await expect(destination).toBeVisible();
       if (width === 390) {
         await expect(destination).toBeFocused();
-        await toggle.press('Enter');
-        await expect(tree).toBeVisible();
+        const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+        const refresh = drawer.getByRole('button', { name: 'Refresh channels', exact: true });
+        const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+        const focusChannelRow = async () => {
+          await toggle.press('Enter');
+          await expect(drawer).toBeVisible();
+          await refresh.press('Tab');
+          await expect(tree.locator(':focus')).toHaveAttribute('role', 'treeitem');
+          await page.keyboard.press('Home');
+          await page.keyboard.press('ArrowDown');
+          await expect(second).toBeFocused();
+        };
+        await focusChannelRow();
         await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
         await expect(toggle).toBeFocused();
+        await focusChannelRow();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Tab');
+        await expect(drawer).toBeHidden();
+        await expect(breadcrumb.getByRole('link', { name: 'Channels', exact: true })).toBeFocused();
         await toggle.press('Enter');
       } else {
         await expect(second).toBeFocused();
