@@ -16,8 +16,6 @@ use std::{collections::BTreeSet, env::VarError};
 
 pub const CMAEG_NON_HUMAN_PROVIDERS: &str = "CMAEG_NON_HUMAN_PROVIDERS";
 pub const CMAEG_ROUTED_CHANNEL_RECORDS: &str = "CMAEG_ROUTED_CHANNEL_RECORDS";
-pub const CMAEG_ROUTED_RECOVERY_ENABLED: &str = "CMAEG_ROUTED_RECOVERY_ENABLED";
-pub const CMAEG_ROUTED_ADMISSION_ENABLED: &str = "CMAEG_ROUTED_ADMISSION_ENABLED";
 
 /// The one provider whose agents are known to answer custom events and
 /// hand-offs.
@@ -30,27 +28,19 @@ const MAX_NON_HUMAN_PROVIDERS: usize = 8;
 /// registry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoutingConfig {
-    /// Keep enabled while any durably admitted target still needs recovery.
-    pub recovery_enabled: bool,
     pub preparation_acknowledgement_enabled: bool,
     /// Pace historical work in the recovery scanner without partition leases.
     pub legacy_recovery_pacing_enabled: bool,
     /// Collect bounded first-write observations for routed events.
     pub provider_start_measurement_enabled: bool,
     pub external_outcome_observation_enabled: bool,
-    /// Reader-first writer gate for immutable self-service Custom selection.
-    pub custom_durable_execution_enabled: bool,
     /// Keep the generation reader active after any binding migrates.
     pub binding_preparation_enabled: bool,
     /// Only newly admitted ordinary events can capture replacement opt-in.
     pub binding_replacement_bindings: BTreeSet<String>,
-    /// Reader-first gate for new native reply-context snapshots.
-    pub quoted_context_enabled: bool,
     /// Writer gate; the optional indexed reader keeps existing obligations alive.
     pub media_continuations_enabled: bool,
     pub accepted_answer_receipts_enabled: bool,
-    /// Pauses new routed admissions without abandoning accepted work or retries.
-    pub admission_enabled: bool,
     /// Explicit rollout selection; an empty set preserves all legacy ingress.
     pub execution_records: BTreeSet<String>,
     /// Provider slugs whose agents answer non-human actors (custom events,
@@ -72,7 +62,6 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         }
     };
     let config = RoutingConfig {
-        custom_durable_execution_enabled: write_flag("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED")?,
         binding_preparation_enabled: write_flag("CMAEG_BINDING_PREPARATION_ENABLED")?,
         binding_replacement_bindings: binding_replacements(
             capture::protected(&registry::CMAEG_BINDING_REPLACEMENT_BINDINGS)
@@ -85,10 +74,8 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
                 })?
                 .as_deref(),
         )?,
-        quoted_context_enabled: write_flag("CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED")?,
         media_continuations_enabled: write_flag("CMAEG_MEDIA_CONTINUATIONS_ENABLED")?,
         accepted_answer_receipts_enabled: write_flag("CMAEG_ACCEPTED_ANSWER_RECEIPTS_ENABLED")?,
-        recovery_enabled: write_flag(CMAEG_ROUTED_RECOVERY_ENABLED)?,
         preparation_acknowledgement_enabled: write_flag(
             "CMAEG_ROUTED_PREPARATION_ACKNOWLEDGEMENT_ENABLED",
         )?,
@@ -97,7 +84,6 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         external_outcome_observation_enabled: write_flag(
             "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
         )?,
-        admission_enabled: write_flag(CMAEG_ROUTED_ADMISSION_ENABLED)?,
         execution_records: execution_records(
             capture::protected(&registry::CMAEG_ROUTED_CHANNEL_RECORDS)
                 .map(Some)

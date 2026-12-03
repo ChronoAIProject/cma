@@ -2,48 +2,30 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn accepted_answer_receipts_default_off_and_require_routed_recovery() {
+fn accepted_answer_receipts_default_off() {
     let mut config = RoutingConfig::default();
     assert!(!config.accepted_answer_receipts_enabled);
     config.accepted_answer_receipts_enabled = true;
-    assert!(config.validate().is_err());
-    config.recovery_enabled = true;
     assert!(config.validate().is_ok());
 }
 
 #[test]
-fn legacy_recovery_pacing_is_opt_in_and_requires_recovery() {
+fn legacy_recovery_pacing_is_opt_in() {
     let mut config = RoutingConfig::default();
     assert!(!config.legacy_recovery_pacing_enabled);
     config.legacy_recovery_pacing_enabled = true;
-    assert!(config.validate().is_err());
-    config.recovery_enabled = true;
     assert!(config.validate().is_ok());
 }
 
 #[test]
-fn provider_start_measurement_requires_the_durable_reader() {
+fn provider_start_measurement_defaults_off() {
     let config = RoutingConfig::default();
     assert!(!config.provider_start_measurement_enabled);
-    let mut enabled = RoutingConfig {
+    let enabled = RoutingConfig {
         provider_start_measurement_enabled: true,
         ..config
     };
-    assert!(enabled.validate().is_err());
-    enabled.recovery_enabled = true;
     assert!(enabled.validate().is_ok());
-}
-
-#[test]
-fn self_service_custom_writer_requires_durable_reader() {
-    let mut config = RoutingConfig::default();
-    assert!(!config.custom_durable_execution_enabled);
-    config.custom_durable_execution_enabled = true;
-    assert!(config.validate().is_err());
-    config.recovery_enabled = true;
-    assert!(config.validate().is_ok());
-    config.custom_durable_execution_enabled = false;
-    assert!(config.validate().is_ok());
 }
 
 #[test]
@@ -61,30 +43,9 @@ fn replacement_selection_is_explicit_and_can_stop_without_disabling_generation_r
     config
         .binding_replacement_bindings
         .insert("binding_one".into());
-    assert!(config.validate().is_err());
-    config.recovery_enabled = true;
     config.binding_preparation_enabled = true;
     assert!(config.validate().is_ok());
     config.binding_replacement_bindings.clear();
-    assert!(config.validate().is_ok());
-}
-
-#[test]
-fn admission_requires_recovery_but_recovery_can_continue_after_admission_stops() {
-    let mut config = RoutingConfig::default();
-    assert!(!config.quoted_context_enabled);
-    config.quoted_context_enabled = true;
-    assert!(config.validate().is_err());
-    config.quoted_context_enabled = false;
-    assert!(config.validate().is_ok());
-    config.admission_enabled = true;
-    assert!(config.validate().is_err());
-    config.admission_enabled = false;
-    config.execution_records.insert("retained-channel".into());
-    assert!(config.validate().is_err());
-    config.recovery_enabled = true;
-    assert!(config.validate().is_ok());
-    config.admission_enabled = true;
     assert!(config.validate().is_ok());
 }
 

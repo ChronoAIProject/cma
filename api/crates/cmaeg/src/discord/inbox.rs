@@ -78,7 +78,10 @@ impl DurableJournal {
                     serde_json::to_value(projection).map_err(|_| GatewayError::Protocol)?;
             }
         }
-        if component.is_none() && self.api.quoted_context {
+        let project_quote = component.is_none();
+        #[cfg(test)]
+        let project_quote = project_quote && !self.api.legacy_quote_writer;
+        if project_quote {
             if let Some(Ok(super::normalize::Normalized::Activity(activity))) = &normalized {
                 let snapshot = crate::ingress::quoted_context::Snapshot {
                     version: 1,

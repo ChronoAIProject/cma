@@ -412,19 +412,15 @@ shape.
 A graduated gate that startup validation ties to another gate defaults on only
 while that prerequisite is effectively on:
 
-- `CMAEG_ROUTED_ADMISSION_ENABLED`, `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`,
-  `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED` and `CMAEG_NATIVE_DISCORD_ENABLED`
-  follow `CMAEG_ROUTED_RECOVERY_ENABLED`.
 - `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`,
   `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED` and
-  `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED` follow both
-  `CMAEG_NATIVE_DISCORD_ENABLED` and `CMAEG_ROUTED_RECOVERY_ENABLED`.
+  `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED` follow
+  `CMAEG_NATIVE_DISCORD_ENABLED`.
 
 Setting a prerequisite to `false` therefore also turns off its unset dependents
 instead of failing startup. An explicit `true` on a dependent is validated as
 before. The graduated gates are:
 
-- `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`
 - `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`
 - `CMAEG_NATIVE_DISCORD_ENABLED`
 - `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
@@ -433,7 +429,6 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
 - `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
-- `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED`
 - `CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED`
@@ -461,8 +456,6 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
 - `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED`
-- `CMAEG_ROUTED_ADMISSION_ENABLED`
-- `CMAEG_ROUTED_RECOVERY_ENABLED`
 - `CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED`
 - `CMAEG_THREAD_CONTRACT_WRITES_ENABLED`
 
@@ -715,10 +708,10 @@ and the retained creation fingerprint, it had before the setting existed.
 A create request may set the optional boolean `durable_custom_execution` to
 `true` to select durable execution for authenticated Custom events. Absent or
 `false` MUST retain the legacy wire shape and creation fingerprint. The write
-requires `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`, routed recovery/admission,
-routing authoring, a Custom source and providers configured for response replay.
+requires durable routed storage, routing authoring, a Custom source and
+providers configured for response replay.
 Discovery exposes `relay_authoring.custom_durable_execution_enabled` plus
-`response_recovery_providers`; these advertise configuration, not live health.
+`response_recovery_providers`, which describe the configured capability.
 `relay_authoring.routed_custom_sync_enabled` advertises the configured replica
 delivery capability for new routed Custom event streams.
 The saved definition carries the immutable marker and default-only routing in
@@ -2245,11 +2238,9 @@ It is untrusted reference data in provider input and authenticated event context
 The recent Activity feed exposes only optional `quoted_context` availability,
 truncation and content-kind metadata, without quote text or parent IDs.
 
-The independent `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED` writer gate is a
-[graduated gate](#graduated-rollout-gates) and defaults to `true` while routed recovery is on. Compatible Gateway,
-provider, SDK and rollback readers preceded its graduation. Durable admissions and Discord inboxes pin their original quote
-projection so retries never upgrade legacy events or change accepted context
-when the gate changes. Exact source restrictions, field semantics and reader
+New eligible messages use quote projection version 1. Durable admissions and
+Discord inboxes pin their original projection so retries preserve legacy events
+and previously accepted context. Exact source restrictions, field semantics and reader
 requirements are defined by the native quoted-message contract (maintainer guidance).
 
 Messages of one platform media group, such as a Telegram album, share
