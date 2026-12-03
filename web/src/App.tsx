@@ -1,5 +1,6 @@
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
+import { Operations } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { BrandLoading } from './landing/LandingCharacter';
@@ -20,7 +21,7 @@ import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
 import './AppError.css';
-import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
 import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
@@ -326,6 +327,9 @@ function AgentApp({
   const client = useCmaClient();
   const creation = useCreationClient();
   const publicClient = usePublicClient();
+  useEffect(() => {
+    if (router.route.kind === 'operations' && state.status === 'checking') Operations.preload();
+  }, [router.route.kind, state.status]);
   const [request, setRequest] = useState<{
     readonly owner: string;
     readonly value: CreationRequest;
