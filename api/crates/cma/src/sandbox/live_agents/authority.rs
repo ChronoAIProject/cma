@@ -184,9 +184,6 @@ impl LiveAgentRegistry {
                 recorder,
             },
         )?;
-        if let Some(replaced) = state.entries.remove(&attachment.agent_id) {
-            replaced.task.abort();
-        }
         Self::publish_locked(&mut state, &attachment)?;
         if recovering {
             let watermark = state
