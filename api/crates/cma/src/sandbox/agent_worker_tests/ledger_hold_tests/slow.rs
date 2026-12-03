@@ -68,10 +68,18 @@ async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
         assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
         assert_eq!(lease.phase, OpExecPhase::Executing);
         if kind == MajorOpKind::StartAgent {
-            assert!(ready_at >= began + delay);
+            let refused_at_ms = receiver
+                .delayed_mutation_refused_at_ms
+                .lock()
+                .unwrap()
+                .unwrap();
+            let ready_at_ms = DateTime::from_system_time(ready_at).timestamp_millis();
+            // The server time sample and elapsed duration are each truncated to milliseconds.
             assert!(
-                lease.lease_until_ms <= DateTime::from_system_time(ready_at).timestamp_millis()
+                ready_at_ms + 1 >= refused_at_ms + 250,
+                "startup retry at {ready_at_ms} must include the full delay after refusal at {refused_at_ms}"
             );
+            assert!(lease.lease_until_ms <= ready_at_ms);
         } else {
             // The persisted control clocks are rounded down to whole seconds.
             let completion = began + delay;
