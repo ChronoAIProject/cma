@@ -12,7 +12,7 @@ import { IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
 import { Sample, type Example } from './example';
 import { ActionExamples, RecipientExamples } from './asyncExamples';
 
-const buttonVariants: readonly ButtonVariant[] = ['ghost', 'outline', 'toolbar', 'danger'];
+const buttonVariants: readonly ButtonVariant[] = ['ghost', 'outline', 'danger'];
 const options = [
   { value: 'recent', label: 'Recent' },
   { value: 'name', label: 'Name' },
@@ -141,6 +141,11 @@ export const controlExamples: readonly Example[] = [
               {variant}
             </Button>
           ))}
+        </Sample>
+        <Sample state="Toolbar">
+          <div className="catalogue-toolbar">
+            <Button variant="toolbar">toolbar</Button>
+          </div>
         </Sample>
         <Sample state="Compact and icon-only">
           <Button size="sm" icon={<IconPlusOutline16 />}>

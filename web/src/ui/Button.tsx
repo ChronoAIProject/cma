@@ -7,8 +7,8 @@ import './Button.css';
  * A capsule, not a rectangle. The variants are fill families rather than
  * loudness levels: `primary` is the one action a surface exists for, `ghost`
  * is everything else and is the default, `outline` is the answer that is not
- * the primary one beside it, `toolbar` is a control sitting on chrome rather
- * than on a page, and `danger` is a tinted destructive action.
+ * the primary one beside it, `toolbar` is a control sitting on dark chrome,
+ * and `danger` is a tinted destructive action.
  *
  * Height lives on the control and every control is `box-sizing: border-box`,
  * because `outline` carries a 1px border and the others do not: under

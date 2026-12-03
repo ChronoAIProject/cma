@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectReadableText } from './themeContrast';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
@@ -48,6 +49,21 @@ for (const theme of ['light', 'dark'] as const) {
     expect(geometry.textLeft).toBeGreaterThanOrEqual(0);
     expect(geometry.textRight).toBeLessThanOrEqual(geometry.clientWidth);
     await expect(region.getByRole('columnheader')).toHaveCount(1);
+  });
+
+  test(`toolbar button has readable enabled text in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Button`);
+    const button = page.locator('#Button').getByRole('button', { name: 'toolbar', exact: true });
+    await expect(button).toBeEnabled();
+    await expectReadableText(button);
+    const restingFill = await button.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await button.hover();
+    await expect(button).not.toHaveCSS('background-color', restingFill);
+    await expectReadableText(button);
   });
 }
 
