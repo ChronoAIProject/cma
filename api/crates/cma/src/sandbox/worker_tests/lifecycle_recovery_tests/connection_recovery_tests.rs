@@ -214,6 +214,9 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
                 .count(),
             interruptions + 1
         );
+    } else {
+        let lease = admitted.in_flight_operation().unwrap();
+        wait_until(operation_available_at(lease)).await;
     }
     let restored = fixture
         .drive(&active.id, SandboxStatus::Active, &image)
