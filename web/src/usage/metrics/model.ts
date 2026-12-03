@@ -150,9 +150,10 @@ export function displayQuantity(
   );
 }
 export function metricValue(value: UsageMetricQuantity | null | undefined, metric: Metric): string {
-  return value == null
-    ? 'Unavailable'
-    : `${displayQuantity(value, metric === 'cpu' ? 1 : 2 ** 30)} ${metric === 'cpu' ? 'cores' : 'GiB'}`;
+  if (value == null) return 'Unavailable';
+  if (metric !== 'cpu') return `${displayQuantity(value, 2 ** 30)} GiB`;
+  const cores = displayQuantity(value);
+  return `${cores} ${cores === '1' ? 'core' : 'cores'}`;
 }
 export function metricTime(value: UsageMetricQuantity | null | undefined): string {
   if (value == null) return 'Not observed';

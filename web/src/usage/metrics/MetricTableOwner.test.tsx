@@ -5,6 +5,45 @@ import { expect, it, vi } from 'vitest';
 import { MetricTable } from './MetricTable';
 import { metricRow, metricsClient } from './testFixtures';
 
+it('labels one current CPU core in the Operations usage table', async () => {
+  const api = metricsClient(true);
+  api.sandboxes.mockResolvedValue({
+    report_id: 'report-one',
+    as_of: 1,
+    items: [0, 0.5, 1, 2].map((cpu_cores) => ({
+      ...metricRow,
+      sandbox_id: `sandbox-${cpu_cores}`,
+      allocation: { ...metricRow.allocation, cpu_cores },
+    })),
+    next: null,
+    total_count: 4,
+  });
+  render(
+    <MetricTable
+      api={api}
+      reportId="report-one"
+      sort="name"
+      order="asc"
+      admin
+      active
+      measured={false}
+      allocationMetric="cpu"
+      onAllocationMetricChange={vi.fn()}
+      onSort={vi.fn()}
+      onDetail={vi.fn()}
+      onFailure={vi.fn()}
+    />,
+  );
+  const table = within(await screen.findByRole('table', { name: 'Sandboxes and allocated usage' }));
+  await table.findByText('0 cores now');
+  expect(table.getAllByText(/cores? now$/).map((element) => element.textContent?.trim())).toEqual([
+    '0 cores now',
+    '0.5 cores now',
+    '1 core now',
+    '2 cores now',
+  ]);
+});
+
 it('keeps owner ranking and loaded totals while inventory pages and sorts change', async () => {
   const api = metricsClient(true);
   const props = {
