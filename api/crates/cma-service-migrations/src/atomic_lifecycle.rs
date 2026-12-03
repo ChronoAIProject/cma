@@ -18,6 +18,7 @@ mod schema;
 mod tests;
 
 mod wave_one;
+mod work_step;
 
 pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
 pub use revive_drain::{require_revive_predecessor_evidence, revive_drain_index, ReviveDrainError};
@@ -118,21 +119,44 @@ pub async fn apply(
     release.validate(runner.service)?;
     revive_drain::bootstrap(runner, &release).await?;
     revive_drain::enforce(&runner.db).await?;
+    let db = &runner.db;
+    if runner.completed(manifest).await? {
+        // An earlier completed apply published converged rows with the settled
+        // step. Remove it under a follow-up receipt; the completion stays intact.
+        if !inspect(runner, manifest).await? {
+            return Err("completed migration postcondition drift");
+        }
+        return runner
+            .prepare_after_completion(
+                manifest,
+                checksum,
+                release,
+                || work_step::ready(db),
+                || work_step::apply(db),
+            )
+            .await;
+    }
     runner
         .apply(
             manifest,
             checksum,
             release,
-            || inspect(runner, manifest),
+            || ready(runner, manifest),
             || async {
-                let db = &runner.db;
                 revive_drain::enforce(db).await?;
                 schema::register(db).await?;
                 if runner.completed(wave_one::MANIFEST).await? {
                     wave_one::apply(db).await?;
                 }
                 convergence::apply(db).await?;
-                backfill::apply(db).await
+                backfill::apply(db).await?;
+                // As after completion, rewrite the work state only once the
+                // cutover is otherwise ready. This also proves the Wave 1
+                // repair, which selects its rows by the settled step.
+                if inspect(runner, manifest).await? {
+                    work_step::apply(db).await?;
+                }
+                Ok(())
             },
         )
         .await
@@ -146,9 +170,7 @@ pub async fn plan(runner: &Runner) -> Result<serde_json::Value> {
         return Ok(result);
     }
     revive_drain::enforce(&runner.db).await?;
-    runner
-        .plan(manifest, inspect(runner, manifest).await?)
-        .await
+    runner.plan(manifest, ready(runner, manifest).await?).await
 }
 
 async fn registered_manifest(runner: &Runner) -> Result<Manifest> {
@@ -156,6 +178,11 @@ async fn registered_manifest(runner: &Runner) -> Result<Manifest> {
         return Err("atomic lifecycle migration requires the Agent Manager ledger");
     }
     manifest(&runner.db).await
+}
+
+/// The manifest postcondition, followed by the reader-compatible work state.
+async fn ready(runner: &Runner, manifest: Manifest) -> Result<bool> {
+    Ok(inspect(runner, manifest).await? && work_step::ready(&runner.db).await?)
 }
 
 async fn inspect(runner: &Runner, manifest: Manifest) -> Result<bool> {
