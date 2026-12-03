@@ -350,119 +350,43 @@ mod production_replay;
 pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sandbox(
     source: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
 ) -> (Sandbox, Sandbox) {
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use mongodb::bson::doc;
+    crate::sandbox::worker::SandboxWorker::exercise_managed_command_revive(source).await
+}
 
-    let (client, name) = database("command_revival_release").await;
-    let fixture = Fixture::new(&client, &name).await;
-    let original = fixture.parent.clone();
-    assert!(original.supports_retained_runtime_update());
-    let proof = fixture.proof(MAX_MEMBERSHIP_AGE).await;
-    let store = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_released_runtime(source);
-    let result = store.schedule_command_revival(proof).await;
-    let persisted = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    let operation = store
-        .read_admitted_sandbox_operation(
-            &original.id,
-            layer2_core::sandbox_shard_id(original.id.as_str()),
+impl MongoSandboxStore {
+    pub(crate) async fn prepare_shared_revive_command(
+        &self,
+        agent: &Agent,
+        parent: &Sandbox,
+    ) -> AdmittedAgentCommand {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        crate::store::migrations::prepare_bindings_for_test(&database).await;
+        grant(self, parent).await;
+        let claimed = admit_shared(self, agent, parent).await;
+        self.release_command_claim(
+            &claimed.work.lease.as_ref().unwrap().claim,
+            layer2_core::now_rfc3339(),
         )
         .await
-        .unwrap()
-        .expect("command wake must persist one numbered Revive operation");
-    assert_eq!(operation.lease.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(operation.lease.op_fence, 1);
-    let row = store
-        .sandboxes
-        .find_one(doc! {"_id": original.id.as_str()})
-        .await
-        .unwrap()
         .unwrap();
-    assert_eq!(
-        row.get_str("runtime_image").unwrap(),
-        original.retained_runtime_binding().unwrap().runtime_version
-    );
-    let SandboxLifecycleCommandResult::Accepted(outcome) = result.unwrap() else {
-        panic!("managed command revival must be admitted");
-    };
-    assert_eq!(
-        outcome.disposition,
-        SandboxLifecycleCommandDisposition::Scheduled
-    );
-    assert_eq!(persisted, outcome.sandbox);
-    assert_eq!(persisted.status, SandboxStatus::Reviving);
-    assert_eq!(
-        operation.runtime_generation,
-        original.lifecycle.runtime_generation_high_water + 1
-    );
-
-    let phases = store.sandbox_phases("reviving");
-    let now = phases.server_time_ms().await.unwrap();
-    let wait = operation.lease.lease_until_ms.saturating_sub(now);
-    if wait > 0 {
-        tokio::time::sleep(Duration::from_millis(u64::try_from(wait).unwrap() + 1)).await;
-    }
-    let Confirmed::Applied(claim) = phases
-        .claim_expired_operation(&operation, "revive-worker", operation.owner_epoch + 1)
-        .await
-        .unwrap()
-    else {
-        panic!("worker must claim the command Revive");
-    };
-    assert_eq!(claim.lease.op_id, operation.lease.op_id);
-    assert_eq!(claim.lease.originating_fence(), operation.lease.op_fence);
-    assert_eq!(claim.lease.op_fence, operation.lease.op_fence + 1);
-    let claimed = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    assert_eq!(claimed.in_flight_operation(), Some(&claim.lease));
-
-    let source = claimed.retained_runtime_binding().unwrap();
-    let runtime = layer3_adapter::RuntimeHandle::new(source.runtime_id.clone());
-    let boot = "b".repeat(32);
-    assert_ne!(source.boot_id.as_deref(), Some(boot.as_str()));
-    let observed: layer3_adapter::RuntimeStatus = serde_json::from_value(serde_json::json!({
-        "sandbox_id": claimed.id.as_str(),
-        "generation": claim.runtime_generation,
-        "home_identity": &claimed.retained_home_recovery().unwrap().home_identity,
-        "boot_id": &boot,
-        "installation_ready": true,
-        "credential_ready": true,
-        "restore_pending": false,
-        "agent_processes": 0,
-    }))
-    .unwrap();
-    let active = store
-        .publish_original_image_fixture(&claim, &claimed, &runtime, &observed)
-        .await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert!(active.in_flight_operation().is_none());
-    assert_eq!(active.operation_lease(), Some(&claim.lease));
-    assert_eq!(active.lifecycle.home, original.lifecycle.home);
-    let reopened = active.runtime.as_ref().unwrap();
-    assert_eq!(reopened.runtime_id, source.runtime_id);
-    assert_eq!(reopened.runtime_version, source.runtime_version);
-    assert_eq!(reopened.boot_id, Some(boot));
-    assert_eq!(
-        reopened.provision_generation,
-        Some(claim.runtime_generation)
-    );
-    store
-        .assert_command_revive_terminal_replay(
-            &claim,
-            &operation,
-            &fixture.agent.id,
-            &fixture.command.receipt.envelope.command_id,
-        )
-        .await;
-    assert_eq!(
-        store
-            .get_command(&fixture.command.receipt.envelope.command_id)
+        self.get_command(&claimed.receipt.envelope.command_id)
             .await
-            .unwrap(),
-        Some(fixture.command)
-    );
-    client.database(&name).drop().await.unwrap();
-    (persisted, original)
+            .unwrap()
+            .unwrap()
+    }
+
+    pub(crate) async fn schedule_shared_revive_command(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> SandboxLifecycleCommandResult {
+        let access = ResourceAccessService::new(
+            Arc::new(self.clone()),
+            Arc::new(Membership(MAX_MEMBERSHIP_AGE)),
+        );
+        let proof = access
+            .authorize_command_revival(&context(), "fixture-credential", command)
+            .await
+            .unwrap();
+        self.schedule_command_revival(proof).await.unwrap()
+    }
 }

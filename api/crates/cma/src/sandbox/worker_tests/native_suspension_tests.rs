@@ -7,6 +7,7 @@ use layer2_core::sandbox::AgentStatus;
 mod api;
 mod backend;
 mod binding_retirement_tests;
+mod command_revive;
 mod custom_runtime_tests;
 #[path = "native_suspension_tests/binding_authority_fixture.rs"]
 mod fixture;
