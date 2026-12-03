@@ -14,6 +14,7 @@ use layer3_adapter::{
     AgentHomeRequest,
 };
 
+use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
 
 use super::native_suspension_tests::{runtime_image as fenced_runtime_image, FencedNativeFixture};

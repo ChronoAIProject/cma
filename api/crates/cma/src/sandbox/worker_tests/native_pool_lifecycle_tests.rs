@@ -38,14 +38,17 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
             fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy.clone());
         fixture.context = context.clone();
         let outcome = fixture.execute(&worker).await;
+        let error = outcome
+            .err()
+            .expect("lost native response must prevent completion");
         match stage {
             "claim" => assert!(
-                matches!(outcome, Err(PhaseBError::RetryAfter(_))),
-                "{stage}: {outcome:?}"
+                matches!(error, PhaseBError::RetryAfter(_)),
+                "{stage}: {error:?}"
             ),
             _ => assert!(
-                matches!(outcome, Err(PhaseBError::RetryNativeHomeAt { .. })),
-                "{stage}: {outcome:?}"
+                matches!(error, PhaseBError::RetryNativeHomeAt { .. }),
+                "{stage}: {error:?}"
             ),
         }
         assert_eq!(pools.calls.lock().unwrap().last().copied(), Some(stage));
