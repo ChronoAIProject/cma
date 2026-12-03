@@ -54,9 +54,7 @@ async fn unchanged_retained_dispatch_replays_and_only_acknowledges_its_original_
 
 mod b3b_mongo_contracts {
     use super::*;
-    use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, OperationContext, OperationResource, QuiescenceTarget,
-    };
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
@@ -100,7 +98,9 @@ mod b3b_mongo_contracts {
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let readback = Arc::new(MongoSandboxStore::open(&peer, &name).await.unwrap());
         let at = layer2_core::now_rfc3339();
-        let (reviving, lease, original, parked, requested) = store.admit_reopen_fixture(&at).await;
+        let (reviving, lease, mut original, parked, requested) =
+            store.admit_reopen_fixture(&at).await;
+        original.hydrate_operation_lease(Some(lease.clone()));
         let command_id = &parked.receipt.envelope.command_id;
         let retained = reviving.retained_runtime_binding().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
@@ -114,19 +114,15 @@ mod b3b_mongo_contracts {
                 .clone(),
             boot_id: "b".repeat(32),
         };
-        let ctx = OperationContext {
-            sandbox_id: reviving.id.clone(),
-            resource: OperationResource::Sandbox,
-            lease,
-            owner_epoch: 1,
-            runtime_generation: runtime.generation,
-            attempt: 0,
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: handle.0.clone(),
-                claim: None,
-                controller: None,
-            },
-        };
+        let ctx = store
+            .read_admitted_sandbox_operation(
+                &reviving.id,
+                layer2_core::sandbox_shard_id(reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.lease, lease);
         let tombstone = requested.first().unwrap();
         let later = RetainedDirectoryTombstone {
             incarnation_id: "wkt_later".into(),

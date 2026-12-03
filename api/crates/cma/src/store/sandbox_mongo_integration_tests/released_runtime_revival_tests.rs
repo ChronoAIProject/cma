@@ -181,9 +181,12 @@ impl MongoSandboxStore {
         let mut live = ready_agent(&active, "agt_paused_sandbox_live");
         self.insert_retained_history_fixture(&mut live, &at).await;
         self.install_segmented_control_fixture(&live).await;
-        let (starting, startup) = self
+        let (mut starting, startup) = self
             .seed_retained_starting_agent_fixture(&active, &at)
             .await;
+        starting.hydrate_operation_lease(Some(
+            mongodb::bson::deserialize_from_document(startup.clone()).unwrap(),
+        ));
         let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
         stopped
             .transition(

@@ -1404,7 +1404,8 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback() {
         .await
         .unwrap();
     let at = layer2_core::now_rfc3339();
-    let (reviving, lease, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    let (reviving, lease, mut agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let ctx = peer
         .read_admitted_sandbox_operation(
             &reviving.id,
@@ -1723,7 +1724,7 @@ async fn verify_mixed_reopen(failed_index: usize) {
         update_id: uuid::Uuid::new_v4().to_string(),
         update_fingerprint: "a".repeat(64),
         native_conversation_id: conversation_id.clone(),
-        runtime_generation: first.conversation.runtime_generation.unwrap(),
+        runtime_generation: reviving.lifecycle.runtime_generation_high_water,
         active_turn: first.conversation.active_turn,
         after_seq: first.conversation.last_seq,
         assembly: Default::default(),

@@ -21,7 +21,8 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
     let (client, name, store) = database().await;
     let store = Arc::new(store);
     let at = layer2_core::now_rfc3339();
-    let (admitted, lease, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
+    let (admitted, lease, mut agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let ctx = store
         .read_admitted_sandbox_operation(
             &admitted.id,

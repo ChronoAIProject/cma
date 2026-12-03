@@ -1,6 +1,9 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
+    retained_dispatch_fixture_scope, retained_fixture_scope,
+};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -145,7 +148,8 @@ async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_outpu
     let (client, name, store) = database().await;
     let store = Arc::new(store);
     let at = layer2_core::now_rfc3339();
-    let (parent, lease, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    let (parent, lease, mut agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let ctx = store
         .read_admitted_sandbox_operation(
             &parent.id,
@@ -166,17 +170,21 @@ async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_outpu
         ctx.runtime_generation,
     ));
     let worker = retained_worker(store.clone(), provider).await;
-    let (handle, observed) = worker
-        .resume_retained_sandbox(
+    let (handle, observed) = retained_fixture_scope(
+        &store,
+        &ctx,
+        "1",
+        worker.resume_retained_sandbox(
             &store,
             &ctx,
             &parent,
             &source.runtime_version,
             ctx.runtime_generation,
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     let runtime = RuntimeIdentity {
         sandbox_id: observed.sandbox_id.clone(),
         generation: observed.generation,
@@ -205,9 +213,19 @@ async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_outpu
     let cursor = store.agent_message_checkpoint(&agent.id).await.unwrap();
     let command_id = &command.receipt.envelope.command_id;
     assert!(matches!(
-        worker
-            .dispatch_retained_reopen(&store, &ctx, &parent, &handle, &observed, make_batch())
-            .await,
+        retained_dispatch_fixture_scope(
+            &store,
+            &ctx,
+            worker.dispatch_retained_reopen(
+                &store,
+                &ctx,
+                &parent,
+                &handle,
+                &observed,
+                make_batch(),
+            ),
+        )
+        .await,
         Err(AdapterError::Unavailable(_))
     ));
     assert_eq!(
@@ -227,10 +245,13 @@ async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_outpu
         Some(command.clone())
     );
 
-    let receipt = worker
-        .dispatch_retained_reopen(&store, &ctx, &parent, &handle, &observed, make_batch())
-        .await
-        .unwrap();
+    let receipt = retained_dispatch_fixture_scope(
+        &store,
+        &ctx,
+        worker.dispatch_retained_reopen(&store, &ctx, &parent, &handle, &observed, make_batch()),
+    )
+    .await
+    .unwrap();
     assert_eq!(adapter.executions(), 1);
     assert_eq!(
         receipt

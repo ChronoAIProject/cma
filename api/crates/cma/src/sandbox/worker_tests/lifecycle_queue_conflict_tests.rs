@@ -94,6 +94,11 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
                     }
                     PublicationConflict::Parent => {
                         let changed = store
+                            .as_ref()
+                            .clone()
+                            .enable_agent_ownership("fixture-retirement".into())
+                            .await
+                            .unwrap()
                             .admit_operator_retirement(&reviving, &at)
                             .await
                             .unwrap();
@@ -196,7 +201,8 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
         .database(&database)
         .collection::<Document>("agent_commands");
     let at = layer2_core::now_rfc3339();
-    let (reviving, lease, agent, original, tombstones) = store.admit_reopen_fixture(&at).await;
+    let (reviving, lease, mut agent, original, tombstones) = store.admit_reopen_fixture(&at).await;
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
     let ctx = store
         .read_admitted_sandbox_operation(&reviving.id, shard)
