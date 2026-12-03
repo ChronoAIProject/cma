@@ -185,8 +185,17 @@ pub(super) async fn exercise_native_home_replay() {
     );
     assert_eq!(fixture.backend().inventory().await.unwrap().len(), 1);
 
+    let owner_store = Arc::new(
+        fixture
+            .store
+            .as_ref()
+            .clone()
+            .enable_agent_ownership("fixture-member".into())
+            .await
+            .unwrap(),
+    );
     let service = SandboxService::new(
-        fixture.store.clone(),
+        owner_store,
         Arc::new(InMemoryProfileStore::default()),
         fixture.policy(),
         Arc::new(layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready),
