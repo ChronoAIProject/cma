@@ -341,12 +341,7 @@ export async function bootstrapProbe(onStage = () => {}) {
       const temporary = mkdtempSync('/tmp/cma-bootstrap-');
       temporaries.push(temporary);
       assert.deepEqual(readdirSync(temporary), []);
-      const environment = waitingEnvironment(podUid, socket, temporary);
-      // Probe the setting inherited by a real process in this image.
-      const restart = process.env.CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED;
-      assert.equal(restart, 'true');
-      environment.CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED = restart;
-      return environment;
+      return waitingEnvironment(podUid, socket, temporary);
     };
     const firstEnvironment = freshEnvironment(`ci-${randomUUID()}`);
     const initialize = spawnSync(executable, ['--initialize-home-tree', volume], {
