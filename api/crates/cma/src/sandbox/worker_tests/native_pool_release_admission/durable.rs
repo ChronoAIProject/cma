@@ -18,6 +18,14 @@ struct PromoteAfterValidation {
     pending: Mutex<Option<Promotion>>,
 }
 
+impl std::fmt::Debug for PromoteAfterValidation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PromoteAfterValidation")
+            .finish_non_exhaustive()
+    }
+}
+
 #[async_trait::async_trait]
 impl ReleasedRuntimeSource for PromoteAfterValidation {
     fn snapshot(&self) -> ReleasedRuntime {
