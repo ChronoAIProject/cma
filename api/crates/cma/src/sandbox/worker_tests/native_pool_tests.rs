@@ -41,6 +41,14 @@ fn unavailable() -> AdapterError {
 }
 
 impl Pools {
+    pub(super) fn fail_next(&self, operation: &'static str) {
+        self.failures.lock().unwrap().push_back(operation);
+    }
+
+    pub(super) fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
     async fn home(&self, request: &HomeVolumeRequest) -> SandboxHome {
         self.store
             .get_sandbox(&SandboxId(request.sandbox_id.clone()))

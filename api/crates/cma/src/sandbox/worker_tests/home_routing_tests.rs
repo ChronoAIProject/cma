@@ -71,61 +71,13 @@ impl Routed {
     }
 }
 
+#[path = "home_routing_native_fixture.rs"]
+mod native_fixture;
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_native_home_is_durable_before_allocation_and_keeps_cluster_seed_after_retry() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let routed = Routed::new(&harness);
-    routed.remote.lose_response.store(true, Ordering::SeqCst);
-    routed
-        .worker(&harness, true, "remote-seed")
-        .run_one(&created.id, now)
-        .await
-        .unwrap();
-    let interrupted = harness.stored(&created.id).await;
-    let reserved = interrupted.lifecycle.home.as_ref().unwrap();
-    assert!(reserved.receipt.is_none() && reserved.native_pool.is_none());
-    assert_eq!(reserved.request.scope.as_ref(), Some(&routed.remote.scope));
-    assert_eq!(reserved.request.policy.template_name, "remote-seed");
-    assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 0);
-    assert!(harness.actions.snapshot().is_empty());
-    let reopened = routed.worker(&harness, false, "changed-seed");
-    for step in 1..6 {
-        reopened
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
-            .await
-            .unwrap();
-    }
-    let active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(
-        active.lifecycle.home.as_ref().unwrap().request,
-        reserved.request
-    );
-    assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 0);
-    harness
-        .service
-        .delete(
-            &caller("owner", [Capability::DeleteOwnSandbox]),
-            &created.id,
-        )
-        .await
-        .unwrap();
-    for step in 6..12 {
-        reopened
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        harness.stored(&created.id).await.status,
-        SandboxStatus::Retired
-    );
-    assert!(routed.remote.inventory().await.unwrap().is_empty());
-    assert!(routed.local.inventory().await.unwrap().is_empty());
+    native_fixture::exercise_native_home_replay().await;
 }
 
 #[tokio::test]
