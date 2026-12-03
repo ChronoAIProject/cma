@@ -114,11 +114,7 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
     )
 }
 
-pub(in crate::agent_sandbox) fn claim_name(
-    controller: &str,
-    sandbox_id: &str,
-    generation: u64,
-) -> Result<String> {
+pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
     let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
     Ok(format!("cma-claim-{}", &digest[..48]))
 }

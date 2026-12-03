@@ -27,19 +27,23 @@ pub(super) fn recorded_post(
     let namespace = desired
         .namespace()
         .ok_or_else(|| rejected("Create provider namespace is absent"))?;
-    let mut specification = desired.data["spec"].clone();
-    if let Some(specification) = specification.as_object_mut() {
-        specification.remove("shutdownTime");
-        specification.remove("shutdownPolicy");
-    }
     Ok(Some(AllocationPost {
         allocation: dispatch.allocation(sandbox_id, generation)?,
         scope: scope.clone(),
         namespace,
         resource,
         name,
-        request_digest: crate::provider_request_digest(&(desired.annotations(), specification))?,
+        request_digest: request_digest(desired)?,
     }))
+}
+
+pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
+    let mut specification = desired.data["spec"].clone();
+    if let Some(specification) = specification.as_object_mut() {
+        specification.remove("shutdownTime");
+        specification.remove("shutdownPolicy");
+    }
+    crate::provider_request_digest(&(desired.annotations(), specification))
 }
 
 /// The configured Kubernetes clients must never transparently resend this request.

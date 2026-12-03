@@ -43,7 +43,7 @@ impl AgentSandboxPools {
         bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
         let desired = model::claim(&self.config, &target.request)?;
-        self.validate_create_claim(rollback, target, home_scope, &record, &desired.name_any())?;
+        self.validate_create_claim(rollback, target, home_scope, &record, &desired)?;
         if record.refused {
             return self
                 .finalize_refused_claim(rollback, target, journal, &record, bound_runtime)
@@ -261,11 +261,12 @@ impl AgentSandboxPools {
         target: &CreateAllocationClaim,
         home_scope: &HomeVolumeScope,
         record: &RecordedAllocationPost,
-        name: &str,
+        desired: &kube::api::DynamicObject,
     ) -> Result<()> {
         if record.post.allocation != rollback.allocation
             || record.post.resource != AllocationResource::Claim
-            || record.post.name != name
+            || record.post.name != desired.name_any()
+            || record.post.request_digest != allocation_dispatch::request_digest(desired)?
             || record.post.namespace != self.config.namespace
             || self.create_scope.as_ref() != Some(&record.post.scope)
             || target.request.home.scope.as_ref() != Some(home_scope)

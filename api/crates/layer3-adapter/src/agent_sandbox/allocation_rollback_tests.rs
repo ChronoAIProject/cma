@@ -483,19 +483,14 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         },
         runtime_generation: provision.generation,
     };
-    let name = super::super::pool::create_rollback_test_claim_name(
-        &config.deployment,
-        &allocation.sandbox_id,
-        allocation.runtime_generation,
-    )
-    .unwrap();
+    let desired = super::super::pool::create_rollback_test_claim(&config, &target).unwrap();
     let post = AllocationPost {
         allocation: allocation.clone(),
         scope: client.scope.clone(),
-        namespace: config.namespace,
+        namespace: config.namespace.clone(),
         resource: AllocationResource::Claim,
-        name,
-        request_digest: "a".repeat(64),
+        name: desired.name_any(),
+        request_digest: allocation_dispatch::request_digest(&desired).unwrap(),
     };
     let journal = Arc::new(Journal::default());
     assert!(
@@ -529,6 +524,53 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         .await
         .unwrap()
         .is_none());
+
+    let mut changed = rollback.clone();
+    let changed_claim = changed.native_claim.as_mut().unwrap();
+    changed_claim.request.home.volume_id = "another-fixture-home".into();
+    let changed_desired =
+        super::super::pool::create_rollback_test_claim(&config, &changed_claim.request).unwrap();
+    assert_eq!(changed_desired.name_any(), desired.name_any());
+    assert_ne!(
+        allocation_dispatch::request_digest(&changed_desired).unwrap(),
+        post.request_digest
+    );
+    assert!(matches!(
+        client
+            .finalize_create_allocation(&changed, journal.as_ref())
+            .await,
+        Err(crate::AdapterError::Rejected(_))
+    ));
+
+    let known_uid = Journal {
+        closed: true.into(),
+        record: Mutex::new(journal.record.lock().unwrap().clone()),
+        claim: Mutex::new(journal.claim.lock().unwrap().clone()),
+    };
+    known_uid
+        .observe_post(
+            &post,
+            &AllocationObject {
+                uid: "original-claim".into(),
+                resource_version: "7".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(known_uid
+        .claim
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .claim_cleanup
+        .is_none());
+    assert!(matches!(
+        client
+            .finalize_create_allocation(&changed, &known_uid)
+            .await,
+        Err(crate::AdapterError::Rejected(_))
+    ));
 
     journal.refuse_post(&post).await.unwrap();
     let proof = client
