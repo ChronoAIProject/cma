@@ -359,6 +359,195 @@ fn advance(state: &mut SubjectAuthState, token: &str) {
     state.tokens.as_mut().unwrap().access_token = SecretValue::new(token.into());
 }
 
+#[derive(Clone, Copy, Debug)]
+enum RefreshOutcome {
+    Active,
+    LocalLogout,
+    RemoteLogout,
+    NewIncarnation,
+    RevokedTokens,
+}
+
+#[tokio::test]
+async fn same_replica_refresh_rechecks_in_flight_browser_authority() {
+    use RefreshOutcome::*;
+    for joined in [false, true] {
+        for published in [true, false] {
+            for outcome in [
+                Active,
+                LocalLogout,
+                RemoteLogout,
+                NewIncarnation,
+                RevokedTokens,
+            ] {
+                let (browser, mut state) = Browser::new(joined).await;
+                let provider = Arc::new(Gate::default());
+                browser.fixture.control.userinfo.write().await.gate = Some(provider.clone());
+                let pending = browser.request("/auth/session", "GET");
+                reached(&provider).await;
+                browser.fixture.control.userinfo.write().await.gate = None;
+
+                // Hold a completed custody snapshot to invalidate an already-published
+                // receipt. Holding only userinfo exercises PublicationChanged instead.
+                let final_read = if published {
+                    let gate = Arc::new(ReadGate::default());
+                    *browser.observed.held_browser_session_result.lock().unwrap() =
+                        Some(gate.clone());
+                    provider.release.notify_one();
+                    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+                        .await
+                        .unwrap();
+                    Some(gate)
+                } else {
+                    None
+                };
+
+                // Move the durable fixture into the refresh window after A selected
+                // its original custody, without sleeps or changing the login epoch.
+                state.revision += 1;
+                state.tokens.as_mut().unwrap().expires_at =
+                    SystemTime::now() + Duration::from_secs(30);
+                browser.store(&state).await;
+                *browser.fixture.control.exchange.write().await = Reply::json(json!({
+                    "access_token": SUCCESSOR,
+                    "refresh_token": "fixture-successor-refresh",
+                    "expires_in": 3600,
+                }));
+                // B uses the same router, AuthState, and cookie as A. Its normal
+                // request resolution must refresh and invalidate A's old token.
+                assert_eq!(
+                    browser
+                        .request("/auth/session", "GET")
+                        .await
+                        .unwrap()
+                        .status(),
+                    StatusCode::OK
+                );
+                assert_eq!(
+                    browser
+                        .fixture
+                        .control
+                        .exchange_requests
+                        .load(Ordering::SeqCst),
+                    1
+                );
+                let mut current = browser
+                    .fixture
+                    .store
+                    .subject(&state.subject)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(current.incarnation, state.incarnation);
+                assert_eq!(current.token_generation, state.token_generation + 1);
+                assert_eq!(
+                    current.tokens.as_ref().unwrap().access_token.expose(),
+                    SUCCESSOR
+                );
+                assert!(current.refresh_lease.is_none());
+
+                match outcome {
+                    Active => {}
+                    LocalLogout | RemoteLogout => {
+                        let app = if matches!(outcome, LocalLogout) {
+                            browser.app.clone()
+                        } else {
+                            crate::auth::router(
+                                AuthState::with_store(
+                                    AuthMode::Trusted {
+                                        subject: "fixture-peer".into(),
+                                    },
+                                    None,
+                                    browser.fixture.store.clone(),
+                                )
+                                .with_browser_origins(&[
+                                    "https://cma.example.test".parse().unwrap(),
+                                ]),
+                            )
+                        };
+                        assert_eq!(
+                            browser
+                                .request_on(&app, "/auth/logout", "POST")
+                                .await
+                                .unwrap()
+                                .status(),
+                            StatusCode::SEE_OTHER
+                        );
+                    }
+                    NewIncarnation | RevokedTokens => {
+                        current.revision += 1;
+                        if matches!(outcome, NewIncarnation) {
+                            current.incarnation = "fixture-replacement-login".into();
+                        } else {
+                            current.token_generation += 1;
+                            current.tokens = None;
+                        }
+                        browser.store(&current).await;
+                    }
+                }
+                browser.observed.reads.lock().unwrap().clear();
+                if let Some(gate) = final_read {
+                    gate.release.notify_one();
+                } else {
+                    provider.release.notify_one();
+                }
+                let response = pending.await.unwrap();
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let accepted = matches!(outcome, Active);
+                assert_eq!(
+                    status,
+                    if accepted {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    },
+                    "joined={joined} published={published} outcome={outcome:?} body={body}"
+                );
+                assert_eq!(body["authenticated"], accepted);
+                let reads: Vec<_> = browser
+                    .observed
+                    .reads
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(operation, _)| *operation)
+                    .collect();
+                assert_eq!(
+                    reads,
+                    if accepted {
+                        vec!["join", "join"]
+                    } else {
+                        vec!["join"]
+                    }
+                );
+                if accepted {
+                    assert_eq!(body["subject"], state.subject.as_str());
+                }
+                if matches!(outcome, LocalLogout | RemoteLogout) {
+                    assert_eq!(
+                        Browser::request_as(
+                            &browser.app,
+                            &browser.session,
+                            "/auth/session",
+                            "GET",
+                            None
+                        )
+                        .await
+                        .unwrap()
+                        .status(),
+                        StatusCode::UNAUTHORIZED
+                    );
+                }
+                browser.fixture.assert_unchanged(&current).await;
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn rotation_reverifies_old_acceptance_or_refusal_and_dispatches_only_with_fresh_permissions()
 {
