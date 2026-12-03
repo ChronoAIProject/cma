@@ -6,6 +6,8 @@
 //! default is operator configuration under its own key rather than a field of
 //! a `CMAEG_PROVIDERS` entry because those entries are `deny_unknown_fields`:
 //! an older image reading a newer ConfigMap would refuse to start.
+mod validation;
+
 use super::ConfigError;
 use crate::effective_config::{self as capture, registry};
 use crate::providers::ProviderRegistry;
@@ -120,34 +122,6 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         ));
     }
     Ok(config)
-}
-
-impl RoutingConfig {
-    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
-        if !self.recovery_enabled
-            && (self.custom_durable_execution_enabled
-                || self.admission_enabled
-                || self.preparation_acknowledgement_enabled
-                || self.legacy_recovery_pacing_enabled
-                || self.provider_start_measurement_enabled
-                || self.external_outcome_observation_enabled
-                || self.quoted_context_enabled
-                || self.media_continuations_enabled
-                || self.accepted_answer_receipts_enabled
-                || self.binding_preparation_enabled
-                || !self.execution_records.is_empty())
-        {
-            return Err(ConfigError::Routing(format!(
-                "{CMAEG_ROUTED_RECOVERY_ENABLED} must be enabled before selecting records or admitting routed events"
-            )));
-        }
-        if !self.binding_preparation_enabled && !self.binding_replacement_bindings.is_empty() {
-            return Err(ConfigError::Routing(
-                "binding replacements require generation-aware preparation".into(),
-            ));
-        }
-        Ok(())
-    }
 }
 
 fn binding_replacements(value: Option<&str>) -> Result<BTreeSet<String>, ConfigError> {
