@@ -9,12 +9,25 @@ type Portal = typeof import('./EventGatewayPortal').EventGatewayPortal;
 type PortalLoad = { readonly Portal: Portal } | { readonly error: RouteModuleLoadError };
 
 let portalLoad: Promise<PortalLoad> | undefined;
+let preparedPortal: PortalLoad | undefined;
 function loadPortal(): Promise<PortalLoad> {
-  return (portalLoad ??= import('./EventGatewayPortal').then(
-    ({ EventGatewayPortal }) => ({ Portal: EventGatewayPortal }),
-    (cause: unknown) => ({ error: new RouteModuleLoadError(cause) }),
-  ));
+  return (portalLoad ??= import('./EventGatewayPortal')
+    .then(
+      ({ EventGatewayPortal }) => ({ Portal: EventGatewayPortal }),
+      (cause: unknown) => ({ error: new RouteModuleLoadError(cause) }),
+    )
+    .then((loaded) => {
+      preparedPortal = loaded;
+      return loaded;
+    }));
 }
+
+export const gatewayPortalModule = {
+  preload: () => {
+    void loadPortal();
+  },
+  isLoaded: () => preparedPortal !== undefined && 'Portal' in preparedPortal,
+};
 
 export function GatewayPortalRoute({
   checkingIdentity,
@@ -24,7 +37,8 @@ export function GatewayPortalRoute({
   readonly checkingIdentity: boolean;
   readonly ownerGeneration: number;
 }) {
-  const [module, setModule] = useState<PortalLoad>();
+  // Navigation intent may have resolved the code before this route mounts.
+  const [module, setModule] = useState<PortalLoad | undefined>(() => preparedPortal);
   useEffect(() => {
     let current = true;
     void loadPortal().then((loaded) => {

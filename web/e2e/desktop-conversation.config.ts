@@ -19,6 +19,7 @@ export default defineConfig({
     'computer-guidance.check.ts',
     'task-help.check.ts',
     'command-search-selection.check.ts',
+    'command-route-handoff.check.ts',
     'gateway-docs-fragment.check.ts',
     'bot-query-identity.check.ts',
     'bot-create-form.check.ts',

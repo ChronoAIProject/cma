@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { focusLostToDocument, focusTarget } from '../ui/focus';
 import { ComboBox } from '../ui/ComboBox';
 import { Modal } from '../ui/Modal';
 import { usePresenceExiting } from '../ui/Presence';
@@ -20,7 +22,9 @@ export interface Command {
   /** Lowercase queries that select this command first when they match in full. */
   readonly preferredQueries?: readonly string[];
   readonly icon?: ReactNode;
-  /** Route changes wait for the dialog to release its focus scope. */
+  /** Warm the selected destination's code without starting its data reads. */
+  readonly prepare?: () => void;
+  /** Restore opener focus before the destination observes focus changes. */
   readonly navigates?: boolean;
   readonly run: () => void;
 }
@@ -55,7 +59,7 @@ export function filterCommands(commands: readonly Command[], query: string): Com
  * The command menu — the shared style contracts and §15.
  *
  * It only ever shows what the shell has already read: opening it starts no
- * request and no work, so it can be summoned as often as somebody likes.
+ * data request. A matching search may prepare the destination module.
  * A combobox over a listbox, so focus stays in the field while the arrow keys
  * move the active option, which is what makes typing and choosing one motion.
  */
@@ -69,33 +73,11 @@ export function CommandMenu({
   readonly commands: readonly Command[];
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const navigationRef = useRef<{ command: Command; dialog: Element } | undefined>(undefined);
-
-  useEffect(() => {
-    if (open) {
-      navigationRef.current = undefined;
-      return;
-    }
-    const pending = navigationRef.current;
-    if (!pending) return;
-    let frame: number | undefined;
-    const afterExit = () => {
-      if (pending.dialog.isConnected) return;
-      observer.disconnect();
-      // React Aria restores focus on the next frame after removing its focus scope.
-      frame = requestAnimationFrame(() => {
-        navigationRef.current = undefined;
-        pending.command.run();
-      });
-    };
-    const observer = new MutationObserver(afterExit);
-    observer.observe(document.body, { childList: true, subtree: true });
-    afterExit();
-    return () => {
-      observer.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
-    };
+  const opener = useRef<Element | null>(null);
+  useInsertionEffect(() => {
+    if (open) opener.current = document.activeElement;
   }, [open]);
+  if (!open) return null;
 
   return (
     <Modal open={open} onClose={onClose} title="Command menu" headless placement="command-menu">
@@ -103,10 +85,14 @@ export function CommandMenu({
         commands={commands}
         inputRef={input}
         onChoose={(command) => {
-          const dialog = input.current?.closest('[role="dialog"]');
-          if (command.navigates && dialog) navigationRef.current = { command, dialog };
-          onClose();
-          if (!command.navigates || !dialog) command.run();
+          if (command.navigates) {
+            // Finish focus restoration before a lazy destination starts watching
+            // for user focus changes. React Aria's later restoration then yields.
+            flushSync(onClose);
+            if (focusLostToDocument() && opener.current instanceof HTMLElement)
+              focusTarget(opener.current, { preventScroll: true });
+          } else onClose();
+          command.run();
         }}
       />
     </Modal>
@@ -124,9 +110,12 @@ function CommandList({
 }) {
   const [query, setQuery] = useState('');
   const exiting = usePresenceExiting();
-  // A reopen during the dialog exit animation starts a new search as well.
+  // An exiting ancestor can close the modal while the command owner remains open.
   if (exiting && query) setQuery('');
   const results = useMemo(() => filterCommands(commands, query), [commands, query]);
+  useEffect(() => {
+    if (query.trim()) results[0]?.prepare?.();
+  }, [query, results]);
   const groups = useMemo(() => {
     const ordered: { name: string; options: { id: string; text: string; content: ReactNode }[] }[] =
       [];
