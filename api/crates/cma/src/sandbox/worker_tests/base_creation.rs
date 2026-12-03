@@ -1,9 +1,10 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer3_adapter::hosted::HostedMutation;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer3_adapter::RuntimeProvisionRequest;
 use std::future::Future;
 use std::sync::Mutex;
+
+mod retained;
 
 pub(super) enum ColdAllocationInterruption {
     BeforeProviderCall,
@@ -191,212 +192,43 @@ pub(super) fn assert_cold_workspace_publication_order(
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness.backend.record_workspace_recovery_requests();
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let old_runtime = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            Some("inactive".into()),
-        ))
-        .await
-        .unwrap();
-
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    let paused = harness.stored(&active.id).await;
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    assert!(paused.runtime.is_none());
-    assert!(paused.work.lease.is_none());
-    assert_eq!(
-        paused.operation_lease().unwrap().op_kind,
-        MajorOpKind::PauseSandbox
-    );
-    assert_eq!(
-        paused
-            .lifecycle
-            .checkpoints
-            .latest
-            .as_ref()
-            .unwrap()
-            .conversations,
-        []
-    );
-    assert!(harness.backend.snapshot(&old_runtime).await.is_err());
-
-    let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            rfc3339_at(revive_at),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..8 {
-        harness.run(&paused.id, revive_at).await;
-    }
-    let revived = harness.stored(&paused.id).await;
-    assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(revived.work.lease.is_none());
-    assert_eq!(
-        revived.operation_lease().unwrap().op_kind,
-        MajorOpKind::ReviveSandbox
-    );
-    assert!(revived.lifecycle.paused_notice.is_none());
-    assert_ne!(revived.runtime.as_ref().unwrap().runtime_id, old_runtime.0);
-    assert_eq!(
-        revived.runtime.as_ref().unwrap().runtime_version,
-        runtime_image()
-    );
-    assert!(harness
-        .credentials
-        .material(&revived.id, 1)
-        .await
-        .unwrap()
-        .is_some());
-    let requests = harness.backend.workspace_recovery_requests();
-    let [(handle, HostedMutation::RestoreAndReopen(restore))] = requests.as_slice() else {
-        panic!("expected one combined restore and reopen request");
-    };
-    assert_eq!(
-        handle.as_str(),
-        revived.runtime.as_ref().unwrap().runtime_id
-    );
-    assert!(restore.request.agents.is_empty());
+    retained::worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worker_updates_a_retained_image_without_installing_again() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    harness.backend.record_workspace_recovery_requests();
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let original = active.runtime.as_ref().unwrap();
-    let before = harness.backend.bootstrap_requests().len();
-    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let expected_revision = active.revision;
-    let rotation_at = now + Duration::from_secs(1);
-    let rotating = admit_fixture_image_update(&active, &target, rotation_at);
-    let admitted = rotating.in_flight_operation().unwrap().clone();
-    harness
-        .store
-        .save_sandbox(expected_revision, rotating)
-        .await
-        .unwrap();
-
-    let mut spec = CodexSandboxSpec::default();
-    spec.deployment.image.uri = target.clone();
-    let worker = harness.worker_with_adapter(
-        "rotation-worker",
-        Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec)),
-    );
-    for _ in 0..11 {
-        if harness.stored(&active.id).await.status == SandboxStatus::Active {
-            break;
-        }
-        assert!(worker.run_one(&active.id, rotation_at).await.unwrap());
-    }
-    let rotated = harness.stored(&active.id).await;
-    assert_eq!(rotated.status, SandboxStatus::Active);
-    assert_eq!(rotated.lifecycle.rotation.rotations, 1);
-    assert_eq!(rotated.lifecycle.home, active.lifecycle.home);
-    assert!(rotated.in_flight_operation().is_none());
-    let settled = rotated.operation_lease().unwrap();
-    assert_eq!(settled.op_id, admitted.op_id);
-    assert_eq!(settled.originating_fence(), admitted.originating_fence());
-    let successor = rotated.runtime.as_ref().unwrap();
-    assert_ne!(successor.boot_id, original.boot_id);
-    assert!(successor.provision_generation.unwrap() > original.provision_generation.unwrap());
-    assert_eq!(successor.runtime_version, target);
-    assert_eq!(harness.backend.bootstrap_requests().len(), before);
-    let requests = harness.backend.workspace_recovery_requests();
-    let [(handle, HostedMutation::RestoreAndReopen(_))] = requests.as_slice() else {
-        panic!("expected one restore for the successor runtime");
-    };
-    assert_eq!(
-        handle.as_str(),
-        rotated.runtime.as_ref().unwrap().runtime_id
-    );
+    retained::worker_updates_a_retained_image_without_installing_again().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness.backend.record_workspace_recovery_requests();
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let rotation_at = now + Duration::from_secs(1);
-    let rotating = admit_fixture_image_update(&active, "runtime-v3", rotation_at);
-    harness
-        .store
-        .save_sandbox(active.revision, rotating)
-        .await
-        .unwrap();
-    let worker = harness.worker_with_adapter(
-        "rotation-worker",
-        Arc::new(CodexAdapter::with_backend(
-            harness.backend.clone(),
-            CodexSandboxSpec::default(),
-        )),
-    );
-    for _ in 0..6 {
-        assert!(worker.run_one(&active.id, rotation_at).await.unwrap());
-    }
-    let failed = harness.stored(&active.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    let failure = failed.failure.as_ref().unwrap();
-    assert_eq!(failure.class, "provisioning_failed");
-    assert_eq!(failure.detail, "runtime rejected the lifecycle operation");
-    assert!(failed.runtime.is_none());
-    assert!(!harness
-        .backend
-        .workspace_recovery_requests()
-        .iter()
-        .any(|(_, request)| matches!(request, HostedMutation::RestoreAndReopen(_))));
-}
+    use layer2_core::sandbox::{SandboxRuntimeUpdateError, SandboxRuntimeUpdateService};
 
-fn admit_fixture_image_update(active: &Sandbox, target: &str, at: SystemTime) -> Sandbox {
-    let at_ms = i64::try_from(
-        at.duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap();
-    let lease = ActiveOpLease::successor(
-        active.operation_lease(),
-        format!("fixture-image-update:{}", active.id),
-        MajorOpKind::UpdateSandboxImage,
-        "rotation-worker".into(),
-        at_ms,
-    )
-    .unwrap();
-    let at = rfc3339_at(at);
-    let mut rotating = active.clone();
-    assert!(rotating
-        .request_runtime_update(target.to_owned(), false, at.clone())
-        .unwrap());
-    rotating
-        .begin_image_rotation(target.to_owned(), at, lease.clone())
-        .unwrap();
-    assert_eq!(lease.phase, OpExecPhase::Executing);
-    assert_eq!(rotating.in_flight_operation(), Some(&lease));
-    assert_eq!(rotating.admitted_runtime_update_target(), Some(target));
-    rotating
+    let (store, database, harness, active) =
+        super::execution_tests::active_workspace_policy_fixture().await;
+    harness.backend.record_workspace_recovery_requests();
+    let original = active.runtime.as_ref().unwrap();
+    let before = harness.adapter.runtime_inventory().await.unwrap();
+    let [boot] = before.as_slice() else {
+        panic!("the fenced Create must have bound exactly one runtime");
+    };
+    assert_eq!(boot.handle.as_str(), original.runtime_id);
+    let store = Arc::new(store);
+    let pinned = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let service = SandboxRuntimeUpdateService::new(store.clone(), pinned);
+    let authority = caller(active.owner.as_str(), [Capability::UseOwnSandboxes]);
+    assert!(matches!(
+        service.request(&authority, &active.id, "runtime-v3").await,
+        Err(SandboxRuntimeUpdateError::TargetChanged)
+    ));
+    assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(active));
+    assert_eq!(harness.adapter.runtime_inventory().await.unwrap(), before);
+    assert!(harness.backend.workspace_recovery_requests().is_empty());
+    database.drop().await.unwrap();
 }
 
 #[tokio::test]

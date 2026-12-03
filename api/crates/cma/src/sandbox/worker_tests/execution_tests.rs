@@ -11,6 +11,7 @@ use layer3_adapter::RuntimeObservation;
 
 #[path = "execution_tests/b2_mongo_contracts.rs"]
 mod b2_mongo_contracts;
+pub(super) use b2_mongo_contracts::active_workspace_policy_fixture;
 #[path = "execution_tests/create_receiver.rs"]
 mod create_receiver;
 #[path = "execution_tests/k1_cold.rs"]
@@ -72,16 +73,23 @@ impl HostedBackend for LoseMutationReply {
     }
 }
 
-fn lose_mutation_reply(harness: &mut Harness) -> Arc<AtomicBool> {
+fn lose_mutation_reply(harness: &mut Harness, parent: &Sandbox) -> Arc<AtomicBool> {
     let pending = Arc::new(AtomicBool::new(false));
     let backend = LoseMutationReply {
         inner: harness.backend.clone(),
         pending: pending.clone(),
     };
-    harness.adapter = Arc::new(CodexAdapter::with_backend(
-        backend,
-        CodexSandboxSpec::default(),
-    ));
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    harness.adapter = Arc::new(
+        CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
+            .with_home_volumes(Arc::new(b2_mongo_contracts::InstallationHome(home))),
+    );
     pending
 }
 
@@ -94,91 +102,75 @@ fn custom_execution() -> ProvisioningExecution {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn pending_bootstrap_replays_the_persisted_policy_after_deployment_changes() {
-    let mut harness = Harness::new(vec!["true".into()], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    let lose_reply = lose_mutation_reply(&mut harness);
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let original = harness.worker_with_execution(
-        "original",
-        harness.credentials.clone(),
-        Duration::from_secs(60),
-        Arc::new(harness.policy.clone()),
-        custom_execution(),
-    );
-    lose_reply.store(true, Ordering::SeqCst);
-    original.run_one(&created.id, now).await.unwrap();
-    let pending = harness.stored(&created.id).await;
-    assert_eq!(pending.status, SandboxStatus::Provisioning);
-    assert_eq!(pending.work.execution, Some(custom_execution()));
-    let restarted = harness.worker_with_execution(
-        "replacement",
-        harness.credentials.clone(),
-        Duration::from_secs(60),
-        Arc::new(harness.policy.clone()),
-        ProvisioningExecution::default(),
-    );
-    restarted
-        .run_one(&created.id, now + Duration::from_secs(6))
-        .await
-        .unwrap();
-    let requests = harness.backend.bootstrap_requests();
-    let [(first_handle, first), (retry_handle, retry)] = requests.as_slice() else {
-        panic!("expected a bootstrap and its replay");
-    };
-    assert_eq!(first_handle, retry_handle);
-    assert_eq!(first.request, retry.request);
-    assert_eq!(first.provenance, retry.provenance);
-    assert!(retry.authority_fence >= first.authority_fence);
-    assert_eq!(retry.request.install.timeout_seconds, 20);
-    assert_eq!(retry.request.install.total_timeout_seconds, 30);
-    let current = harness.stored(&created.id).await;
+    b2_mongo_contracts::exercise_bootstrap_policy_replay(b2_mongo_contracts::Source::Managed).await;
+}
+
+async fn assert_cold_policy_cannot_be_erased(
+    store: &crate::store::MongoSandboxStore,
+    id: &SandboxId,
+    at: &str,
+) {
+    let current = store.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(current.status, SandboxStatus::Active);
+    assert_eq!(current.work.execution, Some(custom_execution()));
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = None;
     assert_eq!(
-        harness
-            .store
-            .save_sandbox(current.revision, changed.clone())
-            .await,
+        store.save_sandbox(current.revision, changed.clone()).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
-        harness
-            .store
+        store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
                 released_runtime: None,
                 expected_revision: current.revision,
                 sandbox: Box::new(changed),
-                event_at: rfc3339_at(now),
+                event_at: at.to_owned(),
                 event: SandboxEventKind::StatusChanged {
                     from: SandboxStatus::Provisioning,
                     to: SandboxStatus::Active,
-                }
+                },
             })
             .await,
         Err(SandboxStoreError::Conflict)
     );
+    assert_eq!(store.get_sandbox(id).await.unwrap(), Some(current));
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
-    let mut harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let lose_reply = lose_mutation_reply(&mut harness);
+    let (store, database, mut harness, parent) =
+        b2_mongo_contracts::active_workspace_policy_fixture().await;
+    let lose_reply = lose_mutation_reply(&mut harness, &parent);
     harness.backend.record_workspace_recovery_requests();
-    let profiles = Arc::new(InMemoryProfileStore::default());
-    let reference = seed_workspace_profile(&profiles, 0).await;
-    let service = WorkspaceService::new(harness.store.clone(), profiles);
+    let profile_fixture = InMemoryProfileStore::default();
+    let reference = seed_workspace_profile(&profile_fixture, 0).await;
+    let profile = profile_fixture
+        .workspace_profile(&reference.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let profiles = Arc::new(
+        crate::store::MongoProfileStore::open(database.client(), database.name())
+            .await
+            .unwrap(),
+    );
+    profiles.create_workspace_profile(profile).await.unwrap();
+    profiles
+        .publish_workspace_profile(&reference.id, 1, layer2_core::now_rfc3339())
+        .await
+        .unwrap();
+    let store = Arc::new(store);
+    let service = WorkspaceService::new(store.clone(), profiles);
     let workspace = service
         .create(
             &caller("owner", [Capability::UseOwnSandboxes]),
-            &created.id,
+            &parent.id,
             CreateWorkspace {
                 profile: reference,
                 confirmed_digest: None,
@@ -189,24 +181,83 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
     let worker = |execution| {
         WorkspaceWorker::new(
             WorkspaceWorkerDependencies {
-                store: harness.store.clone(),
+                store: store.clone(),
                 adapter: harness.adapter.clone(),
             },
             WorkspaceWorkerConfig::new("workspace", "test").with_execution(execution),
         )
     };
+    let now = SystemTime::now();
     let original = worker(custom_execution());
     lose_reply.store(true, Ordering::SeqCst);
-    original.run_one(&workspace.id, now).await.unwrap();
+    assert!(original.run_one(&workspace.id, now).await.unwrap());
+    assert_eq!(harness.backend.workspace_recovery_requests().len(), 1);
+    let runtime = RuntimeHandle::new(&parent.runtime.as_ref().unwrap().runtime_id);
+    let snapshot = harness.backend.snapshot(&runtime).await.unwrap();
+    let prepared = &snapshot.workspaces[&workspace.name];
+    assert_eq!(prepared.workspace_id, workspace.id.as_str());
+    let pending = store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    assert_eq!(
+        pending.status,
+        layer2_core::sandbox::WorkspaceStatus::Preparing
+    );
+    assert_eq!(pending.work.execution, Some(custom_execution()));
+    let at = layer2_core::now_rfc3339();
+    let mut changed = pending.clone();
+    changed
+        .record_resolved_commit(prepared.resolved_commit.clone())
+        .unwrap();
+    changed.work.reset_schedule(at.clone());
+    changed.work.execution = Some(ProvisioningExecution::default());
+    changed
+        .transition(
+            layer2_core::sandbox::WorkspaceStatus::Ready,
+            at.clone(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .commit(SandboxTransaction::SaveWorkspaceAndAppend {
+                repository_runtime: None,
+                expected_revision: pending.revision,
+                workspace: Box::new(changed),
+                event_at: at,
+                event: SandboxEventKind::WorkspaceReady {
+                    workspace_id: workspace.id.clone(),
+                    resolved_commit: prepared.resolved_commit.clone(),
+                },
+            })
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_workspace(&workspace.id).await.unwrap().as_ref(),
+        Some(&pending)
+    );
     let replacement = worker(ProvisioningExecution::default());
-    replacement
-        .run_one(&workspace.id, now + Duration::from_secs(31))
+    let row = database
+        .collection::<mongodb::bson::Document>("workspaces")
+        .find_one(mongodb::bson::doc! {"_id": workspace.id.as_str()})
         .await
+        .unwrap()
         .unwrap();
-    replacement
-        .run_one(&workspace.id, now + Duration::from_secs(31))
-        .await
-        .unwrap();
+    let incumbent = mongodb::bson::deserialize_from_document::<
+        layer2_core::sandbox::lifecycle::ActiveOpLease,
+    >(row.get_document("op_lease").unwrap().clone())
+    .unwrap();
+    let lease_expires_at = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(incumbent.lease_until_ms).unwrap());
+    let mut retry_at = stamp_time(&pending.work.ready_at).max(lease_expires_at);
+    if let Some(lease) = &pending.work.lease {
+        retry_at = retry_at.max(stamp_time(&lease.expires_at));
+    }
+    if let Ok(wait) = retry_at.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
+    }
+    let now = SystemTime::now();
+    assert!(replacement.run_one(&workspace.id, now).await.unwrap());
+    assert!(!replacement.run_one(&workspace.id, now).await.unwrap());
     let requests = harness.backend.workspace_recovery_requests();
     let [(first_handle, HostedMutation::InitializeWorkspace(first)), (retry_handle, HostedMutation::InitializeWorkspace(retry))] =
         requests.as_slice()
@@ -214,44 +265,33 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
         panic!("expected a Workspace initialization and its replay");
     };
     assert_eq!(first_handle, retry_handle);
+    assert_eq!(
+        retry_handle.as_str(),
+        parent.runtime.as_ref().unwrap().runtime_id
+    );
+    assert!(first.authority_fence > 0);
     assert_eq!(first.request, retry.request);
     assert_eq!(first.provenance, retry.provenance);
     assert!(retry.authority_fence >= first.authority_fence);
     assert_eq!(retry.request.workspace.clone_depth, 2);
     assert_eq!(retry.request.setup.timeout_seconds, 20);
     assert_eq!(retry.request.setup.total_timeout_seconds, 30);
-    let current = harness
-        .store
-        .get_workspace(&workspace.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let current = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert!(current.work_is_settled());
+    assert_eq!(current.status, layer2_core::sandbox::WorkspaceStatus::Ready);
+    assert_eq!(current.work.execution, Some(custom_execution()));
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = Some(ProvisioningExecution::default());
     assert_eq!(
-        harness
-            .store
-            .save_workspace(current.revision, changed.clone())
-            .await,
+        store.save_workspace(current.revision, changed).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
-        harness
-            .store
-            .commit(SandboxTransaction::SaveWorkspaceAndAppend {
-                repository_runtime: None,
-                expected_revision: current.revision,
-                workspace: Box::new(changed),
-                event_at: rfc3339_at(now),
-                event: SandboxEventKind::WorkspaceRemoved {
-                    workspace_id: workspace.id
-                }
-            })
-            .await,
-        Err(SandboxStoreError::Conflict)
+        store.get_workspace(&workspace.id).await.unwrap(),
+        Some(current)
     );
+    database.drop().await.unwrap();
 }
 
 #[test]

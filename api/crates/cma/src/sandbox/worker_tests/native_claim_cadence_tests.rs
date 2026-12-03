@@ -1,12 +1,14 @@
 use super::*;
+use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use std::sync::atomic::AtomicUsize;
 use tokio::time::Instant;
 
 #[derive(Default)]
 pub(super) struct ObservationTrace {
     starts: Mutex<Vec<Instant>>,
-    started: Notify,
     delay: Mutex<Duration>,
+    started: Notify,
+    pending_at_last_start: AtomicBool,
     active: AtomicUsize,
     peak: AtomicUsize,
 }
@@ -17,10 +19,11 @@ impl ObservationTrace {
     pub(super) fn set_delay(&self, delay: Duration) {
         *self.delay.lock().unwrap() = delay;
     }
-    pub(super) fn start(&self) -> ObservationRead<'_> {
+    pub(super) fn start(&self, pending: bool) -> ObservationRead<'_> {
         self.starts.lock().unwrap().push(Instant::now());
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
+        self.pending_at_last_start.store(pending, Ordering::SeqCst);
         self.started.notify_one();
         ObservationRead(self)
     }
@@ -71,47 +74,171 @@ fn assert_serial(trace: &ObservationTrace) {
         .all(|pair| pair[1] - pair[0] >= Duration::from_millis(250)));
 }
 
-#[tokio::test(start_paused = true)]
-async fn claim_cadence_delayed_assignment_measurement() {
-    let mut elapsed_ms = Vec::new();
-    let mut counts = Vec::new();
-    // Sample before and after the second backoff interval.
-    for ready_ms in (501..=841).step_by(10) {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = h.create().await;
-        let pools = pools(&h, &[]);
-        pools.pending_claim.store(true, Ordering::SeqCst);
-        *pools.observation.delay.lock().unwrap() = Duration::from_millis(100);
-        let worker = worker(&h, pools.clone());
-        let started = Instant::now();
-        let assign = async {
-            tokio::time::sleep(Duration::from_millis(ready_ms)).await;
-            pools.pending_claim.store(false, Ordering::SeqCst);
-        };
-        let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
-        assert!(result.unwrap());
-        let stored = h.stored(&created.id).await;
-        assert!(matches!(
-            stored.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        ));
+// Start the Tokio test clock on a timer tick and hold it during real Mongo I/O.
+// The tests explicitly advance it when the provider's read or wait is due.
+pub(super) fn hold_observation_clock() -> std::sync::mpsc::Sender<()> {
+    let (stop, wait) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = wait.recv();
+    });
+    stop
+}
+
+pub(super) async fn with_observation_clock<F: std::future::Future>(body: F) -> F::Output {
+    let (stop, wait) = std::sync::mpsc::channel::<()>();
+    let (expired, deadline) = tokio::sync::oneshot::channel();
+    let blocked = tokio::task::spawn_blocking(move || {
+        if wait.recv_timeout(Duration::from_secs(15)).is_err() {
+            let _ = expired.send(());
+        }
+    });
+    let result = tokio::select! {
+        output = body => output,
+        _ = deadline => panic!("the numbered Create did not reach the expected observation"),
+    };
+    drop(stop);
+    blocked.await.unwrap();
+    result
+}
+
+struct CadenceFixture {
+    cold: ColdFixture,
+    pools: Arc<Pools>,
+    worker: Arc<SandboxWorker>,
+}
+
+impl CadenceFixture {
+    async fn open(pending: bool, latency: Duration) -> Self {
+        let cold = ColdFixture::open(vec![], None).await;
+        // Measure the Claim cadence while reusing the accepted managed key.
+        cold.accept_managed_key().await;
+        let pools = pools_with_store(Arc::new(cold.mongo.store.clone()), &[]);
+        pools.pending_claim.store(pending, Ordering::SeqCst);
+        pools.observation.set_delay(latency);
+        let worker = assignment::mongo_native_worker(
+            &cold,
+            pools.clone(),
+            &cold.context.lease.owner_member,
+            false,
+        );
+        Self {
+            cold,
+            pools,
+            worker,
+        }
+    }
+
+    async fn execute(&self) {
+        self.cold
+            .execute_b2(&self.worker, &self.cold.mongo.store, &self.cold.context)
+            .await
+            .unwrap();
+    }
+
+    async fn assert_bound(&self) {
+        let stored = self.cold.read().await;
+        assert_eq!(stored.status, SandboxStatus::Provisioning);
         assert!(
             stored.runtime.is_some(),
             "assignment binds the original runtime"
         );
         assert_eq!(stored.work.attempts, 0);
+        let lease = stored.operation_lease().unwrap();
+        assert_eq!(lease, &self.cold.context.lease);
         let home = stored.lifecycle.home.unwrap();
         let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
         assert_eq!(claim.uid, "claim-uid");
         assert_eq!(claim.sandbox_name.as_deref(), Some("warm-member"));
-        assert!(home.receipt.is_some());
+        assert_eq!(
+            home.receipt.unwrap().native_authority.unwrap().claim,
+            *claim
+        );
         for operation in ["select", "claim", "adopt"] {
-            assert_eq!(calls(&pools, operation), 1);
+            assert_eq!(calls(&self.pools, operation), 1);
         }
-        assert_eq!(calls(&pools, "cleanup"), 0);
-        assert_serial(&pools.observation);
-        elapsed_ms.push(started.elapsed().as_millis());
-        counts.push(pools.observation.starts.lock().unwrap().len());
+        assert_eq!(calls(&self.pools, "cleanup"), 0);
+        assert_serial(&self.pools.observation);
+    }
+}
+
+pub(super) async fn drive_observations(
+    pools: &Pools,
+    ready_ms: Option<u64>,
+    latency: u64,
+    cutoff: u64,
+    initial_create: bool,
+) {
+    let mut ms = 0;
+    let mut interval = 250;
+    let mut ready_ms = ready_ms;
+    let mut reads = 0;
+    while ms < cutoff {
+        reads += 1;
+        pools.observation.wait_until_started(reads).await;
+        let reply = ms + latency;
+        advance_observation_clock(pools, &mut ms, reply.min(cutoff), &mut ready_ms).await;
+        if reply >= cutoff {
+            break;
+        }
+        pools.observed.notified().await;
+        let start = reply - latency;
+        if ready_ms.is_none()
+            && !pools
+                .observation
+                .pending_at_last_start
+                .load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let next = if initial_create {
+            reply + 250
+        } else {
+            (start + interval).max(reply)
+        }
+        .min(cutoff);
+        advance_observation_clock(pools, &mut ms, next, &mut ready_ms).await;
+        interval = (interval * 2).min(2_000);
+    }
+}
+async fn advance_observation_clock(
+    pools: &Pools,
+    ms: &mut u64,
+    target_ms: u64,
+    ready_ms: &mut Option<u64>,
+) {
+    if let Some(ready) = ready_ms.take_if(|ready| *ready <= target_ms) {
+        tokio::time::advance(Duration::from_millis(ready - *ms)).await;
+        *ms = ready;
+        pools.pending_claim.store(false, Ordering::SeqCst);
+    }
+    if target_ms > *ms {
+        tokio::time::advance(Duration::from_millis(target_ms - *ms)).await;
+        *ms = target_ms;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn claim_cadence_delayed_assignment_measurement() {
+    let _clock = hold_observation_clock();
+    let mut elapsed_ms = Vec::new();
+    let mut counts = Vec::new();
+    // Sample before and after the second backoff interval.
+    for ready_ms in (501..=841).step_by(10) {
+        let fixture = CadenceFixture::open(true, Duration::from_millis(100)).await;
+        let elapsed = with_observation_clock(async {
+            let started = Instant::now();
+            tokio::join!(
+                fixture.execute(),
+                drive_observations(&fixture.pools, Some(ready_ms), 100, 5_000, false)
+            );
+            started.elapsed()
+        })
+        .await;
+        fixture.assert_bound().await;
+        elapsed_ms.push(elapsed.as_millis());
+        counts.push(fixture.pools.observation.starts.lock().unwrap().len());
+        fixture.cold.mongo.drop_database().await;
     }
     println!(
         "CLAIM_CADENCE_MEASUREMENT {}",
@@ -123,112 +250,113 @@ async fn claim_cadence_delayed_assignment_measurement() {
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn claim_cadence_slow_reads_do_not_overlap_or_catch_up() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let pools = pools(&h, &[]);
-    pools.pending_claim.store(true, Ordering::SeqCst);
-    *pools.observation.delay.lock().unwrap() = Duration::from_millis(400);
-    let worker = worker(&h, pools.clone());
-    let started = Instant::now();
-    let assign = async {
-        tokio::time::sleep(Duration::from_millis(450)).await;
-        pools.pending_claim.store(false, Ordering::SeqCst);
-    };
-    let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
-    assert!(result.unwrap());
-    assert!(h.stored(&created.id).await.runtime.is_some());
-    assert_serial(&pools.observation);
-    assert_eq!(started.elapsed(), Duration::from_millis(1300));
-    let starts = pools.observation.starts.lock().unwrap();
-    assert_eq!(
-        starts.iter().map(|at| *at - started).collect::<Vec<_>>(),
-        [
-            Duration::ZERO,
-            Duration::from_millis(400),
-            Duration::from_millis(900)
-        ]
-    );
+    let _clock = hold_observation_clock();
+    let fixture = CadenceFixture::open(true, Duration::from_millis(400)).await;
+    with_observation_clock(async {
+        let started = Instant::now();
+        tokio::join!(
+            fixture.execute(),
+            drive_observations(&fixture.pools, Some(450), 400, 5_000, false)
+        );
+        assert_eq!(started.elapsed(), Duration::from_millis(1300));
+        let starts = fixture.pools.observation.starts.lock().unwrap();
+        assert_eq!(
+            starts.iter().map(|at| *at - started).collect::<Vec<_>>(),
+            [
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(900)
+            ]
+        );
+    })
+    .await;
+    fixture.assert_bound().await;
+    fixture.cold.mongo.drop_database().await;
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn claim_cadence_pending_deadline_retains_identity_and_bounds_reads() {
+    let _clock = hold_observation_clock();
     for delay_ms in [0, 100, 400] {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = h.create().await;
-        let pools = pools(&h, &[]);
-        pools.pending_claim.store(true, Ordering::SeqCst);
-        *pools.observation.delay.lock().unwrap() = Duration::from_millis(delay_ms);
-        let worker = worker(&h, pools.clone());
-        let started = Instant::now();
-        let now = start_time(&created);
-        assert!(worker.run_one(&created.id, now).await.unwrap());
-        assert_eq!(started.elapsed(), Duration::from_secs(5));
-        let stored = h.stored(&created.id).await;
-        let original = stored.lifecycle.home.clone().unwrap();
-        assert_eq!(
-            original
-                .native_pool
-                .as_ref()
-                .unwrap()
-                .claim
-                .as_ref()
-                .unwrap()
-                .uid,
-            "claim-uid"
-        );
+        let fixture = CadenceFixture::open(true, Duration::from_millis(delay_ms)).await;
+        let (started, start_ms) = with_observation_clock(async {
+            let started = Instant::now();
+            let (start_ms, ()) = tokio::join!(
+                assignment::schedule_pending_create(
+                    &fixture.cold,
+                    &fixture.worker,
+                    &fixture.cold.context
+                ),
+                drive_observations(&fixture.pools, None, delay_ms, 5_000, false),
+            );
+            assert_eq!(started.elapsed(), Duration::from_secs(5));
+            (started, start_ms)
+        })
+        .await;
+        let stored = fixture.cold.read().await;
+        let original = stored.lifecycle.home.unwrap();
+        let claim = original
+            .native_pool
+            .as_ref()
+            .unwrap()
+            .claim
+            .as_ref()
+            .unwrap();
+        assert_eq!(claim.uid, "claim-uid");
         assert!(original.receipt.is_none());
-        assert_eq!(
-            stored.work.ready_at,
-            rfc3339_at(now + Duration::from_secs(30))
-        );
+        let ctx = &fixture.cold.context;
+        let row = fixture
+            .cold
+            .mongo
+            .rows
+            .find_one(mongodb::bson::doc! {"_id": ctx.resource_id()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i64("op_retry_at_ms").unwrap(), start_ms + 30_000);
+        assert_eq!(row.get_i64("op_attempt").unwrap(), 1);
+        let pools = &fixture.pools;
         assert_serial(&pools.observation);
         let starts = pools.observation.starts.lock().unwrap().clone();
         assert!(starts.len() <= 20);
         assert!(starts
             .iter()
             .all(|at| *at < started + Duration::from_secs(5)));
-        tokio::time::advance(Duration::from_secs(10)).await;
+        with_observation_clock(tokio::time::advance(Duration::from_secs(10))).await;
         assert_eq!(*pools.observation.starts.lock().unwrap(), starts);
-        assert_eq!(calls(&pools, "claim"), 1);
-        assert_eq!(calls(&pools, "adopt"), 0);
-        assert_eq!(
-            h.stored(&created.id).await.lifecycle.home.as_deref(),
-            Some(original.as_ref())
-        );
+        assert_eq!(calls(pools, "claim"), 1);
+        assert_eq!(calls(pools, "adopt"), 0);
+        assert_eq!(fixture.cold.read().await.lifecycle.home, Some(original));
+        fixture.cold.mongo.drop_database().await;
     }
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn claim_cadence_counts_response_time_without_delaying_first_observation() {
+    let _clock = hold_observation_clock();
     for pending in [false, true] {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = h.create().await;
-        let pools = pools(&h, &[]);
-        pools.pending_claim.store(pending, Ordering::SeqCst);
-        pools.observation.set_delay(Duration::from_millis(100));
-        let worker = worker(&h, pools.clone());
-        let started = Instant::now();
-        let assign = async {
-            if pending {
-                tokio::time::sleep(Duration::from_millis(451)).await;
-                pools.pending_claim.store(false, Ordering::SeqCst);
-            }
-        };
-        let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
-        assert!(result.unwrap());
-        assert!(h.stored(&created.id).await.runtime.is_some());
-        assert_eq!(
-            started.elapsed(),
-            Duration::from_millis(if pending { 850 } else { 100 })
-        );
-        assert_serial(&pools.observation);
-        assert_eq!(
-            pools.observation.starts.lock().unwrap().len(),
-            if pending { 3 } else { 1 }
-        );
-        assert_eq!(calls(&pools, "claim"), 1);
-        assert_eq!(calls(&pools, "adopt"), 1);
+        let fixture = CadenceFixture::open(pending, Duration::from_millis(100)).await;
+        with_observation_clock(async {
+            let started = Instant::now();
+            tokio::join!(
+                fixture.execute(),
+                drive_observations(&fixture.pools, pending.then_some(451), 100, 5_000, false),
+            );
+            assert_eq!(
+                started.elapsed(),
+                Duration::from_millis(if pending { 850 } else { 100 })
+            );
+            let starts = fixture.pools.observation.starts.lock().unwrap();
+            assert_eq!(starts[0], started);
+            assert_eq!(starts.len(), if pending { 3 } else { 1 });
+        })
+        .await;
+        fixture.assert_bound().await;
+        fixture.cold.mongo.drop_database().await;
     }
 }
 
