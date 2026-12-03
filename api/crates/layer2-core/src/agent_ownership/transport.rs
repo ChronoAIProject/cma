@@ -329,20 +329,22 @@ impl Authority {
         let mut first_error = None;
         for (identity, receiver) in receivers {
             let stopped = match pauses {
-                Some(pauses) => receiver.revocation.settle_committed_pause(pauses).await,
-                None => Ok(false),
+                Some(pauses) => receiver.revocation.settle_stopped_receiver(pauses).await,
+                None => Ok(None),
             };
             let result = match stopped {
-                Ok(false) => {
+                Ok(None) => {
                     self.settle_live_transport(&receiver, after_local_drain)
                         .await
                 }
-                Ok(true) => Ok(ReceiverCleanup::StoppedAfterPause),
+                Ok(Some(cleanup)) => Ok(cleanup),
                 Err(failure) => Err(settlement_error(failure)),
             };
             match result {
                 Ok(
-                    cleanup @ (ReceiverCleanup::Acknowledged | ReceiverCleanup::StoppedAfterPause),
+                    cleanup @ (ReceiverCleanup::Acknowledged
+                    | ReceiverCleanup::StoppedAfterPause
+                    | ReceiverCleanup::StoppedBeforeRevive),
                 ) => {
                     let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);

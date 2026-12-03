@@ -9,6 +9,28 @@ use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(super) fn retain_revive_predecessor(
+    fields: &mut Document,
+    current: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Result<(), super::sandbox_transactions::ApplyError> {
+    use super::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let source = current
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let corrupt = |detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail));
+    fields.insert("op_revive_receiver_predecessor", doc! {
+        "operation_id": &lease.op_id,
+        "write_fence": super::sandbox_mongo::signed(lease.op_fence, "Revive receiver write fence").map_err(corrupt)?,
+        "binding": bson::serialize_to_document(source).map_err(|error| corrupt(error.to_string()))?,
+    });
+    Ok(())
+}
+
 pub(crate) fn pause_receipt_sha256(
     runtime: &RuntimeBinding,
     home_identity: &str,
@@ -40,6 +62,86 @@ impl ReceiverPauseLookup for MongoSandboxStore {
         let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
         Ok(committed_generation(&row, &sandbox, runtime))
     }
+
+    async fn committed_revive_successor(
+        &self,
+        sandbox_id: &str,
+        runtime: &RuntimeHandle,
+        predecessor_generation: u64,
+    ) -> Result<Option<u64>, ReceiverSettlementFailure> {
+        let row = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": sandbox_id,
+                "status": "active",
+                "op_revive_receiver_predecessor.binding.runtime_id": runtime.as_str(),
+            })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
+        Ok(committed_revive_generation(
+            &row,
+            &sandbox,
+            runtime,
+            predecessor_generation,
+        ))
+    }
+}
+
+fn committed_revive_generation(
+    row: &Document,
+    sandbox: &Sandbox,
+    runtime: &RuntimeHandle,
+    predecessor_generation: u64,
+) -> Option<u64> {
+    let lease = sandbox.operation_lease()?;
+    let predecessor = row.get_document("op_revive_receiver_predecessor").ok()?;
+    let terminal = row.get_document("op_terminal_result").ok()?;
+    if sandbox.status != SandboxStatus::Active
+        || lease.op_kind != MajorOpKind::ReviveSandbox
+        || lease.phase != OpExecPhase::Executing
+        || row.get_str("op_committed_phase").ok()? != "executing"
+        || predecessor.get_str("operation_id").ok()? != lease.op_id
+        || unsigned(predecessor, "write_fence")? != lease.op_fence
+        || unsigned(terminal, "op_fence")? != lease.op_fence
+        || !valid_digest(terminal.get_str("sha256").ok()?)
+        || !valid_digest(row.get_str("op_revive_receipt_sha256").ok()?)
+    {
+        return None;
+    }
+    let original: RuntimeBinding =
+        bson::deserialize_from_document(predecessor.get_document("binding").ok()?.clone()).ok()?;
+    let successor = sandbox.runtime.as_ref()?;
+    let successor_generation = successor.provision_generation?;
+    let dispatch = row.get_document("op_revive_dispatch").ok()?;
+    let original_boot = original
+        .boot_id
+        .as_deref()
+        .filter(|boot| !boot.is_empty())?;
+    let successor_boot = successor
+        .boot_id
+        .as_deref()
+        .filter(|boot| !boot.is_empty())?;
+    (original.runtime_id == runtime.as_str()
+        && original.provision_generation == Some(predecessor_generation)
+        && predecessor_generation > 0
+        && successor.runtime_id == original.runtime_id
+        && successor.runtime_version == original.runtime_version
+        && successor_boot != original_boot
+        && successor_generation > predecessor_generation
+        && successor_generation == sandbox.lifecycle.runtime_generation_high_water
+        && dispatch.get_str("runtime_id").ok()? == successor.runtime_id
+        && dispatch.get_str("boot_id").ok()? == successor_boot
+        && valid_digest(dispatch.get_str("payload_sha256").ok()?))
+    .then_some(successor_generation)
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
@@ -108,8 +210,7 @@ fn committed_pause<'a>(
     }
     let terminal = row.get_document("op_terminal_result").ok()?;
     let terminal_sha256 = terminal.get_str("sha256").ok()?;
-    if terminal_sha256.len() != 64 || !terminal_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if !valid_digest(terminal_sha256) {
         return None;
     }
     Some((

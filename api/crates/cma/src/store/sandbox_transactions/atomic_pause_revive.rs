@@ -41,6 +41,7 @@ pub(in crate::store) const RETAINED_OPERATION_RESET_FIELDS: &[&str] = &[
     "op_committed_phase",
     "op_revive_dispatch",
     "op_revive_receipt_sha256",
+    "op_revive_receiver_predecessor",
     "op_revive_rollback_sha256",
     "op_revive_rollback_suspend_permit",
     "op_runtime_transition_permit",

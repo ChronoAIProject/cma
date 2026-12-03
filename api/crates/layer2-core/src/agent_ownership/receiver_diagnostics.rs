@@ -158,6 +158,10 @@ impl Authority {
                 "stopped_after_pause",
                 "Receiver stopped after committed Pause",
             ),
+            ReceiverCleanup::StoppedBeforeRevive => (
+                "stopped_before_revive",
+                "Receiver from the boot replaced by committed Revive is absent",
+            ),
             ReceiverCleanup::NoReceiver => return,
         };
         let fields = self.correlation_for_receiver(Some(receiver));

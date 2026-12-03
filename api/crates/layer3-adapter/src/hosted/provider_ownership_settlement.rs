@@ -59,29 +59,44 @@ impl ReceiverRevocation for ReceiverFence {
         }
     }
 
-    async fn settle_committed_pause(
+    async fn settle_stopped_receiver(
         &self,
         pauses: &dyn ReceiverPauseLookup,
-    ) -> Result<bool, ReceiverSettlementFailure> {
+    ) -> Result<Option<ReceiverCleanup>, ReceiverSettlementFailure> {
         let RuntimeDiscovery::AgentSandbox(client) = &self.template.client else {
-            return Ok(false);
+            return Ok(None);
         };
         let (Some((runtime, binding)), Some(sandbox_id)) =
             (self.endpoint.native_binding(), self.sandbox_id())
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(generation) = pauses
+        let Some(generation) = binding.runtime_generation else {
+            return Ok(None);
+        };
+        let unavailable = |_| ReceiverSettlementFailure::Unavailable;
+        if pauses
             .committed_pause_generation(sandbox_id, runtime)
             .await?
+            == Some(generation)
+        {
+            client
+                .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+                .await
+                .map_err(unavailable)?;
+            return Ok(Some(ReceiverCleanup::StoppedAfterPause));
+        }
+        let Some(successor) = pauses
+            .committed_revive_successor(sandbox_id, runtime, generation)
+            .await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         client
-            .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+            .verify_revived_receiver_absent(runtime, binding, sandbox_id, successor)
             .await
-            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
-        Ok(true)
+            .map_err(unavailable)?;
+        Ok(Some(ReceiverCleanup::StoppedBeforeRevive))
     }
 }
 
