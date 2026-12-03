@@ -1,12 +1,22 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-// Load the real graph module before exercising lifecycle and editor interactions.
-import './DeliveryFlowCanvas';
 import type { Channel, ChannelListItem } from './ChannelEditor';
+import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
+import { resetAnnouncements } from '../ui/announcementTestSupport';
+import { enterChannelField } from './channelForm/fields.test-support';
 
-afterEach(() => vi.unstubAllGlobals());
+// Exercise the real graph without the lazy reveal in the lifecycle fixtures.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
+
+afterEach(() => {
+  resetAnnouncements();
+  vi.unstubAllGlobals();
+});
 const session = {
   authenticated: true as const,
   subject: 'owner',
@@ -41,14 +51,81 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   await actor.keyboard('{Enter} ');
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => rejectRead(new Error('Channel read failed')));
+  expect(sidebar.getByText('Channel read failed')).toBeVisible();
   expect(sidebar.getByRole('alert')).toHaveTextContent('Channel read failed');
   expect(refresh).toHaveFocus();
   await actor.keyboard('{Enter}');
   expect(await sidebar.findByText('No channels yet.')).toBeVisible();
+  // The visible result can render before its queued announcement.
+  await waitFor(() => {
+    const polite = document.querySelector('[data-live-announcer] [aria-live="polite"]');
+    expect(polite).toHaveTextContent('No channels yet.');
+  });
+  expect(sidebar.queryByText('Channel read failed')).not.toBeInTheDocument();
   expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    document.querySelector('[data-live-announcer] [aria-live="assertive"]')?.textContent ?? '',
+  ).not.toContain('Channel read failed');
   expect(refresh).toHaveFocus();
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+it.each([
+  {
+    mode: 'polite',
+    result: 'No channels yet.',
+    response: () => json({ items: [], next_cursor: null }),
+  },
+  {
+    mode: 'assertive',
+    result: 'Channel read failed',
+    response: () =>
+      new Response(JSON.stringify({ detail: 'Channel read failed' }), { status: 503 }),
+  },
+])(
+  'announces a repeated channel result after the refresh settles ($mode)',
+  async ({ mode, result, response }) => {
+    let settleRefresh!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      settleRefresh = resolve;
+    });
+    const read = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(response())
+      .mockReturnValueOnce(pending);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => (path.endsWith('/v1/channels') ? read() : Promise.resolve(json({})))),
+    );
+    const announcement = () => {
+      const region =
+        mode === 'assertive'
+          ? screen.queryByRole('alert')
+          : document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="polite"]');
+      return region ? within(region).queryAllByText(result, { exact: true }) : [];
+    };
+    expect(announcement()).toHaveLength(0);
+    render(<EventGateway session={session} denied={vi.fn()} />);
+    await waitFor(() => expect(announcement()).toHaveLength(1));
+    const first = announcement()[0];
+    const refresh = screen.getByRole('button', { name: 'Refresh channels' });
+    await act(async () => fireEvent.click(refresh));
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(announcement()).toEqual([first]);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => settleRefresh(response()));
+    await waitFor(() => {
+      const current = announcement();
+      if (mode === 'assertive') {
+        expect(current).toHaveLength(1);
+        expect(current[0]).not.toBe(first);
+      } else {
+        expect(current).toHaveLength(2);
+        expect(current[0]).toBe(first);
+      }
+    });
+  },
+);
 
 it.each(['keyboard', 'pointer'])(
   'returns from a channel draft to the landing page by %s',
@@ -99,7 +176,7 @@ function channel(id: string, version = 1): Channel {
     },
   };
 }
-const select = async (name: string) => {
+const select = async (name: string, openSettings = true) => {
   const dialog = screen.queryByRole('dialog');
   if (dialog) await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await userEvent.click(
@@ -107,7 +184,7 @@ const select = async (name: string) => {
       name: new RegExp(name),
     }),
   );
-  if (screen.queryByRole('region', { name: 'Delivery map' }))
+  if (openSettings && screen.queryByRole('region', { name: 'Delivery map' }))
     await userEvent.click(
       await screen.findByRole('button', { name: new RegExp(`Channel: .*${name}`) }),
     );
@@ -140,34 +217,73 @@ it('retains an uncertain edit while switching channels and retries the original 
   });
   vi.stubGlobal('fetch', fetcher);
   vi.stubGlobal('EventSource', undefined);
-  await act(async () => {
-    render(<EventGateway session={session} denied={vi.fn()} />);
-  });
-  const channels = () => within(screen.getByRole('region', { name: 'Channels' }));
+  const view = await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
+  const channels = within(screen.getByRole('region', { name: 'Channels' }));
+  // Label queries scan all form controls, including the retained editors.
   const details = (name: string) => within(screen.getByRole('region', { name: `${name} details` }));
-  async function openSettings(name: string) {
-    fireEvent.click(channels().getByRole('button', { name: new RegExp(`^${name}`) }));
-    const map = within(details(name).getByRole('region', { name: 'Delivery map' }));
-    fireEvent.click(await map.findByRole('button', { name: new RegExp(`^Channel: ${name}`) }));
-    return within(screen.getByRole('dialog', { name: 'Channel settings' }));
+  // Resolve the one intended native control before computing its accessibility.
+  // Named role queries compute names for every button in a retained inspector.
+  function editorAction(dialog: HTMLElement, name: string) {
+    const button = within(dialog).getByText(name, { exact: true, selector: 'button' });
+    expect(button).toBeVisible();
+    expect(button).toHaveAccessibleName(name);
+    expect(isInaccessible(button)).toBe(false);
+    expect(button.closest('[inert]')).toBeNull();
+    return button;
   }
-  const alphaSettings = await openSettings('Alpha');
-  fireEvent.change(alphaSettings.getByLabelText('Channel name'), {
-    target: { value: 'Renamed Alpha' },
-  });
-  await clickAndSettle(alphaSettings.getByRole('button', { name: 'Save channel' }));
-  expect(alphaSettings.getByRole('button', { name: 'Retry same request' })).toBeEnabled();
+  function openSettings(name: string) {
+    fireEvent.click(channels.getByRole('button', { name: new RegExp(`^${name}`) }));
+    const map = within(details(name).getByRole('region', { name: 'Delivery map' }));
+    const node = map.getByLabelText(new RegExp(`^Channel: ${name},`), { selector: 'button' });
+    expect(node).toBeVisible();
+    fireEvent.click(node);
+    return screen.getByRole('dialog', { name: 'Channel settings' });
+  }
+  const alphaDialog = openSettings('Alpha');
+  const alphaSettings = within(alphaDialog);
+  const closeAlpha = alphaSettings.getByRole('button', { name: 'Close' });
+  enterChannelField('Channel name', 'Renamed Alpha', alphaDialog);
+  const destination = { url: '/agents', state: null };
+  const proceed = vi.fn();
+  const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  fireEvent.click(closeAlpha);
+  expect(reloadBlocked()).toBe(true);
+  act(() => requestNavigation(destination, proceed));
+  const unsaved = screen.getByRole('dialog', { name: 'Leave without saving?' });
+  expect(unsaved.closest('[inert], [hidden]')).toBeNull();
+  fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+  const reopenedAlpha = openSettings('Alpha');
+  const saveAlpha = editorAction(reopenedAlpha, 'Save channel');
+  await clickAndSettle(saveAlpha);
+  const alphaRetry = editorAction(reopenedAlpha, 'Retry same request');
+  expect(alphaRetry).toBeEnabled();
   // The first request may have committed before its response was lost.
   // Refreshing its new version must preserve the original idempotent retry.
-  fireEvent.click(alphaSettings.getByRole('button', { name: 'Close' }));
-  await clickAndSettle(channels().getByRole('button', { name: 'Refresh channels' }));
-  expect(details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' })).toBeVisible();
-  const betaSettings = await openSettings('Beta');
-  expect(screen.queryByRole('button', { name: 'Retry same request' })).not.toBeInTheDocument();
+  fireEvent.click(closeAlpha);
+  await clickAndSettle(channels.getByRole('button', { name: 'Refresh channels' }));
+  // Keep the refreshed heading available after the settings dialog hides its background.
+  const renamedHeading = details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' });
+  expect(renamedHeading).toBeVisible();
+  const betaSettings = within(openSettings('Beta'));
+  expect(betaSettings.queryByText('Retry same request', { selector: 'button' })).toBeNull();
+  expect(isInaccessible(alphaRetry)).toBe(true);
+  fireEvent.click(alphaRetry);
+  expect(saves).toBe(1);
   fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
-  const resumedSettings = await openSettings('Renamed Alpha');
-  await clickAndSettle(resumedSettings.getByRole('button', { name: 'Retry same request' }));
-  expect(details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' })).toBeVisible();
+  expect(reloadBlocked()).toBe(true);
+  act(() => requestNavigation(destination, proceed));
+  const uncertain = screen.getByRole('dialog', { name: 'Leave before confirming the save?' });
+  expect(uncertain.closest('[inert], [hidden]')).toBeNull();
+  fireEvent.click(within(uncertain).getByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+  const resumedDialog = openSettings('Renamed Alpha');
+  const resumedSettings = within(resumedDialog);
+  const resumedRetry = editorAction(resumedDialog, 'Retry same request');
+  expect(resumedRetry).toBe(alphaRetry);
+  await clickAndSettle(resumedRetry);
+  expect(renamedHeading).toBeVisible();
+  expect(renamedHeading).toHaveTextContent(/^Renamed Alpha$/);
   const requests = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
   expect(requests).toHaveLength(2);
   expect(requests[1]?.[1]?.body).toBe(requests[0]?.[1]?.body);
@@ -176,8 +292,18 @@ it('retains an uncertain edit while switching channels and retries the original 
     expected_version: 7,
     name: 'Renamed Alpha',
   });
-  expect(resumedSettings.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+  const restoredSave = editorAction(resumedDialog, 'Save channel');
+  expect(restoredSave).toBeEnabled();
   expect(resumedSettings.getByText('Changes saved.')).toBeVisible();
+  expect(reloadBlocked()).toBe(false);
+  expect(needsNavigationConfirmation(destination)).toBe(false);
+  enterChannelField('Channel name', 'Older owner draft', resumedDialog);
+  expect(reloadBlocked()).toBe(true);
+  await act(async () =>
+    view.rerender(<EventGateway session={{ ...session, subject: 'other' }} denied={vi.fn()} />),
+  );
+  expect(needsNavigationConfirmation(destination)).toBe(false);
+  expect(reloadBlocked()).toBe(false);
 });
 
 it('retains an uncertain create across navigation and removes a freshly created channel after deletion', async () => {
@@ -310,7 +436,7 @@ it('recovers legacy endpoints automatically when the original creation record is
     );
   vi.stubGlobal('fetch', fetcher);
   render(<EventGateway session={session} denied={vi.fn()} />);
-  await select('Recovered');
+  await select('Recovered', false);
   await userEvent.click(await screen.findByRole('button', { name: /Channel: Recovered/ }));
   expect(await screen.findByLabelText('Channel name')).toBeEnabled();
   expect(screen.queryByLabelText('Original channel ID')).not.toBeInTheDocument();

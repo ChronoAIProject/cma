@@ -41,13 +41,21 @@ for (const width of [390, 1600]) {
       const reasoning = page.getByRole('button', { name: 'Reasoning effort', exact: true });
       const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
       await expect(permissions).toHaveText('Guarded');
-      await reasoning.press('Enter');
-      const choices = page
-        .getByRole('menu', { name: 'Reasoning effort' })
-        .getByRole('menuitemradio');
-      await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
-      await choices.last().press('Enter');
+      await reasoning.focus();
+      await page.keyboard.press('Tab');
+      await expect(permissions).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.down('Enter');
       await expect(reasoning).toBeFocused();
+      await expect(reasoning).toHaveAttribute('aria-expanded', 'false');
+      await page.keyboard.up('Enter');
+      const choices = page.getByRole('listbox', { name: 'Reasoning effort' }).getByRole('option');
+      await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
+      await page.keyboard.press('End');
+      await expect(choices.last()).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(permissions).toBeFocused();
       await expect(reasoning).toHaveText('Very high');
 
       await next.press('Enter');
@@ -93,8 +101,12 @@ for (const width of [390, 1600]) {
       for (let index = 0; index < 4; index += 1) await back.press('Enter');
       await expect(reasoning).toHaveText('Very high');
       await expect(permissions).toHaveText('Guarded');
-      await permissions.press('Enter');
-      await page.getByRole('menuitemradio', { name: 'Autonomous', exact: true }).press('Enter');
+      await permissions.focus();
+      await page.keyboard.down('Enter');
+      await expect(permissions).toBeFocused();
+      await expect(permissions).toHaveAttribute('aria-expanded', 'false');
+      await page.keyboard.up('Enter');
+      await page.getByRole('option', { name: 'Autonomous', exact: true }).press('Enter');
       await expect(permissions).toBeFocused();
       await expect(permissions).toHaveText('Autonomous');
       for (let index = 0; index < 4; index += 1) await next.press('Enter');
@@ -142,4 +154,82 @@ for (const width of [390, 1600]) {
       expect(boundary.unexpected).toEqual([]);
     });
   }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL keeps unresolved quick message errors at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await expect(page.getByRole('heading', { name: 'What it opens' })).toBeVisible();
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'When someone clicks again' })).toBeFocused();
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'What it says' })).toBeFocused();
+      await next.press('Enter');
+      await expectFieldError(
+        page.getByRole('textbox', { name: 'title', exact: true }),
+        'Enter a title of 1 to 120 bytes.',
+      );
+      const dividers = await page
+        .getByRole('list', { name: 'Publishing steps' })
+        .locator('.trigger-steps__number')
+        .evaluateAll((numbers) => numbers.map((number) => number.getBoundingClientRect().bottom));
+      expect(dividers).toHaveLength(5);
+      expect(Math.max(...dividers) - Math.min(...dividers)).toBeLessThan(1);
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Project notes');
+      await page.getByRole('button', { name: 'Add quick message' }).click();
+      const message = page.getByRole('group', { name: 'Quick message 1' });
+      const name = message.getByLabel('Name', { exact: true });
+      const description = message.getByLabel('Description', { exact: true });
+      const text = message.getByLabel('Message text', { exact: true });
+      await next.press('Enter');
+      await expect(name).toBeFocused();
+      for (const field of [name, description, text])
+        await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await name.fill('First');
+      await expectFieldErrorCleared(name);
+      await expect(description).toHaveAttribute('aria-invalid', 'true');
+      await expect(text).toHaveAttribute('aria-invalid', 'true');
+      await description.fill('Description');
+      await expectFieldErrorCleared(description);
+      await expect(text).toHaveAttribute('aria-invalid', 'true');
+      await text.fill('Message');
+      await expectFieldErrorCleared(text);
+      await next.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Where it lives' })).toBeFocused();
+      expect(harness.commands).toHaveLength(0);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL Your Triggers mobile selector retains its typography in ${theme}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    await publisherFixture(page, baseURL!, 'owner');
+    await page.goto('/triggers/manage');
+
+    const rail = page.getByRole('navigation', { name: 'Your Triggers' });
+    const selector = rail.getByRole('button', { name: 'Your Triggers' });
+    await expect(selector).toBeVisible();
+    await expect(selector).toHaveText('New Trigger');
+    await selector.screenshot({ path: info.outputPath('mobile-trigger-selector.png') });
+    await expect(selector).toHaveCSS('font-weight', '500');
+    await expect(selector).toHaveCSS('font-size', '14px');
+    await expect(selector).toHaveCSS('line-height', '22px');
+  });
 }

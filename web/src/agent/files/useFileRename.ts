@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { focusTarget } from '../../ui/focus';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 
 export const FILE_RENAMED_NOTICE = 'File renamed.';
@@ -32,7 +33,7 @@ export function useFileRename({
     pendingFocus.current = undefined;
     if (path !== selectedPath) return;
     // The row can be filtered out or outside the current tree root.
-    (selectedRowRef.current ?? selectedNameRef.current)?.focus();
+    focusTarget(selectedRowRef.current ?? selectedNameRef.current);
   }, [busy, selectedPath]);
 
   const rename = (file: AgentFileEntry, name: string) => {

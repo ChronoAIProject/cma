@@ -62,7 +62,8 @@ const COMPONENT_SHEETS = ALL.filter((path) => !TOKEN_SHEETS.includes(path));
  * the column count is a layout fact the browser computes rather than a design
  * decision. Its CSS fallback is deliberate and must not be deleted.
  */
-const SET_FROM_SCRIPT = new Set(['--canvas-columns']);
+// React Aria sets trigger width on the Menu and Picker positioners.
+const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width']);
 
 function captures(css: string, pattern: RegExp): Set<string> {
   const found = new Set<string>();

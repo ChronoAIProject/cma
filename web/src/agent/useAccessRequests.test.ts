@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { accessRequests, type AgentAccessRequest } from './accessRequests';
+import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { useAccessRequests } from './useAccessRequests';
 
 const request: AgentAccessRequest = {
@@ -102,4 +102,33 @@ it('refreshes after a local decision and stops when disabled', async () => {
   await act(() => vi.advanceTimersByTimeAsync(60000));
   expect(list).toHaveBeenCalledTimes(2);
   expect(result.current.requests).toEqual([]);
+});
+
+it('withdraws requests on permanent refusal and aborts a retry when unmounted', async () => {
+  vi.useFakeTimers();
+  let respond!: (value: readonly AgentAccessRequest[]) => void;
+  const pending = new Promise<readonly AgentAccessRequest[]>((resolve) => {
+    respond = resolve;
+  });
+  const list = vi
+    .spyOn(accessRequests, 'list')
+    .mockResolvedValueOnce([request])
+    .mockRejectedValueOnce(new AgentAccessError(403, 'Fixture forbidden'))
+    .mockReturnValueOnce(pending);
+  const hook = renderHook(() => useAccessRequests('agt_one', 'owner', true, false, 0));
+  expect(hook.result.current.requests).toEqual([]);
+  await act(async () => {});
+  expect(hook.result.current.requests).toEqual([request]);
+
+  act(() => hook.result.current.refresh());
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current).toMatchObject({ requests: [], error: 'Fixture forbidden' });
+  act(() => hook.result.current.refresh());
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(list).toHaveBeenCalledTimes(3);
+  const signal = list.mock.calls[2]?.[1];
+  hook.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => respond([request]));
+  expect(hook.result.current.requests).toEqual([]);
 });

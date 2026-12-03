@@ -22,6 +22,7 @@ function show(retainedImage?: TriggerInlineTarget['image'], agent?: TriggerInlin
   const fixture = publisherFixture(document);
   const wizard = (
     <TriggerWizard
+      owner="fixture-owner"
       client={fixture.client}
       document={document}
       onChange={vi.fn()}
@@ -116,19 +117,19 @@ it.each([
     const user = userEvent.setup();
     const reasoning = screen.getByRole('button', { name: 'Reasoning effort' });
     await user.click(reasoning);
-    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
+    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual([
       'Minimal',
       'Low',
       'Medium',
       'High',
       'Very high',
     ]);
-    await user.click(screen.getByRole('menuitemradio', { name: label }));
+    await user.click(screen.getByRole('option', { name: label }));
     expect(reasoning).toHaveTextContent(label);
     const permission = screen.getByRole('button', { name: 'Permission level' });
     expect(permission).toHaveTextContent('Guarded');
     await user.click(permission);
-    await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
+    await user.click(screen.getByRole('option', { name: 'Autonomous' }));
     for (let index = 0; index < 4; index += 1) {
       await user.click(screen.getByRole('button', { name: 'Next' }));
     }

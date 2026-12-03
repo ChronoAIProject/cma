@@ -176,7 +176,7 @@ for (const width of [1440, 390, 320]) {
       await sidebar.getByRole('button', { name: 'Environments', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Sandbox status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Paused', exact: true }).click();
+      await page.getByRole('option', { name: 'Paused', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Tasks', exact: true }).click();
       await navigation(page, false);
       await expect(
@@ -308,7 +308,7 @@ for (const width of [1440, 390, 320]) {
       await expect(sidebar.getByText('No other agents to show.')).toBeVisible();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Agent status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Working', exact: true }).click();
+      await page.getByRole('option', { name: 'Working', exact: true }).click();
       await expect(sidebar.getByText('No agents match these filters.')).toBeVisible();
       await expect(group).toBeVisible();
       await sidebar.getByRole('button', { name: 'Show all', exact: true }).click();
@@ -387,4 +387,31 @@ for (const width of [390, 1600]) {
       noEffects(boundary);
     });
   }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL mobile drawer reserves the brand focus ring in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const boundary = new LocalStartup();
+    await install(page, baseURL!, boundary, theme === 'dark');
+    await page.goto('/agent-manager');
+    await navigation(page, true);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+    const brand = sidebar.getByRole('link', { name: 'CMA home' });
+    const newAgent = sidebar.getByRole('button', { name: 'New agent', exact: true });
+    await brand.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(brand).toBeFocused();
+    await expect(brand).not.toHaveCSS('box-shadow', 'none');
+    const brandBox = (await brand.boundingBox())!;
+    const newAgentBox = (await newAgent.boundingBox())!;
+    expect(newAgentBox.y - (brandBox.y + brandBox.height)).toBeGreaterThanOrEqual(4);
+    noEffects(boundary);
+  });
 }

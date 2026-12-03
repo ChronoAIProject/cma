@@ -113,7 +113,8 @@ for (const viewport of lifecycleViewports) {
     await expect(dialog.locator('.modal__body')).toBeVisible();
     await dialog.getByRole('button', { name: 'Workspace source', exact: true }).click();
     await page
-      .getByRole('menuitemradio', { name: 'Clone a GitHub repository', exact: true })
+      .getByRole('listbox', { name: 'Workspace source' })
+      .getByRole('option', { name: 'Clone a GitHub repository', exact: true })
       .click();
     const repository = dialog.getByLabel('GitHub repository URL');
     await repository.fill('https://github.com/example/repository');

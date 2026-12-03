@@ -1,5 +1,6 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -49,17 +50,23 @@ describe('admin spend controls', () => {
       enabled: true,
       default_policy: { ...budget.default_policy!, turn_limit: 80 },
     };
-    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-      expected_revision: 4,
-      settings: { ...initial.settings, model_budget: policy },
-    });
+    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+      {
+        expected_revision: 4,
+        settings: { ...initial.settings, model_budget: policy },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     await user.click(enabled);
     await user.click(save());
     await screen.findByText('Settings saved at revision 6.');
-    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-      expected_revision: 5,
-      settings: { ...initial.settings, model_budget: { ...policy, enabled: false } },
-    });
+    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+      {
+        expected_revision: 5,
+        settings: { ...initial.settings, model_budget: { ...policy, enabled: false } },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(client.admin.listActivity).not.toHaveBeenCalled();
   });
   it('refuses precision loss and cross-field validation before writing', async () => {
@@ -131,16 +138,19 @@ describe('admin spend controls', () => {
       expect(screen.getByLabelText('Warning threshold (%)')).toHaveValue('50');
       await user.click(save());
       await screen.findByText('Settings saved at revision 9.');
-      expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-        expected_revision: 8,
-        settings: {
-          ...current.settings,
-          model_budget: {
-            ...nextBudget,
-            default_policy: { ...budget.default_policy!, turn_limit: 80 },
+      expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+        {
+          expected_revision: 8,
+          settings: {
+            ...current.settings,
+            model_budget: {
+              ...nextBudget,
+              default_policy: { ...budget.default_policy!, turn_limit: 80 },
+            },
           },
         },
-      });
+        { signal: expect.any(AbortSignal) },
+      );
     },
   );
   it('retains a conflicted draft when the current server no longer has this contract', async () => {
@@ -232,7 +242,9 @@ describe('admin spend controls', () => {
     expect(capInput).toHaveFocus();
     change('Platform period cap (accounting units)', '10000');
     change('Period start (inclusive, UTC)', '2026-12-01T00:00:00Z');
-    fireEvent.submit(save().closest('form')!);
+    await act(async () => {
+      fireEvent.submit(save().closest('form')!);
+    });
     expect(client.admin.replaceSettings).not.toHaveBeenCalled();
     expect(within(platformCard).getByLabelText('Warning threshold (%)')).toHaveAttribute(
       'aria-invalid',
@@ -265,14 +277,17 @@ describe('admin spend controls', () => {
 
     await user.click(save());
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        retention: { agent_log_days: 45 },
-        model_budget: unconfiguredBudget,
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          retention: { agent_log_days: 45 },
+          model_budget: unconfiguredBudget,
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
   it('dismisses an unconfigured platform period draft with Escape and clears dirty state', async () => {
     const { client, user } = setup();
@@ -340,15 +355,18 @@ describe('admin spend controls', () => {
 
     await user.click(save());
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...initial.settings,
-        model_budget: {
-          ...budget,
-          platform: { ...budget.platform!, period_cap: 12000 },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...initial.settings,
+          model_budget: {
+            ...budget,
+            platform: { ...budget.platform!, period_cap: 12000 },
+          },
         },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 });

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ActivitySummary } from '@cma/client';
@@ -252,7 +253,7 @@ describe('Activity summary pages', () => {
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
     ).toHaveTextContent('Refreshing records');
-    expect(screen.getByRole('button', { name: 'Refresh records' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Refreshing records…' })).toHaveAttribute(
       'aria-disabled',
       'true',
     );

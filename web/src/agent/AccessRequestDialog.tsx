@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useMemo, useRef, useState } from 'react';
+import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
 import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
@@ -9,7 +11,6 @@ import { Modal } from '../ui/Modal';
 import { ScopePicker } from './ScopePicker';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import {
-  accessRequests,
   AgentAccessError,
   validAccessServices,
   type AgentAccessRequest,
@@ -104,9 +105,10 @@ function AccessRequestDialog({
   const [services, setServices] = useState<readonly string[]>(
     intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
   );
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const active = useRef<AbortController | undefined>(undefined);
+  const active = useRef(false);
+  const decision = useAgentAccessDecision();
+  const pending = decision.isPending;
   const [connected, setConnected] = useState(false);
   const [preparingConnections, setPreparingConnections] = useState(false);
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
@@ -151,7 +153,6 @@ function AccessRequestDialog({
     request.status === 'connecting' || request.status === 'applying'
       ? request.connection?.target.id
       : undefined;
-  useEffect(() => () => active.current?.abort(), []);
   const decide = async (action: 'approve' | 'deny') => {
     if (
       active.current ||
@@ -180,31 +181,28 @@ function AccessRequestDialog({
       );
       return;
     }
-    const abort = new AbortController();
-    active.current = abort;
-    setPending(true);
+    active.current = true;
     setError(undefined);
     try {
-      const value = await accessRequests.decide(
-        request.agent_id,
-        request.id,
-        selected.action,
+      const value = await decision.run(
+        {
+          agentId: request.agent_id,
+          requestId: request.id,
+          action: selected.action,
+          services: selected.services,
+          githubConnection: selected.githubConnection,
+        },
         selected.key,
-        selected.services,
-        abort.signal,
-        selected.githubConnection,
       );
-      if (!abort.signal.aborted) {
-        saveAccessDecision(owner, request.agent_id, request.id);
-        setSaved({});
-        setApprovedGithubId(selected.githubConnection?.user_service_id);
-        if (selected.githubConnection) githubReport.refresh();
-        if (selected.action === 'approve' && preflight.ready) setConnected(true);
-        onUpdate(value);
-        onRefresh();
-      }
+      saveAccessDecision(owner, request.agent_id, request.id);
+      setSaved({});
+      setApprovedGithubId(selected.githubConnection?.user_service_id);
+      if (selected.githubConnection) githubReport.refresh();
+      if (selected.action === 'approve' && preflight.ready) setConnected(true);
+      onUpdate(value);
+      onRefresh();
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
         if (cause instanceof AgentAccessError && cause.status === 409) {
           if (cause.code === 'agent_access_stale_github_approval' && selected.githubConnection) {
             // The transaction refused before saving the decision. Unlock only
@@ -232,8 +230,7 @@ function AccessRequestDialog({
         );
       }
     } finally {
-      active.current = undefined;
-      if (!abort.signal.aborted) setPending(false);
+      active.current = false;
     }
   };
   if (preparingConnections)
@@ -395,13 +392,13 @@ function AccessRequestDialog({
         </ul>
       )}
       {request.status === 'connecting' || request.status === 'applying' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {sandboxStatus === 'paused'
             ? 'The Sandbox is paused. Your approval is saved; CMA will notify the Agent after the Sandbox is running and the updated key is verified.'
             : sandboxStatus === 'pausing'
               ? 'Waiting for the Sandbox to finish pausing before continuing the access update.'
               : 'Verifying the updated Agent key in the runtime. The original Agent will be notified automatically after verification.'}
-        </p>
+        </AsyncStatus>
       ) : null}
       {request.status === 'failed' ? (
         <p role="alert">
@@ -414,7 +411,11 @@ function AccessRequestDialog({
       {connectionTargetId && connected && request.connection ? (
         <Button onClick={() => setConnected(false)}>Review service connections</Button>
       ) : null}
-      {preflight.checking ? <p role="status">Checking service connections…</p> : null}
+      {preflight.checking ? (
+        <AsyncStatus as="p" live="polite">
+          Checking service connections…
+        </AsyncStatus>
+      ) : null}
       {preflight.needsConnection ? (
         <>
           <p>Connect the selected services before approving access.</p>

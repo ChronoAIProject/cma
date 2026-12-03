@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { PlatformSpend, StoredPlatformSettings } from '@cma/client';
@@ -150,26 +151,29 @@ describe('Platform Settings SpendField accessibility validation', () => {
 
     await user.click(save);
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        model_budget: {
-          enabled: false,
-          owners: [],
-          request_models: [],
-          platform: {
-            period_cap: 10000,
-            warning_percent: 70,
-            stop_percent: 90,
-            protected_reserve: 500,
-            lag_allowance: 100,
-            period_start: '2026-12-01T00:00:00Z',
-            period_end: '2027-01-01T00:00:00Z',
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          model_budget: {
+            enabled: false,
+            owners: [],
+            request_models: [],
+            platform: {
+              period_cap: 10000,
+              warning_percent: 70,
+              stop_percent: 90,
+              protected_reserve: 500,
+              lag_allowance: 100,
+              period_start: '2026-12-01T00:00:00Z',
+              period_end: '2027-01-01T00:00:00Z',
+            },
           },
         },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('exposes aria-invalid="true" on empty cloud metering, owner policy, override, and request model SpendFields on click submit', async () => {

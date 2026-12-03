@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection, type Selection } from './model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
-import { useWarmUsageRanges } from './warmRanges';
+import { useUsageReport } from '../../data/usageReport';
+import { useWarmUsageRanges } from '../../data/warmUsageRanges';
 import { reportRequest } from './reportRequests';
 import type { LatestUsageMetricView } from './latest';
 
@@ -245,4 +246,45 @@ it('keeps an exact ready refresh when the next view replica declines', async () 
   expect(latest).toHaveBeenCalledTimes(2);
   expect(api.create).not.toHaveBeenCalled();
   expect(selected.result.current.report?.report_id).toBe('completed-refresh');
+});
+
+it('never shares a late warmed report with the replacement account on the same client', async () => {
+  const api = metricsClient();
+  let finish!: (value: ReturnType<typeof ready>) => void;
+  const latest = vi
+    .fn<
+      (
+        query: { window: string },
+        options: { signal: AbortSignal },
+      ) => Promise<LatestUsageMetricView>
+    >()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({
+      ...ready('current', false),
+      report: {
+        ...reportFixture(false, 'current'),
+        scope: { principal: 'owner-2', admin: false },
+      },
+    });
+  Object.assign(api, { latest });
+  const warm = renderHook(
+    ({ scope }) => useWarmUsageRanges(api, defaultSelection, false, scope, true),
+    { initialProps: { scope: owner } },
+  );
+  await flush();
+  expect(latest).toHaveBeenCalledTimes(1);
+  const current = { principal: 'owner-2', cacheKey: 'current-warming' };
+  warm.rerender({ scope: current });
+  await flush();
+  expect(latest.mock.calls[0]?.[1].signal.aborted).toBe(true);
+  await act(async () => finish(ready('former', false)));
+  const selected = { ...defaultSelection, range: '7d' as const };
+  const hook = renderHook(() => useUsageReport(api, selected, false, false, current));
+  expect(hook.result.current.report?.report_id).toBe('current');
+  expect(latest.mock.calls.map(([query]) => query.window)).toEqual(['7d', '7d', '30d']);
 });

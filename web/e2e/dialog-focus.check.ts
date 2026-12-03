@@ -2,6 +2,14 @@ import { expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { operationsAccessibilityTest } from './operations-a11y-matrix';
 
+function holdResponse() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release };
+}
+
 operationsAccessibilityTest(
   'Account export keeps focus through pagination and reopening',
   async ({ page, baseURL }) => {
@@ -22,16 +30,15 @@ operationsAccessibilityTest(
       const number = index + 1;
       return { id: `agt_${String(number).padStart(2, '0')}`, title: `Agent ${number}` };
     });
-    let pending: Promise<void>;
-    let continuations = 0;
+    const cursors: (string | null)[] = [];
+    let firstPageResponse: Promise<void> | undefined;
+    let nextPageResponse: Promise<void> | undefined;
     await page.route('**/api/v1/account/privacy-export**', async (route) => {
       const cursor = new URL(route.request().url()).searchParams.get('cursor');
       expect(route.request().method()).toBe('GET');
-      if (cursor !== null) {
-        expect(cursor).toBe('agt_20');
-        continuations++;
-        await pending;
-      }
+      if (cursor !== null) expect(cursor).toBe('agt_20');
+      cursors.push(cursor);
+      await (cursor === null ? firstPageResponse : nextPageResponse);
       await route.fulfill({
         json: {
           owner_subject: 'local-owner',
@@ -42,39 +49,103 @@ operationsAccessibilityTest(
       });
     });
 
-    await page.goto('/agent-manager');
     const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
     const account = page.getByRole('button', { name: /Account menu for/ });
-    await account.or(navigation).first().waitFor();
-    for (const [index, input] of ['pointer', 'keyboard'].entries()) {
+    const dialog = page.getByRole('dialog', { name: 'Export account data' });
+    const select = dialog.getByRole('combobox', { name: 'Agent' });
+    const options = select.getByRole('option');
+    const more = dialog.getByRole('button', { name: 'More Agents' });
+    const loading = 'Loading your Agents…';
+    const announcements = page
+      .locator('[data-live-announcer] [aria-live="polite"]')
+      .getByText(loading, { exact: true });
+    const loadingMessage = dialog.getByText(loading, { exact: true });
+    const openExport = async () => {
+      await account.or(navigation).first().waitFor();
       if (!(await account.isVisible())) await navigation.click();
       await account.press('Enter');
       await page.getByRole('menuitem', { name: 'Export account data', exact: true }).press('Enter');
-      const dialog = page.getByRole('dialog', { name: 'Export account data' });
-      const select = dialog.getByRole('combobox', { name: 'Agent' });
-      const more = dialog.getByRole('button', { name: 'More Agents' });
-      let releaseContinuation!: () => void;
-      pending = new Promise<void>((resolve) => {
-        releaseContinuation = resolve;
-      });
-      await expect(select).toHaveValue('agt_01');
-      if (input === 'pointer') await more.click();
-      else await more.press('Enter');
+    };
+    const closeExport = async () => {
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    };
+
+    for (const input of ['pointer', 'keyboard']) {
+      // Give both input methods a fresh query so each can exercise More Agents.
+      await page.goto('/agent-manager');
+      const requestStart = cursors.length;
+      const firstPage = holdResponse();
+      firstPageResponse = firstPage.pending;
       try {
-        await expect(dialog.getByRole('status')).toHaveText('Loading your Agents…');
+        await openExport();
+        await expect(loadingMessage).toBeVisible();
+        await expect(announcements).toHaveCount(1);
+        await expect.poll(() => cursors.slice(requestStart)).toEqual([null]);
+      } finally {
+        firstPage.release();
+      }
+      await expect(options).toHaveCount(20);
+      await expect(select).toHaveValue('agt_01');
+      const previousAnnouncements = await announcements.count();
+      const nextPage = holdResponse();
+      nextPageResponse = nextPage.pending;
+      try {
+        if (input === 'pointer') await more.click();
+        else await more.press('Enter');
+        await expect(loadingMessage).toBeVisible();
+        await expect(announcements).toHaveCount(previousAnnouncements + 1);
         await expect(more).toBeFocused();
         await expect(more).toBeDisabled();
-        await expect.poll(() => continuations).toBe(index + 1);
+        await expect.poll(() => cursors.slice(requestStart)).toEqual([null, 'agt_20']);
       } finally {
-        releaseContinuation();
+        nextPage.release();
       }
-      await expect(select.getByRole('option')).toHaveCount(21);
+      await expect(options).toHaveCount(21);
       await expect(select).toHaveValue('agt_01');
       await expect(more).toHaveCount(0);
       await expect(select).toBeFocused();
-      await page.keyboard.press('Escape');
-      await expect(dialog).toHaveCount(0);
+      if (input === 'pointer') await closeExport();
     }
+
+    const requestStart = cursors.length;
+    const previousAnnouncements = await announcements.count();
+    const refresh = holdResponse();
+    nextPageResponse = refresh.pending;
+    // Let focus recovery settle on the native clock before replacing its frame scheduler.
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    try {
+      // Defer query disposal through the remount to exercise automatic pagination.
+      await page.clock.pauseAt(now + 1000);
+      try {
+        // Queue real focus containment work before unmounting the dialog.
+        await dialog.getByRole('button', { name: 'Close', exact: true }).first().focus();
+        await select.focus();
+        await closeExport();
+        await openExport();
+        await expect(loadingMessage).toBeVisible();
+      } finally {
+        await page.clock.resume();
+      }
+      await expect.poll(() => cursors.slice(requestStart)).toEqual([null, 'agt_20']);
+      await expect(options).toHaveCount(21);
+      await expect(more).toHaveCount(0);
+      await expect(announcements).toHaveCount(previousAnnouncements + 1);
+      await select.selectOption('agt_21');
+      await select.focus();
+    } finally {
+      refresh.release();
+    }
+    await expect(loadingMessage).toHaveCount(0);
+    await expect(options).toHaveCount(21);
+    await expect(select).toHaveValue('agt_21');
+    await expect(select).toBeFocused();
+    await closeExport();
+    await page.clock.runFor(32);
     expect(local.writes).toEqual([]);
     expect(local.unexpected).toEqual([]);
     expect(local.errors).toEqual([]);

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import type { WarmPoolList } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WarmPools } from './WarmPools';
@@ -26,7 +27,7 @@ function poolList(overrides: Partial<WarmPoolList> = {}): WarmPoolList {
   };
 }
 
-it('restores focus to Refresh pools and announces loading and settled counts in a persistent polite live region (#4930)', async () => {
+it('keeps focus on Refresh pools and announces loading and settled counts in a persistent polite live region (#4930)', async () => {
   const client = operatorClient();
   let finishRefresh!: (value: WarmPoolList) => void;
   client.admin.listWarmPools.mockResolvedValueOnce(poolList()).mockImplementationOnce(
@@ -48,8 +49,14 @@ it('restores focus to Refresh pools and announces loading and settled counts in 
   refreshButton.focus();
   expect(refreshButton).toHaveFocus();
 
-  fireEvent.click(refreshButton);
-  expect(refreshButton).toBeDisabled();
+  act(() => {
+    fireEvent.click(refreshButton);
+    fireEvent.click(refreshButton);
+  });
+  expect(client.admin.listWarmPools).toHaveBeenCalledTimes(2);
+  expect(refreshButton).toHaveAttribute('aria-disabled', 'true');
+  expect(refreshButton).toHaveAttribute('aria-busy', 'true');
+  expect(refreshButton).toHaveFocus();
   expect(screen.getByRole('status')).toBe(liveRegion);
   expect(liveRegion).toHaveTextContent('Refreshing warm pools…');
 
@@ -72,11 +79,12 @@ it('restores focus to Refresh pools and announces loading and settled counts in 
 
   expect(screen.getByRole('status')).toBe(liveRegion);
   expect(liveRegion).toHaveTextContent('Warm pools updated (2 active, 1 previous).');
-  expect(refreshButton).toBeEnabled();
+  expect(refreshButton).not.toHaveAttribute('aria-disabled');
+  expect(refreshButton).not.toHaveAttribute('aria-busy');
   expect(refreshButton).toHaveFocus();
 });
 
-it('announces warm pools refresh failure, restores focus on failure, and respects user focus movement (#4930)', async () => {
+it('announces warm pools refresh failure, permits retry, and respects user focus movement (#4930)', async () => {
   const client = operatorClient();
   let rejectFirst!: (reason: unknown) => void;
   let rejectSecond!: (reason: unknown) => void;
@@ -113,7 +121,7 @@ it('announces warm pools refresh failure, restores focus on failure, and respect
 
   await act(async () => rejectFirst(new Error('offline')));
   expect(liveRegion).toHaveTextContent('Warm pools refresh failed.');
-  expect(refreshButton).toBeEnabled();
+  expect(refreshButton).not.toHaveAttribute('aria-disabled');
   expect(refreshButton).toHaveFocus();
 
   fireEvent.click(refreshButton);

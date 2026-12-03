@@ -186,7 +186,10 @@ for (const theme of ['light', 'dark']) {
       fixture.approvalReviewAllowed = false;
       fixture.endTails();
       await expect(review).toHaveCount(0);
-      await expect(page.getByText(/Approval access changed/)).toBeVisible();
+      await expect(page.getByRole('main').getByText(/Approval access changed/)).toBeVisible();
+      await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+        'Approval access changed',
+      );
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
       await expect(review).toHaveCount(0);
@@ -334,15 +337,18 @@ for (const theme of ['light', 'dark']) {
         page.getByText('Visible synthetic partial reply', { exact: true }),
       ).toBeVisible();
       await expect(progress).toHaveCount(0);
+      const recoverySlot = page.locator('.message-stream__live-recovery-slot');
+      const refreshing = recoverySlot.getByText('Refreshing live updates…', { exact: true });
       fixture.gap(1);
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
+      await expect(refreshing).toHaveCount(1);
+      await expect(refreshing).toBeVisible();
       fixture.append({
         type: 'turn_failed',
         turn_sequence: 1,
         failure: { class: 'runtime', detail: 'Synthetic model failure' },
       });
       await expect(page.getByText('Agent run failed', { exact: true })).toBeVisible();
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+      await expect(refreshing).toHaveCount(0);
       await expect(page.locator('.thinking').getByText('Working', { exact: true })).toHaveCount(0);
       fixture.gap(null);
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
@@ -352,13 +358,13 @@ for (const theme of ['light', 'dark']) {
       await expect(
         page.getByText('Visible synthetic partial reply', { exact: true }),
       ).toBeVisible();
-      await expect(page.locator('.message-stream__live-recovery-slot')).toBeEmpty();
+      await expect(recoverySlot).toBeEmpty();
       await expect(page.locator('[data-streaming]')).toHaveCount(0);
       await page.reload();
       await expect(page.getByText('Agent run failed', { exact: true })).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(null);
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+      await expect(refreshing).toHaveCount(0);
       const next = fixture.items.length + 1;
       fixture.append(
         { type: 'turn_started', turn_sequence: next },
@@ -370,7 +376,8 @@ for (const theme of ['light', 'dark']) {
       );
       await expect(page.locator('.thinking').getByText('Working', { exact: true })).toBeVisible();
       fixture.gap(next);
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
+      await expect(refreshing).toHaveCount(1);
+      await expect(refreshing).toBeVisible();
       expect(fixture.writes).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
       expect(fixture.boundary.unexpected).toEqual([]);

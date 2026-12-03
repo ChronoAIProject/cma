@@ -1,13 +1,21 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
+import { object } from '../api-client/schema';
+import { useCommand } from '../data/command';
+import { Form } from '../ui/Form';
+import { structuredResolver } from '../ui/forms/structuredResolver';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
+import { QueryIdentity } from '../data/queryIdentity';
+import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
-import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
+import { usageSettingsChanged } from '../data/usage';
 import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
@@ -21,8 +29,19 @@ import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spen
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
+import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
+
+const settingsResolver = structuredResolver(
+  object({ settings: platformSettings }),
+  ({ settings }: { settings: Settings }) =>
+    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
+      path: ['settings', ...path.split('.')],
+      code: 'range',
+      message,
+    })),
+);
 
 export function PlatformSettings({
   client,
@@ -31,10 +50,9 @@ export function PlatformSettings({
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
 }) {
-  const [state, setState] = useState<{ stored?: StoredPlatformSettings; error?: OperatorFailure }>(
-    {},
-  );
-  const [reload, setReload] = useState(0);
+  const read = usePlatformSettings(client);
+  const stored = read.editorBasis;
+  const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const { itemRef } = useFocusRecovery({
@@ -42,18 +60,6 @@ export function PlatformSettings({
     keys: ['retry'],
     fallbackRef: heading,
   });
-  useEffect(() => {
-    const controller = new AbortController();
-    client.admin.readSettings({ signal: controller.signal }).then(
-      (stored) => {
-        if (!controller.signal.aborted) setState({ stored });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setState({ error: operatorFailure(error) });
-      },
-    );
-    return () => controller.abort();
-  }, [client, reload]);
   return (
     <section
       ref={rootRef}
@@ -64,30 +70,31 @@ export function PlatformSettings({
       <h2 ref={heading} tabIndex={-1}>
         Platform settings
       </h2>
-      <FailureNotice failure={state.error} />
-      {state.stored === undefined ? (
-        <>
-          {state.error === undefined ? (
-            <div className="operator-skeleton" role="status" aria-label="Loading settings">
-              <span />
-              <span />
-              <span />
-            </div>
-          ) : (
-            <Button
-              icon={<IconRefreshOutline16 />}
-              ref={itemRef('retry')}
-              onClick={() => {
-                setState({});
-                setReload((value) => value + 1);
-              }}
-            >
-              Retry settings
-            </Button>
-          )}
-        </>
-      ) : (
-        <SettingsEditor client={client} initial={state.stored} canReadAudit={canReadAudit} />
+      <FailureNotice failure={failure} />
+      {failure === undefined ? null : (
+        <Button
+          icon={<IconRefreshOutline16 />}
+          ref={itemRef('retry')}
+          onClick={() => void read.refetch()}
+        >
+          Retry settings
+        </Button>
+      )}
+      {stored === undefined && failure === undefined ? (
+        <div className="operator-skeleton" role="status" aria-label="Loading settings">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : null}
+      {stored === undefined ? null : (
+        <SettingsEditor
+          key={read.editorScope}
+          client={client}
+          initial={stored}
+          observation={read}
+          canReadAudit={canReadAudit}
+        />
       )}
     </section>
   );
@@ -116,33 +123,49 @@ function clearSpendSectionErrors(
 function SettingsEditor({
   client,
   initial,
+  observation,
   canReadAudit,
 }: {
   readonly client: OperatorClient;
   readonly initial: StoredPlatformSettings;
+  readonly observation: Pick<
+    ReturnType<typeof usePlatformSettings>,
+    'data' | 'error' | 'errorUpdateCount' | 'isFetching'
+  >;
   readonly canReadAudit: boolean;
 }) {
-  const [draft, setDraft] = useState<Settings>(initial.settings);
+  const authority = useContext(QueryIdentity);
+  const reads = useOperatorReadActions(client);
+  const [availability, setAvailability] = useState<SpendAvailability>(initial);
+  const form = useForm<{ settings: Settings }>({
+    defaultValues: { settings: initial.settings },
+    shouldFocusError: false,
+    resolver: settingsResolver,
+  });
+  const { isDirty, errors: formErrors } = form.formState;
+  const draft = useWatch({ control: form.control, name: 'settings' });
+  const command = useCommand({
+    send: (input: ReplaceSettingsRequest, { signal }) =>
+      client.admin.replaceSettings(input, { signal }),
+  });
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
   const [changes, setChanges] = useState(initial.setting_changes);
-  const [availability, setAvailability] = useState<SpendAvailability>(initial);
-  const [current, setCurrent] = useState<StoredPlatformSettings>();
+  const [reviewSnapshot, setReviewSnapshot] = useState<StoredPlatformSettings>();
+  const [reviewedReadErrors, setReviewedReadErrors] = useState(observation.errorUpdateCount);
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [saved, setSaved] = useState(false);
   const [needsReview, setNeedsReview] = useState<'draft' | 'write'>();
+  // A successful retry makes a new basis available. Only explicit review adopts it.
+  const reconnectReview = reviewedReadErrors !== observation.errorUpdateCount;
+  const reviewRequired = reconnectReview || needsReview !== undefined;
+  const refreshed = observation.error === null && !observation.isFetching;
+  const current = reconnectReview ? (refreshed ? observation.data : undefined) : reviewSnapshot;
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  const lastFocusedAttempt = useRef(0);
-  useEffect(() => {
-    if (validationAttempt === lastFocusedAttempt.current) return;
-    lastFocusedAttempt.current = validationAttempt;
-    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
@@ -151,38 +174,41 @@ function SettingsEditor({
   const numericErrors = validateSettingsNumericFields(draft);
   const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
-    setDraft(value);
+    form.setValue('settings', value, { shouldDirty: true });
+    form.clearErrors();
     setSaved(false);
   };
   const reread = async () => {
     try {
-      const latest = await client.admin.readSettings();
-      setCurrent(latest);
+      const latest = await reads.settings();
+      if (!authority.canRead()) return;
+      setReviewSnapshot(latest);
       setAvailability(latest);
     } catch (error) {
       setFailure(operatorFailure(error));
     }
   };
   const refresh = async () => {
-    if (submitting.current) return;
+    if (!authority.canRead() || submitting.current) return;
     // Uncertain writes still require review even when the visible draft is clean.
-    const retainDraft = needsReview === 'write' || JSON.stringify(draft) !== JSON.stringify(base);
+    const retainDraft = needsReview === 'write' || isDirty;
     submitting.current = true;
     setRefreshing(true);
     setBusy(true);
     setFailure(undefined);
     try {
-      const latest = await client.admin.readSettings();
+      const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setAvailability(latest);
       if (retainDraft) {
-        setCurrent(latest);
+        setReviewSnapshot(latest);
         setNeedsReview(needsReview === 'write' ? 'write' : 'draft');
       } else {
-        setDraft(latest.settings);
+        form.reset({ settings: latest.settings });
         setBase(latest.settings);
         setRevision(latest.revision);
         setChanges(latest.setting_changes);
-        setCurrent(undefined);
+        setReviewSnapshot(undefined);
         setNeedsReview(undefined);
         setSpendErrors({});
         setSaved(false);
@@ -195,9 +221,16 @@ function SettingsEditor({
       setBusy(false);
     }
   };
-  const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
-    const budget = spendBudget(draft.model_budget);
+  const save = async ({ settings }: { settings: Settings }) => {
+    if (
+      !authority.canRead() ||
+      submitting.current ||
+      reviewRequired ||
+      spendSaveBlocked ||
+      hasNumericErrors
+    )
+      return;
+    const budget = spendBudget(settings.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
     if (Object.keys(errors).length) {
@@ -209,19 +242,24 @@ function SettingsEditor({
     setFailure(undefined);
     setSaved(false);
     try {
-      const stored = await client.admin.replaceSettings({
-        expected_revision: revision,
-        settings: draft,
-      });
-      setDraft(stored.settings);
+      const stored = await command.run({ expected_revision: revision, settings });
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
+      form.reset({ settings: stored.settings });
       setBase(stored.settings);
       setRevision(stored.revision);
       setChanges(stored.setting_changes);
       setAvailability(stored);
-      setCurrent(undefined);
+      setReviewSnapshot(undefined);
       setSaved(true);
       usageSettingsChanged();
     } catch (error) {
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       const problem = operatorFailure(error);
       setFailure(problem);
       if (problem.code === 'model_budget_writes_unavailable') setAvailability({});
@@ -244,6 +282,20 @@ function SettingsEditor({
     (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
+  const acceptCurrent = (latest: StoredPlatformSettings, retainDraft: boolean) => {
+    const reviewed = retainDraft ? reviewSettingsDraft(base, draft, latest.settings) : undefined;
+    form.reset({ settings: latest.settings });
+    if (reviewed) form.setValue('settings', reviewed, { shouldDirty: true });
+    setBase(latest.settings);
+    setRevision(latest.revision);
+    setChanges(latest.setting_changes);
+    setAvailability(latest);
+    setReviewSnapshot(undefined);
+    setNeedsReview(undefined);
+    setReviewedReadErrors(observation.errorUpdateCount);
+    setFailure(undefined);
+    setSpendErrors({});
+  };
   const cancelScalar = (id: string) => {
     const restored = revertSettingDraft(base, draft, id);
     if (JSON.stringify(restored) !== JSON.stringify(draft)) update(restored);
@@ -279,20 +331,25 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
-  return (
-    <form
-      ref={formRef}
+  const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
+  const editor = (
+    <Form
+      invalidSubmit={validationAttempt}
       noValidate
       onSubmit={(event) => {
-        event.preventDefault();
-        void save();
+        void form.handleSubmit(save, () => setValidationAttempt((value) => value + 1))(event);
       }}
     >
       <p className="operator-notice">Revision {displayed.revision}</p>
       <SettingsOverview inventory={inventory} />
       <FailureNotice failure={failure} />
+      {formErrors.root?.validation?.message ? (
+        <p role="alert" className="operator-failure">
+          {formErrors.root.validation.message}
+        </p>
+      ) : null}
       <Presence>
-        {needsReview ? (
+        {reviewRequired ? (
           <div className="operator-conflict" role="status">
             <p>
               Your draft is retained.{' '}
@@ -304,17 +361,7 @@ function SettingsEditor({
               <Button
                 disabled={busy || current === undefined}
                 onClick={() => {
-                  if (current !== undefined) {
-                    setDraft(current.settings);
-                    setBase(current.settings);
-                    setRevision(current.revision);
-                    setChanges(current.setting_changes);
-                    setAvailability(current);
-                    setCurrent(undefined);
-                    setNeedsReview(undefined);
-                    setFailure(undefined);
-                    setSpendErrors({});
-                  }
+                  if (current !== undefined) acceptCurrent(current, false);
                 }}
               >
                 Load current values
@@ -322,22 +369,12 @@ function SettingsEditor({
               <Button
                 disabled={busy || current === undefined || !canReviewBudget || listConflict}
                 onClick={() => {
-                  if (current !== undefined) {
-                    setDraft(reviewSettingsDraft(base, draft, current.settings));
-                    setBase(current.settings);
-                    setRevision(current.revision);
-                    setChanges(current.setting_changes);
-                    setAvailability(current);
-                    setCurrent(undefined);
-                    setNeedsReview(undefined);
-                    setFailure(undefined);
-                    setSpendErrors({});
-                  }
+                  if (current !== undefined) acceptCurrent(current, true);
                 }}
               >
                 Review retained draft
               </Button>
-              {current === undefined ? (
+              {current === undefined && !reconnectReview ? (
                 <Button
                   disabled={busy}
                   icon={<IconRefreshOutline16 />}
@@ -384,7 +421,7 @@ function SettingsEditor({
       availability.model_request_budget_writes_available !== true ||
       availability.platform_spend_writes_available !== true ? (
         <div className="operator-actions">
-          <Button disabled={busy} onClick={() => void refresh()}>
+          <Button disabled={busy || reconnectReview} onClick={() => void refresh()}>
             Refresh settings availability
           </Button>
           {spendSaveBlocked ? (
@@ -409,11 +446,7 @@ function SettingsEditor({
           type="submit"
           variant="primary"
           disabled={
-            busy ||
-            needsReview !== undefined ||
-            spendSaveBlocked ||
-            hasNumericErrors ||
-            hasSpendErrors
+            busy || reviewRequired || spendSaveBlocked || hasNumericErrors || hasSpendErrors
           }
           icon={<IconCheckOutline16 />}
         >
@@ -423,6 +456,19 @@ function SettingsEditor({
           {saved ? <p role="status">Settings saved at revision {revision}.</p> : null}
         </Presence>
       </div>
-    </form>
+    </Form>
+  );
+  return (
+    <>
+      <SettingsDraftGuard
+        protectedChanges={isDirty || hasUnconfirmedSave}
+        unconfirmed={hasUnconfirmedSave}
+        discard={() => {
+          form.reset({ settings: base });
+          setNeedsReview(undefined);
+        }}
+      />
+      {authority.ready && editor}
+    </>
   );
 }

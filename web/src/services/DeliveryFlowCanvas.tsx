@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,6 +9,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Background,
   Controls,
@@ -16,6 +18,7 @@ import {
   MarkerType,
   ReactFlow,
   useReactFlow,
+  type FitViewOptions,
   type Node,
   type NodeProps,
   type Edge,
@@ -113,27 +116,60 @@ export function DeliveryFlowCanvas({
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setStacked(element.clientWidth < 640));
+    let frame: number | undefined;
+    let currentStacked = false;
+    const observer = new ResizeObserver(() => {
+      const nextStacked = element.clientWidth < 640;
+      if (frame !== undefined || nextStacked === currentStacked) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        currentStacked = element.clientWidth < 640;
+        // Commit before delivery so React Flow cannot flush a pending layout
+        // change while processing its own observer notifications.
+        flushSync(() => setStacked(currentStacked));
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
   const overlayElement = useRef<HTMLDivElement>(null);
   const [overlayHeight, setOverlayHeight] = useState(0);
   const hasOverlay = overlay !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = overlayElement.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setOverlayHeight(element.clientHeight));
+    let frame: number | undefined;
+    const measure = () => setOverlayHeight(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      // The overlay height sizes its observed map ancestor. Resize it after this delivery.
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        flushSync(measure);
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [hasOverlay]);
-  const padding = useMemo(
-    () => ({
-      top: `${overlayHeight + 48}px` as const,
-      bottom: '64px' as const,
-      left: '32px' as const,
-      right: '32px' as const,
-    }),
+  // React Flow can use these options while a resize fit is queued.
+  const automaticFitOptions = useMemo(
+    () =>
+      ({
+        padding: {
+          top: `${overlayHeight + 48}px`,
+          bottom: '64px',
+          left: '32px',
+          right: '32px',
+        },
+        maxZoom: 1,
+      }) satisfies FitViewOptions,
     [overlayHeight],
   );
   const reduced = useSyncExternalStore(
@@ -239,7 +275,7 @@ export function DeliveryFlowCanvas({
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding }}
+        fitViewOptions={automaticFitOptions}
         minZoom={0.35}
         maxZoom={1.4}
         nodesDraggable={false}
@@ -261,9 +297,14 @@ export function DeliveryFlowCanvas({
           'controls.fitView.ariaLabel': 'Fit delivery map',
         }}
       >
-        <ViewportFit container={container} reduced={reduced} padding={padding} />
+        <ViewportFit container={container} reduced={reduced} options={automaticFitOptions} />
         <Background gap={24} size={1} />
-        {!illustrative ? <Controls showInteractive={false} fitViewOptions={{ padding }} /> : null}
+        {!illustrative ? (
+          <Controls
+            showInteractive={false}
+            fitViewOptions={{ padding: automaticFitOptions.padding }}
+          />
+        ) : null}
       </ReactFlow>
       {overlay ? (
         <div ref={overlayElement} className="delivery-flow__overlay">
@@ -277,16 +318,11 @@ export function DeliveryFlowCanvas({
 function ViewportFit({
   container,
   reduced,
-  padding,
+  options,
 }: {
   readonly container: RefObject<HTMLDivElement | null>;
   readonly reduced: boolean;
-  readonly padding: {
-    top: `${number}px`;
-    bottom: `${number}px`;
-    left: `${number}px`;
-    right: `${number}px`;
-  };
+  readonly options: FitViewOptions;
 }) {
   const { fitView } = useReactFlow();
   const frame = useRef<number | null>(null);
@@ -294,7 +330,7 @@ function ViewportFit({
     frame.current = null;
     const element = container.current;
     if (element && element.clientWidth > 0)
-      void fitView({ padding, maxZoom: 1, duration: reduced ? 0 : 200 });
+      void fitView({ ...options, duration: reduced ? 0 : 200 });
   });
   const scheduleFit = useEffectEvent(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -313,6 +349,6 @@ function ViewportFit({
   }, [container]);
   useEffect(() => {
     scheduleFit();
-  }, [padding, reduced, fitView]);
+  }, [options, reduced, fitView]);
   return null;
 }

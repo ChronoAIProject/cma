@@ -1,141 +1,209 @@
-import { useId } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { Header, MenuItem, MenuSection, Separator, Text } from 'react-aria-components/Menu';
 import { IconCheckOutline16 } from './icons';
-import type { MenuEntry } from './Menu';
+import type { MenuEntry, MenuItem as MenuItemProps } from './Menu';
 
-export function MenuRow({
-  entry,
-  selected,
-  choosing,
-  onSelect,
-}: {
-  readonly entry: MenuEntry;
-  readonly selected: boolean;
-  /** Whether this menu is picking a value rather than running an action. */
-  readonly choosing: boolean;
-  readonly onSelect: (id: string) => void;
-}) {
-  const reasonId = useId();
-  if ('type' in entry && entry.type === 'separator') {
-    return <div className="menu__separator" role="separator" />;
-  }
-  if ('type' in entry && entry.type === 'label') {
-    return (
-      <div className="menu__label" role="presentation">
-        {entry.text}
-      </div>
+export const MenuEntriesContext = createContext<{
+  readonly items: readonly MenuEntry[];
+  readonly updateLabelText: (id: string, text: string) => void;
+} | null>(null);
+
+function LiveMenuLabel({ id, label }: { readonly id: string; readonly label: ReactNode }) {
+  const menu = useContext(MenuEntriesContext);
+  const element = useRef<HTMLSpanElement>(null);
+  const updateLabelText = menu?.updateLabelText;
+  useEffect(() => {
+    const node = element.current;
+    if (!node || !updateLabelText) return;
+    // Collection typeahead requires text even when the label contains a component.
+    const update = () => updateLabelText(id, node.textContent?.trim() ?? '');
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(node, { characterData: true, childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [id, updateLabelText]);
+
+  const entry = menu?.items.find((item) => item.id === id);
+  // Labels can contain refs that the caller reads in a layout or passive effect.
+  return <span ref={element}>{entry && !('type' in entry) ? entry.label : label}</span>;
+}
+
+export function menuCollection(
+  entries: readonly MenuEntry[],
+  labelText: ReadonlyMap<string, string>,
+  selected: readonly string[],
+  choosing: boolean,
+  onSelect: (key: string) => void,
+) {
+  const collection = [];
+  let group: { id: string; label: string; rows: React.ReactElement[] } | undefined;
+  const flush = () => {
+    if (!group) return;
+    collection.push(
+      <MenuSection key={group.id} id={group.id}>
+        <Header className="react-aria-Header menu__label">{group.label}</Header>
+        {group.rows}
+      </MenuSection>,
     );
-  }
-  if ('type' in entry && entry.type === 'choices') {
-    return (
-      <div className="menu__choice-group" role="group" aria-label={entry.text}>
-        <div className="menu__label" aria-hidden="true">
-          {entry.text}
-        </div>
-        <div className="menu__choices">
-          {entry.choices.map((choice) => (
-            <button
-              key={choice.id}
-              type="button"
-              role="menuitemradio"
-              className="menu__item menu__choice"
-              data-id={choice.id}
-              aria-checked={entry.selectedId === choice.id}
-              onClick={() => onSelect(choice.id)}
-            >
-              {choice.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-  if ('type' in entry) {
-    return null;
+    group = undefined;
+  };
+
+  for (const entry of entries) {
+    if (!('type' in entry)) {
+      const row = renderItem(
+        entry,
+        selected.includes(entry.id),
+        choosing,
+        onSelect,
+        labelText.get(entry.id),
+      );
+      if (group) group.rows.push(row);
+      else collection.push(row);
+    } else if (entry.type === 'label') {
+      flush();
+      group = { id: entry.id, label: entry.text, rows: [] };
+    } else if (entry.type === 'separator') {
+      flush();
+      collection.push(<Separator key={entry.id} id={entry.id} />);
+    } else {
+      flush();
+      collection.push(
+        <MenuSection
+          key={entry.id}
+          id={entry.id}
+          className="react-aria-MenuSection menu__choice-group"
+        >
+          <Header className="react-aria-Header menu__label">{entry.text}</Header>
+          {entry.choices.map((choice) =>
+            renderItem(
+              { ...choice, role: 'menuitemradio' },
+              choice.id === entry.selectedId,
+              false,
+              onSelect,
+              undefined,
+              true,
+            ),
+          )}
+        </MenuSection>,
+      );
+    }
   }
 
+  flush();
+  return collection;
+}
+
+function renderItem(
+  entry: MenuItemProps,
+  selected: boolean,
+  choosing: boolean,
+  onSelect: (key: string) => void,
+  richLabelText?: string,
+  compact = false,
+) {
   const unavailable = entry.disabled === true;
-  const content = (
-    <>
-      {entry.icon === undefined ? null : (
+  const href = unavailable ? undefined : entry.href;
+  const className = [
+    'react-aria-MenuItem',
+    entry.danger ? 'menu__item--danger' : '',
+    compact ? 'menu__choice' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const role = entry.role ?? (choosing ? 'menuitemradio' : 'menuitem');
+  const label = typeof entry.label === 'string' ? entry.label : undefined;
+
+  return (
+    <MenuItem
+      key={entry.id}
+      id={entry.id}
+      href={href}
+      textValue={label ?? richLabelText}
+      className={className}
+      data-id={entry.id}
+      data-has-reason={entry.reason === undefined ? undefined : ''}
+      render={(props) => {
+        // RAC uses one selection mode per collection. The adapter also supports
+        // mixed commands and independent choices with caller-owned selection.
+        const semantics = {
+          role,
+          'aria-checked': role === 'menuitem' ? undefined : selected,
+          'aria-disabled': unavailable,
+          'data-disabled': unavailable || undefined,
+          'data-selected': selected || undefined,
+        };
+        if (!('href' in props)) {
+          return (
+            <div
+              {...props}
+              {...semantics}
+              onKeyDown={(event) => {
+                if (!compact || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) {
+                  props.onKeyDown?.(event);
+                  return;
+                }
+                const choices = Array.from(
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
+                    '.menu__choice',
+                  ) ?? [],
+                );
+                const current = choices.indexOf(event.currentTarget);
+                const offset = event.key === 'ArrowRight' ? 1 : -1;
+                choices[(current + offset + choices.length) % choices.length]?.focus();
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            />
+          );
+        }
+        return (
+          <a
+            {...props}
+            {...semantics}
+            onClick={(event) => {
+              if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) {
+                return;
+              }
+              event.preventDefault();
+              props.onClick?.(event);
+            }}
+          />
+        );
+      }}
+      onAction={() => {
+        if (!unavailable) onSelect(entry.id);
+      }}
+    >
+      {entry.icon && (
         <span className="menu__icon" aria-hidden="true">
           {entry.icon}
         </span>
       )}
       <span className="menu__itemlabel">
-        {entry.reason === undefined ? (
-          entry.label
-        ) : (
-          <>
-            <span className="menu__labeltext">{entry.label}</span>{' '}
-            <span className="menu__reason" id={reasonId}>
-              {entry.reason}
-            </span>
-          </>
+        <Text slot="label">
+          <span className={entry.reason ? 'menu__labeltext' : undefined}>
+            {label ?? <LiveMenuLabel id={entry.id} label={entry.label} />}
+          </span>
+          {!entry.role && entry.reason && (
+            <>
+              {' '}
+              <span className="menu__reason">{entry.reason}</span>
+            </>
+          )}
+        </Text>
+        {entry.role && entry.reason && (
+          <Text slot="description" className="menu__reason">
+            {entry.reason}
+          </Text>
         )}
       </span>
-      {selected ? <IconCheckOutline16 className="menu__check" /> : null}
-    </>
-  );
-  const shared = {
-    /*
-     * A menu with a current value is a set of alternatives, not a list of
-     * actions, and `menuitemradio` is what says so — it is also the role
-     * `aria-checked` is actually defined for.
-     */
-    role: entry.role ?? (choosing ? 'menuitemradio' : 'menuitem'),
-    'data-id': entry.id,
-    'aria-label': entry.role && typeof entry.label === 'string' ? entry.label : undefined,
-    'aria-describedby': entry.role && entry.reason ? reasonId : undefined,
-    'data-has-reason': entry.reason === undefined ? undefined : '',
-    className: ['menu__item', entry.danger === true ? 'menu__item--danger' : '']
-      .filter(Boolean)
-      .join(' '),
-    /*
-     * `aria-disabled` rather than `disabled`, so the row keeps its place in
-     * the keyboard order. A row that cannot be reached cannot have its
-     * reason read, and the reason is the whole point of listing something
-     * that cannot be chosen (§12.3).
-     */
-    'aria-disabled': unavailable,
-    'aria-checked': choosing || entry.role ? selected : undefined,
-  } as const;
-  if (entry.href !== undefined && !unavailable) {
-    return (
-      <a
-        {...shared}
-        href={entry.href}
-        onClick={(event) => {
-          // A modified click is the browser's: a new tab or window, not a
-          // selection in this one.
-          if (
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-          ) {
-            return;
-          }
-          event.preventDefault();
-          onSelect(entry.id);
-        }}
-      >
-        {content}
-      </a>
-    );
-  }
-  return (
-    <button
-      type="button"
-      {...shared}
-      onClick={() => {
-        if (unavailable) {
-          return;
-        }
-        onSelect(entry.id);
-      }}
-    >
-      {content}
-    </button>
+      {selected && !compact ? <IconCheckOutline16 className="menu__check" /> : null}
+    </MenuItem>
   );
 }

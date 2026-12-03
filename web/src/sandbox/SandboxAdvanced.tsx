@@ -15,10 +15,12 @@ export function SandboxAdvanced({
   client,
   sandbox,
   onClose,
+  getReturnFocus,
 }: {
   readonly client: CmaWebClient;
   readonly sandbox: SandboxDetail;
   readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }) {
   const [events, setEvents] = useState<readonly SandboxEvent[]>();
   const history = useRef<readonly SandboxEvent[]>([]);
@@ -70,6 +72,7 @@ export function SandboxAdvanced({
       open
       title="Technical details"
       onClose={onClose}
+      getReturnFocus={getReturnFocus}
       placement="modal--wide"
       recoverFocusOnContentChange
     >

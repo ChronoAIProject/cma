@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../../api/context';
@@ -168,6 +168,7 @@ function fixture() {
   return { environment, prepare, draw };
 }
 
+const recovery = () => within(screen.getByRole('region', { name: 'Browser recovery' }));
 const checkAgain = () => screen.getByRole('button', { name: 'Check again' });
 const settle = () => act(async () => {});
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -179,9 +180,7 @@ it.each([true, false])(
     environment.mockImplementation(async () => observation({ control }));
     render(draw());
     await settle();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'CMA Screen availability has not been confirmed',
-    );
+    expect(recovery().getByText('CMA Screen availability has not been confirmed.')).toBeVisible();
     expect(screen.queryByLabelText('Browser view')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Take control|Enable browser/ }),
@@ -199,21 +198,33 @@ it.each([true, false])(
 
 it('uses the short refresh on both cold reads and withholds control while the cache warms', async () => {
   const { environment, draw } = fixture();
-  environment.mockImplementation(async () =>
-    observation({ cold: environment.mock.calls.length % 2 === 1 }),
-  );
+  let completeWarmRead!: (value: AgentEnvironment) => void;
+  const warmRead = new Promise<AgentEnvironment>((resolve) => {
+    completeWarmRead = resolve;
+  });
+  environment
+    .mockImplementationOnce(async () => observation())
+    .mockReturnValueOnce(warmRead)
+    .mockImplementationOnce(async () => observation())
+    .mockImplementation(async () => observation({ cold: false }));
   render(draw());
   await settle();
   await advance(2000);
+  expect(environment).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
+  await advance(1000);
+  await act(async () => completeWarmRead(observation({ cold: false })));
   expect(screen.getByLabelText('Browser view')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Take control' })).toBeEnabled();
 
-  // The ordinary 30 s refresh arrives after the server's 5 s observation TTL.
-  await advance(28000);
+  // The 30 s query interval starts again after the short refresh completes.
+  await advance(29999);
+  expect(environment).toHaveBeenCalledTimes(2);
+  await advance(1);
   expect(environment).toHaveBeenCalledTimes(3);
   expect(screen.getByLabelText('Browser view')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Browser control is currently unavailable');
+  expect(recovery().getByText('Browser control is currently unavailable.')).toBeVisible();
   expect(checkAgain()).toBeEnabled();
   await advance(2000);
   expect(environment).toHaveBeenCalledTimes(4);
@@ -243,6 +254,7 @@ it.each([
   await settle();
   fireEvent.click(screen.getByRole('button', { name: 'Use my own browser' }));
   fireEvent.click(screen.getByRole('button', { name: 'Agree and prepare results' }));
+  await settle();
   expect(environment).toHaveBeenCalledTimes(2);
   view.rerender(draw(scope));
   await act(async () => finishConfirmation(observation()));

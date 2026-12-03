@@ -7,6 +7,8 @@ import {
   recoveryEvidence,
 } from './build/recovery';
 import { systemText } from './build/systemText';
+import { componentCatalogue } from './build/componentCatalogue';
+import { compressLargeChunks } from './build/compressLargeChunks';
 import { devFixtures } from './build/devFixtures';
 import { fileURLToPath } from 'node:url';
 
@@ -18,10 +20,22 @@ export default defineConfig(({ command, mode }) => {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      componentCatalogue(),
+      compressLargeChunks(),
       buildIdentityEvidence(identity),
       recoveryEvidence(identity, recovery, inputRefusal),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        output: {
+          // Let Rollup combine small chunks with compatible importers to keep
+          // the route split from inflating the total compressed output.
+          experimentalMinChunkSize: 15_000,
+        },
+      },
+    },
     css: { postcss: { plugins: [systemText()] } },
     server: {
       fs: {
@@ -49,8 +63,12 @@ export default defineConfig(({ command, mode }) => {
         mode === 'approval-contract'
           ? ['src/api-client/tests/external-approval-wire.contract.ts']
           : configDefaults.include,
-      // Web CI runs this browser fixture suite with node:test.
-      exclude: [...configDefaults.exclude, 'e2e/owner-timing/run.test.mjs'],
+      // Web CI runs these suites directly with node:test.
+      exclude: [
+        ...configDefaults.exclude,
+        'e2e/owner-timing/run.test.mjs',
+        'scripts/migration-counts.test.mjs',
+      ],
       globals: true,
       // Components under test render real DOM and use browser focus behavior.
       environment: 'jsdom',

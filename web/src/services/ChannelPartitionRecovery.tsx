@@ -1,4 +1,9 @@
+import { focusTarget } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { PartitionInspection } from '../api-client/cmaeg/types';
+import { usePartitionRead } from '../data/services/partitions';
+import { partitionResetStorageKey, writeChannelRecord } from '../state/channels';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { InlineConfirm } from '../ui/InlineConfirm';
@@ -7,7 +12,6 @@ import { TextField } from './channelForm/Fields';
 import { can, ServiceError, type Denied, type ServiceSession } from './client';
 import {
   clearResetIntent,
-  inspectPartition,
   readResetIntent,
   resetPartition,
   resetRefusal,
@@ -17,7 +21,7 @@ import {
 import type { Channel } from './channelTypes';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 
-type Inspection = Awaited<ReturnType<typeof inspectPartition>>;
+type Inspection = PartitionInspection;
 type Retained = ReturnType<typeof readResetIntent>;
 type Consumer = { readonly id: string; readonly label: string; readonly borrowed: boolean };
 
@@ -45,7 +49,11 @@ export function ChannelPartitionRecovery({
   const resetButton = useRef<HTMLButtonElement>(null);
   const restoreResetButton = useRef(false);
   const resetFocusOrigin = useRef<HTMLButtonElement | null>(null);
-  const storageKey = `cma.eg.partition-reset:v1:${JSON.stringify([session.subject, channel.record_id, channel.channel_id])}`;
+  const storageKey = partitionResetStorageKey(
+    session.subject,
+    channel.record_id,
+    channel.channel_id,
+  );
   const [saved] = useState(() => {
     try {
       return { intent: readResetIntent(storageKey), unavailable: false };
@@ -61,7 +69,6 @@ export function ChannelPartitionRecovery({
       '',
     key: saved.intent?.request.partition_key ?? '',
   });
-  const [inspection, setInspection] = useState<Inspection>();
   const [confirmation, setConfirmation] = useState<Inspection>();
   const [message, setMessage] = useState<{ text: string; success?: boolean }>();
   const [operation, setOperation] = useState<'inspect' | 'reset'>();
@@ -70,7 +77,24 @@ export function ChannelPartitionRecovery({
   const running = useRef(false);
   const consumer = consumers.find((item) => item.id === target.consumer);
   const canReset = useChannelWriteGuard(active && writable && can(session, 'channels:update'));
-  const canInspect = useChannelWriteGuard(active && can(session, 'channels:read'));
+  const inspectAllowed = active && can(session, 'channels:read');
+  const canInspect = useChannelWriteGuard(inspectAllowed);
+  const partition = usePartitionRead(
+    {
+      subject: session.subject,
+      record: channel.record_id,
+      channel: channel.channel_id,
+      version: channel.version,
+    },
+    'recovery',
+    inspectAllowed,
+  );
+  const [observed, setInspection] = useState<{
+    authority: typeof partition.authority;
+    value: Inspection;
+  }>();
+  const inspection =
+    partition.enabled && observed?.authority === partition.authority ? observed.value : undefined;
   const resetAllowed = active && writable && can(session, 'channels:update') && !saved.unavailable;
   const advice = inspection?.reset_advice;
   const assignedProfile = inspection?.assigned_profile_digest;
@@ -90,7 +114,7 @@ export function ChannelPartitionRecovery({
   useEffect(() => {
     if (requested && active && details.current) {
       details.current.open = true;
-      summary.current?.focus();
+      focusTarget(summary.current);
     }
   }, [requested, active]);
 
@@ -104,15 +128,14 @@ export function ChannelPartitionRecovery({
     const focused = document.activeElement;
     if (active && details.current?.open && (focused === origin || focused === document.body)) {
       const inspect = inspectButton.current;
-      if (inspect && !inspect.disabled) inspect.focus();
-      else summary.current?.focus();
+      focusTarget(inspect && !inspect.disabled ? inspect : summary.current);
     }
   }, [active, busy, message]);
 
   useLayoutEffect(() => {
     if (reviewingReset || !restoreResetButton.current) return;
     restoreResetButton.current = false;
-    if (active && details.current?.open) resetButton.current?.focus();
+    if (active && details.current?.open) focusTarget(resetButton.current);
   }, [active, reviewingReset]);
 
   function cancelReset() {
@@ -133,14 +156,22 @@ export function ChannelPartitionRecovery({
   }
 
   async function inspect() {
-    if (!canInspect() || running.current || !consumer || !validPartitionKey(target.key)) return;
+    if (
+      !partition.enabled ||
+      !canInspect() ||
+      running.current ||
+      !consumer ||
+      !validPartitionKey(target.key)
+    )
+      return;
     running.current = true;
     setOperation('inspect');
     setConfirmation(undefined);
     setInspection(undefined);
     setMessage(undefined);
     try {
-      setInspection(await inspectPartition(channel.channel_id, target.key, consumer.id));
+      const value = await partition.read(target.key, consumer.id);
+      if (value && canInspect()) setInspection({ authority: partition.authority, value });
     } catch (error) {
       deniedIfNeeded(error);
       setMessage({
@@ -162,8 +193,7 @@ export function ChannelPartitionRecovery({
     resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
     if (resetFocusOrigin.current) {
       const inspect = inspectButton.current;
-      if (inspect && !inspect.disabled) inspect.focus();
-      else summary.current?.focus();
+      focusTarget(inspect && !inspect.disabled ? inspect : summary.current);
     }
     running.current = true;
     setOperation('reset');
@@ -192,7 +222,7 @@ export function ChannelPartitionRecovery({
             ...(target.consumer === 'default' ? {} : { consumer_id: target.consumer }),
           },
         };
-        sessionStorage.setItem(storageKey, JSON.stringify(intent));
+        writeChannelRecord(storageKey, intent);
       }
       setRetained(intent);
       if (!intent) throw new Error('Missing reset request');
@@ -274,7 +304,7 @@ export function ChannelPartitionRecovery({
         <div>
           <Button
             ref={inspectButton}
-            disabled={!consumer || !validPartitionKey(target.key)}
+            disabled={!partition.enabled || !consumer || !validPartitionKey(target.key)}
             aria-disabled={busy || undefined}
             onClick={() => void inspect()}
           >
@@ -329,9 +359,9 @@ export function ChannelPartitionRecovery({
         {saved.unavailable ? (
           <Alert tone="warning">This browser could not read the saved reset request.</Alert>
         ) : null}
-        <p role="status" className={resetting ? undefined : 'sr-only'}>
+        <AsyncStatus as="p" live="polite" className={resetting ? undefined : 'sr-only'}>
           {resetting ? 'Resetting partition…' : null}
-        </p>
+        </AsyncStatus>
         {!resetting && retained ? (
           <Alert tone="warning">
             A previous reset is awaiting confirmation. Retrying uses its original partition, Agent,

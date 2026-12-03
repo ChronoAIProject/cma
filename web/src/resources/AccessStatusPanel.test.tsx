@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AccessStatusPanel } from './AccessStatusPanel';
 import { ScopedNavigation } from './ScopedNavigation';
@@ -20,7 +20,9 @@ it('keeps the selected scope visible and disables repeated retry while the exist
   );
   expect(screen.getByRole('heading', { name: 'Shared' })).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('Your organizations didn’t load');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
   expect(reload).toHaveBeenCalledOnce();
   rerender(
     <AccessStatusPanel
@@ -29,12 +31,15 @@ it('keeps the selected scope visible and disables repeated retry while the exist
       onClose={close}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry).toHaveFocus();
+  fireEvent.click(retry);
+  expect(reload).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Back to your current view' }));
   expect(close).toHaveBeenCalledOnce();
 });
 
-it('opens locally and returns focus without navigating or losing the current draft', () => {
+it('opens locally and returns focus without navigating or losing the current draft', async () => {
   const navigate = vi.fn();
   render(
     <ScopedNavigation
@@ -52,11 +57,11 @@ it('opens locally and returns focus without navigating or losing the current dra
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Current draft')).toHaveValue('Retain my draft');
-  expect(trigger).toHaveFocus();
+  await waitFor(() => expect(trigger).toHaveFocus());
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it('returns focus to access after retry restores organization choices', () => {
+it('returns focus to access after retry restores organization choices', async () => {
   const client = createClient({ fetch: vi.fn() });
   const navigate = vi.fn();
   const view = (unavailable: boolean) => (
@@ -75,7 +80,7 @@ it('returns focus to access after retry restores organization choices', () => {
   rerender(view(false));
   expect(screen.getByRole('status')).toHaveTextContent('Organization choices are available');
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-  expect(trigger).toHaveFocus();
+  await waitFor(() => expect(trigger).toHaveFocus());
   expect(screen.getByLabelText('Current draft')).toHaveValue('Retain my draft');
   expect(navigate).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createRestWebClient } from '../api/rest';
@@ -192,7 +192,8 @@ it('blocks an invalid Workspace repository and submits the corrected URL with it
     />,
   );
   await user.click(screen.getByRole('button', { name: 'Workspace source' }));
-  await user.click(screen.getByText('Clone a GitHub repository'));
+  const sources = screen.getByRole('listbox', { name: 'Workspace source' });
+  await user.click(within(sources).getByRole('option', { name: 'Clone a GitHub repository' }));
   const repository = screen.getByLabelText('GitHub repository URL');
   const reference = screen.getByLabelText('Branch or ref (optional)');
   const create = screen.getByRole('button', { name: 'Create workspace' });
@@ -246,7 +247,8 @@ it('validates the repository basename when Workspace name is blank', async () =>
     />,
   );
   await user.click(screen.getByRole('button', { name: 'Workspace source' }));
-  await user.click(screen.getByText('Clone a GitHub repository'));
+  const sources = screen.getByRole('listbox', { name: 'Workspace source' });
+  await user.click(within(sources).getByRole('option', { name: 'Clone a GitHub repository' }));
   const name = screen.getByLabelText('Workspace name');
   const repository = screen.getByLabelText('GitHub repository URL');
   const create = screen.getByRole('button', { name: 'Create workspace' });

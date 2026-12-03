@@ -1,13 +1,18 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
 import { usageDescription } from './usageDescription';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
-import type { AgentModelOption, AgentSettingsView } from '../api/client';
+import type { AgentSettingsView } from '../api/client';
+import { useAgentModels } from '../data/agentDetails/models';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useQuerySession } from '../data/queryIdentity';
 import { Button } from '../ui/Button';
 import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEditor';
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parseSettingsIntentBody } from './settingsIntent';
 import { agentTransportJournal } from './transport/journal';
+import { tabStorage } from '../state/persisted';
 import { Presence } from '../ui/Presence';
 import { ModelEffortPicker } from './ModelEffortPicker';
 import { PermissionChip } from './PermissionChip';
@@ -60,6 +65,16 @@ function SessionSettingsForm({
 }: SessionSettingsProps) {
   const busy = applyBlockedBy !== undefined;
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(agentId, viewerId);
+  const { ready, subject } = useQuerySession();
+  const canRead = ready && (!subject || !viewerId || subject === viewerId);
+  const readSettings = useCallback(
+    (signal: AbortSignal) =>
+      readDetail('settings', signal, (active) =>
+        client.readAgentSettings!(agentId, { signal: active }),
+      ),
+    [agentId, client, readDetail],
+  );
   const [expanded, setExpanded] = useState(false);
   const settingsId = useId();
   const usageId = useId();
@@ -72,7 +87,6 @@ function SessionSettingsForm({
     SettingsEditorAdapter<AgentSettingsView, AgentSettingsView, AgentSettingsView>
   >(
     () => ({
-      read: (signal) => client.readAgentSettings!(agentId, { signal }),
       update: async (body, options) => {
         await authorize.current?.(options.signal);
         options.signal.throwIfAborted();
@@ -86,7 +100,7 @@ function SessionSettingsForm({
       retention: viewerId
         ? {
             journal: () =>
-              agentTransportJournal(sessionStorage, viewerId, agentId).settingsIntent(
+              agentTransportJournal(tabStorage(), viewerId, agentId).settingsIntent(
                 'settings',
                 parseSettingsIntentBody,
               ),
@@ -96,55 +110,37 @@ function SessionSettingsForm({
     }),
     [client, agentId, viewerId],
   );
-  const editor = useSettingsEditor(adapter, active && !!client.readAgentSettings);
+  const editor = useSettingsEditor(
+    adapter,
+    canRead ? readSettings : undefined,
+    active && !!client.readAgentSettings,
+    { finishAdmittedOnReadRefresh: true },
+  );
   const { proposal: value, snapshot: saved, intent } = editor;
   const error = editor.failure?.message;
   const pending = editor.saving;
   const confirmed = editor.confirmed;
   useUnconfirmedSettings(intent !== undefined && !viewerId);
-  const [modelsReload, setModelsReload] = useState(0);
-  const [models, setModels] = useState<readonly AgentModelOption[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(true);
-  const [modelsError, setModelsError] = useState<string>();
-  useEffect(() => {
-    // The saved settings already name the current model. Fetch the provider's
-    // catalog only when its picker is needed, outside the opening critical path.
-    if (!active || !runtimeReady || !expanded) return;
-    const request = new AbortController();
-    void (async () => {
-      setModelsLoading(true);
-      setModelsError(undefined);
-      try {
-        if (!client.readAgentModels)
-          throw new Error('The model catalog is unavailable from this connection.');
-        const result = await client.readAgentModels(agentId, { signal: request.signal });
-        if (!request.signal.aborted) setModels(result);
-      } catch (cause) {
-        if (!request.signal.aborted) {
-          setModels([]);
-          setModelsError(
-            cause instanceof Error ? cause.message : 'Available models could not be loaded.',
-          );
-        }
-      } finally {
-        if (!request.signal.aborted) setModelsLoading(false);
-      }
-    })();
-    return () => request.abort();
-  }, [active, runtimeReady, expanded, agentId, busy, client, modelsReload]);
-  const unavailableModelChange = Boolean(
-    value &&
-    saved &&
-    value.model !== saved.model &&
-    !models.some((model) => model.id === value.model && model.available),
-  );
+  const {
+    models,
+    loading: modelsLoading,
+    error: modelsError,
+    retry: retryModels,
+  } = useAgentModels(client, agentId, viewerId, active && runtimeReady && expanded, busy);
+  const modelChanged = value !== undefined && saved !== undefined && value.model !== saved.model;
+  const catalogUnverified = modelsLoading || modelsError !== undefined;
+  const modelChangeUnverified = !intent && modelChanged && catalogUnverified;
+  const unavailableModelChange =
+    modelChanged &&
+    !catalogUnverified &&
+    !models.some((model) => model.id === value.model && model.available);
   const draft =
     unavailableModelChange && !intent && value && saved ? { ...value, model: saved.model } : value;
   const changedFields =
     draft && saved ? settingsFields.filter((field) => draft[field] !== saved[field]) : [];
   const changed = changedFields.length > 0;
   const update = async () => {
-    if (busy || !runtimeReady || !draft || !editor.canApply) return;
+    if (busy || !runtimeReady || !draft || !editor.canApply || modelChangeUnverified) return;
     if (!intent) editor.edit(draft);
     await editor.apply();
   };
@@ -224,7 +220,7 @@ function SessionSettingsForm({
                   models={models}
                   modelsLoading={modelsLoading}
                   modelsError={modelsError}
-                  onRetryModels={() => setModelsReload((count) => count + 1)}
+                  onRetryModels={retryModels}
                   disabled={locked}
                   onChange={change}
                 />
@@ -233,26 +229,45 @@ function SessionSettingsForm({
           </div>
         </>
       ) : error ? null : (
-        <p className="agent-settings__loading" role="status">
+        <AsyncStatus as="p" live="polite" className="agent-settings__loading">
           Loading Agent settings…
-        </p>
+        </AsyncStatus>
       )}
       <div className="agent-settings__status">
         {changed && !intent && !pending ? (
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {draft?.model === ''
               ? 'Choose a model to apply these settings.'
               : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
-          </p>
+          </AsyncStatus>
         ) : null}
         {editor.pending ? (
-          <p role="status">Waiting for the runtime to confirm these settings.</p>
+          <AsyncStatus as="p" live="polite">
+            Waiting for the runtime to confirm these settings.
+          </AsyncStatus>
         ) : null}
         {applyBlockedBy && changed ? (
-          <p role="status">{applyBlockMessage[applyBlockedBy]}</p>
+          <AsyncStatus as="p" live="polite">
+            {applyBlockMessage[applyBlockedBy]}
+          </AsyncStatus>
         ) : null}
-        {intent ? <p role="status">{unconfirmedSettingsWarning(viewerId)}</p> : null}
-        {editor.waiting ? <p role="status">Waiting before another request is allowed.</p> : null}
+        {modelChangeUnverified && !busy ? (
+          <AsyncStatus as="p" live="polite">
+            {modelsError
+              ? 'Open model settings to retry checking availability before applying.'
+              : 'Checking model availability before applying.'}
+          </AsyncStatus>
+        ) : null}
+        {intent ? (
+          <AsyncStatus as="p" live="polite">
+            {unconfirmedSettingsWarning(viewerId)}
+          </AsyncStatus>
+        ) : null}
+        {editor.waiting ? (
+          <AsyncStatus as="p" live="polite">
+            Waiting before another request is allowed.
+          </AsyncStatus>
+        ) : null}
         {error ? <p role="alert">{error}</p> : null}
         {error && draft ? (
           <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
@@ -260,7 +275,11 @@ function SessionSettingsForm({
           </Button>
         ) : null}
         <Presence>
-          {confirmed ? <p role="status">Settings applied to this Agent.</p> : null}
+          {confirmed ? (
+            <AsyncStatus as="p" live="polite">
+              Settings applied to this Agent.
+            </AsyncStatus>
+          ) : null}
         </Presence>
         {draft && (changed || intent !== undefined || pending) ? (
           <Button
@@ -270,6 +289,7 @@ function SessionSettingsForm({
               !editor.canApply ||
               busy ||
               !runtimeReady ||
+              modelChangeUnverified ||
               !draft.model.trim() ||
               (!intent && !changed)
             }

@@ -8,9 +8,7 @@ export async function capture(
 ) {
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
-      true,
-    );
+    // The portalled menu repositions on resize after the viewport changes.
     const expectWithinViewport = () =>
       expect
         .poll(() =>
@@ -19,6 +17,7 @@ export async function capture(
             return (
               bounds.left >= 0 &&
               bounds.right <= innerWidth + 1 &&
+              document.documentElement.scrollWidth <= innerWidth + 1 &&
               (dialog.getAttribute('role') !== 'menu' || bounds.width <= innerWidth - 24) &&
               dialog.scrollWidth <= dialog.clientWidth + 1
             );

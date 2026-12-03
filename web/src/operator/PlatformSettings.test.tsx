@@ -1,5 +1,6 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type StoredPlatformSettings } from '@cma/client';
@@ -75,14 +76,17 @@ describe('platform settings', () => {
     await user.click(screen.getByLabelText('Orchestration paused'));
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        inactivity: { pause_after_seconds: 600 },
-        triggers: { enabled: false, orchestration_paused: true },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          inactivity: { pause_after_seconds: 600 },
+          triggers: { enabled: false, orchestration_paused: true },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('shows one hours/minutes/seconds threshold when auto pause is enabled', async () => {
@@ -101,13 +105,16 @@ describe('platform settings', () => {
     await user.type(screen.getByLabelText('Pause after minutes'), '30');
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        inactivity: { pause_after_seconds: 1800, auto_pause_enabled: true },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          inactivity: { pause_after_seconds: 1800, auto_pause_enabled: true },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('retains the draft on conflict and rebases only edited values without automatically writing', async () => {
@@ -144,10 +151,13 @@ describe('platform settings', () => {
     expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 9.');
-    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-      expected_revision: 8,
-      settings: { ...current.settings, inactivity: { pause_after_seconds: 600 } },
-    });
+    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+      {
+        expected_revision: 8,
+        settings: { ...current.settings, inactivity: { pause_after_seconds: 600 } },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('can explicitly discard a conflicted draft and load current values', async () => {
@@ -258,7 +268,10 @@ describe('platform settings', () => {
     expect(client.listPublicProfiles).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({ expected_revision: 4, settings });
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      { expected_revision: 4, settings },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('retains newer root, section, and reference fields while reviewing edited values', () => {

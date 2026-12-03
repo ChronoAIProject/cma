@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { TriggerDocument, TriggerPlacement } from '@cma/client';
@@ -18,9 +19,13 @@ import {
   type SourceError,
 } from './sourceDraft';
 import { usePublisherCommand } from './transaction';
+import { usePublisherCommandScope, type PlacementResult } from './PublisherCommandScope';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 
 export function Placements({
   client,
+  owner,
+  commandKey,
   document,
   sources,
   sourceDraft,
@@ -28,12 +33,16 @@ export function Placements({
   onEdit,
   onValidation,
   disabled,
-  saveDraft,
+  prepareDraftSave,
+  onCreateWithSource,
   onChange,
+  onSavedDraft,
   onLock,
   onConflict,
 }: {
   readonly client: TriggerPublisherClient;
+  readonly owner: string;
+  readonly commandKey: string;
   readonly document?: TriggerDocument;
   readonly sources: readonly TriggerPlacement[];
   readonly sourceDraft: SourceDraft;
@@ -41,26 +50,38 @@ export function Placements({
   readonly onEdit: (value: SourceDraft) => void;
   readonly onValidation: (error?: SourceError) => void;
   readonly disabled: boolean;
-  readonly saveDraft: (options: CommandOptions) => Promise<TriggerDocument>;
+  readonly prepareDraftSave: () => (options: CommandOptions) => Promise<TriggerDocument>;
+  readonly onCreateWithSource?: () => void;
   readonly onChange: (document: TriggerDocument) => void;
+  readonly onSavedDraft: (document: TriggerDocument) => void;
   readonly onLock: (locked: boolean) => void;
   readonly onConflict: () => void;
 }) {
   const labelInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const hasDraft = hasSourceDraft(sourceDraft);
+  const { itemRef } = useFocusRecovery({
+    rootRef: root,
+    keys: hasDraft ? ['discard'] : [],
+    fallbackRef: labelInput,
+  });
   useEffect(() => {
     if (sourceError !== undefined)
-      (sourceError.field === 'label' ? labelInput : urlInput).current?.focus();
+      focusElement((sourceError.field === 'label' ? labelInput : urlInput).current);
   }, [sourceError]);
   const [retiring, setRetiring] = useState<string>();
-  const command = usePublisherCommand<TriggerDocument>(
-    (next) => {
+  const scope = usePublisherCommandScope(owner);
+  const command = usePublisherCommand<PlacementResult, TriggerDocument>(
+    ({ document: next, added }) => {
       onChange(next);
+      if (added) onSavedDraft(next);
       setRetiring(undefined);
     },
     (failure) => {
       if (failure.conflict) onConflict();
     },
+    { owner, key: commandKey, intents: scope?.placement, onProgress: onChange },
   );
   useEffect(() => {
     onLock(command.locked);
@@ -71,12 +92,21 @@ export function Placements({
     const error = validateSourceDraft(sourceDraft, sources.length);
     onValidation(error);
     if (error !== undefined) return;
-    let saved: TriggerDocument | undefined;
-    void command.submit(async (options) => {
-      saved ??= await saveDraft({ ...options, idempotencyKey: `${options.idempotencyKey}:draft` });
-      const next = await appendSource(client, saved, sourceDraft, options);
-      if (!options.signal?.aborted) onEdit(emptySourceDraft);
-      return next;
+    if (onCreateWithSource) {
+      onCreateWithSource();
+      return;
+    }
+    const saveDraft = prepareDraftSave();
+    const source = { ...sourceDraft };
+    void command.submit(async (options, report) => {
+      const saved = await saveDraft({
+        ...options,
+        idempotencyKey: `${options.idempotencyKey}:draft`,
+      });
+      options.signal?.throwIfAborted();
+      if (saved !== document) report(saved);
+      const next = await appendSource(client, saved, source, options);
+      return { document: next, added: true };
     });
   };
   const retire = (placementId: string) => {
@@ -84,15 +114,17 @@ export function Placements({
     void command.submit(async (options) => {
       const retired = await client.triggers.retirePlacement(document.id, placementId, options);
       return {
-        ...document,
-        placements: document.placements.map((placement) =>
-          placement.id === placementId ? retired : placement,
-        ),
+        document: {
+          ...document,
+          placements: document.placements.map((placement) =>
+            placement.id === placementId ? retired : placement,
+          ),
+        },
       };
     });
   };
   return (
-    <section aria-label="Source URLs">
+    <section ref={root} aria-label="Source URLs">
       <ul className="trigger-placements">
         {sources.map((placement) => (
           <li key={placement.id}>
@@ -165,14 +197,8 @@ export function Placements({
       <Button icon={<IconPlusOutline16 />} disabled={locked || sources.length >= 32} onClick={add}>
         Add source URL
       </Button>
-      {hasSourceDraft(sourceDraft) ? (
-        <Button
-          disabled={locked}
-          onClick={() => {
-            labelInput.current?.focus();
-            onEdit(emptySourceDraft);
-          }}
-        >
+      {hasDraft ? (
+        <Button ref={itemRef('discard')} disabled={locked} onClick={() => onEdit(emptySourceDraft)}>
           Discard pending source
         </Button>
       ) : null}

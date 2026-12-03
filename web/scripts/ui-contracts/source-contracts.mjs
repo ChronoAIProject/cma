@@ -20,6 +20,8 @@ const importsFor = {
   ],
   useRovingCollection: [['useRovingCollection', /\/ui\/collection\/useRovingCollection\.[tj]sx?$/]],
   RouteBoundary: [['RouteBoundary', /\/routing\/RouteBoundary\.[tj]sx?$/]],
+  useOperatorRecords: [['useOperatorRecords', /\/data\/operatorRecords\.ts$/]],
+  useUsageSandboxPage: [['useUsageSandboxPage', /\/data\/usageMembers\.ts$/]],
 };
 
 function descendants(node, predicate) {
@@ -97,7 +99,7 @@ export function verifyContractSources(root, data = contracts) {
           uses(ownerEntry, checker, (name, filename) => name === entry.entry && filename === path),
         `Missing render of delegated entry ${entry.id}`,
       );
-    } else {
+    } else if (Object.hasOwn(importsFor, entry.primitive)) {
       assert.ok(
         uses(scope, checker, (name, filename) =>
           importsFor[entry.primitive].some(

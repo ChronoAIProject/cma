@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { type UsageMetricPage, type UsageMetricQuantity } from '@cma/client';
@@ -76,11 +77,11 @@ it('compares page allocation with distinct units, explicit scope and keyboard-ac
   const table = await screen.findByRole('table', { name: 'Allocation chart data' });
   expect(within(table).getByRole('cell', { name: '24' })).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Memory' }));
+  await actor.click(screen.getByRole('option', { name: 'Memory' }));
   expect(screen.getByRole('img')).toHaveAccessibleName('Memory allocated GiB-hours by sandbox');
   expect(within(table).getByRole('cell', { name: '48' })).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+  await actor.click(screen.getByRole('option', { name: 'By owner' }));
   expect(
     await screen.findByRole('region', { name: 'Scrollable owner allocations' }),
   ).toBeInTheDocument();

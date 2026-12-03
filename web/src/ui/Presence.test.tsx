@@ -1,7 +1,8 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Presence } from './Presence';
 import { Modal } from './Modal';
+import { holdOverlayExit } from './overlayTestAnimation';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,8 +43,7 @@ describe('notification presence', () => {
     expect(screen.queryByText('Saved')).toBeNull();
   });
 
-  it('fades a conditionally mounted dialog, releasing and restoring focus on quick reopen', () => {
-    vi.useFakeTimers();
+  it('fades a conditionally mounted dialog, releasing and restoring focus on quick reopen', async () => {
     const opener = document.createElement('button');
     document.body.append(opener);
     opener.focus();
@@ -60,13 +60,13 @@ describe('notification presence', () => {
         <Details />
       </Presence>,
     );
-    const modal = document.querySelector('.modal');
+    const modal = document.querySelector('.react-aria-ModalOverlay')!;
+    const finish = holdOverlayExit(modal);
     rerender(<Presence>{null}</Presence>);
-    expect(opener).toHaveFocus();
+    await waitFor(() => expect(opener).toHaveFocus());
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(modal).toHaveAttribute('data-presence', 'exiting');
-    expect(document.body.style.overflow).not.toBe('hidden');
-    act(() => vi.advanceTimersByTime(100));
+    expect(modal).toHaveAttribute('data-exiting');
+    expect(document.documentElement.style.overflow).not.toBe('hidden');
     rerender(
       <Presence>
         <Details />
@@ -74,14 +74,13 @@ describe('notification presence', () => {
     );
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
-    expect(document.body.style.overflow).toBe('hidden');
-    act(() => vi.advanceTimersByTime(200));
+    expect(document.documentElement.style.overflow).toBe('hidden');
+    await act(async () => finish());
     expect(modal).toBeInTheDocument();
     expect(modal).not.toHaveAttribute('inert');
     rerender(<Presence>{null}</Presence>);
-    act(() => vi.advanceTimersByTime(200));
-    expect(modal).not.toBeInTheDocument();
-    expect(opener).toHaveFocus();
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
     opener.remove();
   });
 
@@ -129,8 +128,7 @@ describe('notification presence', () => {
     expect(screen.queryByText('Second')).toBeNull();
   });
 
-  it('releases focus and scroll locking while the dismissed dialog fades', () => {
-    vi.useFakeTimers();
+  it('releases focus and scroll locking while the dismissed dialog fades', async () => {
     const opener = document.createElement('button');
     document.body.append(opener);
     opener.focus();
@@ -141,19 +139,21 @@ describe('notification presence', () => {
       </Modal>,
     );
     expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    const overlay = document.querySelector('.react-aria-ModalOverlay')!;
+    const finish = holdOverlayExit(overlay);
     rerender(
       <Modal open={false} title="Details" onClose={closed}>
         <button>Inside</button>
       </Modal>,
     );
-    expect(opener).toHaveFocus();
-    expect(document.body.style.overflow).not.toBe('hidden');
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(document.documentElement.style.overflow).not.toBe('hidden');
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.querySelector('.modal')).toHaveAttribute('data-presence', 'exiting');
+    expect(overlay).toHaveAttribute('data-exiting');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(closed).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(200));
-    expect(document.querySelector('.modal')).toBeNull();
+    await act(async () => finish());
+    expect(overlay).not.toBeInTheDocument();
     opener.remove();
   });
 

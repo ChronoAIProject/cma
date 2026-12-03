@@ -1,3 +1,5 @@
+import { createRequestCancellation } from '../api-client/cancellation';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   createContext,
   useCallback,
@@ -6,20 +8,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
-import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
-import { retainDocumentShareToken } from '../documents/shareToken';
+import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
-import { retainTaskViewer } from '../create/taskIdentity';
-import { retainAgentDraftOwner } from '../agent/draftIdentity';
-import { clearAgentTransport } from '../agent/transport/journal';
-import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
-import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
+import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
+import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
+import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -27,12 +28,6 @@ import {
   readSignOutNotice,
   SIGN_OUT_NOTICE_KEY,
 } from './signOutNotice';
-
-/**
- * Wires an AuthProvider into React. Components consume `useAuth()` and never
- * reference a concrete provider, so the mock and the real NyxID adapter are
- * interchangeable without touching a single consumer.
- */
 
 interface AuthContextValue {
   readonly state: AuthState;
@@ -64,19 +59,6 @@ function serverRetryFloor(state: AuthState): number {
     : 0;
 }
 
-function clearSignedOutTab() {
-  releaseNavigationGuard();
-  retainTaskViewer();
-  retainAgentDraftOwner();
-  retainPreparationDraftOwner();
-  clearNewChannelDraft();
-  try {
-    clearAgentTransport(sessionStorage);
-  } catch {
-    // A storage failure must not keep the protected view mounted.
-  }
-}
-
 function hasNewSignOut(previous: string | null): boolean {
   const notice = readSignOutNotice();
   return notice !== null && notice !== previous;
@@ -105,7 +87,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       sessionReads.current = undefined;
       setSessionReadSignal(SESSION_READ_PAUSED);
     } else if (sessionReads.current === undefined) {
-      sessionReads.current = new AbortController();
+      sessionReads.current = createRequestCancellation();
       setSessionReadSignal(sessionReads.current.signal);
     }
   }, []);
@@ -209,9 +191,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             retryNotBefore = performance.now() + serverRetryFloor(next);
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
             if (next.status === 'authenticated') {
-              retainAgentDraftOwner(next.user.id);
-              retainPreparationDraftOwner(next.user.id);
+              retainVerifiedTabOwner(next.user.id);
             } else if (next.status === 'anonymous') {
+              suspendVerifiedHandoffOwner();
               releaseNavigationGuard();
               // A lapsed session hides the composer until the owner is verified again.
               // Explicit sign-out and a different verified owner clear the saved Agent draft.
@@ -236,7 +218,6 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
               }, SILENT_SIGN_IN_TIMEOUT_MS);
               return;
             }
-            if (next.status === 'authenticated') retainTaskViewer(next.user.id);
             allowSessionReads(next.status === 'authenticated');
             if (
               next.status === 'error' &&
@@ -334,7 +315,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     window.addEventListener('cma:navigate', navigation);
     window.addEventListener('focus', backgroundRefresh);
     window.addEventListener('online', backgroundRefresh);
-    document.addEventListener('visibilitychange', visible);
+    const unsubscribeVisibility = subscribeToPageFocus(visible);
 
     return () => {
       live = false;
@@ -353,10 +334,11 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       window.removeEventListener('cma:navigate', navigation);
       window.removeEventListener('focus', backgroundRefresh);
       window.removeEventListener('online', backgroundRefresh);
-      document.removeEventListener('visibilitychange', visible);
+      unsubscribeVisibility();
     };
   }, [provider, allowSessionReads]);
 
+  const signInGeneration = handoffGeneration();
   const signIn = useCallback(
     async (returnTo?: string, options?: SignInOptions) => {
       const resume = suspendRecoveryRef.current();
@@ -366,11 +348,15 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       try {
         const current = parseRoute(window.location.pathname);
         if (current.kind === 'agent_share') {
-          retainAgentShareForSignIn(current.shareId);
+          retainAgentShareForSignIn(current.shareId, signInGeneration);
           returnTo = routePath(current);
         }
         if (current.kind === 'document') {
-          retainDocumentShareToken(current.documentId, true);
+          retainDocumentShareForSignIn(current.documentId, signInGeneration);
+          returnTo = routePath(current);
+        }
+        if (state.status === 'anonymous' && current.kind === 'bot_new') {
+          retainFatherDraftForSignIn(signInGeneration);
           returnTo = routePath(current);
         }
         await provider.signIn(returnTo, options);
@@ -380,10 +366,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (next.status === 'authenticated') {
           signedOut.current = false;
           setExplicitlySignedOut(false);
-          retainTaskViewer(next.user.id);
-          retainAgentDraftOwner(next.user.id);
-          retainPreparationDraftOwner(next.user.id);
+          retainVerifiedTabOwner(next.user.id);
         } else if (next.status === 'anonymous') {
+          suspendVerifiedHandoffOwner();
           retainPreparationDraftOwner();
         }
         allowSessionReads(next.status === 'authenticated');
@@ -399,7 +384,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (version === currentRead.current) resume(next);
       }
     },
-    [provider, allowSessionReads],
+    [provider, allowSessionReads, signInGeneration, state.status],
   );
 
   const signOut = useCallback(

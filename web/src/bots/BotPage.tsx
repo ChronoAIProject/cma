@@ -1,4 +1,4 @@
-import type { AppRoute } from '../routing/routes';
+import type { AppRoute, BotRoute } from '../routing/routes';
 import type { CreationClient } from '../create/client';
 import type { BotClient } from './model';
 import type { AgentProfileContent, ProfileEditorClient } from '../profiles/client';
@@ -8,7 +8,6 @@ import { BotDetail } from './BotDetail';
 import { BotsList } from './BotsList';
 import './Bots.css';
 
-export type BotRoute = Extract<AppRoute, { kind: 'bots' | 'bot_new' | 'bot' }>;
 export function BotPage({
   client,
   viewer,
@@ -30,9 +29,15 @@ export function BotPage({
   return (
     <div className="bots">
       {route.kind === 'bots' ? (
-        <BotsList client={client} onNavigate={onNavigate} />
+        <BotsList client={client} viewer={viewer} onNavigate={onNavigate} />
       ) : route.kind === 'bot' ? (
-        <BotDetail key={route.botId} client={client} id={route.botId} onNavigate={onNavigate} />
+        <BotDetail
+          key={JSON.stringify([viewer, route.botId])}
+          client={client}
+          viewer={viewer}
+          id={route.botId}
+          onNavigate={onNavigate}
+        />
       ) : error !== undefined ? (
         <section>
           <h1>Bot creation unavailable</h1>
@@ -44,6 +49,7 @@ export function BotPage({
         </section>
       ) : (
         <BotNew
+          key={viewer}
           client={client}
           viewer={viewer}
           viewerLabel={viewerLabel}

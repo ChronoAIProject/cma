@@ -1,7 +1,13 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, ValidationError, type PublishAgentArtifactRequest } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
+import { useCommand } from '../data/command';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 
 const supported = [
   'text/plain',
@@ -57,25 +63,52 @@ function PublicationForm({
 }: Props) {
   const [file, setFile] = useState<File>();
   const [confirmed, setConfirmed] = useState(recovery?.pending !== undefined);
-  const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState(recovery?.pending !== undefined);
   const [message, setMessage] = useState<string>();
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<symbol | undefined>(undefined);
   const retained = useRef<{ body: PublishAgentArtifactRequest; key: string } | undefined>(
     recovery?.pending,
   );
-  useEffect(() => () => request.current?.abort(), [client, id]);
-  const run = async () => {
+  const authority = useResourceAuthority();
+  useEffect(
+    () => () => {
+      request.current = undefined;
+    },
+    [client, id, authority.subject, authority.epoch, authority.session, authority.enabled],
+  );
+  const command = useCommand({
+    send: async (body: PublishAgentArtifactRequest, { signal, idempotencyKey }) => {
+      const current = await client.resourceAccess.effective('agent', id, { signal });
+      signal.throwIfAborted();
+      if (!current.capabilities.includes('manage_sharing')) {
+        onAccessChanged();
+        throw new Error('Current access does not allow publishing artifacts.');
+      }
+      return client.agents.publishArtifact(id, body, { idempotencyKey, signal });
+    },
+    invalidate: [
+      {
+        predicate: ({ queryKey }) =>
+          queryKey[0] === authority.subject &&
+          queryKey[2] === authority.epoch &&
+          queryKey[3] === 'resources' &&
+          queryKey[4] === resourceScopeId(client) &&
+          queryKey[5] === resourceScopeId(authority.session) &&
+          queryKey[7] === 'artifacts' &&
+          queryKey[8] === id,
+      },
+    ],
+  });
+  const run = async (): Promise<ActionOutcome> => {
     if (
       !enabled ||
       !confirmed ||
       (file === undefined && retained.current === undefined) ||
       request.current !== undefined
     )
-      return;
-    const pending = new AbortController();
+      return { kind: 'rejected', message: 'Artifact publication is unavailable.' };
+    const pending = Symbol();
     request.current = pending;
-    setBusy(true);
     setMessage(undefined);
     try {
       if (retained.current === undefined) {
@@ -85,7 +118,8 @@ function PublicationForm({
         if (!supported.includes(media))
           throw new Error('This file type is not supported for publication.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        pending.signal.throwIfAborted();
+        if (request.current !== pending)
+          return { kind: 'unknown', message: 'Publication could not be confirmed.' };
         let binary = '';
         for (let offset = 0; offset < bytes.length; offset += 8192)
           binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -100,19 +134,9 @@ function PublicationForm({
         setRetrying(true);
         recovery?.retain(retained.current);
       }
-      const current = await client.resourceAccess.effective('agent', id, {
-        signal: pending.signal,
-      });
-      if (!current.capabilities.includes('manage_sharing')) {
-        onAccessChanged();
-        throw new Error('Current access does not allow publishing artifacts.');
-      }
-      pending.signal.throwIfAborted();
-      await client.agents.publishArtifact(id, retained.current.body, {
-        idempotencyKey: retained.current.key,
-        signal: pending.signal,
-      });
-      pending.signal.throwIfAborted();
+      await command.run(retained.current.body, retained.current.key);
+      if (request.current !== pending)
+        return { kind: 'unknown', message: 'Publication could not be confirmed.' };
       retained.current = undefined;
       recovery?.retain(undefined);
       setRetrying(false);
@@ -120,31 +144,52 @@ function PublicationForm({
       setConfirmed(false);
       setMessage('Artifact published.');
       onPublished();
+      return { kind: 'succeeded', message: 'Artifact published.' };
     } catch (error) {
-      if (!pending.signal.aborted) {
-        if (
+      if (request.current === pending) {
+        const rejected =
           error instanceof ValidationError ||
           (error instanceof ApiError &&
             error.status === 400 &&
-            error.code === 'invalid_artifact_request')
-        ) {
+            error.code === 'invalid_artifact_request');
+        if (rejected) {
           retained.current = undefined;
           recovery?.retain(undefined);
           setRetrying(false);
         }
-        setMessage(
+        const detail =
           error instanceof Error
             ? error.message
-            : 'Publication could not be confirmed. Retry to check the same request.',
-        );
+            : 'Publication could not be confirmed. Retry to check the same request.';
+        setMessage(detail);
         if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status))
           onAccessChanged();
+        return {
+          kind: rejected || retained.current === undefined ? 'rejected' : 'unknown',
+          message: detail,
+        };
       }
+      return { kind: 'unknown', message: 'Publication could not be confirmed.' };
     } finally {
       if (request.current === pending) request.current = undefined;
-      if (!pending.signal.aborted) setBusy(false);
     }
   };
+  const available = enabled && authority.enabled && confirmed && (file !== undefined || retrying);
+  const action = useAsyncAction({
+    availability: available ? { allowed: true } : { allowed: false, reasonId: '' },
+    pendingLabel: 'Publishing artifact',
+    unknownMessage: 'Publication could not be confirmed. Retry to check the same request.',
+    reportUnexpectedError: () => console.warn('Unexpected artifact publication failure.'),
+    execute: run,
+    reconcile: run,
+  });
+  const busy = action.busy || command.isPending;
+  const label = busy
+    ? 'Publishing artifact'
+    : retrying
+      ? 'Retry artifact publication'
+      : 'Publish artifact';
+
   return (
     <div className="agent-artifacts">
       <p>
@@ -172,17 +217,25 @@ function PublicationForm({
         />
         <span>I approve sharing this file with everyone who can read this Agent.</span>
       </label>
-      <Button
-        disabled={!enabled || busy || !confirmed || (file === undefined && !retrying)}
-        onClick={() => void run()}
-      >
-        {busy
-          ? 'Publishing artifact'
-          : !retrying
-            ? 'Publish artifact'
-            : 'Retry artifact publication'}
-      </Button>
-      {message === undefined ? null : <p role="status">{message}</p>}
+      {available || busy ? (
+        <ActionButton
+          action={action}
+          operation={
+            action.state.phase === 'settled' && action.state.outcome.kind === 'unknown'
+              ? 'reconcile'
+              : 'execute'
+          }
+        >
+          {label}
+        </ActionButton>
+      ) : (
+        <Button disabled>{label}</Button>
+      )}
+      {message === undefined ? null : (
+        <AsyncStatus as="p" live="polite">
+          {message}
+        </AsyncStatus>
+      )}
     </div>
   );
 }

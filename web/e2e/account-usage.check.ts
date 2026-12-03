@@ -59,7 +59,7 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
   await dialog.getByRole('button', { name: 'Sandbox: All my Sandboxes', exact: true }).click();
   await dialog.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)', exact: true }).click();
+  await page.getByRole('option', { name: 'Research Sandbox (sbx-1)', exact: true }).click();
   const sandboxButton = dialog.getByRole('button', {
     name: 'Sandbox: Research Sandbox',
     exact: true,
@@ -72,7 +72,7 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
     .getByRole('button', { name: 'Agent: All Agents in this Sandbox', exact: true })
     .click();
   await dialog.getByRole('button', { name: 'Usage Agent', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: `${agentName} (agt_usage)`, exact: true }).click();
+  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).click();
   await expect(agentButton).toBeVisible();
   expect(new URL(page.url()).searchParams.has('agent')).toBe(false);
   metrics.pending = true;
@@ -335,6 +335,55 @@ test('LOCAL pending owner report resolves and empty selections are explicit', as
   if (!measured)
     expect(metrics.reads.filter((url) => url.pathname.endsWith('/series'))).toEqual([]);
   expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL Usage restores focus between consecutive Escape presses', async ({ page, baseURL }) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  metrics.measuredVisible = measured;
+  await metrics.session(page, ['use_own_sandboxes']);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+  await page.goto('/agent-manager');
+
+  const account = page.getByRole('button', { name: /Account menu for/ });
+  await account.press('Enter');
+  await page.getByRole('menuitem', { name: 'Usage', exact: true }).press('Enter');
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const range = usage.getByRole('button', { name: 'Usage time range' });
+  await range.press('Enter');
+  const list = page.getByRole('listbox', { name: 'Usage time range' });
+  await expect(list).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.locator(':focus')).toBeVisible();
+
+  const trigger = await range.elementHandle();
+  const dismissal = await list.evaluateHandle(
+    (options, button) => ({
+      // Record focus when the list leaves the DOM, before a later frame can restore it.
+      restored: new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (options.isConnected) return;
+          observer.disconnect();
+          resolve(document.activeElement === button);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      }),
+    }),
+    trigger,
+  );
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  expect(await dismissal.evaluate(({ restored }) => restored)).toBe(true);
+  await expect(usage).toBeHidden();
+  await expect(account).toBeFocused();
+  expect(metrics.creates).toHaveLength(1);
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
 });
 
 test('LOCAL mobile Usage returns focus to the retained account trigger', async ({

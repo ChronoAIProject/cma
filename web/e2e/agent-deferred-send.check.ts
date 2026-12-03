@@ -65,11 +65,13 @@ for (const theme of ['light', 'dark'] as const) {
       );
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const send = page.getByRole('button', { name: 'Send message', exact: true });
-      await field.fill('Earlier accepted message');
+      const earlierText = 'Earlier accepted message';
+      const earlier = page.locator('.message--user').filter({ hasText: earlierText });
+      await field.fill(earlierText);
       await send.click();
       await expect(field).toHaveValue('');
       await expect.poll(() => writes.length).toBe(1);
-      await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+      await expect(earlier.getByText('Sent', { exact: true })).toBeVisible();
       const text = 'Send after checking connections';
       const outgoing = page.locator('.message--user').filter({ hasText: text });
       await field.fill(text);

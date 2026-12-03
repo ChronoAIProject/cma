@@ -72,7 +72,7 @@ for (const outcome of ['accepted', 'revoked', 'invalid'] as const) {
     await signIn();
     await expect(complete).toBeVisible();
     expect(redemptions).toBe(0);
-    expect(JSON.parse((await retained())!).token).toBe(token);
+    expect(JSON.parse((await retained())!).agentToken).toBe(token);
     expect(await page.evaluate(() => Object.values(localStorage).join(''))).not.toContain(token);
 
     if (outcome === 'accepted') {
@@ -86,7 +86,7 @@ for (const outcome of ['accepted', 'revoked', 'invalid'] as const) {
       await page.goBack();
       await expect(page).toHaveURL(baseURL! + sharePath);
       await page.reload();
-      expect(JSON.parse((await retained())!).token).toBe(token);
+      expect(JSON.parse((await retained())!).agentToken).toBe(token);
       await signIn();
     }
 

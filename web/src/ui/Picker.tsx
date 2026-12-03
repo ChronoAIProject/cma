@@ -1,21 +1,33 @@
-import { useState, type Ref } from 'react';
-import { Button, type ButtonSize } from './Button';
-import { Menu, type MenuEntry } from './Menu';
-import { IconChevronDownOutline14 } from './icons';
+import { useObjectRef } from 'react-aria/useObjectRef';
+import { Autocomplete } from 'react-aria-components/Autocomplete';
+import { Input as SearchInput } from 'react-aria-components/Input';
+import { TextField } from 'react-aria-components/TextField';
+import {
+  Button as SelectButton,
+  ListBox,
+  ListBoxItem,
+  Select,
+  SelectStateContext,
+} from 'react-aria-components/Select';
+import {
+  useContext,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import { AsyncStatus } from './AsyncStatus';
+import type { ButtonSize } from './Button';
+import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
+import { PickerPopup } from './PickerPopup';
+import { usePresenceExiting } from './Presence';
+import { focusElement } from './focus/focusElement';
 import type { FieldBinding } from './forms/FormField';
+import './Button.css';
+import './Input.css';
+import './OverlayMotion.css';
 import './Picker.css';
-
-/**
- * Choosing one value from a list — the shared style contracts
- *
- * A button and a menu, packaged. Every picker needs the same open state, and
- * seven call sites each holding their own copy is seven places for it to be
- * held slightly differently — which is what this replaced.
- *
- * An option that cannot be chosen is **disabled and still listed**, with the
- * reason on the row. Removing it answers "why is it not there" with nothing,
- * and a person who came looking for it concludes the product cannot do it.
- */
 
 export interface PickerOption<Value extends string> {
   readonly value: Value;
@@ -69,77 +81,196 @@ export function Picker<Value extends string>({
   searchable,
   anchorRef,
 }: PickerProps<Value>) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
+  const ownerExiting = usePresenceExiting();
+  const trigger = useObjectRef(anchorRef);
+  const popup = useRef<HTMLDivElement>(null);
   const chosen = options.find((option) => option.value === value);
-
-  const query = search.trim().toLocaleLowerCase();
-  const items: MenuEntry[] = options
-    .filter((option) => !searchable || option.label.toLocaleLowerCase().includes(query))
-    .map((option) => ({
-      id: option.value,
-      /*
-       * The reason rides with the row rather than in a tooltip: §7 wants a
-       * disabled control to say why where it is, and a tooltip is not there for
-       * anybody reading with the keyboard.
-       */
-      label:
-        option.unavailable === undefined ? (
-          option.label
-        ) : (
-          <span className="picker__unavailable">
-            {option.label} <span className="picker__reason">{option.unavailable}</span>
-          </span>
-        ),
-      disabled: option.unavailable !== undefined,
-    }));
+  const invalidField = field ? field['aria-invalid'] : invalid || undefined;
+  const visibleValue = chosen?.label ?? unknownValueLabel;
+  // Keep unavailable rows keyboard reachable so their reason can be read.
+  const disabledOptions = {
+    disabledKeys: options
+      .filter((option) => option.unavailable !== undefined)
+      .map(({ value }) => value),
+    disabledBehavior: 'selection' as const,
+  };
+  const choices = (
+    <ListBox
+      className="picker__list"
+      autoFocus={searchable ? false : undefined}
+      shouldFocusWrap
+      items={options}
+    >
+      {(option) => (
+        <ListBoxItem
+          id={option.value}
+          data-id={option.value}
+          textValue={option.label}
+          className="picker__option"
+          render={(domProps) => (
+            <div
+              {...(domProps as ComponentPropsWithRef<'div'>)}
+              aria-disabled={option.unavailable !== undefined || undefined}
+            />
+          )}
+        >
+          {({ isSelected }) => (
+            <>
+              <span className="picker__option-label">
+                {option.unavailable === undefined ? (
+                  option.label
+                ) : (
+                  <span className="picker__unavailable">
+                    {option.label} <span className="picker__reason">{option.unavailable}</span>
+                  </span>
+                )}
+              </span>
+              {isSelected && <IconCheckOutline16 className="picker__check" />}
+            </>
+          )}
+        </ListBoxItem>
+      )}
+    </ListBox>
+  );
 
   return (
-    <Menu
-      open={open}
-      label={label}
-      search={
-        searchable
-          ? { label: `Search ${label.toLowerCase()}`, value: search, onChange: setSearch }
-          : undefined
-      }
-      footer={
-        searchable && items.length === 0 ? <p role="status">No matching choices.</p> : undefined
-      }
-      selectedId={value}
-      items={items}
-      placement={[filter ? 'picker--filter' : 'picker', placement].filter(Boolean).join(' ')}
-      onSelect={(id_) => {
-        setOpen(false);
-        setSearch('');
-        onChange(id_ as Value);
+    <Select
+      aria-label={label}
+      className={[filter ? 'picker--filter' : 'picker', placement].filter(Boolean).join(' ')}
+      isDisabled={disabled || ownerExiting}
+      isInvalid={invalidField}
+      validationBehavior="aria"
+      value={value}
+      {...disabledOptions}
+      onOpenChange={(open) => {
+        const button = trigger.current;
+        if (
+          !open &&
+          !ownerExiting &&
+          button &&
+          popup.current?.contains(button.ownerDocument.activeElement)
+        ) {
+          // Hand focus back before removing the options so the next key starts at the trigger.
+          focusElement(button, { preventScroll: true });
+        }
       }}
-      onClose={() => {
-        setOpen(false);
-        setSearch('');
+      onChange={(key) => {
+        if (ownerExiting) return;
+        const option = options.find(({ value }) => value === key);
+        if (option !== undefined && option.unavailable === undefined) onChange(option.value);
       }}
-      anchor={
-        <Button
-          ref={anchorRef}
-          size={size}
-          title={`${label}: ${chosen?.label ?? unknownValueLabel ?? value}`}
-          id={field ? field.id : id}
-          variant="outline"
-          placement="picker__anchor"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={label}
-          aria-describedby={field ? field['aria-describedby'] : describedBy}
-          aria-invalid={field ? field['aria-invalid'] : invalid || undefined}
-          disabled={disabled}
-          onClick={() => {
-            setOpen((was) => !was);
-          }}
-        >
-          <span className="picker__value">{chosen?.label ?? unknownValueLabel ?? ''}</span>
-          <IconChevronDownOutline14 className="picker__caret" />
-        </Button>
-      }
+    >
+      <SelectButton
+        ref={trigger}
+        id={field ? field.id : id}
+        aria-describedby={field ? field['aria-describedby'] : describedBy}
+        render={(domProps) => (
+          <PickerAnchor
+            {...domProps}
+            aria-invalid={invalidField}
+            title={`${label}: ${visibleValue ?? value}`}
+          />
+        )}
+        className={`button button--outline button--${size ?? 'md'} picker__anchor`}
+      >
+        <span className="picker__value">{visibleValue ?? ''}</span>
+        <IconChevronDownOutline14 className="picker__caret" />
+      </SelectButton>
+      <PickerPopup popupRef={popup}>
+        {searchable ? (
+          <PickerSearch label={label} options={options}>
+            {choices}
+          </PickerSearch>
+        ) : (
+          choices
+        )}
+      </PickerPopup>
+    </Select>
+  );
+}
+
+function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
+  const select = useContext(SelectStateContext);
+  const enterPressed = useRef(false);
+
+  return (
+    <button
+      {...props}
+      onBlurCapture={() => {
+        enterPressed.current = false;
+      }}
+      onKeyDownCapture={(event) => {
+        if (
+          !select ||
+          event.key !== 'Enter' ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) enterPressed.current = true;
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key !== 'Enter' || !enterPressed.current) return;
+        enterPressed.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!select || event.currentTarget.disabled) return;
+        // A refreshed list can push its focused trigger below the scrollport.
+        // Reveal it before positioning the popup and moving focus into it.
+        if (!select.isOpen) {
+          event.currentTarget.scrollIntoView?.({
+            block: 'nearest',
+            inline: 'nearest',
+            behavior: 'instant',
+          });
+        }
+        select.toggle('first');
+      }}
     />
+  );
+}
+
+function matchesSearch(label: string, search: string) {
+  return label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+}
+
+function PickerSearch({
+  label,
+  options,
+  children,
+}: {
+  readonly label: string;
+  readonly options: readonly PickerOption<string>[];
+  readonly children: ReactNode;
+}) {
+  const [search, setSearch] = useState('');
+
+  return (
+    <Autocomplete
+      inputValue={search}
+      onInputChange={setSearch}
+      filter={matchesSearch}
+      disableAutoFocusFirst
+    >
+      <TextField className="input" aria-label={`Search ${label.toLowerCase()}`}>
+        <SearchInput
+          autoFocus
+          className="input__control"
+          placeholder="Search by name"
+          maxLength={128}
+        />
+      </TextField>
+      {children}
+      {!options.some((option) => matchesSearch(option.label, search)) && (
+        <AsyncStatus as="p" live="polite">
+          No matching choices.
+        </AsyncStatus>
+      )}
+    </Autocomplete>
   );
 }

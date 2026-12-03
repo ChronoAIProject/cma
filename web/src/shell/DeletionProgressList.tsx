@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import type { SandboxSummary } from '../api/types';
 import {
@@ -77,11 +78,11 @@ function DeletionProgressRow({
         />
       </div>
       {copy === undefined ? null : (
-        <p className="deletion-progress__feedback" role="status">
+        <AsyncStatus as="p" live="polite" className="deletion-progress__feedback">
           {copy === 'copied'
             ? 'Identifier copied.'
             : 'Copy unavailable. Select the full identifier below.'}
-        </p>
+        </AsyncStatus>
       )}
       {copy === 'failed' ? <code className="deletion-progress__full">{sandbox.id}</code> : null}
     </li>

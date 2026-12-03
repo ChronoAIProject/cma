@@ -122,12 +122,12 @@ it('retries unavailable categories, retains known origins, skips hidden pages an
   });
   expect(readAgentProvenance).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(result.current.get('agt_0')).toBe('unavailable');
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
   expect(result.current.get('agt_0')).toBe('manual');
   await act(async () => vi.advanceTimersByTimeAsync(120_000));
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(readAgentProvenance).toHaveBeenCalledTimes(2);
   unmount();
   expect(readAgentProvenance.mock.calls[0]?.[1].signal.aborted).toBe(true);
@@ -147,7 +147,7 @@ it('does not replay pending reads or re-fetch when only Agent activity changes',
     wrapper,
   });
   rerender({ items: fixture(1) });
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(readAgentProvenance).toHaveBeenCalledOnce();
   unmount();
   await act(async () => pending.resolve(facts('agt_0')));

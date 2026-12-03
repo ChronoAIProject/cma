@@ -4,6 +4,7 @@ import { createClient, type AnswerDeliverable } from '@cma/client';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { WIRE_AGENT } from './test/rest';
 import './test/connectedAccounts';
 
@@ -82,20 +83,22 @@ it.each([1440, 390, 320])(
         ],
       }),
     });
-    render(
-      <CmaClientProvider client={client}>
-        <Console
-          user={{
-            id: 'owner',
-            handle: 'owner',
-            visitor: false,
-            capabilities: ['use_own_sandboxes'],
-          }}
-          route={{ kind: 'agent', agentId: 'agt_1' }}
-          onNavigate={vi.fn()}
-          onSignOut={vi.fn()}
-        />
-      </CmaClientProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <CmaClientProvider client={client}>
+          <Console
+            user={{
+              id: 'owner',
+              handle: 'owner',
+              visitor: false,
+              capabilities: ['use_own_sandboxes'],
+            }}
+            route={{ kind: 'agent', agentId: 'agt_1' }}
+            onNavigate={vi.fn()}
+            onSignOut={vi.fn()}
+          />
+        </CmaClientProvider>,
+      ),
     );
     const composer = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(composer, { target: { value: 'My unsent draft' } });

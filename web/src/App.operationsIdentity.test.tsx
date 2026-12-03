@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { App } from './App';
+import { Operations as OperationsPage } from './ConsolePages';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
 import { useSandboxCapacity } from './sandbox/useSandboxCapacity';
@@ -127,6 +128,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
     signOut: vi.fn(async () => {}),
   };
   let hasCookie = false;
+  const preload = vi.spyOn(OperationsPage, 'preload');
   let anonymousRequests = 0;
   const calls = new Map<string, number>();
   const paths = ['/api/v1/sandboxes', '/api/v1/sandboxes/capacity', '/api/v1/organizations'];
@@ -162,6 +164,8 @@ it('pauses protected navigation reads through an uncertain session and resumes o
     </AuthContextProvider>,
   );
   await waitFor(() => expect(resolveIdentity).toBeDefined());
+  expect(preload).toHaveBeenCalled();
+  preload.mockRestore();
   expect(calls.size).toBe(0);
 
   hasCookie = true;
@@ -177,7 +181,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
 
   hasCookie = false;
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   operationsTabs();
   await act(async () =>
     resolveIdentity({
@@ -186,7 +190,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
       reason: 'identity_unavailable',
     }),
   );
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
   expect(anonymousRequests).toBe(0);

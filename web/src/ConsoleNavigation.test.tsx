@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import type { User } from './auth/types';
 import { Console } from './Console';
 import type { AppRoute } from './routing/routes';
 import { SIDEBAR_MIN } from './shell/columns';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
+import { prepareAgentRoute, renderAgentRoute } from './test/renderAgentRoute';
 
 const OWNER: User = {
   id: 'owner',
@@ -15,6 +16,8 @@ const OWNER: User = {
   visitor: false,
   capabilities: ['use_own_sandboxes'],
 };
+
+beforeAll(prepareAgentRoute);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -129,7 +132,7 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
       />
     </CmaClientProvider>
   );
-  const view = render(draw('agt_1'));
+  const view = await renderAgentRoute(() => render(draw('agt_1')));
   const history = await screen.findByText('The repository is ready.');
   const composer = screen.getByRole('textbox', { name: 'Message' });
   await actor.type(composer, 'Keep this unsent draft');

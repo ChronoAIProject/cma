@@ -462,6 +462,7 @@ test('LOCAL system text scales user and Agent content together without changing 
         .getByRole('menuitemradio', { name })
         .click();
       await page.keyboard.press('Escape');
+      await expect(page.locator('.menu-popover')).toHaveCount(0);
       const current = await measurements();
       for (let index = 0; index < baseline.text.length; index++) {
         expect(current.text[index]!.size).toBeCloseTo(baseline.text[index]!.size * factor, 2);

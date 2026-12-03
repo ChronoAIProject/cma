@@ -39,17 +39,16 @@ for (const theme of ['light', 'dark']) {
         );
         const block = page.locator('.message--assistant .code-block');
         const copy = block.getByRole('button', { name: 'Copy code', exact: true });
-        const status = block.getByRole('status');
+        const failure = block.getByText(denied, { exact: true });
         const source = block.locator('pre code');
 
         await copy.click();
-        await expect(status).toContainText('Copy failed');
+        await expect(failure).toBeVisible();
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
           'Existing clipboard text',
         );
-        await expect(status).toBeInViewport();
-        expect((await status.boundingBox())?.height).toBeGreaterThan(1);
-        await expect(status).toHaveText(denied);
+        await expect(failure).toBeInViewport();
+        expect((await failure.boundingBox())?.height).toBeGreaterThan(1);
         await expect(source).not.toHaveCSS('user-select', 'none');
         expect(
           await source.evaluate((element) => {
@@ -65,9 +64,9 @@ for (const theme of ['light', 'dark']) {
           };
         });
         await copy.click();
-        await expect(status).toHaveText('Code copied');
+        await expect(block.getByText('Code copied', { exact: true })).toBeAttached();
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(code);
-        await expect(page.getByText(denied)).toHaveCount(0);
+        await expect(failure).toHaveCount(0);
         expect(fixture.boundary.unexpected).toEqual([]);
         expect(fixture.errors).toEqual([]);
       } finally {

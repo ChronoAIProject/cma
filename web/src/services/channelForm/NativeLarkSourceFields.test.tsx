@@ -193,7 +193,7 @@ it('shows exact app identity and human admission without relay resources or bot 
     expect.objectContaining({ identity: { ...identity, tenant_key: 'tenant_two' } }),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Group messages' }));
-  expect(screen.queryByRole('menuitemradio', { name: 'reply to bot' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'reply to bot' })).not.toBeInTheDocument();
 });
 it('discovers native controls and forms independently and explains the callback subscription', () => {
   const view = (controls?: boolean, forms?: boolean) => (
@@ -253,14 +253,15 @@ it('gates producer selection and places all masked credentials beside the produc
     expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
   expect(
-    screen.queryByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }),
+    screen.queryByRole('option', { name: /^Direct Lark \/ Feishu app/ }),
   ).not.toBeInTheDocument();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   rerender(view(available));
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  expect(
-    screen.getByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }),
-  ).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /^Direct Lark \/ Feishu app/ })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
 });
 it('preserves existing relay thread configuration without offering native thread following', () => {
   const change = vi.fn();

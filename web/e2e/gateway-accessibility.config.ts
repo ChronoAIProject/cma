@@ -11,7 +11,9 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'gateway-accessibility.check.ts',
+    'gateway-channel-tree.check.ts',
     'gateway-landmark.check.ts',
+    'gateway-announcements.check.ts',
     'gateway-axe.check.ts',
     'denied-agent-navigation.check.ts',
   ],

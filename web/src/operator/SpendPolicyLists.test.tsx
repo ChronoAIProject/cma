@@ -1,5 +1,6 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -55,18 +56,21 @@ it('saves explicit owner and model policies with CAS, keeping enforcement disabl
   await user.click(screen.getByRole('button', { name: 'Remove default owner policy' }));
   await user.click(save());
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: {
-      ...settings,
-      model_budget: {
-        ...budget,
-        default_policy: undefined,
-        owners: [{ owner: 'fixture-owner', policy: testBudget.default_policy }],
-        request_models: [{ model: 'fixture-model', input_overhead_tokens: 1 }],
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        model_budget: {
+          ...budget,
+          default_policy: undefined,
+          owners: [{ owner: 'fixture-owner', policy: testBudget.default_policy }],
+          request_models: [{ model: 'fixture-model', input_overhead_tokens: 1 }],
+        },
       },
     },
-  });
+    { signal: expect.any(AbortSignal) },
+  );
   expect(screen.getByLabelText('Enable spend controls')).not.toBeChecked();
   await user.click(screen.getByRole('button', { name: 'Remove owner override 1' }));
   await user.click(screen.getByRole('button', { name: 'Remove request model 1' }));
@@ -98,7 +102,9 @@ it('starts added rows blank and retains invalid inputs without a write', async (
     'true',
   );
   // Direct form submits also validate every row without sending a request.
-  fireEvent.submit(save().closest('form')!);
+  await act(async () => {
+    fireEvent.submit(save().closest('form')!);
+  });
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Owner override 1: owner ID')).toBeInvalid();
   expect(screen.getByLabelText('Owner override 1: owner ID')).toHaveAttribute(
@@ -187,7 +193,9 @@ it.each(['owners', 'request_models'] as const)(
         key === 'owners' ? 'Owner override 1: owner ID' : 'Request model 1: model name',
       ),
     ).toHaveValue(key === 'owners' ? 'fixture-owner' : 'fixture-model');
-    fireEvent.submit(save().closest('form')!);
+    await act(async () => {
+      fireEvent.submit(save().closest('form')!);
+    });
     expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Load current values' }));
     expect(

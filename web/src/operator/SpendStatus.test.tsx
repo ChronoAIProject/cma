@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { ApiError, type PlatformSpend } from '@cma/client';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
@@ -145,6 +146,36 @@ it('explains a refused observation and keeps the entry without retrying', async 
   ).toBeInTheDocument();
 });
 
+it('keeps a cloud observation draft when a concurrent spend check holds the request slot', async () => {
+  const { client, user } = await check(open);
+  await user.type(
+    await screen.findByLabelText('Observed through (RFC 3339)'),
+    '2026-11-21T00:00:00Z',
+  );
+  const units = screen.getByLabelText('Cloud units');
+  await user.type(units, '55');
+  let finish!: (value: PlatformSpend) => void;
+  client.admin.readSpend.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const checkButton = screen.getByRole('button', { name: 'Check platform spend' });
+  const recordButton = screen.getByRole('button', { name: 'Record cloud observation' });
+
+  act(() => {
+    fireEvent.click(checkButton);
+    fireEvent.click(recordButton);
+  });
+  expect(recordButton).toHaveAttribute('aria-disabled', 'true');
+  expect(client.admin.readSpend).toHaveBeenCalledTimes(2);
+  expect(client.admin.recordSpendObservation).not.toHaveBeenCalled();
+  await act(async () => finish(open));
+  expect(recordButton).not.toHaveAttribute('aria-disabled');
+  expect(units).toHaveValue('55');
+});
+
 it('reports unavailable writes and unavailable platform spend as retained entries', async () => {
   for (const code of ['model_budget_writes_unavailable', 'platform_spend_unavailable']) {
     const { client, user } = await check(open);
@@ -194,7 +225,8 @@ it('keeps focus on Check platform spend and announces loading and settled status
   expect(checkButton).toHaveFocus();
 
   fireEvent.click(checkButton);
-  expect(checkButton).toBeDisabled();
+  expect(checkButton).toHaveAttribute('aria-disabled', 'true');
+  expect(checkButton).toHaveFocus();
   expect(screen.getByRole('status')).toBe(liveRegion);
   expect(liveRegion).toHaveTextContent('Checking platform spend…');
 
@@ -203,7 +235,7 @@ it('keeps focus on Check platform spend and announces loading and settled status
   expect(liveRegion).toHaveTextContent(
     'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
   );
-  expect(checkButton).toBeEnabled();
+  expect(checkButton).not.toHaveAttribute('aria-disabled');
   expect(checkButton).toHaveFocus();
 
   // Second check transitions back through Checking… -> settled on the same live region node.

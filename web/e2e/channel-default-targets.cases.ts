@@ -137,6 +137,48 @@ function checkBoundary(boundary: LocalStartup) {
 }
 
 export function registerChannelDefaultTargetsCases() {
+  test('LOCAL long Consumer labels fit the narrow routing inspector', async ({ page, baseURL }) => {
+    const label = 'Regional incident review and escalation coordination team';
+    const fixture = await openChannelRouting(page, baseURL!, {
+      consumers: [consumer(reviewerId, 'reviewer', label)],
+      defaultTargets: ['default', reviewerId],
+    });
+    await page.setViewportSize({ width: 390, height: 1000 });
+    const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+    const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
+    const picker = group.getByRole('button', { name: 'Default consumer IDs 2', exact: true });
+    const remove = group.getByRole('button', {
+      name: 'Remove Default consumer IDs 2',
+      exact: true,
+    });
+    const option = `${label} (${reviewerId})`;
+
+    await expect(picker).toHaveText(option);
+    await expect
+      .poll(() =>
+        dialog
+          .locator('.channel-inspector')
+          .evaluate((panel) => panel.scrollWidth - panel.clientWidth),
+      )
+      .toBeLessThanOrEqual(1);
+
+    await picker.focus();
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('option', { name: option, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(picker).toHaveCount(0);
+    await expect(
+      group.getByRole('button', { name: 'Default consumer IDs 1', exact: true }),
+    ).toHaveText('CMA Agent (default)');
+    expect(fixture.writes).toEqual([]);
+    checkBoundary(fixture.boundary);
+  });
+
   test('LOCAL default consumer IDs enforce valid, empty, pending, duplicate, over-limit, and rejected-save preservation', async ({
     page,
     baseURL,
@@ -179,10 +221,10 @@ export function registerChannelDefaultTargetsCases() {
     // Picker menu disables already-targeted and pending consumers so duplicates and pending picks are prevented.
     await second.click();
     await expect(
-      page.getByRole('menuitemradio', { name: /CMA Agent \(default\).*Already targeted/ }),
+      page.getByRole('option', { name: /CMA Agent \(default\).*Already targeted/ }),
     ).toHaveAttribute('aria-disabled', 'true');
     await expect(
-      page.getByRole('menuitemradio', {
+      page.getByRole('option', {
         name: new RegExp(`Pending Bot \\(${pendingId}, pending\\).*Pending setup`),
       }),
     ).toHaveAttribute('aria-disabled', 'true');
@@ -217,7 +259,7 @@ export function registerChannelDefaultTargetsCases() {
     // A rejected save maps the server error to the field and preserves the saved valid list on reload.
     fixture.rejectNext('/routing/default_targets: must name 1 to max_targets ready consumers');
     await second.click();
-    await page.getByRole('menuitemradio', { name: `Triage (${triageId})`, exact: true }).click();
+    await page.getByRole('option', { name: `Triage (${triageId})`, exact: true }).click();
     await save.click();
     await expect(dialog.getByRole('alert')).toContainText(
       'Default consumer IDs: must name 1 to max_targets ready consumers',
@@ -322,7 +364,7 @@ export function registerChannelDefaultTargetsCases() {
           .click();
       } else {
         await offending.click();
-        await page.getByRole('menuitemradio', { name: 'CMA Agent (default)', exact: true }).click();
+        await page.getByRole('option', { name: 'CMA Agent (default)', exact: true }).click();
       }
       await expect(group.getByText(draft.error, { exact: true })).toHaveCount(0);
       await expect(save).toBeEnabled();

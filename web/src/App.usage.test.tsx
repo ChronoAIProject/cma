@@ -6,6 +6,7 @@ import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import { agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { metricsClient, reportFixture } from './usage/metrics/testFixtures';
 import './test/connectedAccounts';
 // These assertions exercise navigation and retention, with the real Usage view loaded.
@@ -43,17 +44,19 @@ it.each([false, true])(
         agents: { list: vi.fn(), read: vi.fn() },
       },
     });
-    render(
-      <AuthContextProvider
-        provider={createMockAuthProvider({
-          initiallyAuthenticated: true,
-          capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
-        })}
-      >
-        <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
-          <App />
-        </CmaClientProvider>
-      </AuthContextProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <AuthContextProvider
+          provider={createMockAuthProvider({
+            initiallyAuthenticated: true,
+            capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
+          })}
+        >
+          <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
+            <App />
+          </CmaClientProvider>
+        </AuthContextProvider>,
+      ),
     );
     const editor = await screen.findByRole('textbox', { name: 'Message' });
     const settings = await screen.findByRole('button', { name: /^Agent settings:/ });

@@ -1,10 +1,13 @@
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useCallback, useMemo, useState } from 'react';
 import { ProtocolError, type UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconChevronDownOutline14 } from '../../ui/icons/IconChevronDownOutline14';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageResourceOptions } from '../../data/usageMembers';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient, Selection } from './model';
 import { resourceLabelKey, useSelectedResourceLabel } from './selectedResourceLabel';
@@ -91,7 +94,7 @@ export function ReportSelector({
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
-        event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+        focusTarget(event.currentTarget.querySelector('button'), { preventScroll: true });
       }}
     >
       <span className="usage-filter-label">{label}</span>
@@ -142,7 +145,11 @@ export function ReportSelector({
             {all}
           </Button>
           <MetricsNotice failure={report.error} onRetry={report.refresh} />
-          {report.busy && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+          {report.busy && (
+            <AsyncStatus as="p" live="polite">
+              Loading {label.toLowerCase()} choices…
+            </AsyncStatus>
+          )}
           {!report.busy && report.report && (
             <ChoicePage
               key={report.report.report_id + appliedSearch}
@@ -188,49 +195,23 @@ function ChoicePage({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      if (kind === 'owner') {
-        const page = await api.owners(reportId, { search, cursor, limit: 50, signal });
-        return {
-          next: page.next,
-          options: page.items.map((owner) => ({
-            value: owner.subject,
-            label: owner.display_name ? `${owner.display_name} (${owner.subject})` : owner.subject,
-            name: owner.display_name || owner.subject,
-          })),
-        };
-      }
-      const page = await api.sandboxes(reportId, {
-        cursor,
-        limit: 50,
-        sort: 'name',
-        order: 'asc',
-        signal,
-      });
-      return {
-        next: page.next,
-        options: page.items.map((sandbox) => ({
-          value: sandbox.sandbox_id,
-          label: `${sandbox.name.trim() || 'Unnamed Sandbox'} (${sandbox.sandbox_id})`,
-          name: sandbox.name.trim() || 'Unnamed Sandbox',
-        })),
-      };
-    },
-    [api, reportId, kind, search, cursor],
-  );
-  const page = useUsageRead(load, active, api);
+  const page = useUsageResourceOptions(api, reportId, kind, search, cursor, active);
   return (
     <>
       <MetricsNotice failure={page.error} onRetry={page.retry} />
-      {page.loading && <p role="status">Loading choices…</p>}
+      {page.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading choices…
+        </AsyncStatus>
+      )}
       {page.data && (
         <>
           <Picker
             label={`Choose ${kind}`}
             value={value}
+            unknownValueLabel="Select a choice"
+            disabled={page.data.options.length === 0}
             options={[
-              { value: '', label: 'Select a choice' },
               ...page.data.options,
               ...(value && !page.data.options.some((option) => option.value === value)
                 ? [{ value, label: selectedName }]
@@ -238,10 +219,14 @@ function ChoicePage({
             ]}
             onChange={(id) => {
               const option = page.data?.options.find((item) => item.value === id);
-              onChange(id, option?.name);
+              if (option) onChange(option.value, option.name);
             }}
           />
-          {page.data.options.length === 0 && <p>No matching {kind} choices.</p>}
+          {page.data.options.length === 0 && (
+            <AsyncStatus as="p" live="polite">
+              No matching {kind} choices.
+            </AsyncStatus>
+          )}
           <Button
             size="sm"
             disabled={cursors.length === 1}

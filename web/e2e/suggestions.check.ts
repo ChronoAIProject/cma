@@ -96,7 +96,9 @@ for (const width of [1440, 390, 320]) {
         } else {
           await suggestion.tap();
         }
-        await expect(page.getByText('Awaiting confirmation', { exact: true })).toBeVisible();
+        await expect(
+          page.getByRole('main').getByText('Awaiting confirmation', { exact: true }),
+        ).toBeVisible();
         await expect(suggestion).toBeDisabled();
         await expect(field).toHaveValue('Keep the budget limit.');
         await page.screenshot({ path: info.outputPath('recovery.png'), fullPage: true });

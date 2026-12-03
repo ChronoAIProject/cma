@@ -1,26 +1,15 @@
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Fragment, useCallback, useState, type ReactNode } from 'react';
+import { isServiceDenial, useServiceSession } from '../data/services/adapter';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import {
-  serviceRequest,
-  ServiceError,
-  type Service,
-  type Denied,
-  type ServiceSession,
-} from './client';
+import type { Denied, Service, ServiceSession } from './client';
 export function ServicePage({
   service,
   children,
   renderStatus,
   viewer,
+  authority,
 }: {
   readonly service: Service;
   readonly children: (session: ServiceSession, denied: Denied, notice?: ReactNode) => ReactNode;
@@ -32,89 +21,66 @@ export function ServicePage({
    * them the work this page retained, even while the service cannot answer.
    */
   readonly viewer?: string;
+  readonly authority?: string;
 }) {
+  const scope = JSON.stringify([viewer, authority]);
   const [state, setState] = useState<{
+    scope: string;
     session?: ServiceSession;
     error?: string;
     anonymous?: boolean;
     forbidden?: boolean;
-    /** The known viewer the session was last confirmed for. */
+    /** The viewer and capability scope the session was last confirmed for. */
     confirmedFor?: string;
-    /** The viewer a refusal answered; a different viewer earns a fresh check. */
+    /** The scope a refusal answered. */
     refusedFor?: string;
-  }>({});
+  }>({ scope });
+  if (state.scope !== scope) {
+    setState({ scope, session: state.session, confirmedFor: state.confirmedFor });
+  }
   const [revision, setRevision] = useState(0);
   const name = 'Event Gateway';
   const signedOutOfGateway =
-    service === 'event-gateway' && state.anonymous === true && state.refusedFor === viewer;
-  const currentViewer = useRef(viewer);
-  useLayoutEffect(() => {
-    currentViewer.current = viewer;
-  }, [viewer]);
-  // Signed out and not permitted are different answers: offering sign-in for a
-  // 403 only returns the same account to the same refusal.
+    service === 'event-gateway' && state.anonymous === true && state.refusedFor === scope;
+  const observed = useServiceSession(service, viewer, scope, revision, signedOutOfGateway);
+  // A callback from the previous account can outlive its request.
   const denied = useCallback<Denied>(
     (status) => {
-      setState((current) =>
-        service === 'event-gateway' && current.anonymous
-          ? current
-          : status === 403
-            ? { forbidden: true, refusedFor: currentViewer.current }
-            : { anonymous: true, refusedFor: currentViewer.current },
-      );
+      setState((current) => {
+        if (current.scope !== scope || (current.anonymous && current.refusedFor === scope))
+          return current;
+        return status === 403
+          ? { scope, forbidden: true, refusedFor: scope }
+          : { scope, anonymous: true, refusedFor: scope };
+      });
     },
-    [service],
+    [scope],
   );
-  useEffect(() => {
-    if (signedOutOfGateway) return;
-    const controller = new AbortController();
-    let requestSequence = 0;
-    const check = () => {
-      const sequence = ++requestSequence;
-      void serviceRequest<ServiceSession>(service, '/auth/session', {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
-      })
-        .then((session) => {
-          if (!controller.signal.aborted && sequence === requestSequence)
-            // A denied mutation or logout wins over an earlier session check for
-            // the same viewer. Reauthentication requires the explicit sign-in
-            // navigation; a different viewer is a different question.
-            setState((current) =>
-              refusedFor(current, viewer)
-                ? current
-                : { session, confirmedFor: viewer ?? current.confirmedFor },
-            );
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted && sequence === requestSequence)
-            setState((current) =>
-              refusedFor(current, viewer)
-                ? current
-                : error instanceof ServiceError && error.status === 403
-                  ? { forbidden: true, refusedFor: viewer }
-                  : error instanceof ServiceError && error.status === 401
-                    ? { anonymous: true, refusedFor: viewer }
-                    : {
-                        ...current,
-                        error: error instanceof Error ? error.message : 'Service unavailable.',
-                      },
-            );
+  const [lastObservation, setLastObservation] = useState<{
+    data: ServiceSession | undefined;
+    error: unknown;
+    errorUpdatedAt: number;
+  }>();
+  if (
+    lastObservation?.data !== observed.data ||
+    lastObservation?.error !== observed.error ||
+    lastObservation?.errorUpdatedAt !== observed.errorUpdatedAt
+  ) {
+    setLastObservation(observed);
+    if (!refusedFor(state, scope)) {
+      if (isServiceDenial(observed.error)) {
+        denied(observed.error.status);
+      } else if (observed.error) {
+        setState({
+          ...state,
+          error: observed.error instanceof Error ? observed.error.message : 'Service unavailable.',
         });
-    };
-    check();
-    const focused = () => {
-      if (document.visibilityState === 'visible') check();
-    };
-    window.addEventListener('focus', focused);
-    const interval = window.setInterval(focused, 45000);
-    return () => {
-      controller.abort();
-      window.clearInterval(interval);
-      window.removeEventListener('focus', focused);
-    };
-  }, [service, revision, signedOutOfGateway, viewer]);
-  const withheld =
-    state.session !== undefined && viewer !== undefined && state.confirmedFor !== viewer;
+      } else if (observed.data) {
+        setState({ scope, session: observed.data, confirmedFor: scope });
+      }
+    }
+  }
+  const withheld = !observed.ready || state.confirmedFor !== scope;
   const notice = state.error ? (
     <Alert
       tone="error"
@@ -135,7 +101,7 @@ export function ServicePage({
   const status = (
     <>
       {notice}
-      {state.anonymous ? (
+      {state.anonymous && state.refusedFor === scope ? (
         <section className="service-panel">
           <p>Sign in with NyxID to open {name}.</p>
           <a
@@ -149,7 +115,7 @@ export function ServicePage({
             Sign in with NyxID
           </a>
         </section>
-      ) : state.forbidden ? (
+      ) : state.forbidden && state.refusedFor === scope ? (
         // The alert is the whole answer; a panel around it would draw a second edge.
         <section className="service-forbidden">
           <Alert
@@ -158,7 +124,7 @@ export function ServicePage({
             actions={
               <Button
                 onClick={() => {
-                  setState({});
+                  setState({ scope });
                   setRevision((value) => value + 1);
                 }}
               >
@@ -168,7 +134,7 @@ export function ServicePage({
           />
         </section>
       ) : state.error ? null : (
-        <p role="status">Opening {name}…</p>
+        <AsyncStatus kind="loading" message={`Opening ${name}…`} />
       )}
     </>
   );
@@ -216,7 +182,7 @@ function refusedFor(
     readonly forbidden?: boolean;
     readonly refusedFor?: string;
   },
-  viewer: string | undefined,
+  scope: string,
 ) {
-  return refused(state) && state.refusedFor === viewer;
+  return refused(state) && state.refusedFor === scope;
 }

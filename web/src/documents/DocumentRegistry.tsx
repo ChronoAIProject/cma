@@ -1,6 +1,14 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useDocumentQuery, useDocumentSearch } from '../data/documents/query';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { DocumentGallery } from './DocumentGallery';
 import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
@@ -16,9 +24,8 @@ import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
-
 import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
-
+import { readLibraryFilters, rememberLibraryFilters } from './libraryHistory';
 export function DocumentRegistry({
   client,
   viewer,
@@ -30,12 +37,13 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<DocumentScope>('all');
-  const [query, setQuery] = useState('');
+  const [initialFilters] = useState(() => readLibraryFilters(viewer));
+  const [scope, setScope] = useState<DocumentScope>(initialFilters.scope);
+  const [query, setQuery] = useState(initialFilters.query);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
-  const [items, setItems] = useState<readonly DocumentView[]>([]);
+  const [retainedItems, setItems] = useState<readonly DocumentView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
@@ -51,57 +59,70 @@ export function DocumentRegistry({
   });
   const deleted = useRef(false);
   const returnAfterDelete = useCallback(() => (deleted.current ? searchInput.current : null), []);
-  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision);
+  const quota = useDocumentQuota(client, deletedDocumentId, quotaRevision, viewer);
   const refreshQuota = () => setQuotaRevision((value) => value + 1);
   const [create, setCreate] = useState(false);
   const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
   const [title, setTitle] = useState(saved.recovery?.request.title ?? 'Untitled');
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [createError, setCreateError] = useState<string>();
   const { recovery, error: recoveryError } = saved;
   const intent = recovery?.request;
   const refused = documentWriteRefused(recovery?.status);
-  const mutation = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => mutation.current?.abort(), []);
+  const mutation = useDocumentRequest(client, viewer);
+  const runCreate = useDocumentCommand<DocumentView>();
+  const settledQuery = useDocumentSearch(normalizedQuery);
+  const list = useDocumentQuery(
+    client,
+    ['list', scope, normalizedQuery, cursor, reload],
+    normalizedQuery === settledQuery
+      ? (signal) => client.list({ scope, q: normalizedQuery || undefined, cursor, signal })
+      : undefined,
+    viewer,
+  );
+  const [listGeneration, setListGeneration] = useState(list.generation);
+  if (listGeneration !== list.generation) {
+    setListGeneration(list.generation);
+    setCursor(undefined);
+    setItems([]);
+    setNext(null);
+    setError(undefined);
+    setLoading(true);
+  }
+  const items = list.enabled && listGeneration === list.generation ? retainedItems : [];
+  const { data: page, error: listError, pending: listPending } = list;
+  const [lastRead, setLastRead] = useState({ cursor, listError, listPending, page });
+  if (
+    lastRead.cursor !== cursor ||
+    lastRead.listError !== listError ||
+    lastRead.listPending !== listPending ||
+    lastRead.page !== page
+  ) {
+    setLastRead({ cursor, listError, listPending, page });
+    setLoading(listPending);
+    if (page) {
+      setItems((previous) =>
+        cursor
+          ? [...new Map([...previous, ...page.items].map((item) => [item.id, item])).values()]
+          : page.items,
+      );
+      setNext(page.next);
+      setError(undefined);
+    } else if (listError) {
+      const status = listError instanceof DocumentError ? listError.status : undefined;
+      if (status !== undefined && [401, 403, 404].includes(status)) {
+        setItems([]);
+        setNext(null);
+      }
+      setError('Couldn’t load Artifacts. Check your connection and try again.');
+    }
+  }
   useEffect(() => {
-    const request = new AbortController();
-    const timer = setTimeout(
-      () => {
-        setLoading(true);
-        void client
-          .list({ scope, q: normalizedQuery || undefined, cursor, signal: request.signal })
-          .then(
-            (page) => {
-              if (request.signal.aborted) return;
-              setItems((previous) =>
-                cursor
-                  ? [
-                      ...previous,
-                      ...page.items.filter((item) => !previous.some((old) => old.id === item.id)),
-                    ]
-                  : page.items,
-              );
-              setNext(page.next);
-              setError(undefined);
-              setLoading(false);
-            },
-            (cause) => {
-              if (request.signal.aborted) return;
-              console.warn('Artifact list read failed.', {
-                status: cause instanceof DocumentError ? cause.status : undefined,
-              });
-              setError('Couldn’t load Artifacts. Check your connection and try again.');
-              setLoading(false);
-            },
-          );
-      },
-      normalizedQuery ? 200 : 0,
-    );
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  }, [client, scope, normalizedQuery, cursor, reload]);
+    if (listError)
+      console.warn('Artifact list read failed.', {
+        status: listError instanceof DocumentError ? listError.status : undefined,
+      });
+  }, [listError]);
   const resetList = () => {
     setCursor(undefined);
     setNext(null);
@@ -109,9 +130,13 @@ export function DocumentRegistry({
     setLoading(true);
     setError(undefined);
   };
+  const openDocument = (documentId: string) => {
+    rememberLibraryFilters(viewer, { scope, query });
+    onNavigate({ kind: 'document', documentId });
+  };
   const createDocument = async () => {
     if (
-      mutation.current ||
+      mutation.pending() ||
       !canCreate ||
       recoveryError ||
       !title.trim() ||
@@ -129,50 +154,53 @@ export function DocumentRegistry({
       setSaved({ recovery, error: storageError });
       return;
     }
-    const request = new AbortController();
-    mutation.current = request;
+    const request = mutation.begin();
+    if (!request) return;
     setSaved({ recovery: pending });
-    setBusy(true);
     setCreateError(undefined);
-    try {
-      const document = await client.create(
-        { title: retained.title, markdown: '# Untitled\n' },
-        { idempotencyKey: retained.key, signal: request.signal },
-      );
-      if (!request.signal.aborted) {
-        const storageError = writeCreationRecovery(viewer);
-        if (storageError) {
-          setSaved({ recovery: pending, error: storageError });
-          return;
+    await perform(async () => {
+      try {
+        const document = await runCreate(
+          (options) => client.create({ title: retained.title, markdown: '# Untitled\n' }, options),
+          request.signal,
+          retained.key,
+        );
+        if (!request.signal.aborted) {
+          const storageError = writeCreationRecovery(viewer);
+          if (storageError) {
+            setSaved({ recovery: pending, error: storageError });
+            return;
+          }
+          setSaved({});
+          openDocument(document.id);
         }
-        setSaved({});
-        onNavigate({ kind: 'document', documentId: document.id });
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          const status = cause instanceof DocumentError ? cause.status : undefined;
+          const failed = {
+            request: retained,
+            uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
+            status,
+            limit: documentLimit(cause),
+            limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
+          };
+          const storageError = writeCreationRecovery(viewer, failed);
+          setSaved({
+            recovery: storageError ? pending : failed,
+            error: storageError,
+          });
+          if (failed.limit) {
+            refreshQuota();
+            console.warn('Document creation refused by a limit.', { limit: failed.limit });
+          } else
+            setCreateError(
+              cause instanceof Error ? cause.message : 'No confirmation was received.',
+            );
+        }
+      } finally {
+        request.finish();
       }
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        const status = cause instanceof DocumentError ? cause.status : undefined;
-        const failed = {
-          request: retained,
-          uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
-          status,
-          limit: documentLimit(cause),
-          limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
-        };
-        const storageError = writeCreationRecovery(viewer, failed);
-        setSaved({
-          recovery: storageError ? pending : failed,
-          error: storageError,
-        });
-        if (failed.limit) {
-          refreshQuota();
-          console.warn('Document creation refused by a limit.', { limit: failed.limit });
-        } else
-          setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
-      }
-    } finally {
-      if (!request.signal.aborted) setBusy(false);
-      mutation.current = undefined;
-    }
+    });
   };
   const empty = emptyState(scope, normalizedQuery);
   const searchStatus =
@@ -255,9 +283,9 @@ export function DocumentRegistry({
             ? 'Shared documents'
             : 'Your library'}
       </h2>
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" live="polite" className="sr-only" aria-atomic="true">
         {searchStatus}
-      </p>
+      </AsyncStatus>
       {error ? (
         <Alert
           tone="error"
@@ -278,55 +306,17 @@ export function DocumentRegistry({
           {error}
         </Alert>
       ) : null}
-      <div className="document-gallery" aria-busy={loading}>
-        {items.map((document) => (
-          <div className="document-gallery__item" key={document.id}>
-            <a
-              className="document-card"
-              href={`/artifacts/${document.id}`}
-              onClick={(event) => {
-                if (
-                  event.button ||
-                  event.ctrlKey ||
-                  event.metaKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                onNavigate({ kind: 'document', documentId: document.id });
-              }}
-            >
-              <div className="document-card__preview" aria-hidden="true">
-                <IconListPenOutline16 size={24} />
-                <span>{document.title}</span>
-              </div>
-              <div className="document-card__info">
-                <strong>{document.title}</strong>
-                <small>
-                  {document.access === 'owner' ? 'Your document' : 'Shared with you'} · Updated{' '}
-                  {new Date(document.updated_at).toLocaleDateString()}
-                </small>
-              </div>
-            </a>
-            {quota.snapshot?.state === 'ready' &&
-            quota.snapshot.deletion_available &&
-            document.access === 'owner' &&
-            document.owner_subject === viewer ? (
-              <Button
-                size="sm"
-                aria-label={`Delete ${document.title}`}
-                onClick={() => {
-                  deleted.current = false;
-                  setDeleting(document);
-                }}
-              >
-                Delete
-              </Button>
-            ) : null}
-          </div>
-        ))}
-      </div>
+      <DocumentGallery
+        items={items}
+        loading={loading}
+        viewer={viewer}
+        deletionAvailable={quota.snapshot?.state === 'ready' && quota.snapshot.deletion_available}
+        onOpen={openDocument}
+        onDelete={(document) => {
+          deleted.current = false;
+          setDeleting(document);
+        }}
+      />
       {loading ? (
         <SkeletonRows label="Loading artifacts" />
       ) : items.length === 0 && !error ? (

@@ -185,7 +185,7 @@ it.each([
   expect(screen.getByRole('region', { name: 'Who can trigger' })).toHaveTextContent(expected);
 });
 
-it('observes configuration navigation only while it is a horizontal strip', () => {
+it('observes horizontal configuration navigation after the layout commit', async () => {
   const resize = configurationViewport(false);
   const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
   const disconnect = vi.spyOn(ResizeObserver.prototype, 'disconnect');
@@ -200,7 +200,14 @@ it('observes configuration navigation only while it is a horizontal strip', () =
   expect(observe).not.toHaveBeenCalledWith(overview);
 
   resize(true);
-  expect(observe).toHaveBeenCalledWith(nav);
+  expect(observe).not.toHaveBeenCalledWith(nav);
+  expect(observe).not.toHaveBeenCalledWith(overview);
+  resize(false);
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  expect(observe).not.toHaveBeenCalledWith(nav);
+
+  resize(true);
+  await waitFor(() => expect(observe).toHaveBeenCalledWith(nav));
   expect(observe).toHaveBeenCalledWith(overview);
 
   const instances = observe.mock.contexts.filter(
