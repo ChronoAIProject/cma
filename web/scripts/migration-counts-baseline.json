@@ -253,7 +253,7 @@
   },
   "ui": {
     "focus": 13,
-    "statusRole": 1,
+    "statusRole": 0,
     "busyState": 0,
     "abortController": 0,
     "visibilityListener": 0,
