@@ -835,7 +835,10 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
         .database
         .collection::<Document>("sandbox_credentials")
         .insert_one(doc! {
-            "_id": format!("{}:1", f_refused.parent.id.as_str()),
+            // Canonical managed custody row: the generation in the id is
+            // zero-padded to 20 digits, and Managed source is omitted.
+            "_id": format!("{}:00000000000000000001", f_refused.parent.id.as_str()),
+            "document_schema_version": 1_i64,
             "sandbox_id": f_refused.parent.id.as_str(),
             "owner": f_refused.parent.owner.as_str(),
             "provider_key_id": KEY,
@@ -848,10 +851,16 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
     assert!(before.credential.pending.is_none());
     assert!(before.credential.revoke_debt.is_empty());
     assert!(!before.credential.delivered);
-    assert!(matches!(
-        f_refused.seal().await,
-        Err(SandboxStoreError::Corrupt(_))
-    ));
+    let refused = f_refused.seal().await;
+    assert!(
+        matches!(
+            &refused,
+            Err(SandboxStoreError::Corrupt(message))
+                if message == "managed key has no exact original issuer authority"
+        ),
+        "{:?}",
+        refused.as_ref().err()
+    );
     let after_refused = f_refused.stored().await;
     assert_eq!(after_refused, before);
     assert!(!after_refused.retirement_released_owner_slot());

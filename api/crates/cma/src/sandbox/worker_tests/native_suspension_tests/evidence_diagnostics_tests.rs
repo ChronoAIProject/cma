@@ -32,7 +32,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_proof() {
     let fixture = FencedNativeFixture::new().await;
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let now = start_time(&created);
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &runtime_image())

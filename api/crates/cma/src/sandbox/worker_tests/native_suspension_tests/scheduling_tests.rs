@@ -4,7 +4,7 @@ use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 async fn active_fixture() -> (FencedNativeFixture, Sandbox, SystemTime, Arc<SandboxWorker>) {
     let f = FencedNativeFixture::new().await;
-    let created = f.create().await;
+    let created = f.create_with_empty_bootstrap_roster().await;
     let active = f
         .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
