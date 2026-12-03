@@ -236,6 +236,7 @@ mod b1_mongo_contracts {
                 bound_at: at.clone(),
             });
             sandbox.lifecycle.runtime_generation_high_water = 3;
+            super::super::provided_credential_tests::bind_credential_fixture_home(&mut sandbox);
             if !managed {
                 sandbox.credential.source = SandboxCredentialSource::Binding {
                     binding_id: "credential-test-binding".into(),
@@ -600,12 +601,26 @@ mod b1_mongo_contracts {
             .unwrap();
         assert_eq!(updated.matched_count, 1);
         let db = fixture.client.database(&fixture.rows.namespace().db);
-        let runner = atomic_lifecycle::runner(&db).await.unwrap();
-        let manifest = atomic_lifecycle::manifest(&db).await.unwrap();
-        runner
+        let operator = migration_fixture_user(
+            &db,
+            "credential-fixture-operator",
+            cma_service_migrations::operator_role(db.name(), atomic_lifecycle::LEDGER),
+        )
+        .await;
+        atomic_lifecycle::runner(&operator)
+            .await
+            .unwrap()
             .activate("disposable credential fixture")
             .await
             .unwrap();
+        let migrator = migration_fixture_user(
+            &db,
+            "credential-fixture-migrator",
+            atomic_lifecycle::role(db.name(), true),
+        )
+        .await;
+        let runner = atomic_lifecycle::runner(&migrator).await.unwrap();
+        let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
         let release = Release {
             source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -614,6 +629,18 @@ mod b1_mongo_contracts {
             .await
             .unwrap();
         assert_eq!(result["outcome"], "completed");
+        for user in ["credential-fixture-operator", "credential-fixture-migrator"] {
+            db.run_command(doc! {"dropUser": user}).await.unwrap();
+        }
+        for role in [
+            format!("{}_operator", atomic_lifecycle::LEDGER),
+            atomic_lifecycle::role(db.name(), true)
+                .get_str("createRole")
+                .unwrap()
+                .to_owned(),
+        ] {
+            db.run_command(doc! {"dropRole": role}).await.unwrap();
+        }
         let row = fixture.rows.find_one(key).await.unwrap().unwrap();
         assert_eq!(row.get_str("status").unwrap(), "active");
         assert!(!row.contains_key("op_lease"));
@@ -625,6 +652,33 @@ mod b1_mongo_contracts {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    async fn migration_fixture_user(
+        db: &mongodb::Database,
+        user: &str,
+        role: bson::Document,
+    ) -> mongodb::Database {
+        use mongodb::options::{ClientOptions, Credential};
+
+        let role_name = role.get_str("createRole").unwrap().to_owned();
+        db.run_command(role).await.unwrap();
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        db.run_command(doc! {"createUser": user, "pwd": &password, "roles": [role_name]})
+            .await
+            .unwrap();
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.credential = Some(
+            Credential::builder()
+                .username(user.to_owned())
+                .password(password)
+                .source(db.name().to_owned())
+                .build(),
+        );
+        mongodb::Client::with_options(options)
+            .unwrap()
+            .database(db.name())
     }
 
     #[tokio::test]
@@ -678,6 +732,7 @@ mod b1_mongo_contracts {
                 bound_at: at.clone(),
             });
             sandbox.lifecycle.runtime_generation_high_water = 3;
+            super::super::provided_credential_tests::bind_credential_fixture_home(&mut sandbox);
             let previous = SandboxCredentialAuthority {
                 generation: 1,
                 provider_key_id: "fixture-previous-key".into(),
@@ -1426,12 +1481,18 @@ mod b1_mongo_contracts {
         let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         let parent = harness.create().await;
         fixture.store.create_sandbox(parent.clone()).await.unwrap();
+        let now_ms = fixture
+            .store
+            .sandbox_phases("retiring")
+            .server_time_ms()
+            .await
+            .unwrap();
         let request = RetireRequest {
             sandbox_id: &parent.id,
             owner: &parent.owner,
             op_id: "routed-retirement-fixture",
             member: "original-retire-member",
-            now_ms: fixture.now_ms - 60_000,
+            now_ms,
         };
         let outcome = fixture.store.seal_retirement(&request).await.unwrap();
         assert!(matches!(outcome, RetirementOutcome::Sealed(_)));

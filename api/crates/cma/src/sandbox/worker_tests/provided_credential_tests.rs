@@ -7,8 +7,10 @@ use crate::store::MongoSandboxCredentialStore;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::{
-    RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxWorkState,
+    RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxHome,
+    SandboxWorkState,
 };
+use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use mongodb::bson::doc;
 
 pub(super) async fn assert_aged_provided_custody_stays_active(
@@ -38,6 +40,7 @@ pub(super) async fn assert_aged_provided_custody_stays_active(
         bound_at: at,
     });
     sandbox.lifecycle.runtime_generation_high_water = 3;
+    bind_credential_fixture_home(&mut sandbox);
 
     let key = ProvidedCredential::new("nyx_fixture_supplied_credential".into()).unwrap();
     let mut material = ManagedSandboxCredentials::provided_material(
@@ -103,6 +106,31 @@ pub(super) async fn assert_aged_provided_custody_stays_active(
     assert!(stored.matches_source());
     assert_eq!(stored.value.expose(), key.expose());
     assert!(harness.actions.snapshot().is_empty());
+}
+
+pub(super) fn bind_credential_fixture_home(sandbox: &mut Sandbox) {
+    let mut home = SandboxHome::reserve(
+        &sandbox.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.request.scope =
+        Some(HomeVolumeScope::from_authority("fixture-storage", &[sandbox.id.as_str()]).unwrap());
+    home.bind(HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: format!("fixture-home-{}", sandbox.id),
+        storage_generation: "fixture-generation".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
 }
 
 pub(super) async fn assert_unmanaged_custody_stays_active(
