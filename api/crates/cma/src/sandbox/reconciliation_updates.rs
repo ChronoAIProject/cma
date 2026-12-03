@@ -78,8 +78,10 @@ impl Sweep {
                 return Ok(1);
             }
             Phase::Policy => {
-                self.explicit_updates_only = !self.platform_stop
-                    && reconciler.automatic_pause_threshold(now).await?.is_none();
+                // An unavailable pause policy still fails the sweep closed.
+                if !self.platform_stop {
+                    reconciler.automatic_pause_threshold(now).await?;
+                }
                 self.phase = Phase::Candidates;
             }
             Phase::Candidates => {
@@ -139,11 +141,12 @@ impl Sweep {
                     return Ok(0);
                 }
                 reconciler.check_current_sandbox(id)?;
-                if !self.explicit_updates_only {
-                    if let Some(agents) = &reconciler.profile_agents {
-                        if agents.reconcile_profile_agents(id).await.is_err() {
-                            tracing::warn!(parent: None, phase = "profiles", reason = "unavailable", "automatic profile agent reconciliation failed");
-                        }
+                // Pinned Agents are configuration, not inactivity maintenance.
+                // Pause admits only a complete roster, so reconcile it under
+                // every pause policy.
+                if let Some(agents) = &reconciler.profile_agents {
+                    if agents.reconcile_profile_agents(id).await.is_err() {
+                        tracing::warn!(parent: None, phase = "profiles", reason = "unavailable", "automatic profile agent reconciliation failed");
                     }
                 }
                 self.phase = Phase::ManualUpdate;
@@ -188,7 +191,6 @@ impl Sweep {
                     let Some(threshold) = reconciler.automatic_pause_threshold(now).await? else {
                         // An unrelated candidate must not hide a later explicit
                         // update when automatic inactivity maintenance is off.
-                        self.explicit_updates_only = true;
                         self.next_candidate();
                         return Ok(0);
                     };

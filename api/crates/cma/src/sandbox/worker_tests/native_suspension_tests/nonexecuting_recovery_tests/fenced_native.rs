@@ -153,6 +153,22 @@ impl FencedNativeFixture {
         self.admit_create(sandbox).await
     }
 
+    /// A Create pinned to the deployment default Workspace Profile, which
+    /// declares the default Agent Profile as its first Agent.
+    pub(in crate::sandbox::worker_tests) async fn create_with_default_profile_agent(
+        &self,
+    ) -> Sandbox {
+        let mut sandbox = self.provider.harness.create().await;
+        sandbox.profile.content.workspace_profiles =
+            vec![layer2_core::profiles::WorkspaceProfileRef::new(
+                layer2_core::WorkspaceProfileId(layer2_core::DEFAULT_WORKSPACE_PROFILE_ID.into()),
+                layer2_core::DEFAULT_PROFILE_REVISION,
+            )];
+        sandbox.profile.digest =
+            layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+        self.admit_create(sandbox).await
+    }
+
     pub(in crate::sandbox::worker_tests) async fn admit_create(
         &self,
         mut sandbox: Sandbox,

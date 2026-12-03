@@ -4,6 +4,7 @@ use layer3_adapter::RuntimeProvisionRequest;
 use std::future::Future;
 use std::sync::Mutex;
 
+mod profile_roster;
 mod retained;
 mod settled_lease;
 

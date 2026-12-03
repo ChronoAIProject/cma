@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
+pub(in crate::store) mod create_publication;
 mod page;
 mod retired_agent;
 mod retirement;

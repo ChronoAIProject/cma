@@ -6,12 +6,15 @@ use crate::store::sandbox_admission::atomic_create::create_publication_at;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{SandboxStoreError, Workspace};
 
 #[path = "adoption_children.rs"]
 mod children;
 #[path = "adoption_publication/commit.rs"]
 mod commit;
+#[path = "adoption_publication/pinned_agents.rs"]
+mod pinned_agents;
 #[path = "adoption_settlement.rs"]
 mod settlement;
 
@@ -33,12 +36,13 @@ impl MongoSandboxStore {
         let committed_at = create_publication_at(self, ctx, at).await?;
         let at = committed_at.as_str();
         let workspace = receipt.ready_workspace(at)?;
+        let pinned = pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, at);
         self.commit_create_success(
             ctx,
             custody,
             &receipt.parent,
             &receipt.credential,
-            CreateSuccessLineage::Cold(&workspace, &receipt.bootstrap),
+            CreateSuccessLineage::Cold(&workspace, &receipt.bootstrap, &pinned),
             at,
         )
         .await
@@ -75,14 +79,23 @@ impl MongoSandboxStore {
 }
 
 enum CreateSuccessLineage<'a> {
+    /// The bootstrap Workspace, its runtime receipt and its pinned roster.
     Cold(
         &'a Workspace,
         &'a layer3_adapter::wire::v4::BootstrapRuntimeResponse,
+        &'a [AgentAdmission],
     ),
     Prepared(&'a PreparedCreateReceipt),
 }
 
 impl CreateSuccessLineage<'_> {
+    fn pinned(&self) -> &[AgentAdmission] {
+        match self {
+            Self::Cold(_, _, pinned) => pinned,
+            Self::Prepared(_) => &[],
+        }
+    }
+
     fn receipt(&self) -> Result<mongodb::bson::Document, SandboxStoreError> {
         #[derive(serde::Serialize)]
         struct ColdResult<'a> {
@@ -91,10 +104,12 @@ impl CreateSuccessLineage<'_> {
         }
 
         match self {
-            Self::Cold(workspace, bootstrap) => mongodb::bson::serialize_to_document(&ColdResult {
-                workspace,
-                bootstrap,
-            }),
+            Self::Cold(workspace, bootstrap, _) => {
+                mongodb::bson::serialize_to_document(&ColdResult {
+                    workspace,
+                    bootstrap,
+                })
+            }
             Self::Prepared(receipt) => mongodb::bson::serialize_to_document(&receipt.resources),
         }
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))

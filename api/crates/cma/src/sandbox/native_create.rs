@@ -29,6 +29,14 @@ pub(crate) struct ColdCreateReceipt {
     pub(crate) credential: SandboxCredentialAuthority,
     pub(crate) bootstrap: BootstrapRuntimeResponse,
     pub(in crate::sandbox) workspace: ColdWorkspaceSeed,
+    pub(crate) pinned_agents: Option<PinnedAgents>,
+}
+
+/// The exact Agent Profile revisions the cold Workspace pins, resolved in
+/// Phase B so Phase C admits its roster with the parent publication.
+pub(crate) struct PinnedAgents {
+    pub(crate) capabilities: layer2_core::RuntimeCapabilities,
+    pub(crate) revisions: Vec<layer2_core::profiles::AgentProfileRevision>,
 }
 
 pub(crate) struct PreparedCreateReceipt {
@@ -241,6 +249,10 @@ impl SandboxWorker {
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
+        let pinned_agents = self
+            .pinned_agents(store, &profile)
+            .await
+            .map_err(|_| retry(ctx))?;
         let workspace = ColdWorkspaceSeed { id, profile };
         let execution = parent.work.execution.unwrap_or(self.config.execution);
         let plan = workspace.plan(execution.clone_depth)?;
@@ -283,7 +295,36 @@ impl SandboxWorker {
             credential,
             bootstrap,
             workspace,
+            pinned_agents,
         })
+    }
+
+    /// Without the conversation capability, reconciliation reports the
+    /// unsupported runtime; Create itself keeps its published outcome.
+    async fn pinned_agents(
+        &self,
+        store: &MongoSandboxStore,
+        profile: &WorkspaceProfileSnapshot,
+    ) -> Result<Option<PinnedAgents>, layer2_core::sandbox::store::SandboxStoreError> {
+        if profile.content.agent_profiles.is_empty() {
+            return Ok(None);
+        }
+        let capabilities = crate::sandbox::runtime_mapping::runtime_capabilities(
+            self.dependencies.adapter.capabilities(),
+        );
+        if capabilities
+            .require([layer2_core::RuntimeCapability::Conversation])
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(store
+            .read_pinned_agent_revisions(profile)
+            .await?
+            .map(|revisions| PinnedAgents {
+                capabilities,
+                revisions,
+            }))
     }
 
     pub(in crate::sandbox) async fn cold_provision_request(

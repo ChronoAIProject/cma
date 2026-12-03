@@ -51,21 +51,14 @@ impl AgentService {
                         AgentServiceError::Corrupt("automatic agent index is invalid".into())
                     })?;
                     let revision = self.exact_revision(reference).await?;
-                    let admission = AgentAdmission {
-                        binding: None,
-                        created_by: None,
-                        owner: workspace.owner.clone(),
-                        workspace_id: workspace.id.clone(),
-                        agent_id: AgentId::generate(),
-                        worktree_id: WorktreeId::generate(),
-                        profile: AgentProfileSnapshot::from(&revision),
-                        capabilities: self.runtime_capabilities.clone(),
-                        title: None,
-                        first_message: None,
-                        origin: AgentOrigin::WorkspaceProfile { index },
-                        creation_key: profile_agent_creation_key(&workspace.id, index),
-                        event_at: now_rfc3339(),
-                    };
+                    let admission = AgentAdmission::workspace_profile_slot(
+                        &workspace,
+                        index,
+                        &revision,
+                        self.runtime_capabilities.clone(),
+                        now_rfc3339(),
+                    )
+                    .map_err(profile_error)?;
                     match self
                         .store
                         .admit_catalogue_agent(admission)
@@ -95,5 +88,41 @@ impl AgentService {
             }
             page.cursor = Some(next);
         }
+    }
+}
+
+impl AgentAdmission {
+    /// Fill pinned slot `index` of `workspace` with the exact revision it pins.
+    /// Every producer of profile Agents shares this identity, so a later
+    /// producer replays an earlier admission instead of adding a second Agent.
+    pub fn workspace_profile_slot(
+        workspace: &Workspace,
+        index: u16,
+        revision: &AgentProfileRevision,
+        capabilities: RuntimeCapabilities,
+        event_at: String,
+    ) -> Result<Self, ProfileStoreError> {
+        let reference = workspace
+            .profile
+            .content
+            .agent_profiles
+            .get(usize::from(index))
+            .ok_or_else(|| ProfileStoreError::Corrupt("automatic agent index is invalid".into()))?;
+        validate_agent_revision(reference, revision)?;
+        Ok(Self {
+            binding: None,
+            created_by: None,
+            owner: workspace.owner.clone(),
+            workspace_id: workspace.id.clone(),
+            agent_id: AgentId::generate(),
+            worktree_id: WorktreeId::generate(),
+            profile: AgentProfileSnapshot::from(revision),
+            capabilities,
+            title: None,
+            first_message: None,
+            origin: AgentOrigin::WorkspaceProfile { index },
+            creation_key: profile_agent_creation_key(&workspace.id, index),
+            event_at,
+        })
     }
 }

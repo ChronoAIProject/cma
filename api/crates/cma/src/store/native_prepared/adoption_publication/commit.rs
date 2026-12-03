@@ -1,15 +1,17 @@
 //! Commit Create Phase C with the retained operation and receipt.
 use super::{unavailable, CreateSuccessLineage};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::agent_log_segments::transaction_scope::{
+    create_publication::CreatePublicationBody, TransactionScope,
+};
 use crate::store::sandbox_admission::atomic_create::{
     settle_create_guard, settle_create_work, CREATE_PUBLICATION_AT,
 };
 use crate::store::sandbox_mongo::{
     commit_transaction, confirm_precommit_abort, is_transaction_write_conflict,
-    start_transaction_with_phase, transient_retry_delay, CommitOutcome, MongoSandboxStore,
-    WorkFenceAbort,
+    transient_retry_delay, CommitOutcome, MongoSandboxStore,
 };
-use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandbox_transactions::{ApplyError, MongoSandboxPhases, SandboxTerminalWrite};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -17,6 +19,7 @@ use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus, SandboxStoreError,
 };
 use mongodb::bson::doc;
+use mongodb::ClientSession;
 
 impl MongoSandboxStore {
     pub(super) async fn commit_create_success(
@@ -55,101 +58,61 @@ impl MongoSandboxStore {
         fields.insert(CREATE_PUBLICATION_AT, at);
         let phases = self.sandbox_phases("provisioning");
         let write = phases.prepare_phase_c(ctx, doc! {"$set": fields}, lineage.receipt()?)?;
+        let body = CreatePublication {
+            store: self,
+            ctx,
+            custody,
+            parent,
+            credential,
+            lineage: &lineage,
+            phases: &phases,
+            write: &write,
+            active: &active,
+            at,
+        };
+        let pinned = lineage.pinned();
+        let mut stage_pinned = !pinned.is_empty();
         const MAX_ATTEMPTS: usize = 3;
         for attempt in 1..=MAX_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
-            if let Err(failure) =
-                start_transaction_with_phase(&mut session, WorkFenceAbort::ConfirmWriteConflict)
-                    .await
-            {
-                if failure.confirmed_fence_abort
-                    && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
-                {
-                    continue;
-                }
-                return Err(unavailable(failure.error));
-            }
-            let result = async {
-                let stored = self
-                    .sandboxes
-                    .find_one(doc! {"_id": parent.id.as_str()})
-                    .session(&mut session)
-                    .await
-                    .map_err(ApplyError::Driver)?;
-                let result = phases
-                    .publish_terminal_in_session(&write, &mut session)
-                    .await?;
-                if result != Confirmed::Applied(()) {
-                    return Ok(result);
-                }
-                let stored = stored.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-                let current =
-                    crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
-                let mut snapshot = current.clone();
-                snapshot.hydrate_operation_lease(parent.operation_lease().cloned());
-                if &snapshot != parent {
-                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-                }
-                let mut events = match lineage {
-                    CreateSuccessLineage::Cold(workspace, _) => {
-                        let mut events = self
-                            .publish_cold_workspace(&mut session, &stored, workspace)
-                            .await?;
-                        events.extend(
-                            super::super::super::admission::publish_additional_workspaces(
-                                self,
-                                &mut session,
-                                &stored,
-                                parent,
-                                ctx,
-                                at,
-                            )
-                            .await?,
-                        );
-                        events
+            let mut scope = match TransactionScope::start_create_publication(&mut session).await {
+                Ok(scope) => scope,
+                Err(failure) => {
+                    if failure.confirmed_fence_abort
+                        && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
+                    {
+                        continue;
                     }
-                    CreateSuccessLineage::Prepared(receipt) => {
-                        self.publish_prepared_children(&mut session, ctx, receipt, at)
-                            .await?
-                    }
-                };
-                settle_create_guard(self, &mut session, custody, parent, ctx, credential).await?;
-                crate::store::fresh_machine_origin::activate(
-                    self,
-                    &snapshot,
-                    &active,
-                    &ctx.lease,
-                    &mut session,
-                )
-                .await?;
-                events.push(SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Provisioning,
-                    to: SandboxStatus::Active,
-                });
-                for kind in events {
-                    let event = crate::store::sandbox_events::append_in_transaction(
-                        self,
-                        &mut session,
-                        &parent.id,
-                        at.to_owned(),
-                        kind,
-                    )
-                    .await?;
-                    crate::store::sandbox_usage::lifecycle_event(
-                        self,
-                        &mut session,
-                        &event,
-                        Some(parent.revision),
-                    )
-                    .await?;
+                    return Err(unavailable(failure.error));
                 }
-                Ok(result)
-            }
-            .await;
+            };
+            let roster = if stage_pinned { pinned } else { &[] };
+            let staged = scope.publish_create_success(self, &body, roster).await;
+            let session = scope.release();
+            let result = match staged {
+                Ok(Ok(result)) => Ok(result),
+                Ok(Err(refusal)) => {
+                    // A platform stop or a changed pin refuses the roster, not
+                    // the admitted Create. Publish without it; reconciliation
+                    // admits the slots, and Pause refuses an incomplete roster.
+                    let _ = session.abort_guarded().await;
+                    tracing::warn!(
+                        sandbox_id = %parent.id,
+                        error = %refusal,
+                        "Create publication deferred its pinned Agents"
+                    );
+                    stage_pinned = false;
+                    if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                        continue;
+                    }
+                    return Err(refusal);
+                }
+                Err(error) => Err(error),
+            };
             match result {
                 Ok(Confirmed::Applied(())) => {}
                 Err(ApplyError::Driver(error)) if is_transaction_write_conflict(&error) => {
-                    if confirm_precommit_abort(&mut session).await
+                    if confirm_precommit_abort(session).await
                         && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
                     {
                         continue;
@@ -164,11 +127,11 @@ impl MongoSandboxStore {
                     });
                 }
             }
-            let result = match commit_transaction(&mut session).await {
+            let result = match commit_transaction(session).await {
                 CommitOutcome::Committed => Confirmed::Applied(()),
                 CommitOutcome::Unknown(error) => {
                     phases
-                        .confirm_terminal_commit(&session, &write, error)
+                        .confirm_terminal_commit(session, &write, error)
                         .await?
                 }
                 CommitOutcome::Retry(error) if is_transaction_write_conflict(&error) => {
@@ -183,7 +146,7 @@ impl MongoSandboxStore {
             };
             if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
                 self.sandbox_admitted.notify_one();
-                if matches!(lineage, CreateSuccessLineage::Prepared(_)) {
+                if matches!(lineage, CreateSuccessLineage::Prepared(_)) || stage_pinned {
                     self.agent_admitted.notify_one();
                     self.notify_agent_command_admitted();
                 }
@@ -191,6 +154,98 @@ impl MongoSandboxStore {
             return Ok(result);
         }
         unreachable!("the last publication attempt returns its result")
+    }
+}
+
+/// Create Phase C's parent and Workspace writes, shared by every attempt.
+struct CreatePublication<'a> {
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    custody: &'a MongoSandboxCredentialStore,
+    parent: &'a Sandbox,
+    credential: &'a SandboxCredentialAuthority,
+    lineage: &'a CreateSuccessLineage<'a>,
+    phases: &'a MongoSandboxPhases<'a>,
+    write: &'a SandboxTerminalWrite,
+    active: &'a Sandbox,
+    at: &'a str,
+}
+
+impl CreatePublicationBody for CreatePublication<'_> {
+    async fn stage(&self, session: &mut ClientSession) -> Result<Confirmed<()>, ApplyError> {
+        let Self {
+            store,
+            ctx,
+            custody,
+            parent,
+            credential,
+            lineage,
+            phases,
+            write,
+            active,
+            at,
+        } = *self;
+        let stored = store
+            .sandboxes
+            .find_one(doc! {"_id": parent.id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let result = phases.publish_terminal_in_session(write, session).await?;
+        if result != Confirmed::Applied(()) {
+            return Ok(result);
+        }
+        let stored = stored.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        let current = crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
+        let mut snapshot = current.clone();
+        snapshot.hydrate_operation_lease(parent.operation_lease().cloned());
+        if &snapshot != parent {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        let mut events = match lineage {
+            CreateSuccessLineage::Cold(workspace, _, _) => {
+                let mut events = store
+                    .publish_cold_workspace(session, &stored, workspace)
+                    .await?;
+                events.extend(
+                    super::super::super::admission::publish_additional_workspaces(
+                        store, session, &stored, parent, ctx, at,
+                    )
+                    .await?,
+                );
+                events
+            }
+            CreateSuccessLineage::Prepared(receipt) => {
+                store
+                    .publish_prepared_children(session, ctx, receipt, at)
+                    .await?
+            }
+        };
+        settle_create_guard(store, session, custody, parent, ctx, credential).await?;
+        crate::store::fresh_machine_origin::activate(store, &snapshot, active, &ctx.lease, session)
+            .await?;
+        events.push(SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
+            to: SandboxStatus::Active,
+        });
+        for kind in events {
+            let event = crate::store::sandbox_events::append_in_transaction(
+                store,
+                session,
+                &parent.id,
+                at.to_owned(),
+                kind,
+            )
+            .await?;
+            crate::store::sandbox_usage::lifecycle_event(
+                store,
+                session,
+                &event,
+                Some(parent.revision),
+            )
+            .await?;
+        }
+        Ok(result)
     }
 }
 

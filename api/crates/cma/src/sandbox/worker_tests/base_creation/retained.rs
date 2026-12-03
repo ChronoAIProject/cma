@@ -143,7 +143,7 @@ pub(super) async fn worker_updates_a_retained_image_without_installing_again() {
     let provider = fixture.runtime_observations();
     provider.record_credential_requests();
     provider.record_workspace_recovery_requests();
-    let created = fixture.create().await;
+    let created = fixture.create_without_bootstrap_agents().await;
     let active = fixture
         .drive(
             &created.id,

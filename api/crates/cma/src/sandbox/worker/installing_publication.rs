@@ -132,6 +132,7 @@ impl ColdCreateReceipt {
                 id: workspace_id,
                 profile,
             },
+            pinned_agents: None,
         }
     }
 }

@@ -60,7 +60,6 @@ struct Sweep {
     candidate_page: PageRequest,
     candidates_finished: bool,
     platform_stop: bool,
-    explicit_updates_only: bool,
 }
 
 struct RuntimeInventoryRead {
@@ -111,7 +110,6 @@ impl Default for Sweep {
             candidate_page: PageRequest::default(),
             candidates_finished: false,
             platform_stop: false,
-            explicit_updates_only: false,
         }
     }
 }
