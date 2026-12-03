@@ -1,5 +1,6 @@
 import { useResourceMutations } from '../data/resourceMutations';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -37,14 +38,21 @@ interface Props {
   readonly ownerId: string | undefined;
   readonly agentId: string;
   readonly open: boolean;
+  readonly paused?: boolean;
   readonly onClose: () => void;
 }
 
 export function AgentShareLinksDialog(props: Props) {
-  return <AgentShareLinksContent key={JSON.stringify([props.ownerId, props.agentId])} {...props} />;
+  const { epoch } = useQuerySession();
+  return (
+    <AgentShareLinksContent
+      key={JSON.stringify([props.ownerId, props.agentId, epoch])}
+      {...props}
+    />
+  );
 }
 
-function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Props) {
+function AgentShareLinksContent({ client, ownerId, agentId, open, paused, onClose }: Props) {
   const [links, setLinks] = useState<readonly AgentShareLink[]>([]);
   const [organizations, setOrganizations] = useState<readonly OrganizationChoice[]>([]);
   const [audience, setAudience] = useState<'public' | 'organization' | 'users'>('public');
@@ -63,6 +71,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
   const loadError = loading ? undefined : loaded.error;
   const [intent, setIntent] = useState<Intent>();
   const { operation: busy, start } = useResourceMutations();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const startRead = useTransientRead();
   const [confirm, setConfirm] = useState<string>();
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
@@ -96,7 +105,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
     return () => clearTimeout(timer);
   }, [copied]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || paused || !sessionReady || sessionSignal?.aborted) return;
     let active = true;
     const request = startRead(ownerId, (signal) =>
       Promise.allSettled([
@@ -106,7 +115,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
     );
     void request.result
       .then(([listResult, choicesResult]) => {
-        if (!active) return;
+        if (!active || sessionSignal?.aborted) return;
         if (listResult.status === 'rejected') throw listResult.reason;
         const list = listResult.value;
         const choices = choicesResult.status === 'fulfilled' ? choicesResult.value : { items: [] };
@@ -127,13 +136,14 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
         setLoaded({ context: loadContext });
       })
       .catch((cause: unknown) => {
-        if (active) setLoaded({ context: loadContext, error: failure(cause) });
+        if (active && !isTransientReadCancellation(cause, sessionSignal))
+          setLoaded({ context: loadContext, error: failure(cause) });
       });
     return () => {
       active = false;
       request.cancel();
     };
-  }, [client, agentId, open, loadContext, ownerId, startRead]);
+  }, [client, agentId, open, paused, loadContext, ownerId, startRead, sessionReady, sessionSignal]);
   const locked = busy !== undefined || intent !== undefined;
   const validAudience =
     audience === 'public' ||
@@ -292,7 +302,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           )?.display_name || 'Organization members';
   return (
     <Modal
-      open={open}
+      open={open && !paused}
       onClose={onClose}
       title="Share Agent session"
       description="Create separate links for different people and permissions. Only signed-in recipients can accept a link."

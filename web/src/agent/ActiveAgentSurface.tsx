@@ -83,13 +83,13 @@ export function ActiveAgentSurface({
   useDocumentTitle(state.status === 'ready' ? agentDisplayTitle(state.detail) : undefined, 'task');
   const source = useAgentSource(agentId, state.status === 'ready' && !accessUncertain);
   const provenance = useAgentProvenance(agentId, state.status === 'ready' && !accessUncertain);
-  const sandboxOwner = controller.progressObservation?.sandbox.owner;
-  const originLabel = useOwnerCreationLabel(provenance, sandboxOwner, state.status === 'ready');
-  const readOnly =
-    accessUncertain ||
-    (viewerId !== undefined && sandboxOwner !== undefined && viewerId !== sandboxOwner);
+  const owner = controller.progressObservation?.sandbox.owner;
+  const originLabel = useOwnerCreationLabel(provenance, owner, state.status === 'ready');
+  const ownerMismatch = viewerId !== undefined && owner !== undefined && viewerId !== owner;
+  const readOnly = accessUncertain || ownerMismatch;
   const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
-  const feedback = useMessageFeedback(agentId, viewerId, !readOnly && cursor !== undefined, cursor);
+  const feedbackReady = !readOnly && cursor !== undefined;
+  const feedback = useMessageFeedback(agentId, viewerId, !ownerMismatch, cursor, feedbackReady);
   const connection = useAgentConnectionReadiness(
     agentId,
     viewerId,
