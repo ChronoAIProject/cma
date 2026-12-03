@@ -1,9 +1,10 @@
 use super::*;
 use crate::auth::persistence::SecretValue;
-use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::sandbox::native_retire::{original_native_runtime_id, RetireRequest, RetirementOutcome};
 use crate::sandbox::{CredentialIssuance, CredentialMaterial, IssuanceIdentity, IssuanceState};
 use crate::store::agent_receiver_pause::pause_receipt_sha256;
 use crate::store::outbox_debts::{decode_sealed_credential_authority, CredentialTarget};
+use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
@@ -21,7 +22,11 @@ async fn ordinary_retire_preserves_only_the_committed_pause_predecessor() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let custody = MongoSandboxCredentialStore::open_maintenance_fixture(&client, &name).await;
     for (suffix, same_predecessor) in [("pause-terminal", true), ("unrelated-terminal", false)] {
-        let (active, _) = active_pause_fixture(&store, suffix).await;
+        let mut active = retained_sandbox(&format!("sbx_lifecycle_{suffix}"));
+        let runtime_id =
+            original_native_runtime_id(active.lifecycle.home.as_deref().unwrap()).unwrap();
+        active.runtime.as_mut().unwrap().runtime_id = runtime_id;
+        store.create_sandbox(active.clone()).await.unwrap();
         let key = active.credential.current.as_ref().unwrap();
         let grant = RetirementAuthorityVersion {
             grant: [37; 16],
