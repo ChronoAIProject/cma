@@ -8,6 +8,9 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceWorkerStore};
 
+#[path = "runtime_update_receiver_epoch_tests.rs"]
+mod receiver_epoch;
+
 const UPDATE_IMAGE: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
