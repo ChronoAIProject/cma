@@ -11,7 +11,8 @@ use mongodb::{
 use super::super::{
     agent_task_status,
     agents::read_agent,
-    sandbox_mongo::{is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS},
+    read_transaction::{self, ReadStart},
+    sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS},
     sandboxes::read_sandbox,
     snapshot_collection::collection,
     workspaces::read_workspace,
@@ -78,9 +79,13 @@ pub(super) async fn read(
             .await
             .map_err(super::unavailable)?;
         if !snapshot_session {
-            start_transaction(&mut session)
+            match read_transaction::start(&mut session, "hierarchy")
                 .await
-                .map_err(super::unavailable)?;
+                .map_err(super::unavailable)?
+            {
+                ReadStart::Started => {}
+                ReadStart::Retry => continue,
+            }
         }
         let result = read_in_snapshot(store, &target, &mut session).await;
         // Snapshot sessions pin one atClusterTime across all reads without a

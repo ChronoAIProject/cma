@@ -11,13 +11,13 @@ use mongodb::{bson::doc, ClientSession};
 
 use super::{
     agents::read_agent,
+    read_transaction,
     resource_access::{
         personal_inventory::provenance, read_agent_inventory, read_shared_agent_inventory,
         ReadError,
     },
     sandbox_mongo::{
-        is_transient, record_bson, start_transaction, MongoSandboxStore, RESOURCE_POLICIES,
-        TRANSACTION_ATTEMPTS,
+        is_transient, record_bson, MongoSandboxStore, RESOURCE_POLICIES, TRANSACTION_ATTEMPTS,
     },
 };
 
@@ -42,14 +42,13 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
             }
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|_| unavailable())?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| unavailable())?;
+            let Some(mut session) =
+                read_transaction::open(&self.client, "agent_provenance_inventory")
+                    .await
+                    .map_err(|_| unavailable())?
+            else {
+                continue;
+            };
             let result = scan(self, scope, query, page, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -75,14 +74,13 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
             return personal_batch::read(self, owner, query, page).await;
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|_| unavailable())?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| unavailable())?;
+            let Some(mut session) =
+                read_transaction::open(&self.client, "personal_agent_provenance_inventory")
+                    .await
+                    .map_err(|_| unavailable())?
+            else {
+                continue;
+            };
             let result = scan_personal(self, owner, query, page, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -118,14 +116,13 @@ impl AgentProvenanceInventoryStore for MongoSandboxStore {
     ) -> Result<Vec<AgentChannelUsageSnapshot>, SandboxStoreError> {
         PageRequest::new(page.limit, page.cursor.clone())?;
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|_| unavailable())?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| unavailable())?;
+            let Some(mut session) =
+                read_transaction::open(&self.client, "shared_agent_provenance_inventory")
+                    .await
+                    .map_err(|_| unavailable())?
+            else {
+                continue;
+            };
             let result = async {
                 let candidates = read_shared_agent_inventory(
                     self,

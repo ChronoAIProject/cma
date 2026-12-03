@@ -1,9 +1,15 @@
-//! An authorization read retries a transient failure of its transaction's
-//! opening snapshot barrier within the read's attempt budget, as it retries a
+//! Every authorization read retries a transient failure of its transaction's
+//! opening snapshot barrier within its attempt budget, as it retries a
 //! transient read; any other start failure stays final (503
 //! `resource_access_unavailable` at the public interface).
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
+use layer2_core::sandbox::provider_associations::AgentProviderAssociationStore as _;
+use layer2_core::sandbox::store::{AgentProvenanceInventoryStore as _, AgentProvenanceStore as _};
+use layer2_core::sandbox::HierarchyReadStore as _;
+
+const TRANSIENT: &[&str] = &["TransientTransactionError"];
+const NO_LABELS: &[&str] = &[];
 
 #[derive(Default)]
 struct Started(Mutex<Vec<Document>>);
@@ -83,7 +89,6 @@ async fn transient_snapshot_barrier_failures_retry_within_the_read_budget() {
         (1, 1),
         "the production-bound reader opens each transaction with the barrier"
     );
-    const TRANSIENT: &[&str] = &["TransientTransactionError"];
     // (failures, code, labels, recovers): WriteConflict, SnapshotUnavailable and
     // NoSuchTransaction with the transient label; the whole budget; a
     // non-transient error; and an uncertain earlier transaction.
@@ -93,7 +98,7 @@ async fn transient_snapshot_barrier_failures_retry_within_the_read_budget() {
         (1, 251, TRANSIENT, true),
         (TRANSACTION_ATTEMPTS - 1, 246, TRANSIENT, true),
         (TRANSACTION_ATTEMPTS, 246, TRANSIENT, false),
-        (1, 2, &[], false),
+        (1, 2, NO_LABELS, false),
         (
             1,
             50,
@@ -167,4 +172,167 @@ async fn unfailed_transactional_read(
         .await
         .unwrap();
     started.take()
+}
+
+/// One authorization reader's contract at its transaction-opening barrier: it
+/// opens with the barrier, a transient barrier failure recovers on a fresh
+/// session with the same result, the attempt budget bounds repeated transient
+/// failures, and a non-transient failure is final after one attempt.
+async fn barrier_contract<F, Fut>(name: &str, admin: &Client, app: &str, started: &Started, read: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    started.take();
+    let baseline = read().await;
+    assert_eq!(
+        barriers(&started.take()),
+        1,
+        "{name} opens its snapshot with the barrier"
+    );
+    assert!(!baseline.contains("Unavailable"), "{name}: {baseline}");
+    for (failures, code, labels, recovers) in [
+        (1, 246, TRANSIENT, true),
+        (TRANSACTION_ATTEMPTS - 1, 112, TRANSIENT, true),
+        (TRANSACTION_ATTEMPTS, 246, TRANSIENT, false),
+        (1, 2, NO_LABELS, false),
+    ] {
+        fail_aggregates(admin, app, failures, code, labels).await;
+        let outcome = read().await;
+        clear_failpoint(admin).await;
+        let attempts = if labels == TRANSIENT {
+            failures + usize::from(recovers)
+        } else {
+            1
+        };
+        let case = format!("{name}: {failures} x code {code} {labels:?}");
+        assert_eq!(barriers(&started.take()), attempts, "{case}");
+        if recovers {
+            assert_eq!(outcome, baseline, "{case}");
+        } else {
+            assert!(outcome.contains("Unavailable"), "{case}: {outcome}");
+        }
+    }
+    assert_eq!(read().await, baseline, "{name} reads normally afterwards");
+}
+
+/// One production-bound store and the identities every reader is asked about.
+struct Readers {
+    admin: Client,
+    name: String,
+    app: String,
+    started: Arc<Started>,
+    client: Client,
+    store: MongoSandboxStore,
+    target: ResourceTarget,
+    lineage: ResourceLineage,
+    owner: ResourceOwner,
+    organizations: [SubjectId; 1],
+    page: PageRequest,
+    sandboxes: layer2_core::sandbox::OwnerSandboxQuery,
+    agents: layer2_core::sandbox::AgentListQuery,
+}
+
+impl Readers {
+    async fn open() -> Self {
+        let (admin, name) = database("access_reader_barriers").await;
+        let app = format!("access-readers-{}", uuid::Uuid::new_v4());
+        let started = Arc::new(Started::default());
+        let client = production_reader(&name, &app, &started).await;
+        let (store, target) = fixture(&client, &name).await;
+        let lineage = store
+            .resource_access_snapshot(&target)
+            .await
+            .unwrap()
+            .lineage;
+        let page = PageRequest::new(10, None).unwrap();
+        Self {
+            owner: ResourceOwner::Person {
+                subject: lineage.sandbox.owner.clone(),
+            },
+            organizations: [SubjectId::new("org")],
+            sandboxes: layer2_core::sandbox::OwnerSandboxQuery {
+                page: page.clone(),
+                ..Default::default()
+            },
+            agents: Default::default(),
+            page,
+            admin,
+            name,
+            app,
+            started,
+            client,
+            store,
+            target,
+            lineage,
+        }
+    }
+
+    fn subject(&self) -> &SubjectId {
+        &self.lineage.sandbox.owner
+    }
+
+    fn agent(&self) -> &AgentId {
+        &self.lineage.agent.as_ref().unwrap().id
+    }
+
+    async fn close(self) {
+        self.admin.database(&self.name).drop().await.unwrap();
+        self.client.shutdown().await;
+        self.admin.shutdown().await;
+    }
+}
+
+/// One test per authorization reader, each through its public store method
+/// with its own terminal mapping, compared through the result's debug form.
+macro_rules! reader_barrier_tests {
+    ($($test:ident: $reader:literal => |$r:ident| $read:expr;)*) => {$(
+        #[tokio::test]
+        #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+        async fn $test() {
+            let readers = Readers::open().await;
+            let $r = &readers;
+            barrier_contract($reader, &$r.admin, &$r.app, &$r.started, || async move {
+                format!("{:?}", $read.await)
+            })
+            .await;
+            readers.close().await;
+        }
+    )*};
+}
+
+reader_barrier_tests! {
+    resource_authority_retries_a_transient_barrier: "resource authority" =>
+        |r| r.store.resource_access_snapshot(&r.target);
+    organization_sandboxes_retry_a_transient_barrier: "organization Sandboxes" =>
+        |r| r.store.organization_sandboxes(&r.organizations[0], &r.sandboxes);
+    shared_sandboxes_retry_a_transient_barrier: "shared Sandboxes" =>
+        |r| r.store.shared_sandboxes(r.subject(), &r.organizations, &r.sandboxes);
+    organization_agents_retry_a_transient_barrier: "organization Agents" =>
+        |r| r.store.organization_agents(&r.organizations[0], &r.agents, &r.page);
+    multi_target_authority_retries_a_transient_barrier: "multi-target authority" =>
+        |r| r.store.resource_access_snapshots(std::slice::from_ref(&r.target));
+    sandbox_hierarchy_retries_a_transient_barrier: "Sandbox hierarchy" =>
+        |r| r.store.read_sandbox_hierarchy(&r.lineage.sandbox.id);
+    workspace_hierarchy_retries_a_transient_barrier: "Workspace hierarchy" =>
+        |r| r.store.read_workspace_hierarchy(&r.lineage.workspace.as_ref().unwrap().id);
+    agent_provenance_retries_a_transient_barrier: "Agent provenance" =>
+        |r| r.store.agent_provenance_snapshot(r.agent());
+    agent_provenance_inventory_retries_a_transient_barrier: "Agent provenance inventory" =>
+        |r| r.store.scan_agent_provenance_inventory(&r.owner, &r.agents, &r.page);
+    personal_agent_provenance_inventory_retries_a_transient_barrier:
+        "personal Agent provenance inventory" =>
+        |r| async {
+            // The scan's omissions carry no debug form; the fixture has none.
+            r.store
+                .scan_personal_agent_provenance_inventory(r.subject(), &r.agents, &r.page)
+                .await
+                .map(|scan| (scan.complete, scan.omitted.len()))
+        };
+    shared_agent_provenance_inventory_retries_a_transient_barrier:
+        "shared Agent provenance inventory" =>
+        |r| r.store.scan_shared_agent_provenance_inventory(
+            r.subject(), &r.organizations, &r.agents, &r.page);
+    agent_provider_associations_retry_a_transient_barrier: "Agent provider associations" =>
+        |r| r.store.agent_provider_associations(r.subject(), r.agent(), &r.page);
 }

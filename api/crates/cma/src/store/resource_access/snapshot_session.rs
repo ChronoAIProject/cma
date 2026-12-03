@@ -5,11 +5,8 @@ use layer2_core::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
 };
 
-use super::super::member_write_diagnostics::driver_code;
-use super::super::sandbox_mongo::{
-    is_transient, start_transaction_with_phase, MongoSandboxStore, WorkFenceAbort,
-    TRANSACTION_ATTEMPTS,
-};
+use super::super::read_transaction::{self, ReadStart};
+use super::super::sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS};
 use super::{snapshot, ReadError};
 
 impl MongoSandboxStore {
@@ -40,7 +37,7 @@ pub(super) async fn read_with_snapshot_session(
     observe_absence: bool,
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
     tracing::debug!(parent: None, snapshot_session, "reading resource authorization snapshot");
-    for attempt in 1..=TRANSACTION_ATTEMPTS {
+    for _ in 0..TRANSACTION_ATTEMPTS {
         // The driver starts a session locally; its only error is an invalid
         // option, which no retry can change.
         let mut session = store
@@ -53,26 +50,17 @@ pub(super) async fn read_with_snapshot_session(
         // driver has marked it as started. Cover that interval through abort.
         let cleanup = (!snapshot_session).then(|| KillOnDrop::arm(&session));
         if !snapshot_session {
-            // Starting runs the transaction's first command, the snapshot
-            // barrier, and ends the transaction when that fails. A transient
-            // failure gets a fresh session within the same attempt budget as a
-            // transient read; any other failure is final.
-            if let Err(failure) =
-                start_transaction_with_phase(&mut session, WorkFenceAbort::BestEffort).await
-            {
-                if let Some(cleanup) = cleanup {
-                    cleanup.disarm();
+            match read_transaction::start(&mut session, "resource_authority").await {
+                Ok(ReadStart::Started) => {}
+                failed => {
+                    if let Some(cleanup) = cleanup {
+                        cleanup.disarm();
+                    }
+                    if failed.is_err() {
+                        return Err(ResourceAccessStoreError::Unavailable);
+                    }
+                    continue;
                 }
-                tracing::warn!(
-                    parent: None,
-                    phase = failure.phase,
-                    driver_code = driver_code(&failure.error),
-                    transient = is_transient(&failure.error),
-                    attempt,
-                    "authorization read transaction did not start"
-                );
-                retry_or_unavailable(&failure.error)?;
-                continue;
             }
         }
         let result = snapshot::read_with_concern(
@@ -94,23 +82,9 @@ pub(super) async fn read_with_snapshot_session(
         match result {
             Ok(snapshot) => return Ok(snapshot),
             Err(ReadError::Domain(error)) => return Err(error),
-            Err(ReadError::Driver(error)) => retry_or_unavailable(&error)?,
+            Err(ReadError::Driver(error)) if is_transient(&error) => continue,
+            Err(ReadError::Driver(_)) => return Err(ResourceAccessStoreError::Unavailable),
         }
     }
     Err(ResourceAccessStoreError::Unavailable)
 }
-
-/// One policy for every driver failure of an authorization read, whether the
-/// transaction start or the read itself failed: a failure the driver labels
-/// transient gets a fresh attempt within the budget; anything else is final.
-fn retry_or_unavailable(error: &mongodb::error::Error) -> Result<(), ResourceAccessStoreError> {
-    if is_transient(error) {
-        Ok(())
-    } else {
-        Err(ResourceAccessStoreError::Unavailable)
-    }
-}
-
-#[cfg(test)]
-#[path = "snapshot_session_tests.rs"]
-mod tests;

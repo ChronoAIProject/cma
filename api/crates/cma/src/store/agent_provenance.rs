@@ -9,11 +9,12 @@ use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
 use super::agent_access_requests::grant::read_sandbox_for_access_grant;
+use super::read_transaction;
 use super::resource_access::snapshot_lineage::SandboxReader;
 use super::resource_access::{read_inventory_policy, read_snapshot_in_transaction, ReadError};
 use super::sandbox_mongo::{
-    is_transient, read_record, record_bson, start_transaction, MongoSandboxStore,
-    DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    is_transient, read_record, record_bson, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
 
@@ -85,14 +86,12 @@ impl AgentProvenanceStore for MongoSandboxStore {
         id: &AgentId,
     ) -> Result<AgentProvenanceSnapshot, SandboxStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
+            let Some(mut session) = read_transaction::open(&self.client, "agent_provenance")
                 .await
-                .map_err(|_| unavailable())?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| unavailable())?
+            else {
+                continue;
+            };
             let result = read_snapshot(self, id, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {

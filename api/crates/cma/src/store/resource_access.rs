@@ -9,9 +9,8 @@ use mongodb::bson::Document;
 use mongodb::options::IndexOptions;
 use mongodb::IndexModel;
 
-use super::sandbox_mongo::{
-    is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS,
-};
+use super::read_transaction;
+use super::sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS};
 
 mod admission;
 mod artifacts;
@@ -133,14 +132,12 @@ impl ResourceAccessStore for MongoSandboxStore {
         query: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
+            let Some(mut session) = read_transaction::open(&self.client, "organization_sandboxes")
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            else {
+                continue;
+            };
             let result = sandbox_inventory::read(self, organization, query, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -160,14 +157,12 @@ impl ResourceAccessStore for MongoSandboxStore {
         query: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
+            let Some(mut session) = read_transaction::open(&self.client, "shared_sandboxes")
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            else {
+                continue;
+            };
             let result =
                 sandbox_inventory::read_shared(self, recipient, organizations, query, &mut session)
                     .await;
@@ -208,14 +203,12 @@ impl ResourceAccessStore for MongoSandboxStore {
             return Err(ResourceAccessStoreError::Unavailable);
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
+            let Some(mut session) = read_transaction::open(&self.client, "organization_agents")
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            else {
+                continue;
+            };
             let result = inventory::read(self, organization, query, page, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -280,14 +273,13 @@ impl ResourceAccessStore for MongoSandboxStore {
             return Err(ResourceAccessStoreError::Unavailable);
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+            let Some(mut session) =
+                read_transaction::open(&self.client, "resource_access_snapshots")
+                    .await
+                    .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            else {
+                continue;
+            };
             let result: Result<Vec<_>, ReadError> = async {
                 let mut snapshots = Vec::with_capacity(targets.len());
                 for target in targets {

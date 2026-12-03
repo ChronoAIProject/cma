@@ -4,8 +4,9 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
     agent_provenance,
     outbox_debts::UnbindTarget,
+    read_transaction,
     resource_access::ReadError,
-    sandbox_mongo::{is_transient, start_transaction, TRANSACTION_ATTEMPTS},
+    sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS},
 };
 use layer2_core::{
     resource_access::ResourceAccessStoreError,
@@ -69,14 +70,13 @@ impl AgentProviderAssociationStore for MongoSandboxStore {
     ) -> Result<AgentProviderAssociationSnapshot, SandboxStoreError> {
         PageRequest::new(page.limit, None)?;
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|_| unavailable())?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| unavailable())?;
+            let Some(mut session) =
+                read_transaction::open(&self.client, "agent_provider_associations")
+                    .await
+                    .map_err(|_| unavailable())?
+            else {
+                continue;
+            };
             let result = read(self, owner, id, page, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {

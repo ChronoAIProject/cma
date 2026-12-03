@@ -86,6 +86,7 @@ pub(crate) mod bots;
 mod bots_mongo_integration_tests;
 mod budget;
 mod member_write_diagnostics;
+mod read_transaction;
 pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]
 pub(crate) mod budget_test_fixture;
