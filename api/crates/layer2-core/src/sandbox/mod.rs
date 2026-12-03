@@ -464,6 +464,8 @@ mod runtime_generation_tests;
 #[cfg(test)]
 mod runtime_update_lifecycle_tests;
 #[cfg(test)]
+mod runtime_update_parked_tests;
+#[cfg(test)]
 mod runtime_update_resume_tests;
 #[cfg(test)]
 mod runtime_update_test_support;

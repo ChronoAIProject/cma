@@ -1,7 +1,7 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, OpExecPhase};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
     Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, TypedFailure,
 };
@@ -253,7 +253,37 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
     runtime_update_agents_are_idle_with(agents, |_| false)
 }
 
-pub(super) fn runtime_update_agents_are_idle_with(
+pub(super) fn runtime_update_agents_are_idle_for(parent: &Sandbox, agents: &[Agent]) -> bool {
+    runtime_update_agents_are_idle_with(agents, |agent| parked_by_pause(parent, agent))
+}
+
+fn parked_by_pause(parent: &Sandbox, child: &Agent) -> bool {
+    let (Some(pause), Some(parked)) = (parent.operation_lease(), child.operation_lease()) else {
+        return false;
+    };
+    let generation = parent
+        .retained_runtime_binding()
+        .and_then(|binding| binding.provision_generation);
+    // Op 6 uses a fresh fence on each Agent. A parent takeover can change
+    // its member and fence while preserving the operation ID and deadline.
+    parent.status == SandboxStatus::Paused
+        && pause.op_kind == MajorOpKind::PauseSandbox
+        && pause.phase == OpExecPhase::Executing
+        && child.status == AgentStatus::Paused
+        && child.sandbox_id == parent.id
+        && child.owner == parent.owner
+        && generation.is_some()
+        && child.conversation.runtime_generation == generation
+        && parked.op_kind == pause.op_kind
+        && parked.op_id == pause.op_id
+        && parked.phase == OpExecPhase::Executing
+        && parked.deadline_at_ms == pause.deadline_at_ms
+        && parked.op_fence > 0
+        && parked.op_fence == parked.originating_fence()
+        && parked.op_fence == child.operation_fence()
+}
+
+fn runtime_update_agents_are_idle_with(
     agents: &[Agent],
     is_settled_lease: impl Fn(&Agent) -> bool,
 ) -> bool {
