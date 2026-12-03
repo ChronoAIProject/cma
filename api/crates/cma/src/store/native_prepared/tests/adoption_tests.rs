@@ -143,6 +143,13 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         Err(SandboxStoreError::SandboxNotReady)
     ));
     assert_eq!(parent.status, SandboxStatus::Provisioning);
+    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let previous = parent.revision;
+    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
+    parent.revision += 1;
+    store.save_sandbox(previous, parent.clone()).await.unwrap();
+    assert!(workspace.profile_bootstrap_is_ready(&parent));
+
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
@@ -154,7 +161,6 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
     parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
