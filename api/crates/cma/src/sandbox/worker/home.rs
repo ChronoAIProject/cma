@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
+use layer3_adapter::RuntimeProvisionRequest;
 use tokio::time::Instant;
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
@@ -30,15 +31,27 @@ impl SandboxWorker {
             .has_journaled_cold_allocation(ctx)
             .await
             .map_err(|_| retry(ctx))?;
+        // Home progress is saved only after this operation records its dispatch,
+        // so a Home without the journaled marker has already chosen the plain one.
+        let mut reservation = None;
         let try_journal = if use_journal {
             true
+        } else if parent.lifecycle.home.is_some() {
+            false
         } else {
-            let request = self.cold_provision_request(ctx, &parent).await?;
-            self.dependencies
+            // Preview the exact Home reservation request and reuse it, so one
+            // attempt observes the released image once.
+            let selected = self
+                .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
+                .await?;
+            let supported = self
+                .dependencies
                 .adapter
-                .supports_journaled_create(&request)
+                .supports_journaled_create(&selected.0)
                 .await
-                .map_err(|error| provider_failure(ctx, error))?
+                .map_err(|error| provider_failure(ctx, error))?;
+            reservation = Some(selected);
+            supported
         };
         let journaled = if try_journal {
             match store.begin_journaled_cold_create_allocation(ctx).await {
@@ -60,11 +73,11 @@ impl SandboxWorker {
             return layer3_adapter::create_allocation::with_allocation_dispatch(
                 allocation,
                 journal,
-                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true)),
+                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true, reservation)),
             )
             .await;
         }
-        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false)).await
+        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation)).await
     }
 
     async fn bind_dispatched_cold_runtime(
@@ -73,6 +86,7 @@ impl SandboxWorker {
         ctx: &OperationContext,
         mut parent: Sandbox,
         journaled: bool,
+        reservation: Option<(RuntimeProvisionRequest, bool)>,
     ) -> Result<(), PhaseBError> {
         let started = Instant::now();
         if parent.work.execution.is_none() {
@@ -95,9 +109,13 @@ impl SandboxWorker {
                 native_pool: None,
             };
             home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-            let (mut request, requires_current_release) = self
-                .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
-                .await?;
+            let (mut request, requires_current_release) = match reservation {
+                Some(reserved) => reserved,
+                None => {
+                    self.cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
+                        .await?
+                }
+            };
             request.native_canary_image = self
                 .dependencies
                 .store
