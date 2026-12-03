@@ -176,6 +176,10 @@ pub(super) mod mongo {
             first.as_millis(),
             ready.as_millis()
         );
+        assert!(
+            process.try_wait().unwrap().is_none(),
+            "production cma exited before shutdown"
+        );
         process.kill().await.unwrap();
         surface.abort();
         assert!(surface.await.unwrap_err().is_cancelled());
