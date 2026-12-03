@@ -1,6 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
-import { usageDescription } from './usageDescription';
+import { usageDescriptionLines } from './usageDescription';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentSettingsView } from '../api/client';
@@ -78,7 +78,7 @@ function SessionSettingsForm({
   const [expanded, setExpanded] = useState(false);
   const settingsId = useId();
   const usageId = useId();
-  const usageText = usageDescription(usage);
+  const usageLines = usageDescriptionLines(usage);
   const authorize = useRef(authorizeUpdate);
   useLayoutEffect(() => {
     authorize.current = authorizeUpdate;
@@ -153,12 +153,11 @@ function SessionSettingsForm({
           aria-label="Agent settings: unavailable"
           aria-disabled="true"
           aria-describedby={usageId}
-          title={`Agent settings are unavailable from this connection.\n${usageText}`}
         >
           Agent settings
         </button>
-        <span id={usageId} className="sr-only">
-          {usageText}
+        <span id={usageId} hidden>
+          {usageLines.join(' ')}
         </span>
         <div className="agent-settings__status">
           <p>Agent settings are unavailable from this connection.</p>
@@ -176,14 +175,8 @@ function SessionSettingsForm({
   const compactSummary = saved
     ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)}`
     : undefined;
-  const settingsTooltip = saved
-    ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} reasoning · ${permissionLabel(saved.permission_mode)}`
-    : undefined;
   return (
     <>
-      <span id={usageId} className="sr-only">
-        {usageText}
-      </span>
       {draft && saved ? (
         <>
           <button
@@ -192,7 +185,6 @@ function SessionSettingsForm({
             aria-label={`Agent settings: ${summary}`}
             aria-expanded={expanded}
             aria-controls={settingsId}
-            title={`${settingsTooltip}\n${usageText}`}
             aria-describedby={usageId}
             onClick={() => setExpanded((current) => !current)}
           >
@@ -226,6 +218,11 @@ function SessionSettingsForm({
                 />
               </>
             ) : null}
+            <div id={usageId} className="agent-settings__usage">
+              {usageLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
           </div>
         </>
       ) : error ? null : (

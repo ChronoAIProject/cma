@@ -361,9 +361,11 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             : {
                 turnSequence: value.current_turn.turn_sequence,
                 inputTokens: value.current_turn.input_tokens,
+                cachedInputTokens: value.current_turn.cached_input_tokens ?? undefined,
                 outputTokens: value.current_turn.output_tokens,
               },
         inputTokens: value.input_tokens,
+        cachedInputTokens: value.cached_input_tokens ?? undefined,
         outputTokens: value.output_tokens,
         contextUsed: value.context_used,
         contextWindow: value.context_window,

@@ -336,11 +336,13 @@ export interface AgentUsage {
   readonly currentTurn?: {
     readonly turnSequence: number;
     readonly inputTokens: number;
+    readonly cachedInputTokens?: number;
     readonly outputTokens: number;
   };
   readonly agentId: string;
   readonly throughSeq: number;
   readonly inputTokens: number;
+  readonly cachedInputTokens?: number;
   readonly outputTokens: number;
   readonly contextUsed: number;
   readonly contextWindow?: number;
