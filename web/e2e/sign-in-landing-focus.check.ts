@@ -4,6 +4,35 @@ import { LocalStartup } from './agent-startup-fixtures';
 const fragment = '#sign-in-landing-how';
 const destination = 'From a first thought to work in motion';
 
+test('LOCAL opens a direct signed-out section link on a narrow screen after the session check', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await new LocalStartup().route(page, baseURL!);
+  let releaseSession!: () => void;
+  const session = new Promise<void>((resolve) => {
+    releaseSession = resolve;
+  });
+  await page.route('**/auth/session', async (route) => {
+    await session;
+    await route.fulfill({ json: { authenticated: false } });
+  });
+
+  const heading = page.getByRole('heading', { name: destination, exact: true });
+  try {
+    await page.goto(`/${fragment}`);
+    await expect(heading).toHaveCount(0);
+  } finally {
+    releaseSession();
+  }
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(page).toHaveURL(`/${fragment}`);
+  await page.reload();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL the landing shortcut focuses its heading at ${width}px in ${theme}`, async ({
