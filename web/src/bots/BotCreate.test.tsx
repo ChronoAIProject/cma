@@ -1,6 +1,6 @@
 import { renderWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { ApiError } from '@cma/client';
@@ -13,6 +13,8 @@ import { bot, botClient } from './fixtures.test-support';
 import type { BotClient } from './model';
 import { requestNavigation } from '../routing/navigationGuard';
 import { routePath } from '../routing/routes';
+import { createQueryClient } from '../data/queryClient';
+import { deferred } from '../data/testing/deferred.test-support';
 
 function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavigate }) {
   const { intent, retain } = useCreationIntent('owner');
@@ -50,6 +52,53 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('announces a manual connection refresh and settles on the first result', async () => {
+  const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+  const failed = deferred<typeof ready>();
+  const recovered = deferred<typeof ready>();
+  const connections = vi
+    .fn<BotClient['bots']['connections']>()
+    .mockResolvedValueOnce(ready)
+    .mockImplementationOnce(() => failed.promise)
+    .mockImplementationOnce(() => recovered.promise);
+  const user = userEvent.setup();
+  render(<Form client={botClient({ connections })} navigate={vi.fn()} />, {
+    queryClient: createQueryClient(),
+  });
+  await user.type(screen.getByLabelText('Consumer name'), 'Research bot');
+  await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  const refresh = screen.getByRole('button', { name: 'Refresh Event Gateway connections' });
+  const next = screen.getByRole('button', { name: 'Continue' });
+  expect(next).toBeEnabled();
+
+  await user.click(refresh);
+  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(next).toBeDisabled();
+  expect(refresh).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(connections).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    failed.reject(new ApiError(503, 'Connection list unavailable. Try again.')),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Connection list unavailable. Try again.',
+  );
+  expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
+  expect(next).toBeDisabled();
+
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await act(async () => recovered.resolve(ready));
+  expect(await screen.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(
+    'Research channel',
+  );
+  expect(next).toBeEnabled();
+  expect(refresh).toHaveFocus();
+  expect(connections).toHaveBeenCalledTimes(3);
 });
 
 async function fill() {

@@ -9,10 +9,14 @@ import type { ReactElement, ReactNode } from 'react';
 import { createQueryClient } from '../data/queryClient';
 import { flushQueryNotificationsInAct } from '../data/testing/queryNotifications.test-support';
 
-function queryWrapper(Outer?: RenderOptions['wrapper']) {
-  const client = createQueryClient();
-  const defaults = client.getDefaultOptions();
-  client.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
+type QueryClient = ReturnType<typeof createQueryClient>;
+
+function queryWrapper(Outer?: RenderOptions['wrapper'], providedClient?: QueryClient) {
+  const client = providedClient ?? createQueryClient();
+  if (!providedClient) {
+    const defaults = client.getDefaultOptions();
+    client.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
+  }
   flushQueryNotificationsInAct();
   function Wrapper({ children }: { children: ReactNode }) {
     const content = <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -21,8 +25,11 @@ function queryWrapper(Outer?: RenderOptions['wrapper']) {
   return { client, Wrapper };
 }
 
-export function renderWithQueryClient(view: ReactElement, options?: RenderOptions) {
-  const { client, Wrapper } = queryWrapper(options?.wrapper);
+export function renderWithQueryClient(
+  view: ReactElement,
+  { queryClient, ...options }: RenderOptions & { queryClient?: QueryClient } = {},
+) {
+  const { client, Wrapper } = queryWrapper(options.wrapper, queryClient);
   return { ...render(view, { ...options, wrapper: Wrapper }), queryClient: client };
 }
 

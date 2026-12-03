@@ -9,7 +9,7 @@ it.each([403, 503])(
   async (status) => {
     const pending = deferred<void>();
     const send = vi.fn(() => pending.promise);
-    const hook = renderHook(useLocalActionMutation);
+    const hook = renderHook(() => useLocalActionMutation());
 
     expect(hook.result.current.isPending).toBe(false);
     act(() => {
@@ -32,12 +32,12 @@ it.each([403, 503])(
 it('keeps a replacement action pending when an unmounted action settles late', async () => {
   const earlier = deferred<void>();
   const current = deferred<void>();
-  const first = renderHook(useLocalActionMutation);
+  const first = renderHook(() => useLocalActionMutation());
   act(() => first.result.current.run(() => earlier.promise));
   await waitFor(() => expect(first.result.current.isPending).toBe(true));
   first.unmount();
 
-  const second = renderHook(useLocalActionMutation);
+  const second = renderHook(() => useLocalActionMutation());
   expect(second.result.current.isPending).toBe(false);
   act(() => second.result.current.run(() => current.promise));
   await waitFor(() => expect(second.result.current.isPending).toBe(true));
