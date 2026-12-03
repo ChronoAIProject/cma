@@ -30,11 +30,10 @@ impl VerifiedRetainedReopen {
     }
 
     /// Reconnect a healthy slot using the durable operation and the slot's
-    /// verified receipt. A failed slot has no attachment authority.
+    /// verified receipt. The replacement boot starts a new output stream.
     pub(crate) fn attachment_identity(
         &self,
         agent_id: &AgentId,
-        pinned_stream: Option<uuid::Uuid>,
     ) -> Option<HostedAttachmentIdentity> {
         let (_, outcome) = self
             .outcomes
@@ -50,7 +49,7 @@ impl VerifiedRetainedReopen {
             boot_id: self.boot_id.clone(),
             rt_op_id: self.rt_op_id.clone(),
             conversation_id: slot.conversation_id.clone(),
-            stream_id: pinned_stream,
+            stream_id: None,
         })
     }
 }

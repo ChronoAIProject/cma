@@ -118,13 +118,10 @@ pub(crate) async fn exercise_runtime_update_reopen_http() {
     };
     assert_eq!(position.last_seq, agent.conversation.last_seq);
     assert_eq!(reopened.conversation_id, conversation);
-    let stream = uuid::Uuid::from_u128(1);
-    let attachment = accepted
-        .attachment_identity(&agent.id, Some(stream))
-        .unwrap();
+    let attachment = accepted.attachment_identity(&agent.id).unwrap();
     assert_eq!(attachment.runtime, handle);
     assert_eq!(attachment.boot_id, runtime.boot_id);
-    assert_eq!(attachment.stream_id, Some(stream));
+    assert_eq!(attachment.stream_id, None);
     assert_eq!(attachment.rt_op_id, key.as_str());
 
     let mut moved_cursor = current.clone();
