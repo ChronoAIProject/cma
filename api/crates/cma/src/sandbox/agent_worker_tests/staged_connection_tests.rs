@@ -16,6 +16,156 @@ async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBacke
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
+    use futures_util::FutureExt as _;
+    use layer3_adapter::{ContentBlock, PromptIdentity};
+
+    let (fixture, ready, receiver) = ready_fixture().await;
+    let harness = &fixture.scope.harness;
+    let target = Harness::target(&ready);
+    let runtime_target = AgentRuntimeTarget {
+        agent_id: target.agent_id.clone(),
+        conversation_id: target.conversation_id.clone(),
+        runtime_generation: target.runtime_generation,
+    };
+    let fence = fixture.settled_fence(&ready.id).await;
+    harness.backend.record_receiver_observations();
+    let (entered, release) = receiver.pause_attach_reply();
+    let earlier = fixture.reconcile();
+    tokio::pin!(earlier);
+    tokio::select! {
+        result = &mut earlier => panic!("Attach completed before the provider reply barrier: {result:?}"),
+        reached = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => reached.unwrap(),
+    }
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert!(harness.registry.published_attachment(&target).is_none());
+    assert!(
+        harness
+            .registry
+            .lock_verified_attachment(&ready.id)
+            .now_or_never()
+            .is_none(),
+        "verified Attach must retain its lock after the provider installs the transport"
+    );
+
+    let later = fixture.reconcile();
+    tokio::pin!(later);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut later)
+            .await
+            .is_err(),
+        "a later same-owner reconciliation must wait for the first publication"
+    );
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    release.notify_one();
+    let (installed, reused) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(&mut earlier, &mut later)
+    })
+    .await
+    .unwrap();
+    assert_eq!(installed.unwrap(), 1);
+    assert_eq!(reused.unwrap(), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    let first = harness
+        .registry
+        .published_attachment(&target)
+        .unwrap()
+        .identity();
+    let first_input = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &runtime_target)
+        .await
+        .unwrap()
+        .input;
+    let prompt = |sequence, text: &str| ConversationInput::RecoverablePrompt {
+        content: vec![ContentBlock::from(text)],
+        prompt_id: PromptIdentity::new(
+            &target.conversation_id,
+            target.runtime_generation,
+            sequence,
+        ),
+    };
+    first_input
+        .send(prompt(1, "fixture input from overlapping Attach"))
+        .await
+        .unwrap();
+    let accepted = harness.backend.prompt_acceptances();
+    let [initial] = accepted.as_slice() else {
+        panic!("expected one prompt accepted by the overlapping Attach");
+    };
+    assert_eq!(initial.handle, harness.runtime);
+    assert_eq!(initial.slot, AgentSlot::new(ready.id.as_str()));
+    assert_eq!(initial.authority_fence, fence);
+    assert_eq!(
+        initial.prompt_id,
+        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 1)
+    );
+    assert!(
+        matches!(initial.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
+    );
+
+    harness.registry.connection_ended(first.clone()).await;
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let replacement = harness
+        .registry
+        .published_attachment(&target)
+        .unwrap()
+        .identity();
+    assert_eq!(replacement.authority_fence, first.authority_fence);
+    assert_eq!(replacement.runtime_generation, first.runtime_generation);
+    assert_eq!(replacement.conversation_id, first.conversation_id);
+    assert_ne!(replacement.nonce, first.nonce);
+    harness.registry.connection_ended(first).await;
+    assert_eq!(
+        harness
+            .registry
+            .published_attachment(&target)
+            .unwrap()
+            .identity(),
+        replacement
+    );
+
+    assert!(first_input
+        .send(prompt(2, "fixture stale input"))
+        .await
+        .is_err());
+    let current_input = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &runtime_target)
+        .await
+        .unwrap()
+        .input;
+    current_input
+        .send(prompt(3, "fixture input after reattach"))
+        .await
+        .unwrap();
+    let accepted = harness.backend.prompt_acceptances();
+    let [retained, accepted] = accepted.as_slice() else {
+        panic!("expected two accepted prompts")
+    };
+    assert_eq!(retained.handle, initial.handle);
+    assert_eq!(retained.slot, initial.slot);
+    assert_eq!(retained.authority_fence, initial.authority_fence);
+    assert_eq!(retained.conversation_id, initial.conversation_id);
+    assert_eq!(retained.prompt_id, initial.prompt_id);
+    assert!(
+        matches!(retained.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
+    );
+    assert_eq!(accepted.handle, harness.runtime);
+    assert_eq!(accepted.slot, AgentSlot::new(ready.id.as_str()));
+    assert_eq!(accepted.authority_fence, fence);
+    assert_eq!(
+        accepted.prompt_id,
+        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 3)
+    );
+    assert!(
+        matches!(accepted.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input after reattach")
+    );
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(harness.stored(&ready.id).await, ready);
+    assert_eq!(fixture.settled_fence(&ready.id).await, fence);
+    fixture.scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn eof_before_publication_commit_keeps_recovery_durable() {
     let (mut scope, receiver) = scoped_receiver().await;
     let probe = Arc::new(ConnectionLossProbe::default());

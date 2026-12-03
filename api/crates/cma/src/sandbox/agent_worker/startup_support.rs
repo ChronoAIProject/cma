@@ -115,6 +115,10 @@ impl super::AgentWorker {
         if authority.token.agent_id != target.agent_id || !authority.is_current() {
             return Err(SandboxStoreError::Conflict.into());
         }
+        let registry = &self.dependencies.registry;
+        // The provider replaces its previous link during Attach. Hold this
+        // Agent's lock through readback and publication to preserve that order.
+        let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
         authority
             .check()
             .await
@@ -130,7 +134,6 @@ impl super::AgentWorker {
         {
             return Err(SandboxStoreError::Conflict.into());
         }
-        let registry = &self.dependencies.registry;
         let fence = observed.attachment.authority_fence;
         let reuse = records_attachment(registry, target, &authority.token, fence);
         if !reuse {
