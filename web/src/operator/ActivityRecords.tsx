@@ -141,7 +141,7 @@ export function ActivityRecords({
   const refreshAction = useAsyncAction({
     execute: records.refresh,
     availability: records.loading ? { allowed: false, reasonId: loadingReason } : { allowed: true },
-    pendingLabel: 'Refreshing records',
+    pendingLabel: 'Refreshing records…',
     unknownMessage: 'The Activity refresh did not complete.',
     reportUnexpectedError: () => console.warn('Unexpected Activity refresh failure.'),
   });
