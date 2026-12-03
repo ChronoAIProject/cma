@@ -36,6 +36,7 @@ interface Persistence<State, Snapshot extends Partial<State>> {
 function isVerifiedHandoffKey(key: string) {
   return (
     key.startsWith(documentShareHandoffPrefix) ||
+    key.startsWith(agentShareHandoffPrefix) ||
     key === botSetupHandoffKey ||
     key === legacyBotSetupHandoffKey
   );
@@ -60,7 +61,6 @@ function clearSessionRecords() {
       } else if (
         key !== null &&
         (ownedKey.test(key) ||
-          key.startsWith(agentShareHandoffPrefix) ||
           key.startsWith('cma.connection.') ||
           key.startsWith('cma.connection-recovery.v1.') ||
           key === 'cma.connection-same-tab.v1' ||
@@ -74,10 +74,6 @@ function clearSessionRecords() {
     cleanupPending = true;
     console.warn('Could not clear persisted tab state. Cleanup will be retried.');
   }
-}
-
-export function sessionRecordsReadable(): boolean {
-  return !cleanupPending;
 }
 
 export function ownedTabStorage(): Storage {

@@ -348,7 +348,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       try {
         const current = parseRoute(window.location.pathname);
         if (current.kind === 'agent_share') {
-          retainAgentShareForSignIn(current.shareId);
+          retainAgentShareForSignIn(current.shareId, signInGeneration);
           returnTo = routePath(current);
         }
         if (current.kind === 'document') {

@@ -6,13 +6,16 @@ import {
   recordSilentSignInAttempt,
   rememberRecoveredConsent,
 } from './authRecovery';
+import { agentShareHandoffPrefix, clearPersistedOnSignOut } from './persisted';
 import {
-  claimAgentShareHandoff,
-  clearAgentShareHandoff,
-  readAgentShareHandoff,
-  writeAgentShareHandoff,
-} from './resourceRecovery';
-import { clearPersistedOnSignOut } from './persisted';
+  clearVerifiedHandoff,
+  handoffGeneration,
+  hasPendingVerifiedHandoff,
+  readVerifiedHandoff,
+  resetVerifiedHandoffOwner,
+  retainVerifiedHandoffOwner,
+  stageVerifiedHandoff,
+} from './verifiedHandoff';
 
 afterEach(() => vi.useRealTimers());
 
@@ -56,58 +59,88 @@ it('refuses silent navigation when the tab cannot remember the attempt', () => {
   }
 });
 
-it('keeps a share handoff scoped to its share and expires it at the session boundary', () => {
+it('keeps an Agent share handoff scoped to its link and expires it at the session boundary', () => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
-  const fixtureToken = 'a'.repeat(64);
-  writeAgentShareHandoff('share-a', fixtureToken);
-  expect(readAgentShareHandoff('share-a')).toBe(fixtureToken);
-  expect(readAgentShareHandoff('share-b')).toBeUndefined();
+  resetVerifiedHandoffOwner();
+  const key = agentShareHandoffPrefix + 'share-a';
+  stageVerifiedHandoff(key, 'a'.repeat(64), handoffGeneration());
+  expect(hasPendingVerifiedHandoff(key)).toBe(true);
+  expect(hasPendingVerifiedHandoff(agentShareHandoffPrefix + 'share-b')).toBe(false);
   vi.setSystemTime(30 * 60 * 1000);
-  expect(readAgentShareHandoff('share-a')).toBeUndefined();
-  clearAgentShareHandoff('share-a');
-  expect(sessionStorage.getItem('cma:agent-share:share-a')).toBeNull();
+  expect(hasPendingVerifiedHandoff(key)).toBe(false);
+  clearVerifiedHandoff(key, handoffGeneration());
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
 
-it('stores the verified owner in the share handoff and clears it on confirmed sign-out', () => {
-  const fixtureToken = 'c'.repeat(64);
-  writeAgentShareHandoff('share-owned', fixtureToken, 'fixture-owner');
-  const record = JSON.parse(sessionStorage.getItem('cma:agent-share:share-owned')!);
-  expect(record.owner).toBe('fixture-owner');
-  expect(readAgentShareHandoff('share-owned', 'fixture-owner')).toBe(fixtureToken);
-  clearPersistedOnSignOut();
-  expect(sessionStorage.getItem('cma:agent-share:share-owned')).toBeNull();
-});
+it('claims a pending Agent share at first verification without extending its expiry', () => {
+  const key = agentShareHandoffPrefix + 'share-claim';
+  const token = 'd'.repeat(64);
+  resetVerifiedHandoffOwner();
+  stageVerifiedHandoff(key, token, handoffGeneration());
+  const pending = JSON.parse(sessionStorage.getItem(key)!);
+  expect(pending.owner).toBeNull();
+  expect(readVerifiedHandoff(key, 'fixture-owner')).toBeUndefined();
 
-it('claims an anonymous handoff for its verified owner without extending its expiry', () => {
-  const fixtureToken = 'd'.repeat(64);
-  writeAgentShareHandoff('share-claim', fixtureToken);
-  const key = 'cma:agent-share:share-claim';
-  const before = JSON.parse(sessionStorage.getItem(key)!);
-  expect(before.owner).toBeNull();
-  expect(claimAgentShareHandoff('share-claim', 'fixture-owner')).toBe(fixtureToken);
+  retainVerifiedHandoffOwner('fixture-owner');
   const claimed = JSON.parse(sessionStorage.getItem(key)!);
   expect(claimed.owner).toBe('fixture-owner');
-  expect(claimed.expiresAt).toBe(before.expiresAt);
-  expect(readAgentShareHandoff('share-claim', 'fixture-owner')).toBe(fixtureToken);
-  clearAgentShareHandoff('share-claim');
+  expect(claimed.expiresAt).toBe(pending.expiresAt);
+  expect(readVerifiedHandoff(key, 'fixture-owner')).toBe(token);
+  expect(hasPendingVerifiedHandoff(key)).toBe(false);
+  clearPersistedOnSignOut();
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
 
-it('keeps retained handoffs unavailable until failed session cleanup can be completed', () => {
-  writeAgentShareHandoff('share-cleanup', 'e'.repeat(64), 'fixture-owner');
-  const removal = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
-    throw new DOMException('Storage unavailable', 'SecurityError');
-  });
-  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  try {
-    clearPersistedOnSignOut();
-    expect(removal).toHaveBeenCalled();
-    expect(readAgentShareHandoff('share-cleanup', 'fixture-owner')).toBeUndefined();
-    expect(warning).toHaveBeenCalled();
-  } finally {
-    removal.mockRestore();
-    warning.mockRestore();
-    clearPersistedOnSignOut();
-  }
-  expect(sessionStorage.getItem('cma:agent-share:share-cleanup')).toBeNull();
+it.each(['account switch', 'sign-out'] as const)(
+  'invalidates the Agent share after %s even when deletion fails',
+  (transition) => {
+    const key = agentShareHandoffPrefix + 'share-cleanup';
+    const oldOwner = 'fixture-owner';
+    retainVerifiedHandoffOwner(oldOwner);
+    const generation = handoffGeneration();
+    stageVerifiedHandoff(key, 'e'.repeat(64), generation);
+    const removal = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Storage unavailable', 'SecurityError');
+    });
+    try {
+      if (transition === 'account switch') {
+        retainVerifiedHandoffOwner('other-owner');
+      } else {
+        resetVerifiedHandoffOwner();
+        clearPersistedOnSignOut();
+        retainVerifiedHandoffOwner('other-owner');
+      }
+      expect(removal).toHaveBeenCalled();
+      expect(sessionStorage.getItem(key) ?? '').toBe('');
+      expect(readVerifiedHandoff(key, oldOwner)).toBeUndefined();
+      expect(readVerifiedHandoff(key, 'other-owner')).toBeUndefined();
+
+      stageVerifiedHandoff(key, 'f'.repeat(64), handoffGeneration());
+      clearVerifiedHandoff(key, generation);
+      expect(readVerifiedHandoff(key, 'other-owner')).toBe('f'.repeat(64));
+    } finally {
+      removal.mockRestore();
+      clearPersistedOnSignOut();
+      resetVerifiedHandoffOwner();
+    }
+  },
+);
+
+it('discards legacy Agent share records whose account continuity cannot be verified', () => {
+  resetVerifiedHandoffOwner();
+  const key = agentShareHandoffPrefix + 'legacy-share';
+  sessionStorage.setItem(
+    key,
+    JSON.stringify({
+      token: 'f'.repeat(64),
+      expiresAt: Date.now() + 60_000,
+      owner: null,
+      signOutNotice: null,
+    }),
+  );
+  expect(hasPendingVerifiedHandoff(key)).toBe(false);
+  retainVerifiedHandoffOwner('fixture-owner');
+  expect(readVerifiedHandoff(key, 'fixture-owner')).toBeUndefined();
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
