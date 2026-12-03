@@ -1,6 +1,6 @@
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::{agent, NOW};
-use super::runtime_update_lifecycle_tests::{pause, successor};
+use super::runtime_update_lifecycle_tests::{image, pause, successor};
 use super::runtime_update_test_support::native;
 use super::store::{
     apply_image_rotation, SandboxImageRotationRequest, SandboxMaintenanceApplication,
@@ -11,14 +11,16 @@ use super::*;
 #[test]
 fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
     let mut parent = native();
+    parent.runtime.as_mut().unwrap().runtime_version = image('a');
+    let target = image('b');
     pause(&mut parent);
     parent
-        .request_runtime_update("image-v2".into(), false, NOW.into())
+        .request_runtime_update(target.clone(), false, NOW.into())
         .unwrap();
     let request = SandboxImageRotationRequest {
         sandbox_id: parent.id.clone(),
         requested_at: NOW.into(),
-        expected_runtime_version: "image-v2".into(),
+        expected_runtime_version: target.clone(),
     };
     let pause_lease = parent.operation_lease().unwrap();
     let mut child = agent("parked-agent", "retained-conversation", 1);
@@ -91,7 +93,7 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
     assert_eq!(next.in_flight_operation(), Some(&revive));
     assert_ne!(revive.op_id, pause_lease.op_id);
     assert_eq!(revive.op_fence, pause_lease.op_fence + 1);
-    assert_eq!(next.pending_followup_update(), Some("image-v2"));
+    assert_eq!(next.pending_followup_update(), Some(target.as_str()));
     assert_eq!(next.lifecycle.home, parent.lifecycle.home);
     assert_eq!(
         next.retained_runtime_binding(),
