@@ -324,3 +324,236 @@ async fn publish_reopened(
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn non_native_runtime_loss_revive_stamps_routing_fields_for_discovery_and_takeover() {
+    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    for (case, native_home, seed_shard, seed_epoch) in [
+        ("non_native_home", false, false, None),
+        ("valid_shard_no_epoch", false, true, None),
+        ("native_unretained", true, false, None),
+        ("existing_owner_epoch", false, false, Some(3_i64)),
+    ] {
+        let (client, name, store) = database().await;
+        let sandbox = if native_home {
+            MongoSandboxStore::retained_pause_fixture_sandbox()
+        } else {
+            let mut sandbox = active_sandbox(&format!("sbx_{case}"));
+            let mut home = SandboxHome::reserve(
+                &sandbox.id,
+                HomeVolumePolicy {
+                    mode: Default::default(),
+                    storage_class: "fixture-storage".into(),
+                    capacity_gib: 1,
+                    template_name: "fixture-seed".into(),
+                    template_generation: "fixture-generation".into(),
+                },
+            )
+            .unwrap();
+            home.bind(HomeVolumeReceipt {
+                native_authority: None,
+                volume_id: home.request.volume_id.clone(),
+                request_sha256: home.request.computed_sha256(),
+                storage_reference: "fixture-storage".into(),
+                storage_generation: "fixture-volume-generation".into(),
+            })
+            .unwrap();
+            sandbox.lifecycle.home = Some(Box::new(home));
+            sandbox
+        };
+        if !native_home {
+            sandbox.validate().unwrap();
+        }
+        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+        let mut stale_fields = doc! {
+            "op_retry_at_ms": 999_999_999_999_i64,
+            "op_rollback_cause": "deadline_exceeded",
+        };
+        if seed_shard {
+            stale_fields.insert("shard_id", i32::from(shard));
+        }
+        if let Some(epoch) = seed_epoch {
+            stale_fields.insert("owner_epoch", epoch);
+        }
+        store
+            .sandboxes
+            .update_one(
+                doc! { "_id": sandbox.id.as_str() },
+                doc! { "$set": stale_fields },
+            )
+            .await
+            .unwrap();
+        let before = store
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(before.contains_key("shard_id"), seed_shard, "{case}");
+        assert_eq!(
+            before.get("owner_epoch"),
+            seed_epoch.map(Bson::Int64).as_ref(),
+            "{case}"
+        );
+
+        let request = SandboxRuntimeLossRequest {
+            sandbox_id: sandbox.id.clone(),
+            expected_revision: sandbox.revision,
+            expected_runtime: sandbox.runtime.clone(),
+            native_retirement_finality: false,
+            retain_runtime: false,
+            interruption_cause: Default::default(),
+            observed_at: layer2_core::now_rfc3339(),
+        };
+        let mut session = client.start_session().await.unwrap();
+        let receipt = match super::super::apply_attempt(&store, &request, None, &mut session)
+            .await
+            .unwrap()
+        {
+            RecoveryApplication::Persist(receipt) => receipt,
+            RecoveryApplication::Complete(outcome) => {
+                panic!("{case}: runtime loss must persist recovery, got {outcome:?}")
+            }
+        };
+        assert_eq!(
+            receipt.outcome,
+            SandboxRuntimeLossOutcome::RecoveryScheduled,
+            "{case}"
+        );
+        assert!(
+            native_revive_lease(&receipt.sandbox, &request).is_none(),
+            "{case}: test must exercise the non-native Revive path"
+        );
+        assert!(matches!(
+            crate::store::sandbox_mongo::commit_transaction(&mut session).await,
+            crate::store::sandbox_mongo::CommitOutcome::Committed
+        ));
+        let snapshot = session.operation_time().unwrap();
+        assert!(
+            super::super::reconciliation::reconcile(&store, &receipt, snapshot)
+                .await
+                .unwrap(),
+            "{case}: ambiguous-commit reconciliation must confirm Revive routing fields"
+        );
+
+        let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let expected_epoch = seed_epoch.unwrap_or(1);
+        let recovered = reader.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        assert_eq!(recovered.status, SandboxStatus::Reviving, "{case}");
+        let persisted_lease = recovered
+            .in_flight_operation()
+            .expect("Reviving row must carry persisted op_lease");
+        let row = reader
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i32("shard_id").unwrap(), i32::from(shard), "{case}");
+        assert_eq!(
+            row.get_i64("owner_epoch").unwrap(),
+            expected_epoch,
+            "{case}"
+        );
+        assert_eq!(row.get_i64("op_attempt").unwrap(), 0, "{case}");
+        assert_eq!(
+            row.get_i64("runtime_generation").unwrap(),
+            i64::try_from(recovered.lifecycle.runtime_generation_high_water).unwrap(),
+            "{case}"
+        );
+        assert!(!row.contains_key("op_retry_at_ms"), "{case}");
+        assert!(!row.contains_key("op_rollback_cause"), "{case}");
+
+        let ctx = reader
+            .read_admitted_sandbox_operation(&sandbox.id, shard)
+            .await
+            .unwrap()
+            .expect("non-native runtime-loss Revive must read back cleanly");
+        assert_eq!(ctx.lease, *persisted_lease, "{case}");
+        assert_eq!(ctx.owner_epoch, expected_epoch as u64, "{case}");
+        assert_eq!(ctx.attempt, 0, "{case}");
+        assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox, "{case}");
+        assert_eq!(ctx.lease.owner_member, "unclaimed", "{case}");
+        assert_eq!(
+            ctx.runtime_generation, recovered.lifecycle.runtime_generation_high_water,
+            "{case}"
+        );
+        match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation {
+                allocation_id,
+                claim,
+                controller,
+            } => {
+                assert_eq!(allocation_id, sandbox.id.as_str(), "{case}");
+                assert_eq!(claim.is_some(), native_home, "{case}");
+                assert!(controller.is_none(), "{case}");
+            }
+            other => panic!("{case}: unexpected quiescence target: {other:?}"),
+        }
+
+        let now_ms = reader
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .unwrap();
+        reader
+            .sandboxes
+            .update_one(
+                doc! { "_id": sandbox.id.as_str() },
+                doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
+            )
+            .await
+            .unwrap();
+        let expired_ctx = reader
+            .read_admitted_sandbox_operation(&sandbox.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let buckets = [shard];
+        let scope = WorkScope {
+            member_instance_id: "fixture-recovery-worker",
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let due = reader
+            .due_sandbox_operations(&scope, now_ms, None, 10)
+            .await
+            .unwrap();
+        assert_eq!(due.candidates.len(), 1, "{case}");
+        assert_eq!(due.candidates[0].id, sandbox.id, "{case}");
+        assert_eq!(due.candidates[0].shard_id, shard, "{case}");
+
+        let Confirmed::Applied(successor) = reader
+            .sandbox_phases("reviving")
+            .claim_expired_operation(
+                &expired_ctx,
+                "fixture-recovery-worker",
+                expired_ctx.owner_epoch + 1,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("{case}: unclaimed runtime-loss Revive must be take-over-able");
+        };
+        assert_eq!(successor.owner_epoch, expired_ctx.owner_epoch + 1, "{case}");
+        assert_eq!(
+            successor.lease.owner_member, "fixture-recovery-worker",
+            "{case}"
+        );
+        assert_eq!(
+            successor.lease.op_fence,
+            expired_ctx.lease.op_fence + 1,
+            "{case}"
+        );
+
+        client.database(&name).drop().await.unwrap();
+    }
+}

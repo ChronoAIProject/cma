@@ -16,10 +16,14 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::store::{
+    sandbox_controls::atomic_pause_revive::{
+        retained_command_epoch, retained_revive_fields, RETAINED_OPERATION_RESET_FIELDS,
+    },
     sandbox_events::{append_with_receipt, reconcile_event_with_snapshot_session},
     sandbox_mongo::{record_bson, signed, DOCUMENT_SCHEMA_VERSION},
     sandbox_reconciliation::settle_reopen_agents,
-    sandboxes::{read_sandbox, sandbox_replacement_fields},
+    sandbox_usage::save::record_saved,
+    sandboxes::read_sandbox,
 };
 
 pub(super) const SUSPENDED_FIELD: &str = "retained_suspended_reopen_receipt_v2";
@@ -327,7 +331,9 @@ async fn apply(
     )
     .await?;
     transaction::fence_membership(store, &current, session).await?;
-    let mut next = sandbox_replacement_fields(&settlement.sandbox).map_err(ApplyError::Domain)?;
+    let epoch = retained_command_epoch(&row, &durable).map_err(admission_error)?;
+    let mut next = retained_revive_fields(&row, &durable, &settlement.sandbox, &lease, epoch)
+        .map_err(admission_error)?;
     next.insert(
         "op_lease",
         record_bson(&lease).map_err(|_| ApplyError::Domain(corrupt()))?,
@@ -340,16 +346,16 @@ async fn apply(
         "_id": parent.id.as_str(), "owner": parent.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": number(parent.revision)?,
         "status": "failed", "last_seq": number(last_seq)?,
+        "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+        "op_lease": match row.get("op_lease") {
+            Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
+            Some(lease) => lease.clone(),
+            None => Bson::Document(doc! { "$exists": false }),
+        },
         "$expr": { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_retirement_finalization": { "$exists": false },
     };
-    let exact_predecessor = match row.get("op_lease") {
-        Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
-        Some(lease) => lease.clone(),
-        None => Bson::Document(doc! { "$exists": false }),
-    };
-    filter.insert("op_lease", exact_predecessor);
     let event_receipt = if repeat {
         Some(history::Receipt::Suspended(receipt.clone()).document(receipt.event_seq)?)
     } else {
@@ -372,25 +378,18 @@ async fn apply(
         filter.insert(SUSPENDED_FIELD, doc! { "$exists": false });
         None
     };
+    let mut change = crate::store::work_lease_update::replacement(next);
+    change.push(doc! { "$unset": RETAINED_OPERATION_RESET_FIELDS.to_vec() });
     let written = store
         .sandboxes
-        .update_one(
-            crate::store::work_schema::query(filter),
-            crate::store::work_lease_update::replacement(next),
-        )
+        .update_one(crate::store::work_schema::query(filter), change)
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
     if written.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    crate::store::sandbox_usage::save::record_saved(
-        store,
-        session,
-        &settlement.sandbox,
-        parent.revision,
-    )
-    .await?;
+    record_saved(store, session, &settlement.sandbox, parent.revision).await?;
     let [kind] = settlement
         .events
         .try_into()
@@ -408,6 +407,13 @@ async fn apply(
         return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
     }
     Ok(Applied::Commit(Box::new(receipt), event, repeat))
+}
+
+fn admission_error(error: crate::store::sandbox_transactions::ApplyError) -> ApplyError {
+    match error {
+        crate::store::sandbox_transactions::ApplyError::Domain(error) => ApplyError::Domain(error),
+        crate::store::sandbox_transactions::ApplyError::Driver(error) => ApplyError::Driver(error),
+    }
 }
 
 fn propose_lease(

@@ -239,6 +239,14 @@ async fn persist_sandbox(
             admission.insert("op_lease", record_bson(lease).map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?);
             fields.extend(admission.clone());
             revive_admission = Some(admission);
+        } else if let Some(lease) = mutation
+            .sandbox
+            .in_flight_operation()
+            .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+        {
+            let admission = non_native_revive_fields(row, current, &mutation.sandbox, lease)?;
+            fields.extend(admission.clone());
+            revive_admission = Some(admission);
         }
         let mut change = crate::store::work_lease_update::replacement(fields);
         if revive_admission.is_some() {
@@ -250,24 +258,26 @@ async fn persist_sandbox(
         if retirement.is_some() {
             change.push(doc! {"$unset": [native_retirement_action::FIELD, native_retirement_action::OBSERVATION]});
         }
+        let mut predicate = doc! {
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+            native_retirement_action::FIELD: retirement_filter,
+            "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+            "op_lease": predecessor_lease,
+            "record.runtime": record_bson(&request.expected_runtime)
+                .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+            "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
+        };
+        if revive_admission.is_some() {
+            predicate.insert(
+                "owner_epoch",
+                row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+            );
+        }
         match store
-            .guarded_recovery_replacement(
-                session,
-                current,
-                doc! {
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "channel_reuse_cleanup_execution": { "$exists": false },
-                native_retirement_action::FIELD: retirement_filter,
-                "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
-                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                "op_lease": predecessor_lease,
-                "record.runtime": record_bson(&request.expected_runtime)
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-                "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")
-                    .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
-                },
-                change,
-            )
+            .guarded_recovery_replacement(session, current, predicate, change)
             .await?
         {
             FenceCheck::Current => {}
@@ -314,6 +324,65 @@ async fn persist_sandbox(
         })))
     })
     .await
+}
+
+fn non_native_revive_fields(
+    row: &Document,
+    current: &Sandbox,
+    next: &Sandbox,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<Document, ApplyError> {
+    let shard_id = i32::from(layer2_core::sandbox_shard_id(next.id.as_str()));
+    let shard_matches = |value: &Bson| match value {
+        Bson::Int32(actual) => *actual == shard_id,
+        Bson::Int64(actual) => *actual == i64::from(shard_id),
+        _ => false,
+    };
+    if row
+        .get("shard_id")
+        .is_some_and(|value| value != &Bson::Null && !shard_matches(value))
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+            "Sandbox shard disagrees with its identity".into(),
+        )));
+    }
+    let epoch = retained_command_epoch(row, current).map_err(admission_error)?;
+    let epoch = signed(epoch, "owner epoch")
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+    let generation = signed(
+        next.lifecycle.runtime_generation_high_water,
+        "runtime generation",
+    )
+    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+    let claim = next
+        .lifecycle
+        .home
+        .as_ref()
+        .filter(|home| !home.released && home.receipt.is_some())
+        .and_then(|home| home.native_pool.as_ref())
+        .filter(|native| !native.cleaned && native.cleanup.is_none())
+        .and_then(|native| native.claim.as_ref())
+        .map(|claim| {
+            Bson::Document(doc! {
+                "uid": &claim.uid,
+                "resource_version": &claim.resource_version,
+            })
+        })
+        .unwrap_or(Bson::Null);
+    Ok(doc! {
+        "op_lease": record_bson(lease)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+        "shard_id": shard_id,
+        "owner_epoch": epoch,
+        "runtime_generation": generation,
+        "op_attempt": 0_i64,
+        "op_quiescence_target": {
+            "kind": "allocation",
+            "allocation_id": next.id.as_str(),
+            "claim": claim,
+            "controller": Bson::Null,
+        },
+    })
 }
 
 fn admission_error(error: crate::store::sandbox_transactions::ApplyError) -> ApplyError {

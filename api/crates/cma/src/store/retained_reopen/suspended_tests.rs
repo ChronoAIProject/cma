@@ -19,7 +19,7 @@ use super::super::mongo_fixtures::{legacy_request, row, save_failed_revival};
 use super::*;
 use crate::store::{
     agent_log::log_document, agents::agent_document,
-    sandbox_maintenance::mongo_integration_tests::database,
+    sandbox_maintenance::mongo_integration_tests::database, sandboxes::sandbox_replacement_fields,
 };
 
 const AT: &str = "2026-09-05T00:30:00Z";
@@ -531,5 +531,251 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     let control =
         super::super::mongo_fixtures::reopen_fixture(&store, "sbx_unmarked_control").await;
     assert!(store.admit_retained_reopen(control).await.is_ok());
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn suspended_reopen_stamps_revive_routing_fields_for_discovery_and_takeover() {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, QuiescenceTarget};
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+
+    let (client, name, store) = database().await;
+    let child = live(&store, "sbx_suspended_routing", false).await;
+    let id = &child.sandbox_id;
+    let shard = sandbox_shard_id(id.as_str());
+    let before = row(&store, id).await;
+    assert!(!before.contains_key("shard_id"));
+    assert!(!before.contains_key("owner_epoch"));
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": {
+                "op_retry_at_ms": 999_999_999_999_i64,
+                "op_rollback_cause": "deadline_exceeded",
+            } },
+        )
+        .await
+        .unwrap();
+
+    let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
+    let expected_claim = snapshot
+        .retained
+        .sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone()
+        .unwrap();
+    let request = RetainedSuspendedReopenRequest {
+        repeat_authorized: false,
+        proof: proof(&snapshot).unwrap(),
+        snapshot,
+        key_sha256: "d".repeat(64),
+        requested_at: AT.into(),
+    };
+    let accepted = store.admit_suspended_reopen(request).await.unwrap();
+    let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let persisted = row(&reader, id).await;
+    let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert_eq!(persisted.get_i32("shard_id").unwrap(), i32::from(shard));
+    assert_eq!(persisted.get_i64("owner_epoch").unwrap(), 1);
+    assert_eq!(persisted.get_i64("op_attempt").unwrap(), 0);
+    assert!(persisted.get_document("op_quiescence_target").is_ok());
+    assert!(!persisted.contains_key("op_retry_at_ms"));
+    assert!(!persisted.contains_key("op_rollback_cause"));
+    assert_eq!(
+        reader
+            .retained_reopen_replay(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted,
+        accepted
+    );
+
+    let ctx = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .expect("suspended reopen row must read back as an admitted Revive operation");
+    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.attempt, 0);
+    assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(ctx.lease.op_id, accepted.operation_id);
+    assert_eq!(Some(&ctx.lease), reviving.in_flight_operation());
+    assert_eq!(
+        ctx.runtime_generation,
+        reviving.lifecycle.runtime_generation_high_water
+    );
+    match &ctx.quiescence_target {
+        QuiescenceTarget::Allocation {
+            allocation_id,
+            claim,
+            controller,
+        } => {
+            assert_eq!(allocation_id, id.as_str());
+            let claim = claim.as_ref().expect("native suspended reopen keeps claim");
+            assert_eq!(claim.uid, expected_claim.uid);
+            assert_eq!(claim.resource_version, expected_claim.resource_version);
+            assert!(controller.is_none());
+        }
+        other => panic!("unexpected quiescence target: {other:?}"),
+    }
+    assert!(reader
+        .read_retained_revive_inputs(&ctx)
+        .await
+        .unwrap()
+        .is_some());
+
+    let buckets = [shard];
+    let owner_scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now_ms = reader
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let due = reader
+        .due_sandbox_operations(&owner_scope, now_ms, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(due.candidates.len(), 1);
+    assert_eq!(due.candidates[0].id, *id);
+    assert_eq!(due.candidates[0].shard_id, shard);
+
+    // Expire the admitted lease and prove both incumbent reacquisition at epoch 1
+    // and cross-member takeover at epoch 2 succeed through the numbered worker.
+    reader
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
+        )
+        .await
+        .unwrap();
+    let expired_ctx = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(reacquired) = reader
+        .sandbox_phases("reviving")
+        .claim_expired_operation(
+            &expired_ctx,
+            &expired_ctx.lease.owner_member,
+            expired_ctx.owner_epoch,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expired suspended reopen Revive must allow incumbent reacquisition");
+    };
+    assert_eq!(reacquired.owner_epoch, 1);
+    assert_eq!(
+        reacquired.lease.owner_member,
+        expired_ctx.lease.owner_member
+    );
+    assert_eq!(reacquired.lease.op_fence, expired_ctx.lease.op_fence + 1);
+
+    let takeover_now = reader
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    reader
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "op_lease.lease_until_ms": takeover_now - 1 } },
+        )
+        .await
+        .unwrap();
+    let expired_again = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let successor_scope = WorkScope {
+        member_instance_id: "fixture-successor",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 2,
+    };
+    let due_for_takeover = reader
+        .due_sandbox_operations(&successor_scope, takeover_now, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(due_for_takeover.candidates.len(), 1);
+    assert_eq!(due_for_takeover.candidates[0].id, *id);
+
+    let Confirmed::Applied(successor) = reader
+        .sandbox_phases("reviving")
+        .claim_expired_operation(
+            &expired_again,
+            "fixture-successor",
+            expired_again.owner_epoch + 1,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expired suspended reopen Revive must be take-over-able");
+    };
+    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.lease.owner_member, "fixture-successor");
+    assert_eq!(successor.lease.op_fence, expired_again.lease.op_fence + 1);
+
+    // A repeat suspended reopen after a failed revival preserves monotonic owner_epoch and shard_id.
+    save_failed_revival(&store, id).await;
+    let failed_parent = reader.get_sandbox(id).await.unwrap().unwrap();
+    let generation = failed_parent.runtime.unwrap().provision_generation.unwrap();
+    let child = reader.get_agent(&child.id).await.unwrap().unwrap();
+    let _ = set_live_child(&store, child, generation, false).await;
+    let repeat_snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
+    let repeat_request = RetainedSuspendedReopenRequest {
+        repeat_authorized: true,
+        proof: proof(&repeat_snapshot).unwrap(),
+        snapshot: repeat_snapshot,
+        key_sha256: "e".repeat(64),
+        requested_at: AT.into(),
+    };
+    let repeat_accepted = store.admit_suspended_reopen(repeat_request).await.unwrap();
+    let repeat_ctx = reader
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .expect("repeat suspended reopen must read back cleanly");
+    assert_eq!(repeat_ctx.owner_epoch, 2);
+    assert_eq!(repeat_ctx.lease.op_id, repeat_accepted.operation_id);
+    assert_eq!(repeat_ctx.lease.op_fence, successor.lease.op_fence + 1);
+    let repeat_scope = WorkScope {
+        member_instance_id: &repeat_ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let repeat_now = reader
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let repeat_due = reader
+        .due_sandbox_operations(&repeat_scope, repeat_now, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(repeat_due.candidates.len(), 1);
+    assert_eq!(repeat_due.candidates[0].id, *id);
+
     client.database(&name).drop().await.unwrap();
 }
