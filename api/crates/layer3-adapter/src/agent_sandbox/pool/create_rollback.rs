@@ -17,19 +17,15 @@ impl AgentSandboxPools {
         rollback: &CreateAllocationRollback,
         target: &CreateAllocationClaim,
         journal: &dyn AllocationRollbackJournal,
-        native_scope: &HomeVolumeScope,
+        home_scope: &HomeVolumeScope,
+        mut record: RecordedAllocationPost,
+        bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
-        let Some(mut record) = journal
-            .fenced_post(rollback, AllocationResource::Claim)
-            .await?
-        else {
-            return Ok(None);
-        };
         let desired = model::claim(&self.config, &target.request)?;
-        self.validate_create_claim(rollback, target, native_scope, &record, &desired.name_any())?;
+        self.validate_create_claim(rollback, target, home_scope, &record, &desired.name_any())?;
         if record.refused {
             return self
-                .finalize_refused_claim(rollback, target, journal, &record)
+                .finalize_refused_claim(rollback, target, journal, &record, bound_runtime)
                 .await;
         }
         let fresh_claim = match self
@@ -105,7 +101,7 @@ impl AgentSandboxPools {
             return Err(rejected("Create rollback cleanup belongs to another Claim"));
         }
         let next = self.plan_cleanup(&original).await?;
-        if rollback.original_runtime.as_ref().is_some_and(|handle| {
+        if bound_runtime.is_some_and(|handle| {
             parse_handle(handle).map_or(true, |(name, uid)| {
                 !next
                     .members
@@ -121,16 +117,19 @@ impl AgentSandboxPools {
                 .await?;
             return Ok(None);
         }
-        let Some(current) = journal
-            .fenced_post(rollback, AllocationResource::Claim)
-            .await?
-        else {
-            return Ok(None);
+        let confirm = async || {
+            if journal
+                .fenced_post(rollback, AllocationResource::Claim)
+                .await?
+                .as_ref()
+                == Some(&record)
+            {
+                Ok(())
+            } else {
+                Err(unavailable("Create rollback Claim custody changed"))
+            }
         };
-        if current != record {
-            return Ok(None);
-        }
-        match self.cleanup_compute(&next).await {
+        match self.cleanup_compute(&next, confirm).await {
             Ok(()) => {}
             Err(crate::AdapterError::Unavailable(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -173,6 +172,8 @@ impl AgentSandboxPools {
             controller: None,
             claim: Some(claim_object.clone()),
             claim_list_version: Some(claim_list_version),
+            claim_compute_inventory: None,
+            claim_cleanup: Some(next),
             controller_list_version,
             pod_list_version,
         }))
@@ -184,11 +185,9 @@ impl AgentSandboxPools {
         target: &CreateAllocationClaim,
         journal: &dyn AllocationRollbackJournal,
         record: &RecordedAllocationPost,
+        bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
-        if record.object.is_some()
-            || target.recorded.is_some()
-            || rollback.original_runtime.is_some()
-        {
+        if record.object.is_some() || target.recorded.is_some() || bound_runtime.is_some() {
             return Err(rejected("refused Create has a native Claim identity"));
         }
         let name = &record.post.name;
@@ -235,6 +234,8 @@ impl AgentSandboxPools {
             controller: None,
             claim: None,
             claim_list_version: Some(claim_list_version),
+            claim_compute_inventory: None,
+            claim_cleanup: None,
             controller_list_version,
             pod_list_version,
         }))
@@ -244,7 +245,7 @@ impl AgentSandboxPools {
         &self,
         rollback: &CreateAllocationRollback,
         target: &CreateAllocationClaim,
-        native_scope: &HomeVolumeScope,
+        home_scope: &HomeVolumeScope,
         record: &RecordedAllocationPost,
         name: &str,
     ) -> Result<()> {
@@ -252,8 +253,8 @@ impl AgentSandboxPools {
             || record.post.resource != AllocationResource::Claim
             || record.post.name != name
             || record.post.namespace != self.config.namespace
-            || &record.post.scope != native_scope
-            || target.request.home.scope.as_ref() != Some(native_scope)
+            || self.create_scope.as_ref() != Some(&record.post.scope)
+            || target.request.home.scope.as_ref() != Some(home_scope)
             || target.request.home.sandbox_id != rollback.allocation.sandbox_id
             || target.request.runtime_generation != rollback.allocation.runtime_generation
         {

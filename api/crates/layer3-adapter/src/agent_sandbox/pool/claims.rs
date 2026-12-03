@@ -77,12 +77,14 @@ impl AgentSandboxPools {
         use super::super::allocation_dispatch;
         use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
         let journal = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone).ok();
-        let post = if allocation_key.is_some() && journal.is_some() {
-            let scope = request
-                .home
-                .scope
+        let post = if journal.is_some() {
+            if allocation_key.is_none() {
+                return Err(rejected("journaled Claim lacks an admitted allocation key"));
+            }
+            let scope = self
+                .create_scope
                 .as_ref()
-                .ok_or_else(|| rejected("numbered Claim requires a provider scope"))?;
+                .ok_or_else(|| rejected("journaled Claim lacks its compute provider scope"))?;
             allocation_dispatch::recorded_post(
                 &request.home.sandbox_id,
                 request.runtime_generation,
@@ -204,6 +206,15 @@ impl AgentSandboxPools {
     /// claim and original owned Pod absence before releasing the adopted home.
     /// A missing claim alone is deliberately not returned as a finality receipt.
     pub async fn delete_claim(&self, original: &NativePoolClaim) -> Result<()> {
+        self.delete_claim_after_confirmation(original, async || Ok(()))
+            .await
+    }
+
+    pub(super) async fn delete_claim_after_confirmation(
+        &self,
+        original: &NativePoolClaim,
+        confirm: impl AsyncFn() -> Result<()>,
+    ) -> Result<()> {
         let desired = model::claim(&self.config, &original.request)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
@@ -240,6 +251,7 @@ impl AgentSandboxPools {
             }),
             ..Default::default()
         };
+        confirm().await?;
         match self.claims.delete(&original.name, &params).await {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(error)) if error.code == 404 => Ok(()),

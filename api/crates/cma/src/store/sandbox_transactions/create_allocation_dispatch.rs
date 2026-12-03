@@ -106,13 +106,14 @@ impl MongoAllocationDispatch {
         else {
             return Ok(None);
         };
-        let Some(record) = row
-            .get_document("op_create_provider_posts")
-            .ok()
-            .and_then(|posts| posts.get_document(resource(kind)).ok())
-        else {
+        let Some(posts) = row.get("op_create_provider_posts") else {
             return Ok(None);
         };
+        let posts = posts.as_document().ok_or_else(invalid)?;
+        let Some(record) = posts.get(resource(kind)) else {
+            return Ok(None);
+        };
+        let record = record.as_document().ok_or_else(invalid)?;
         let record: RecordedPost =
             bson::deserialize_from_document(record.clone()).map_err(|_| invalid())?;
         if record.post.allocation != create_identity(&self.context)?

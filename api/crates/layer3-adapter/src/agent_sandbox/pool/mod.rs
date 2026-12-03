@@ -90,6 +90,7 @@ const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 #[derive(Clone)]
 pub struct AgentSandboxPools {
     admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
+    create_scope: Option<crate::HomeVolumeScope>,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -116,6 +117,7 @@ impl AgentSandboxPools {
         };
         Self {
             admission: None,
+            create_scope: None,
             templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -154,6 +156,11 @@ impl AgentSandboxPools {
             volumes: Api::namespaced(client.clone(), &config.namespace),
             config,
         }
+    }
+
+    pub(super) fn with_create_scope(mut self, scope: crate::HomeVolumeScope) -> Self {
+        self.create_scope = Some(scope);
+        self
     }
 
     /// Reconcile one immutable pool's replica target. The caller records its target

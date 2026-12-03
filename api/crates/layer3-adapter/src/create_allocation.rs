@@ -91,6 +91,8 @@ pub struct CreateAllocationFinality {
     pub(crate) controller: Option<AllocationObject>,
     pub(crate) claim: Option<AllocationObject>,
     pub(crate) claim_list_version: Option<String>,
+    pub(crate) claim_compute_inventory: Option<(String, String)>,
+    pub(crate) claim_cleanup: Option<NativePoolCleanup>,
     pub(crate) controller_list_version: String,
     pub(crate) pod_list_version: String,
 }
@@ -110,6 +112,15 @@ impl CreateAllocationFinality {
 
     pub fn claim_list_version(&self) -> Option<&str> {
         self.claim_list_version.as_deref()
+    }
+
+    pub fn claim_compute_inventory(&self) -> Option<(&str, &str)> {
+        let (controllers, pods) = self.claim_compute_inventory.as_ref()?;
+        Some((controllers, pods))
+    }
+
+    pub fn claim_cleanup(&self) -> Option<&NativePoolCleanup> {
+        self.claim_cleanup.as_ref()
     }
 
     pub fn inventory_versions(&self) -> (&str, &str) {

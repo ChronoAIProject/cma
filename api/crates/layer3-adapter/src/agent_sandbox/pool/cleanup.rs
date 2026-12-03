@@ -162,18 +162,23 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_compute(original).await?;
+        self.cleanup_compute(original, async || Ok(())).await?;
         self.cleanup_owned_volumes(original).await
     }
 
-    pub(super) async fn cleanup_compute(&self, original: &NativePoolCleanup) -> Result<()> {
+    pub(super) async fn cleanup_compute(
+        &self,
+        original: &NativePoolCleanup,
+        confirm: impl AsyncFn() -> Result<()>,
+    ) -> Result<()> {
         if self.plan_cleanup(original).await? != *original {
             return Err(unavailable(
                 "native cleanup identities must be persisted first",
             ));
         }
         if let Some(claim) = &original.claim {
-            self.delete_claim(claim).await?;
+            self.delete_claim_after_confirmation(claim, &confirm)
+                .await?;
             for member in &original.members {
                 let Some(actual) = self
                     .members
@@ -198,6 +203,7 @@ impl AgentSandboxPools {
                     }),
                     ..Default::default()
                 };
+                confirm().await?;
                 match self.members.delete(&member.name, &params).await {
                     Ok(_) => (),
                     Err(kube::Error::Api(error)) if error.code == 404 => (),
