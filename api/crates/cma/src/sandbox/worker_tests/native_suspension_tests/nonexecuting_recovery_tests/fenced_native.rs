@@ -128,7 +128,24 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
+        self.admit(self.provider.harness.create().await).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn create_agentless(&self) -> Sandbox {
         let mut sandbox = self.provider.harness.create().await;
+        let profiles = MongoProfileStore::open(self.database.client(), self.database.name())
+            .await
+            .unwrap();
+        crate::sandbox::worker_tests::execution_tests::seed_agentless_workspace_profiles(
+            &profiles,
+            &mut sandbox,
+            1,
+        )
+        .await;
+        self.admit(sandbox).await
+    }
+
+    async fn admit(&self, mut sandbox: Sandbox) -> Sandbox {
         let material = if self.managed.is_none() {
             let key =
                 ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();

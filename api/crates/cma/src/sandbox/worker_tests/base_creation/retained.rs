@@ -7,7 +7,7 @@ use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 
 pub(super) async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
-    let created = fixture.create().await;
+    let created = fixture.create_agentless().await;
     let image = NATIVE_POOL_FIXTURE_IMAGE;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, image)

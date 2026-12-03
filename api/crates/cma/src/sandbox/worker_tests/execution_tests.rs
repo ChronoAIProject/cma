@@ -374,10 +374,18 @@ pub(super) async fn seed_cold_workspace_profiles(
     store: &crate::store::MongoProfileStore,
     sandbox: &mut Sandbox,
 ) {
+    seed_agentless_workspace_profiles(store, sandbox, 2).await;
+}
+
+pub(super) async fn seed_agentless_workspace_profiles(
+    store: &crate::store::MongoProfileStore,
+    sandbox: &mut Sandbox,
+    count: u16,
+) {
     use layer2_core::profiles::store::WorkspaceProfileStore as _;
     let at = layer2_core::now_rfc3339();
     sandbox.profile.content.workspace_profiles.clear();
-    for index in 0..2 {
+    for index in 0..count {
         let id = WorkspaceProfileId::generate();
         let name = format!("cold-profile-{index}");
         store

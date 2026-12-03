@@ -211,6 +211,10 @@ impl ColdFixture {
                         continue;
                     }
                     let now = phases.server_time_ms().await.unwrap();
+                    assert!(now < lease.lease.lease_until_ms, "cold Create fixture lease expired");
+                    if lease.lease.renew(now).is_none() {
+                        continue;
+                    }
                     match phases.renew_operation_lease(&lease, now).await.unwrap() {
                         Confirmed::Applied(renewed) | Confirmed::Replayed(renewed) => lease.lease = renewed,
                         result => panic!("cold Create fixture lost its lease: {result:?}"),
