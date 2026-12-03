@@ -210,7 +210,7 @@ impl MongoSandboxStore {
                 let locked = scope
                     .update_one(
                         &members,
-                        crate::sandbox::reconciliation::authority::active_member(startup),
+                        crate::store::agent_ownership::active_member(startup),
                         doc! {"$inc": {"effect_revision": 1_i64}},
                     )
                     .await
