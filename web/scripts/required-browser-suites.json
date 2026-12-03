@@ -108,5 +108,14 @@
       "quick-message disclosure fits its content at 1600px",
       "context disclosure on touch flips at the top edge and leaves the trigger tappable"
     ]
+  },
+  {
+    "config": "e2e/usage.config.ts",
+    "spec": "e2e/retained-modal-memory.check.ts",
+    "projects": ["chromium"],
+    "titles": [
+      "closed Usage releases removed Operations openers across repeated navigation",
+      "Usage returns focus to connected openers and preserves unapplied filter drafts"
+    ]
   }
 ]

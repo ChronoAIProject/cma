@@ -1,0 +1,148 @@
+diff --git a/node_modules/react-aria/dist/private/focus/FocusScope.cjs b/node_modules/react-aria/dist/private/focus/FocusScope.cjs
+index 7fb60ed..9624d1a 100644
+--- a/node_modules/react-aria/dist/private/focus/FocusScope.cjs
++++ b/node_modules/react-aria/dist/private/focus/FocusScope.cjs
+@@ -453,8 +453,8 @@ function $9fb4ac1cc58342cc$var$shouldRestoreFocus(scopeRef) {
+ }
+ function $9fb4ac1cc58342cc$var$useRestoreFocus(scopeRef, restoreFocus, contain) {
+     // create a ref during render instead of useLayoutEffect so the active element is saved before a child with autoFocus=true mounts.
+-    const nodeToRestoreRef = (0, $gYMUj$react.useRef)(typeof document !== 'undefined' ? (0, $da02ee888921bc9e$exports.getActiveElement)(// oxlint-disable-next-line react/react-compiler
+-    (0, $49582955cc364b1c$exports.getOwnerDocument)(scopeRef.current ? scopeRef.current[0] : undefined)) : null);
++    const nodeToRestoreRef = (0, $gYMUj$react.useRef)(createWeakFocusTarget(typeof document !== 'undefined' ? (0, $da02ee888921bc9e$exports.getActiveElement)(// oxlint-disable-next-line react/react-compiler
++    (0, $49582955cc364b1c$exports.getOwnerDocument)(scopeRef.current ? scopeRef.current[0] : undefined)) : null));
+     // restoring scopes should all track if they are active regardless of contain, but contain already tracks it plus logic to contain the focus
+     // restoring-non-containing scopes should only care if they become active so they can perform the restore
+     (0, $429333cab433657c$exports.useLayoutEffect)(()=>{
+@@ -534,7 +534,7 @@ function $9fb4ac1cc58342cc$var$useRestoreFocus(scopeRef, restoreFocus, contain)
+         if (!restoreFocus) return;
+         let treeNode = $9fb4ac1cc58342cc$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+         if (!treeNode) return;
+-        treeNode.nodeToRestore = nodeToRestoreRef.current ?? undefined;
++        treeNode.nodeToRestore = nodeToRestoreRef.current?.deref();
+         return ()=>{
+             let treeNode = $9fb4ac1cc58342cc$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+             if (!treeNode) return;
+@@ -753,6 +753,14 @@ class $9fb4ac1cc58342cc$var$Tree {
+     }
+ }
+ class $9fb4ac1cc58342cc$var$TreeNode {
++    // A connected opener is owned by its document. A retained scope must not
++    // keep an obsolete detached route alive merely to attempt focus restoration.
++    get nodeToRestore() {
++        return this.restoreTarget?.deref();
++    }
++    set nodeToRestore(node) {
++        this.restoreTarget = createWeakFocusTarget(node);
++    }
+     constructor(props){
+         this.children = new Set();
+         this.contain = false;
+@@ -770,4 +778,9 @@ class $9fb4ac1cc58342cc$var$TreeNode {
+ let $9fb4ac1cc58342cc$export$d06fae2ee68b101e = new $9fb4ac1cc58342cc$var$Tree();
+
+
++
++function createWeakFocusTarget(node) {
++    return node ? new WeakRef(node) : undefined;
++}
++
+ //# sourceMappingURL=FocusScope.cjs.map
+diff --git a/node_modules/react-aria/dist/private/focus/FocusScope.js b/node_modules/react-aria/dist/private/focus/FocusScope.js
+index 939af44..91cff01 100644
+--- a/node_modules/react-aria/dist/private/focus/FocusScope.js
++++ b/node_modules/react-aria/dist/private/focus/FocusScope.js
+@@ -446,8 +446,8 @@ function $903814aeb7d53b38$var$shouldRestoreFocus(scopeRef) {
+ }
+ function $903814aeb7d53b38$var$useRestoreFocus(scopeRef, restoreFocus, contain) {
+     // create a ref during render instead of useLayoutEffect so the active element is saved before a child with autoFocus=true mounts.
+-    const nodeToRestoreRef = (0, $6Aaq1$useRef)(typeof document !== 'undefined' ? (0, $d8ac7ed472840322$export$cd4e5573fbe2b576)(// oxlint-disable-next-line react/react-compiler
+-    (0, $cc3c3666b64debad$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : undefined)) : null);
++    const nodeToRestoreRef = (0, $6Aaq1$useRef)(createWeakFocusTarget(typeof document !== 'undefined' ? (0, $d8ac7ed472840322$export$cd4e5573fbe2b576)(// oxlint-disable-next-line react/react-compiler
++    (0, $cc3c3666b64debad$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : undefined)) : null));
+     // restoring scopes should all track if they are active regardless of contain, but contain already tracks it plus logic to contain the focus
+     // restoring-non-containing scopes should only care if they become active so they can perform the restore
+     (0, $53fed047b798be36$export$e5c5a5f917a5871c)(()=>{
+@@ -527,8 +527,7 @@ function $903814aeb7d53b38$var$useRestoreFocus(scopeRef, restoreFocus, contain)
+         if (!restoreFocus) return;
+         let treeNode = $903814aeb7d53b38$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+         if (!treeNode) return;
+-        var _nodeToRestoreRef_current;
+-        treeNode.nodeToRestore = (_nodeToRestoreRef_current = nodeToRestoreRef.current) !== null && _nodeToRestoreRef_current !== void 0 ? _nodeToRestoreRef_current : undefined;
++        treeNode.nodeToRestore = nodeToRestoreRef.current?.deref();
+         return ()=>{
+             let treeNode = $903814aeb7d53b38$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+             if (!treeNode) return;
+@@ -757,6 +756,14 @@ class $903814aeb7d53b38$var$TreeNode {
+         this.children.delete(node);
+         node.parent = undefined;
+     }
++    // A connected opener is owned by its document. A retained scope must not
++    // keep an obsolete detached route alive merely to attempt focus restoration.
++    get nodeToRestore() {
++        return this.restoreTarget?.deref();
++    }
++    set nodeToRestore(node) {
++        this.restoreTarget = createWeakFocusTarget(node);
++    }
+     constructor(props){
+         this.children = new Set();
+         this.contain = false;
+@@ -767,4 +774,9 @@ let $903814aeb7d53b38$export$d06fae2ee68b101e = new $903814aeb7d53b38$var$Tree()
+
+
+ export {$903814aeb7d53b38$export$20e40289641fbbb6 as FocusScope, $903814aeb7d53b38$export$d06fae2ee68b101e as focusScopeTree, $903814aeb7d53b38$export$10c5169755ce7bd7 as useFocusManager, $903814aeb7d53b38$export$2d6ec8fc375ceafa as getFocusableTreeWalker, $903814aeb7d53b38$export$1258395f99bf9cbf as isElementInChildOfActiveScope, $903814aeb7d53b38$export$c5251b9e124bf29 as createFocusManager};
++
++function createWeakFocusTarget(node) {
++    return node ? new WeakRef(node) : undefined;
++}
++
+ //# sourceMappingURL=FocusScope.js.map
+diff --git a/node_modules/react-aria/dist/private/focus/FocusScope.mjs b/node_modules/react-aria/dist/private/focus/FocusScope.mjs
+index 4c5f041..d36c069 100644
+--- a/node_modules/react-aria/dist/private/focus/FocusScope.mjs
++++ b/node_modules/react-aria/dist/private/focus/FocusScope.mjs
+@@ -439,8 +439,8 @@ function $535772f9d2c1f38d$var$shouldRestoreFocus(scopeRef) {
+ }
+ function $535772f9d2c1f38d$var$useRestoreFocus(scopeRef, restoreFocus, contain) {
+     // create a ref during render instead of useLayoutEffect so the active element is saved before a child with autoFocus=true mounts.
+-    const nodeToRestoreRef = (0, $jmfRy$useRef)(typeof document !== 'undefined' ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(// oxlint-disable-next-line react/react-compiler
+-    (0, $d447af545b77c9f1$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : undefined)) : null);
++    const nodeToRestoreRef = (0, $jmfRy$useRef)(createWeakFocusTarget(typeof document !== 'undefined' ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(// oxlint-disable-next-line react/react-compiler
++    (0, $d447af545b77c9f1$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : undefined)) : null));
+     // restoring scopes should all track if they are active regardless of contain, but contain already tracks it plus logic to contain the focus
+     // restoring-non-containing scopes should only care if they become active so they can perform the restore
+     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(()=>{
+@@ -520,7 +520,7 @@ function $535772f9d2c1f38d$var$useRestoreFocus(scopeRef, restoreFocus, contain)
+         if (!restoreFocus) return;
+         let treeNode = $535772f9d2c1f38d$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+         if (!treeNode) return;
+-        treeNode.nodeToRestore = nodeToRestoreRef.current ?? undefined;
++        treeNode.nodeToRestore = nodeToRestoreRef.current?.deref();
+         return ()=>{
+             let treeNode = $535772f9d2c1f38d$export$d06fae2ee68b101e.getTreeNode(scopeRef);
+             if (!treeNode) return;
+@@ -739,6 +739,14 @@ class $535772f9d2c1f38d$var$Tree {
+     }
+ }
+ class $535772f9d2c1f38d$var$TreeNode {
++    // A connected opener is owned by its document. A retained scope must not
++    // keep an obsolete detached route alive merely to attempt focus restoration.
++    get nodeToRestore() {
++        return this.restoreTarget?.deref();
++    }
++    set nodeToRestore(node) {
++        this.restoreTarget = createWeakFocusTarget(node);
++    }
+     constructor(props){
+         this.children = new Set();
+         this.contain = false;
+@@ -757,4 +765,9 @@ let $535772f9d2c1f38d$export$d06fae2ee68b101e = new $535772f9d2c1f38d$var$Tree()
+
+
+ export {$535772f9d2c1f38d$export$20e40289641fbbb6 as FocusScope, $535772f9d2c1f38d$export$d06fae2ee68b101e as focusScopeTree, $535772f9d2c1f38d$export$10c5169755ce7bd7 as useFocusManager, $535772f9d2c1f38d$export$2d6ec8fc375ceafa as getFocusableTreeWalker, $535772f9d2c1f38d$export$1258395f99bf9cbf as isElementInChildOfActiveScope, $535772f9d2c1f38d$export$c5251b9e124bf29 as createFocusManager};
++
++function createWeakFocusTarget(node) {
++    return node ? new WeakRef(node) : undefined;
++}
++
+ //# sourceMappingURL=FocusScope.mjs.map

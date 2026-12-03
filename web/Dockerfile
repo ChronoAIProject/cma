@@ -2,6 +2,7 @@
 FROM node:26-alpine AS build
 WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
+COPY web/patches/ ./patches/
 RUN --mount=type=cache,id=cma-web-npm,target=/root/.npm,sharing=locked \
     npm ci --prefer-offline --no-fund
 COPY web/ ./
