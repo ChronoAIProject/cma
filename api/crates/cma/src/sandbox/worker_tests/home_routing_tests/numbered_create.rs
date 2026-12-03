@@ -163,7 +163,7 @@ async fn historical_local_scoped_home_replays_when_native_becomes_default() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn historical_remote_seeded_home_replays_before_native_receiver_publication() {
-    let fixture = ColdFixture::open(Vec::new(), None).await;
+    let fixture = ColdFixture::open_with_routing(Vec::new(), None, Some(DEPLOYMENT)).await;
     let database = fixture
         .mongo
         .client
@@ -171,9 +171,6 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     let store = &fixture.mongo.store;
     let ctx = &fixture.context;
     let routed = Routed::with_authority(&fixture.harness, Arc::new(store.clone()));
-    MongoRuntimeRouting::open(&database, DEPLOYMENT, false)
-        .await
-        .unwrap();
     let native = MongoRuntimeRouting::open(&database, DEPLOYMENT, true)
         .await
         .unwrap();
