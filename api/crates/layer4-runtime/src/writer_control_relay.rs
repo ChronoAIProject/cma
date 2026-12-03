@@ -156,10 +156,10 @@ fn runs_translated_interpreter(
 
 /// Every executable mapping is accounted for. The lowest is the guest
 /// program. Each other one is that program, the translator, a trusted library,
-/// the kernel's own code page, or unnamed anonymous memory at or above the
-/// translator's base: its code cache. Any other executable memory, including
-/// anonymous guest memory below that base, named regions and deleted or memfd
-/// files, keeps the process a writer.
+/// the kernel's own code page, or unnamed anonymous memory at exactly the range
+/// of a code cache the translator also maps in the supervisor. Any other
+/// executable memory, including anonymous memory at any other address or size,
+/// named regions and deleted or memfd files, keeps the process a writer.
 fn executes_only(
     maps: &[u8],
     interpreter: Image<'_>,
@@ -181,7 +181,7 @@ fn executes_only(
         let accounted = interpreter.is(&image)
             || own.is(&image)
             || image.kernel_page()
-            || (image.anonymous() && image.start >= translator.base)
+            || (image.anonymous() && translator.code_caches.contains(&(image.start, image.end)))
             || (image.is_file()
                 && !image.path.ends_with(b" (deleted)")
                 && host.trusted_library(&image.path, image.identity)?);
@@ -194,7 +194,8 @@ fn executes_only(
 
 /// The one file-backed executable mapping in the supervisor's own maps that
 /// is neither its program, its dynamic loader nor a shared object, with the
-/// lowest address at which that file is mapped.
+/// lowest address at which that file is mapped and the supervisor's own
+/// unnamed anonymous executable regions above it: the translator's code caches.
 fn binfmt_translator(
     maps: &[u8],
     own: FileIdentity,
@@ -217,6 +218,7 @@ fn binfmt_translator(
                     path: image.path,
                     identity: image.identity,
                     base: 0,
+                    code_caches: Vec::new(),
                 })
             }
             Some(known) if known.path == image.path && known.identity == image.identity => {}
@@ -228,6 +230,10 @@ fn binfmt_translator(
         .filter(|image| image.path == found.path && image.identity == found.identity)
         .map(|image| image.start)
         .min()?;
+    found.code_caches = mapped_images(maps)
+        .filter(|image| image.executable && image.anonymous() && image.start >= found.base)
+        .map(|image| (image.start, image.end))
+        .collect();
     Some(found)
 }
 
@@ -270,6 +276,9 @@ struct Translator {
     identity: FileIdentity,
     /// The lowest address of the translator in the supervisor's own maps.
     base: u64,
+    /// Exact `[start, end)` of each unnamed anonymous executable region the
+    /// supervisor maps at or above `base`.
+    code_caches: Vec<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +312,7 @@ impl Image<'_> {
 /// One `/proc/<pid>/maps` line: range, perms, offset, dev, inode, path.
 struct MappedImage {
     start: u64,
+    end: u64,
     executable: bool,
     identity: FileIdentity,
     path: Vec<u8>,
@@ -340,7 +350,7 @@ impl MappedImage {
             rest = tail;
             Some(value)
         };
-        let (start, _) = std::str::from_utf8(field()?).ok()?.split_once('-')?;
+        let (start, end) = std::str::from_utf8(field()?).ok()?.split_once('-')?;
         let perms = field()?;
         let _offset = field()?;
         let (major, minor) = std::str::from_utf8(field()?).ok()?.split_once(':')?;
@@ -351,6 +361,7 @@ impl MappedImage {
             .unwrap_or(rest.len());
         Some(Self {
             start: u64::from_str_radix(start, 16).ok()?,
+            end: u64::from_str_radix(end, 16).ok()?,
             executable: perms.get(2) == Some(&b'x'),
             identity: FileIdentity {
                 device: (
