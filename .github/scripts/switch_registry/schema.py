@@ -67,16 +67,13 @@ def check_site(root, site):
     relative = Path(path)
     if (
         not SOURCE_PATH.fullmatch(path)
+        or relative.as_posix() != path
         or ".." in relative.parts
         or any(part.startswith(".") and part != ".github" for part in relative.parts)
     ):
         raise InvalidRegistry("invalid source path")
     file = root / relative
-    if (
-        file.is_symlink()
-        or not file.is_file()
-        or not file.resolve().is_relative_to(root)
-    ):
+    if file.is_symlink() or not file.is_file() or file.resolve() != file:
         raise InvalidRegistry("catalog points outside checked source")
 
 

@@ -9,7 +9,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from switch_registry.legacy_scope_tests import check_legacy_callback_scope
+from switch_registry.build_input_tests import check_reviewed_generator
+from switch_registry.iteration_tests import check_loop_key_source
+from switch_registry.legacy_scope_tests import LegacyScopeTests
 from switch_registry.schema import CATALOG
 from switch_registry_scan import main
 
@@ -60,9 +62,12 @@ def row(key, path, symbol, **updates):
     return value | updates
 
 
-class SwitchRegistryTests(unittest.TestCase):
-    def test_legacy_callback_scope_rejects_downstream_mutations(self):
-        check_legacy_callback_scope(self, RUST)
+class SwitchRegistryTests(LegacyScopeTests, unittest.TestCase):
+    def test_implicit_iteration_requires_proven_key_source(self):
+        check_loop_key_source(self)
+
+    def test_reviewed_build_input_changes_require_verified_evidence(self):
+        check_reviewed_generator(self, RUST)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="switch-registry-test-")

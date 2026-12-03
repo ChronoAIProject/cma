@@ -1,0 +1,7 @@
+{
+  "entries": [],
+  "mappings": [
+    {"site": {"path": "api/crates/cma-am-auth/src/service_config.rs", "symbol": "from_lookup"}, "fingerprint": "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424", "evidence": "legacy_unproven", "reason": "credential_reference", "keys": [], "issue": 4836, "analysis_version": 1, "contract_digest": "b5adb7b7adf5cdbb872e348dfaf061d3465f8038a2becc122fcc827fc7f748e4"},
+    {"site": {"path": "api/crates/cma-service-auth/src/mongodb_authority.rs", "symbol": "from_env"}, "fingerprint": "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815", "evidence": "legacy_unproven", "reason": "config_parser", "keys": ["CHRONO_MONGODB_AUTHORITY_MODE", "CMAEG_MONGODB_AUTHORITY_MODE"], "issue": 4836, "analysis_version": 1, "contract_digest": "570d795c3ab6a4a87969031f81f651a19b7a33e585fbf6acf37268e55d26986e"}
+  ]
+}
