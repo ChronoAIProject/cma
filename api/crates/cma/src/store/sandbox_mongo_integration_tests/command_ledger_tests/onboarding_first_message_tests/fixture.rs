@@ -47,13 +47,36 @@ impl Fixture {
         preparation_age: Duration,
         boot_identity: bool,
     ) -> Self {
-        let (client, database) = database("onboarding_first_message").await;
-        crate::store::migrations::prepare_bindings_for_test(&client.database(&database)).await;
-        let store = MongoSandboxStore::open(&client, &database).await.unwrap();
         let mut sandbox = active_sandbox("sbx_onboarding");
         if boot_identity {
             bind_fixture_runtime(&mut sandbox);
         }
+        Self::with_sandbox(purpose, desktop, lose_ack, preparation_age, sandbox, false).await
+    }
+
+    pub(super) async fn for_retained_setup() -> Self {
+        Self::with_sandbox(
+            FirstMessagePurpose::Setup,
+            false,
+            false,
+            Duration::ZERO,
+            MongoSandboxStore::retained_pause_fixture_sandbox(),
+            true,
+        )
+        .await
+    }
+
+    async fn with_sandbox(
+        purpose: FirstMessagePurpose,
+        desktop: bool,
+        lose_ack: bool,
+        preparation_age: Duration,
+        sandbox: Sandbox,
+        enroll_access: bool,
+    ) -> Self {
+        let (client, database) = database("onboarding_first_message").await;
+        crate::store::migrations::prepare_bindings_for_test(&client.database(&database)).await;
+        let store = MongoSandboxStore::open(&client, &database).await.unwrap();
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();
         store.create_workspace(workspace.clone()).await.unwrap();
@@ -103,7 +126,8 @@ impl Fixture {
             request.created_by.unwrap()
         );
 
-        Self::from_agent(client, database, creation.agent, lose_ack).await
+        Self::from_agent_with_access(client, database, creation.agent, lose_ack, enroll_access)
+            .await
     }
 
     pub(super) async fn from_agent(
@@ -111,6 +135,16 @@ impl Fixture {
         database: String,
         agent: Agent,
         lose_ack: bool,
+    ) -> Self {
+        Self::from_agent_with_access(client, database, agent, lose_ack, false).await
+    }
+
+    async fn from_agent_with_access(
+        client: Client,
+        database: String,
+        agent: Agent,
+        lose_ack: bool,
+        enroll_access: bool,
     ) -> Self {
         let binding = agent
             .conversation
@@ -184,7 +218,7 @@ impl Fixture {
             .unwrap()
             .unwrap();
         assert_eq!(pending.get_str("status").unwrap(), "pending_startup");
-        let agent = publish_startup(&store, &agent, &source.receipt).await;
+        let agent = publish_startup(&store, &agent, &source.receipt, enroll_access).await;
 
         let access = Arc::new(ResourceAccessService::new(
             store.clone(),
@@ -306,9 +340,10 @@ fn bind_fixture_runtime(sandbox: &mut Sandbox) {
 }
 
 async fn publish_startup(
-    store: &MongoSandboxStore,
+    store: &Arc<MongoSandboxStore>,
     agent: &Agent,
     receipt: &AdmissionReceipt,
+    enroll_access: bool,
 ) -> Agent {
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::store::{
@@ -436,6 +471,9 @@ async fn publish_startup(
         .await
         .unwrap();
     assert_eq!(written.matched_count, 1);
+    if enroll_access {
+        super::retained_setup::enroll_startup_access(store, &claim, &proof, &provenance).await;
+    }
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &layer2_core::rfc3339_at(now))
@@ -457,21 +495,4 @@ async fn publish_startup(
     assert_eq!(released.receipt, *receipt);
     assert_eq!(released.status, AgentResponseStatus::Queued);
     published
-}
-
-pub(super) fn owner_context(subject: SubjectId) -> CallerContext {
-    CallerContext {
-        credential_source: CredentialSource::Retained,
-        caller: Caller::new(
-            subject.clone(),
-            Authorization::new([Capability::UseOwnSandboxes]),
-        ),
-        credential: CredentialContext {
-            issuer: "https://identity.test".into(),
-            subject: subject.clone(),
-            credential_id: "fixture".into(),
-        },
-        actor: ResourceActor::Human { subject },
-        memberships: vec![],
-    }
 }

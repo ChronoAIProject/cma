@@ -10,6 +10,31 @@ pub(crate) use reopen_refusal::exercise_runtime_update_reopen_http;
 
 #[path = "runtime_update_reopen_release_race.rs"]
 mod release_race;
+impl MongoSandboxStore {
+    pub(crate) async fn pause_and_revive_setup_fixture(
+        self: &Arc<Self>,
+        client: &mongodb::Client,
+        database: &str,
+        active: &Sandbox,
+        agent: &Agent,
+    ) -> Sandbox {
+        let custody = Arc::new(Self::retained_revive_fixture_custody(client, database).await);
+        self.seed_image_update_custody(active, &custody).await;
+        let runtime =
+            worker_fixture::MigrationRuntime::new(self.clone(), custody, active, agent).await;
+        let (paused, pause) = runtime.pause(active).await;
+        let revive = self
+            .admit_updated_sandbox_revive_fixture(
+                &paused,
+                &pause.lease.owner_member,
+                pause.owner_epoch,
+            )
+            .await;
+        runtime.accept_batch_reply();
+        runtime.revive(&revive).await
+    }
+}
+
 pub(super) mod worker_fixture {
     // Add a shared driver around the existing provider and routed effects.
     include!("runtime_update_worker_tests.rs");
