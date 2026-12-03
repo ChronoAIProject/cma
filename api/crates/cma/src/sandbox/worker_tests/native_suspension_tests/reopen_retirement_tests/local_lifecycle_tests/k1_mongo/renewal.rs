@@ -114,6 +114,7 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
     );
     let lifecycle = crate::agent_lifecycle::LifecycleDrain::fixture(1);
     manager.register_lifecycle(lifecycle).unwrap();
+    let custody = Arc::new(execution.create_credential_custody_fixture().await);
     let original_expiry = phases.server_time_ms().await.unwrap() + 4_500;
     assert!(original_expiry < placed.lease.deadline_at_ms);
     set_exact_expiry(&parent, &placed, original_expiry).await;
@@ -123,7 +124,6 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
     router
         .replace_membership(&membership.borrow(), Instant::now())
         .unwrap();
-    let custody = Arc::new(execution.create_credential_custody_fixture().await);
     let worker =
         fixture.worker_for_routing(&image, holder, execution.clone(), custody, dispatch.clone());
     worker.install_lifecycle_renewal(ownership.clone()).unwrap();

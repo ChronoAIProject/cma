@@ -43,7 +43,9 @@ pub(super) async fn fenced_reopen_with_provider(
     } else {
         now
     };
-    active.last_activity_at = rfc3339_at(opened_at);
+    if inactivity {
+        active.last_activity_at = rfc3339_at(opened_at);
+    }
     store.install_sandbox_admission_routing_fixture().unwrap();
     store.create_sandbox(active.clone()).await.unwrap();
     let custody =
