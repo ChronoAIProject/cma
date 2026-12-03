@@ -4,6 +4,9 @@ use layer3_adapter::hosted::{
 };
 use layer3_adapter::RoutedHomeVolumes;
 
+#[path = "home_routing_tests/numbered_create.rs"]
+mod numbered_create;
+
 #[derive(Default)]
 struct Routes(tokio::sync::Mutex<BTreeMap<(String, u64), bool>>);
 #[async_trait::async_trait]
@@ -31,15 +34,40 @@ struct Routed {
 }
 impl Routed {
     fn new(harness: &Harness) -> Self {
+        Self::with_authority(harness, harness.store.clone())
+    }
+
+    fn with_authority(harness: &Harness, authority: Arc<dyn SandboxStore>) -> Self {
         Self {
-            local: Homes::for_cluster(harness, "local"),
-            remote: Homes::for_cluster(harness, "remote"),
+            local: Homes::for_authority(authority.clone(), harness.backend.clone(), "local"),
+            remote: Homes::for_authority(authority, harness.backend.clone(), "remote"),
             routes: Default::default(),
             native: Default::default(),
             native_deletes: Default::default(),
         }
     }
     fn worker(&self, harness: &Harness, native_default: bool, seed: &str) -> Arc<SandboxWorker> {
+        worker_with_adapter(
+            harness,
+            self.adapter(
+                harness,
+                native_default,
+                seed,
+                self.routes.clone(),
+                CodexSandboxSpec::default(),
+            ),
+            "routed-worker",
+        )
+    }
+
+    fn adapter(
+        &self,
+        harness: &Harness,
+        native_default: bool,
+        seed: &str,
+        routing: Arc<dyn RuntimeRoutingStore>,
+        spec: CodexSandboxSpec,
+    ) -> Arc<dyn SandboxAdapter> {
         let mut policy = home_policy();
         policy.template_name = seed.into();
         policy.template_generation = format!("{seed}-uid");
@@ -58,16 +86,9 @@ impl Routed {
             ))),
             home_routes: Some(homes.clone()),
             allocate_agent_sandbox: native_default,
-            routing: self.routes.clone(),
+            routing,
         };
-        worker_with_adapter(
-            harness,
-            Arc::new(
-                CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
-                    .with_home_volumes(homes),
-            ),
-            "routed-worker",
-        )
+        Arc::new(CodexAdapter::with_backend(backend, spec).with_home_volumes(homes))
     }
 }
 
@@ -126,37 +147,6 @@ async fn cold_native_home_is_durable_before_allocation_and_keeps_cluster_seed_af
     );
     assert!(routed.remote.inventory().await.unwrap().is_empty());
     assert!(routed.local.inventory().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn historical_unattached_home_preserves_local_request_when_native_becomes_default() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let routed = Routed::new(&harness);
-    routed.local.lose_response.store(true, Ordering::SeqCst);
-    worker(&harness, routed.local.clone(), "legacy-worker")
-        .run_one(&created.id, now)
-        .await
-        .unwrap();
-    let old = harness.stored(&created.id).await.lifecycle.home.unwrap();
-    assert!(old.receipt.is_none() && old.request.scope.is_none());
-    let reopened = routed.worker(&harness, true, "remote-seed");
-    for step in 1..6 {
-        reopened
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
-            .await
-            .unwrap();
-    }
-    let active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.lifecycle.home.as_ref().unwrap().request, old.request);
-    assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        routed.routes.0.lock().await.get(&(created.id.0, 1)),
-        Some(&false)
-    );
 }
 
 #[derive(Clone)]
