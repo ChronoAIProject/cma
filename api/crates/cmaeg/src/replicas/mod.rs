@@ -14,6 +14,7 @@ mod head_evidence;
 pub(crate) mod membership;
 mod operator_audit;
 mod operator_auth;
+mod operator_challenge;
 mod operator_cli;
 mod operator_client;
 pub(crate) mod operator_http;

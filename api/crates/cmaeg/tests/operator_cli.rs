@@ -34,6 +34,13 @@ struct Capture {
     port: u16,
     v2: bool,
     bodies: Arc<Mutex<Vec<serde_json::Value>>>,
+    incarnation: [u8; 16],
+    pending: Arc<Mutex<std::collections::HashMap<Vec<u8>, ChallengeEntry>>>,
+}
+
+struct ChallengeEntry {
+    path: String,
+    expires_at: i64,
 }
 
 impl Fixture {
@@ -48,11 +55,21 @@ impl Fixture {
         let app = Router::new()
             .route(UNRESOLVED, post(capture))
             .route(DRAIN, post(capture))
+            .route(
+                "/internal/replicas/drain/challenge",
+                post(capture_challenge),
+            )
+            .route(
+                "/internal/replicas/unresolved/challenge",
+                post(capture_challenge),
+            )
             .with_state(Capture {
                 keys: Arc::new(MasterKeyRing::parse(&spec).unwrap()),
                 port,
                 v2,
                 bodies: captured.clone(),
+                incarnation: *uuid::Uuid::new_v4().as_bytes(),
+                pending: Default::default(),
             });
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -107,7 +124,17 @@ async fn capture(
     assert_eq!(payload["purpose"], purpose);
     if state.v2 {
         assert!(payload.get("port").is_none());
-        assert_eq!(payload["nonce"].as_array().unwrap().len(), 16);
+        let nonce: Vec<u8> = serde_json::from_value(payload["nonce"].clone()).unwrap();
+        assert_eq!(nonce.len(), 16);
+        assert_eq!(payload["incarnation"], serde_json::json!(state.incarnation));
+        let ChallengeEntry { path, expires_at } =
+            state.pending.lock().unwrap().remove(&nonce).unwrap();
+        assert_eq!(path, uri.path());
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        assert!(expires_at > now);
+        assert!(payload["expires_at"].as_i64().unwrap() <= expires_at);
+        assert!(payload["issued_at"].as_i64().unwrap() <= now + 5);
+        assert!(payload["expires_at"].as_i64().unwrap() > now);
     } else {
         assert_eq!(payload["port"], state.port);
     }
@@ -132,6 +159,47 @@ async fn capture(
     let command: serde_json::Value = serde_json::from_slice(&body).unwrap();
     state.bodies.lock().unwrap().push(command.clone());
     axum::Json(serde_json::json!({"action":command["action"],"synthetic":true})).into_response()
+}
+
+async fn capture_challenge(
+    State(state): State<Capture>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    assert!(state.v2, "v1 must never request a challenge");
+    assert!(body.is_empty());
+    let purpose = "cmaeg_replica_operator_challenge_v2";
+    let raw = headers["authorization"]
+        .to_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap();
+    let opened = open_connection(&state.keys, purpose, raw.as_bytes()).unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&opened.payload).unwrap();
+    let path = uri.path().strip_suffix("/challenge").unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    assert_eq!(payload["purpose"], purpose);
+    assert_eq!(payload["method"], "POST");
+    assert_eq!(payload["path"], path);
+    assert_eq!(
+        payload["deployment"],
+        format!("{:x}", Sha256::digest(ORIGIN.as_bytes()))
+    );
+    let issued_at = payload["issued_at"].as_i64().unwrap();
+    let expires_at = payload["expires_at"].as_i64().unwrap();
+    assert!(issued_at <= now + 5);
+    assert!((1..=25).contains(&(expires_at - issued_at)));
+    assert!(expires_at > now);
+    let challenge = *uuid::Uuid::new_v4().as_bytes();
+    state.pending.lock().unwrap().insert(
+        challenge.to_vec(),
+        ChallengeEntry {
+            path: path.into(),
+            expires_at,
+        },
+    );
+    axum::Json(serde_json::json!({"incarnation":state.incarnation,"challenge":challenge,"expires_at":expires_at})).into_response()
 }
 
 fn binary() -> Command {
@@ -312,3 +380,6 @@ async fn malformed_target_options_fail_before_configuration_or_network_access() 
         }
     }
 }
+
+#[path = "operator_cli/challenge_tests.rs"]
+mod challenge_tests;

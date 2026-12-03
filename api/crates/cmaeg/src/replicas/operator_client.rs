@@ -72,7 +72,7 @@ impl Config {
         })
     }
 
-    pub fn request(
+    pub async fn request(
         &self,
         client: &reqwest::Client,
         path: &str,
@@ -81,8 +81,16 @@ impl Config {
         let unavailable = "operator authentication unavailable";
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let token = if self.use_v2 {
-            operator_auth::ticket(&self.keys, &self.origin, path, &body, now)
-                .map_err(|_| unavailable)?
+            let challenge = self.challenge(client, path, now).await?;
+            operator_auth::ticket(
+                &self.keys,
+                &self.origin,
+                path,
+                &body,
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+                &challenge,
+            )
+            .map_err(|_| unavailable)?
         } else {
             let port = self.target.0.port_or_known_default().ok_or(unavailable)?;
             if path == drain::PATH {
@@ -92,13 +100,62 @@ impl Config {
                     .map_err(|_| unavailable)?
             }
         };
+        Ok(self.authenticated_request(client, path, body, token))
+    }
+
+    fn authenticated_request(
+        &self,
+        client: &reqwest::Client,
+        path: &str,
+        body: Vec<u8>,
+        token: String,
+    ) -> reqwest::RequestBuilder {
         let mut url = self.target.0.clone();
         url.set_path(path);
-        Ok(client
+        client
             .post(url)
             .bearer_auth(token)
             .header("content-type", "application/json")
-            .body(body))
+            .body(body)
+    }
+
+    async fn challenge(
+        &self,
+        client: &reqwest::Client,
+        path: &str,
+        now: i64,
+    ) -> Result<operator_auth::Challenge, &'static str> {
+        let unavailable = "operator challenge unavailable";
+        let token = operator_auth::challenge_request(&self.keys, &self.origin, path, now)
+            .map_err(|_| unavailable)?;
+        let mut url = self.target.0.clone();
+        url.set_path(&format!("{path}/challenge"));
+        let mut response = client
+            .post(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|_| unavailable)?;
+        if response.status() != reqwest::StatusCode::OK
+            || response
+                .content_length()
+                .is_some_and(|length| length > 1024)
+        {
+            return Err(unavailable);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable)? {
+            if bytes.len() + chunk.len() > 1024 {
+                return Err(unavailable);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let challenge: operator_auth::Challenge =
+            serde_json::from_slice(&bytes).map_err(|_| unavailable)?;
+        if !challenge.valid_at(time::OffsetDateTime::now_utc().unix_timestamp()) {
+            return Err(unavailable);
+        }
+        Ok(challenge)
     }
 }
 

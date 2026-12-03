@@ -100,7 +100,8 @@ pub async fn run(args: &[&str]) -> Result<(), &'static str> {
     let config = Config::from_env(target)?;
     let body = serde_json::to_vec(&command).map_err(|_| "invalid operator body")?;
     let response = config
-        .request(&operator_client::client()?, operator_http::PATH, body)?
+        .request(&operator_client::client()?, operator_http::PATH, body)
+        .await?
         .send()
         .await
         .map_err(|_| "operator result uncertain; inspect the same request-id")?;

@@ -19,9 +19,10 @@ use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, sync::Arc};
 
 #[cfg(test)]
-pub(crate) use super::operator_auth::ticket as ticket_v2;
+pub(crate) use super::operator_auth::{challenge_request, ticket as ticket_v2, Challenge};
 
 pub(crate) const PATH: &str = "/internal/replicas/unresolved";
+pub(crate) const CHALLENGE_PATH: &str = "/internal/replicas/unresolved/challenge";
 const PURPOSE: &str = "cmaeg_replica_operator_v1";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +89,7 @@ pub(crate) fn router(
     origin: &str,
     port: u16,
 ) -> Router {
+    let v2 = super::operator_auth::Verifier::new(keys.clone(), origin);
     Router::new()
         .route(PATH, post(handle))
         .route_layer(middleware::from_fn_with_state(
@@ -97,12 +99,13 @@ pub(crate) fn router(
         .with_state(Control {
             operator,
             auth: Authorization {
-                v2: super::operator_auth::Verifier::new(keys.clone(), origin),
+                v2: v2.clone(),
                 keys,
                 deployment: digest(origin.as_bytes()),
                 port,
             },
         })
+        .merge(super::operator_challenge::router(v2, CHALLENGE_PATH, PATH))
 }
 impl Authorization {
     fn authorize(

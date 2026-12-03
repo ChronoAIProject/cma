@@ -15,7 +15,8 @@ pub(super) async fn run_with_target(target: Option<Target>) -> Result<(), &'stat
     }
     let config = operator_client::Config::from_env(target)?;
     let response = config
-        .request(&operator_client::client()?, drain::PATH, Vec::new())?
+        .request(&operator_client::client()?, drain::PATH, Vec::new())
+        .await?
         .send()
         .await
         .map_err(|_| "replica drain request failed")?;

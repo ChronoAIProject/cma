@@ -14,6 +14,7 @@ pub(super) enum Action {
     Apply,
     Audit,
     Drain,
+    Challenge,
     #[default]
     Unknown,
 }
@@ -34,6 +35,7 @@ impl Action {
             Self::Apply => "apply",
             Self::Audit => "audit",
             Self::Drain => "drain",
+            Self::Challenge => "challenge",
             Self::Unknown => "unknown",
         }
     }
@@ -64,7 +66,9 @@ pub(super) async fn record(
         .map(|ConnectInfo(peer)| peer.ip().to_string())
         .unwrap_or_else(|| "unknown".into());
     let fallback = Metadata {
-        action: if route == super::drain::PATH {
+        action: if route.ends_with("/challenge") {
+            Action::Challenge
+        } else if route == super::drain::PATH {
             Action::Drain
         } else {
             Action::Unknown

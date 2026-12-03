@@ -26,6 +26,14 @@ fn rewrite(keys: &MasterKeyRing, raw: &str, change: impl FnOnce(&mut Ticket)) ->
     .unwrap()
 }
 
+fn mint(verifier: &Verifier, keys: &MasterKeyRing, now: i64) -> String {
+    let raw = challenge_request(keys, ORIGIN, PATH, now).unwrap();
+    let (challenge, _) = verifier
+        .issue_challenge(peer("10.1.2.3"), &raw, PATH, now)
+        .unwrap();
+    ticket(keys, ORIGIN, PATH, BODY, now, &challenge).unwrap()
+}
+
 #[test]
 fn peer_ranges_include_only_loopback_rfc1918_rfc6598_and_ula() {
     for ip in [
@@ -88,7 +96,7 @@ fn v2_admits_private_peers_and_loopback_once_with_authority_key_id() {
         "fd00::2",
         "::ffff:192.168.1.2",
     ] {
-        let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+        let token = mint(&verifier, &keys, 1000);
         assert_eq!(
             verifier.authorize(peer(ip), &token, PATH, BODY, 1024),
             Some(7)
@@ -107,7 +115,7 @@ fn forward_clock_skew_is_bounded_to_five_seconds_and_tickets_remain_single_use()
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
     for (skew, expected) in [(3, Some(7)), (5, Some(7)), (6, None), (10, None)] {
-        let token = ticket(&keys, ORIGIN, PATH, BODY, 1000 + skew).unwrap();
+        let token = mint(&verifier, &keys, 1000 + skew);
         assert_eq!(
             verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, 1000),
             expected,
@@ -123,9 +131,9 @@ fn forward_clock_skew_is_bounded_to_five_seconds_and_tickets_remain_single_use()
 #[test]
 fn forward_clock_skew_does_not_extend_ticket_expiry() {
     let keys = keys();
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1003).unwrap();
     for (now, expected) in [(1000, Some(7)), (1027, Some(7)), (1028, None), (1029, None)] {
         let verifier = Verifier::new(keys.clone(), ORIGIN);
+        let token = mint(&verifier, &keys, 1003);
         assert_eq!(
             verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, now),
             expected,
@@ -138,7 +146,7 @@ fn forward_clock_skew_does_not_extend_ticket_expiry() {
 fn rejects_wrong_bindings_public_peers_and_times_without_consuming_nonce() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let token = mint(&verifier, &keys, 1000);
     for (ip, path, body, now) in [
         ("10.1.2.3", PATH, b"changed".as_slice(), 1000),
         ("10.1.2.3", super::super::drain::PATH, BODY, 1000),
@@ -195,14 +203,19 @@ fn rejects_wrong_bindings_public_peers_and_times_without_consuming_nonce() {
         verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, 1000),
         Some(7)
     );
-    assert!(ticket(&keys, ORIGIN, PATH, BODY, i64::MAX).is_err());
+    let challenge = Challenge {
+        incarnation: verifier.incarnation,
+        challenge: [1; 16],
+        expires_at: i64::MAX,
+    };
+    assert!(ticket(&keys, ORIGIN, PATH, BODY, i64::MAX, &challenge).is_err());
 }
 
 #[test]
 fn nonce_cannot_be_resealed_for_another_body_and_new_tickets_have_new_nonces() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let token = mint(&verifier, &keys, 1000);
     assert!(verifier
         .authorize(peer("::1"), &token, PATH, BODY, 1000)
         .is_some());
@@ -210,7 +223,7 @@ fn nonce_cannot_be_resealed_for_another_body_and_new_tickets_have_new_nonces() {
     assert!(verifier
         .authorize(peer("::1"), &resealed, PATH, b"other", 1000)
         .is_none());
-    let fresh = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let fresh = mint(&verifier, &keys, 1000);
     assert!(verifier
         .authorize(peer("::1"), &fresh, PATH, BODY, 1000)
         .is_some());
@@ -220,7 +233,7 @@ fn nonce_cannot_be_resealed_for_another_body_and_new_tickets_have_new_nonces() {
 fn concurrent_replays_across_clones_admit_exactly_once() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let token = mint(&verifier, &keys, 1000);
     let barrier = std::sync::Barrier::new(16);
     let accepted = std::thread::scope(|scope| {
         let tasks: Vec<_> = (0..16)
@@ -249,46 +262,62 @@ fn concurrent_replays_across_clones_admit_exactly_once() {
 fn capacity_fails_closed_reclaims_expired_entries_and_resists_clock_rollback() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let token = mint(&verifier, &keys, 1000);
+    let raw = challenge_request(&keys, ORIGIN, PATH, 1000).unwrap();
+    for _ in 1..MAX_CHALLENGES {
+        assert!(verifier
+            .issue_challenge(peer("::1"), &raw, PATH, 1000)
+            .is_some());
+    }
+    assert!(verifier
+        .issue_challenge(peer("::1"), &raw, PATH, 1000)
+        .is_none());
+    assert_eq!(
+        verifier.challenges.lock().unwrap().pending.len(),
+        MAX_CHALLENGES
+    );
+    // A full table still allows consuming an outstanding challenge, freeing one slot.
     assert!(verifier
         .authorize(peer("::1"), &token, PATH, BODY, 1000)
         .is_some());
-    {
-        let mut replay = verifier.replay.lock().unwrap();
-        for nonce in 1..MAX_NONCES as u128 {
-            replay.nonces.insert(nonce.to_be_bytes(), 1025);
-        }
-    }
-    let fresh = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
     assert!(verifier
-        .authorize(peer("::1"), &fresh, PATH, BODY, 1000)
+        .authorize(peer("::1"), &token, PATH, BODY, 1000)
+        .is_none());
+    assert!(verifier
+        .issue_challenge(peer("::1"), &raw, PATH, 1000)
+        .is_some());
+    let later = mint(&verifier, &keys, 1025);
+    assert_eq!(verifier.challenges.lock().unwrap().pending.len(), 1);
+    assert!(verifier
+        .issue_challenge(peer("::1"), &raw, PATH, 1000)
         .is_none());
     assert!(verifier
         .authorize(peer("::1"), &token, PATH, BODY, 1000)
         .is_none());
-    assert_eq!(verifier.replay.lock().unwrap().nonces.len(), MAX_NONCES);
-    let later = ticket(&keys, ORIGIN, PATH, BODY, 1025).unwrap();
     assert!(verifier
         .authorize(peer("::1"), &later, PATH, BODY, 1025)
         .is_some());
-    assert_eq!(verifier.replay.lock().unwrap().nonces.len(), 1);
-    assert!(verifier
-        .authorize(peer("::1"), &token, PATH, BODY, 1000)
-        .is_none());
 }
 
 #[test]
 fn poisoned_replay_state_refuses_authorization() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
-    let replay = verifier.replay.clone();
+    let token = mint(&verifier, &keys, 1000);
+    let replay = verifier.challenges.clone();
     let _ = std::thread::spawn(move || {
         let _guard = replay.lock().unwrap();
         panic!("synthetic poisoned cache");
     })
     .join();
-    let token = ticket(&keys, ORIGIN, PATH, BODY, 1000).unwrap();
+    let raw = challenge_request(&keys, ORIGIN, PATH, 1000).unwrap();
+    assert!(verifier
+        .issue_challenge(peer("::1"), &raw, PATH, 1000)
+        .is_none());
     assert!(verifier
         .authorize(peer("::1"), &token, PATH, BODY, 1000)
         .is_none());
 }
+
+#[path = "operator_challenge_auth_tests.rs"]
+mod challenges;

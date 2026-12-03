@@ -91,17 +91,28 @@ fn assert_explicit_target_uses_v2(target: &str) {
         ),
         (drain::PATH, Vec::new()),
     ];
+    assert!(config.use_v2);
+    let verifier_config = Config::from_env(Some(Target::parse(target).unwrap())).unwrap();
+    let v2 =
+        operator_auth::Verifier::new(std::sync::Arc::new(verifier_config.keys), &config.origin);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let requests = bodies
         .iter()
         .map(|(path, body)| {
+            let raw =
+                operator_auth::challenge_request(&config.keys, &config.origin, path, now).unwrap();
+            let (challenge, _) = v2
+                .issue_challenge("127.0.0.1:42000".parse().unwrap(), &raw, path, now)
+                .unwrap();
+            let token =
+                operator_auth::ticket(&config.keys, &config.origin, path, body, now, &challenge)
+                    .unwrap();
             config
-                .request(&client, path, body.clone())
-                .unwrap()
+                .authenticated_request(&client, path, body.clone(), token)
                 .build()
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    let v2 = operator_auth::Verifier::new(std::sync::Arc::new(config.keys), &config.origin);
     for (request, (path, body)) in requests.iter().zip(&bodies) {
         assert_eq!(request.url().as_str(), format!("{target}{path}"));
         let raw = request.headers()["authorization"]
@@ -123,8 +134,8 @@ fn assert_explicit_target_uses_v2(target: &str) {
     }
 }
 
-#[test]
-fn implicit_local_target_mints_existing_v1_formats() {
+#[tokio::test]
+async fn implicit_local_target_mints_existing_v1_formats() {
     use ring::rand::SecureRandom;
     let mut material = [0; 32];
     ring::rand::SystemRandom::new().fill(&mut material).unwrap();
@@ -140,6 +151,7 @@ fn implicit_local_target_mints_existing_v1_formats() {
     ] {
         let request = config
             .request(&client().unwrap(), path, Vec::new())
+            .await
             .unwrap()
             .build()
             .unwrap();

@@ -1,4 +1,4 @@
-//! Request-bound operator tickets for private peers. Replay state is process-local.
+//! Single-use operator tickets bound to this verifier incarnation and a server challenge.
 use super::Error;
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -15,9 +15,10 @@ use std::{
 };
 
 const PURPOSE: &str = "cmaeg_replica_operator_v2";
-const TTL: i64 = 25;
+pub(super) const TTL: i64 = 25;
 const MAX_FORWARD_SKEW: i64 = 5;
-const MAX_NONCES: usize = 4096;
+pub(super) const MAX_CHALLENGES: usize = 4096;
+const CHALLENGE_PURPOSE: &str = "cmaeg_replica_operator_challenge_v2";
 
 pub(super) fn reject_forwarded(headers: &HeaderMap) -> Option<Response> {
     [
@@ -47,22 +48,57 @@ struct Ticket {
     method: String,
     path: String,
     body: String,
+    incarnation: [u8; 16],
     nonce: [u8; 16],
     issued_at: i64,
     expires_at: i64,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChallengeRequest {
+    purpose: String,
+    deployment: String,
+    method: String,
+    path: String,
+    issued_at: i64,
+    expires_at: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Challenge {
+    pub incarnation: [u8; 16],
+    pub challenge: [u8; 16],
+    pub expires_at: i64,
+}
+
+impl Challenge {
+    pub fn valid_at(&self, now: i64) -> bool {
+        self.incarnation != [0; 16]
+            && self.challenge != [0; 16]
+            && self.expires_at > now
+            && self.expires_at <= now.saturating_add(TTL + MAX_FORWARD_SKEW)
+    }
+}
+
+struct ChallengeEntry {
+    path: String,
+    expires_at: i64,
+}
+
 #[derive(Default)]
-struct ReplayCache {
+struct ChallengeTable {
     checked_at: i64,
-    nonces: HashMap<[u8; 16], i64>,
+    pending: HashMap<[u8; 16], ChallengeEntry>,
 }
 
 #[derive(Clone)]
 pub(super) struct Verifier {
     keys: Arc<MasterKeyRing>,
     deployment: String,
-    replay: Arc<Mutex<ReplayCache>>,
+    incarnation: [u8; 16],
+    challenges: Arc<Mutex<ChallengeTable>>,
 }
 
 impl Verifier {
@@ -70,8 +106,66 @@ impl Verifier {
         Self {
             keys,
             deployment: digest(origin.as_bytes()),
-            replay: Default::default(),
+            incarnation: *uuid::Uuid::new_v4().as_bytes(),
+            challenges: Default::default(),
         }
+    }
+
+    pub fn issue_challenge(
+        &self,
+        peer: SocketAddr,
+        raw: &str,
+        target_path: &str,
+        now: i64,
+    ) -> Option<(Challenge, u8)> {
+        if !private_peer(peer.ip()) || raw.len() > 4096 {
+            return None;
+        }
+        let opened = open_connection(&self.keys, CHALLENGE_PURPOSE, raw.as_bytes()).ok()?;
+        let request: ChallengeRequest = serde_json::from_slice(&opened.payload).ok()?;
+        let lifetime = request.expires_at.checked_sub(request.issued_at)?;
+        if request.purpose != CHALLENGE_PURPOSE
+            || request.deployment != self.deployment
+            || request.method != "POST"
+            || request.path != target_path
+            || !(1..=TTL).contains(&lifetime)
+            || request.issued_at > now.saturating_add(MAX_FORWARD_SKEW)
+            || request.expires_at <= now
+        {
+            return None;
+        }
+        let mut state = self.challenges.lock().ok()?;
+        state.checked_at = state.checked_at.max(now);
+        let checked_at = state.checked_at;
+        let expires_at = request.expires_at.min(now.saturating_add(TTL));
+        if expires_at <= checked_at {
+            return None;
+        }
+        state
+            .pending
+            .retain(|_, entry| entry.expires_at > checked_at);
+        if state.pending.len() >= MAX_CHALLENGES {
+            return None;
+        }
+        let challenge = *uuid::Uuid::new_v4().as_bytes();
+        if state.pending.contains_key(&challenge) {
+            return None;
+        }
+        state.pending.insert(
+            challenge,
+            ChallengeEntry {
+                path: target_path.into(),
+                expires_at,
+            },
+        );
+        Some((
+            Challenge {
+                incarnation: self.incarnation,
+                challenge,
+                expires_at,
+            },
+            opened.kid,
+        ))
     }
 
     pub fn authorize(
@@ -93,6 +187,7 @@ impl Verifier {
             || ticket.method != "POST"
             || ticket.path != path
             || ticket.body != digest(body)
+            || ticket.incarnation != self.incarnation
             || ticket.nonce == [0; 16]
             || !(1..=TTL).contains(&lifetime)
             || ticket.issued_at > now.saturating_add(MAX_FORWARD_SKEW)
@@ -100,17 +195,16 @@ impl Verifier {
         {
             return None;
         }
-        let mut replay = self.replay.lock().ok()?;
-        replay.checked_at = replay.checked_at.max(now);
-        let checked_at = replay.checked_at;
+        let mut state = self.challenges.lock().ok()?;
+        state.checked_at = state.checked_at.max(now);
+        let checked_at = state.checked_at;
         if ticket.expires_at <= checked_at {
             return None;
         }
-        replay.nonces.retain(|_, expiry| *expiry > checked_at);
-        if replay.nonces.contains_key(&ticket.nonce) || replay.nonces.len() >= MAX_NONCES {
+        let entry = state.pending.remove(&ticket.nonce)?;
+        if entry.path != path || entry.expires_at <= checked_at {
             return None;
         }
-        replay.nonces.insert(ticket.nonce, ticket.expires_at);
         Some(opened.kid)
     }
 }
@@ -121,6 +215,7 @@ pub(crate) fn ticket(
     path: &str,
     body: &[u8],
     now: i64,
+    challenge: &Challenge,
 ) -> Result<String, Error> {
     let ticket = Ticket {
         purpose: PURPOSE.into(),
@@ -128,14 +223,41 @@ pub(crate) fn ticket(
         method: "POST".into(),
         path: path.into(),
         body: digest(body),
-        nonce: *uuid::Uuid::new_v4().as_bytes(),
+        incarnation: challenge.incarnation,
+        nonce: challenge.challenge,
         issued_at: now,
-        expires_at: now.checked_add(TTL).ok_or(Error::Corrupt)?,
+        expires_at: now
+            .checked_add(TTL)
+            .ok_or(Error::Corrupt)?
+            .min(challenge.expires_at),
     };
     let bytes = seal_connection(
         keys,
         PURPOSE,
         &serde_json::to_vec(&ticket).map_err(|_| Error::Corrupt)?,
+    )
+    .map_err(|_| Error::Corrupt)?;
+    String::from_utf8(bytes).map_err(|_| Error::Corrupt)
+}
+
+pub(crate) fn challenge_request(
+    keys: &MasterKeyRing,
+    origin: &str,
+    path: &str,
+    now: i64,
+) -> Result<String, Error> {
+    let request = ChallengeRequest {
+        purpose: CHALLENGE_PURPOSE.into(),
+        deployment: digest(origin.as_bytes()),
+        method: "POST".into(),
+        path: path.into(),
+        issued_at: now,
+        expires_at: now.checked_add(TTL).ok_or(Error::Corrupt)?,
+    };
+    let bytes = seal_connection(
+        keys,
+        CHALLENGE_PURPOSE,
+        &serde_json::to_vec(&request).map_err(|_| Error::Corrupt)?,
     )
     .map_err(|_| Error::Corrupt)?;
     String::from_utf8(bytes).map_err(|_| Error::Corrupt)

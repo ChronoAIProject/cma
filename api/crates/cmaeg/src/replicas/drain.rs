@@ -17,6 +17,7 @@ use std::{net::SocketAddr, sync::Arc};
 use tokio::sync::watch;
 
 pub const PATH: &str = "/internal/replicas/drain";
+pub(super) const CHALLENGE_PATH: &str = "/internal/replicas/drain/challenge";
 const PURPOSE: &str = "cmaeg_replica_drain_v1";
 const TICKET_SECONDS: i64 = 25;
 
@@ -69,6 +70,11 @@ impl Control {
                     super::operator_audit::record,
                 ))
                 .with_state(self.clone())
+                .merge(super::operator_challenge::router(
+                    self.v2.clone(),
+                    CHALLENGE_PATH,
+                    PATH,
+                ))
         } else {
             Router::new()
         }

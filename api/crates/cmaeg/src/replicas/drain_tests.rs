@@ -122,7 +122,19 @@ async fn v2_drain_binds_private_peer_body_path_and_nonce_before_readiness_change
     let router = control.router(true);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let v2 = |origin, path, body, issued| {
-        super::super::operator_auth::ticket(&control.keys, origin, path, body, issued).unwrap()
+        let raw = super::super::operator_auth::challenge_request(
+            &control.keys,
+            "https://fixture.invalid",
+            PATH,
+            now,
+        )
+        .unwrap();
+        let (challenge, _) = control
+            .v2
+            .issue_challenge("10.1.2.3:42000".parse().unwrap(), &raw, PATH, now)
+            .unwrap();
+        super::super::operator_auth::ticket(&control.keys, origin, path, body, issued, &challenge)
+            .unwrap()
     };
     let token = v2("https://fixture.invalid", PATH, b"", now);
     let send = |peer: &str, token: Option<String>, body: &'static str| {

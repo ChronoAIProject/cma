@@ -83,15 +83,37 @@ async fn exercise_operator_http(v2: bool) {
                 audit: None,
             };
             let bytes = serde_json::to_vec(&command).unwrap();
-            let sign = |body: &[u8]| {
+            let sign = async |body: &[u8]| {
                 let now = time::OffsetDateTime::now_utc().unix_timestamp();
                 if v2 {
+                    let raw = operator_http::challenge_request(
+                        &h.database.keys(),
+                        "https://replica-fixture.invalid",
+                        operator_http::PATH,
+                        now,
+                    )
+                    .unwrap();
+                    let challenge: operator_http::Challenge = reqwest::Client::new()
+                        .post(format!(
+                            "http://127.0.0.1:{port}{}",
+                            operator_http::CHALLENGE_PATH
+                        ))
+                        .bearer_auth(raw)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
                     operator_http::ticket_v2(
                         &h.database.keys(),
                         "https://replica-fixture.invalid",
                         operator_http::PATH,
                         body,
                         now,
+                        &challenge,
                     )
                 } else {
                     operator_http::ticket(
@@ -104,7 +126,7 @@ async fn exercise_operator_http(v2: bool) {
                 }
                 .unwrap()
             };
-            let ticket = sign(&bytes);
+            let ticket = sign(&bytes).await;
             let client = reqwest::Client::new();
             let send = |bytes: Vec<u8>, ticket: String, port: u16| {
                 client
@@ -152,7 +174,9 @@ async fn exercise_operator_http(v2: bool) {
                 audit: None,
             })
             .unwrap();
-            let listed = send(listing.clone(), sign(&listing), port).await.unwrap();
+            let listed = send(listing.clone(), sign(&listing).await, port)
+                .await
+                .unwrap();
             assert_eq!(listed.status(), StatusCode::OK);
             assert_eq!(
                 listed.json::<serde_json::Value>().await.unwrap()["candidates"]
@@ -161,7 +185,7 @@ async fn exercise_operator_http(v2: bool) {
                     .len(),
                 1
             );
-            let auth = sign(&apply);
+            let auth = sign(&apply).await;
             let applied = send(apply.clone(), auth.clone(), port).await.unwrap();
             assert_eq!(applied.status(), StatusCode::OK);
             let value: serde_json::Value = applied.json().await.unwrap();
@@ -183,7 +207,7 @@ async fn exercise_operator_http(v2: bool) {
                 audit: Some(req.request_id.clone()),
             })
             .unwrap();
-            let audited = send(audit.clone(), sign(&audit), port).await.unwrap();
+            let audited = send(audit.clone(), sign(&audit).await, port).await.unwrap();
             assert_eq!(audited.status(), StatusCode::OK);
             assert_eq!(audited.json::<serde_json::Value>().await.unwrap(), value);
             assert_eq!(

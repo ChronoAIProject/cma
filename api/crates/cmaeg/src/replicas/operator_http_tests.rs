@@ -72,8 +72,12 @@ async fn http_authorization_accepts_each_v2_command_and_rejects_tampering_replay
         };
         let body = serde_json::to_vec(&command).unwrap();
         for peer in ["127.0.0.1:42000", "10.1.2.3:42000", "[fd00::2]:42000"] {
-            let token =
-                super::super::operator_auth::ticket(&auth.keys, ORIGIN, PATH, &body, now).unwrap();
+            let raw = challenge_request(&auth.keys, ORIGIN, PATH, now).unwrap();
+            let (challenge, _) = auth
+                .v2
+                .issue_challenge(peer.parse().unwrap(), &raw, PATH, now)
+                .unwrap();
+            let token = ticket_v2(&auth.keys, ORIGIN, PATH, &body, now, &challenge).unwrap();
             assert_eq!(
                 send(&router, peer, None, &body).await,
                 StatusCode::UNAUTHORIZED
@@ -100,9 +104,12 @@ async fn http_authorization_accepts_each_v2_command_and_rejects_tampering_replay
             (ORIGIN, now + 60),
             ("https://wrong.invalid", now),
         ] {
-            let token =
-                super::super::operator_auth::ticket(&auth.keys, origin, PATH, &body, issued)
-                    .unwrap();
+            let raw = challenge_request(&auth.keys, ORIGIN, PATH, now).unwrap();
+            let (challenge, _) = auth
+                .v2
+                .issue_challenge("10.1.2.3:42000".parse().unwrap(), &raw, PATH, now)
+                .unwrap();
+            let token = ticket_v2(&auth.keys, origin, PATH, &body, issued, &challenge).unwrap();
             assert_eq!(
                 send(&router, "10.1.2.3:42000", Some(&token), &body).await,
                 StatusCode::UNAUTHORIZED
