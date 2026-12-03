@@ -126,14 +126,18 @@ impl SandboxReconciler {
     }
 
     async fn renew_orphan_claim(&self, view: &ShardView) -> Result<Option<u64>, SandboxStoreError> {
-        let Some(scope) = view.work_scope().filter(|_| view.is_rank_zero()) else {
+        let revision = view.placement_revision();
+        let Some(view) = self.rank_zero(revision) else {
+            return Ok(None);
+        };
+        let Some(scope) = view.work_scope() else {
             return Ok(None);
         };
         let result = self
             .store
             .claim_global_reconciliation(&self.deployment_id, &scope)
             .await?;
-        Ok(result.filter(|_| self.rank_zero(view.placement_revision()).is_some()))
+        Ok(result.filter(|_| self.rank_zero(revision).is_some()))
     }
 
     #[cfg(test)]

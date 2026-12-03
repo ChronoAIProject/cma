@@ -1,6 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{
+    agent_ownership::WorkScope,
     profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot},
     sandbox::{store::*, *},
     SandboxProfileId, SubjectId,
@@ -177,6 +178,18 @@ fn restored_snapshot(row: &Sandbox) -> SandboxUnpublishedRecoverySnapshot {
 
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for Store {
+    async fn claim_global_reconciliation(
+        &self,
+        _namespace: &str,
+        scope: &WorkScope<'_>,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("global_claim".into(), scope.member_instance_id.into()));
+        Ok(None)
+    }
+
     async fn sandbox_runtime_authority(
         &self,
         page: &PageRequest,
