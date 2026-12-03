@@ -18,12 +18,22 @@ use crate::create_allocation::{
 struct Journal {
     closed: std::sync::atomic::AtomicBool,
     record: Mutex<Option<RecordedAllocationPost>>,
+    claim: Mutex<Option<RecordedAllocationPost>>,
+}
+
+impl Journal {
+    fn records(&self, resource: AllocationResource) -> &Mutex<Option<RecordedAllocationPost>> {
+        match resource {
+            AllocationResource::Sandbox => &self.record,
+            AllocationResource::Claim => &self.claim,
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl AllocationDispatchJournal for Journal {
     async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(AllocationSend::Closed);
         }
@@ -45,7 +55,7 @@ impl AllocationDispatchJournal for Journal {
     }
 
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         let record = record.as_mut().unwrap();
         assert_eq!(record.post, *post);
         if let Some(existing) = &record.object {
@@ -56,7 +66,7 @@ impl AllocationDispatchJournal for Journal {
         Ok(())
     }
     async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         let record = record.as_mut().unwrap();
         assert_eq!(&record.post, post);
         assert!(record.object.is_none());
@@ -72,14 +82,19 @@ impl AllocationRollbackJournal for Journal {
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
     ) -> Result<Option<RecordedAllocationPost>> {
-        Ok(self.record.lock().unwrap().clone().filter(|record| {
-            self.closed.load(std::sync::atomic::Ordering::SeqCst)
-                && rollback.owner_member == "successor"
-                && rollback.owner_epoch == 2
-                && rollback.write_fence == 2
-                && record.post.allocation == rollback.allocation
-                && record.post.resource == resource
-        }))
+        Ok(self
+            .records(resource)
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|record| {
+                self.closed.load(std::sync::atomic::Ordering::SeqCst)
+                    && rollback.owner_member == "successor"
+                    && rollback.owner_epoch == 2
+                    && rollback.write_fence == 2
+                    && record.post.allocation == rollback.allocation
+                    && record.post.resource == resource
+            }))
     }
 }
 
@@ -109,6 +124,8 @@ async fn provider_response(
     use std::sync::atomic::Ordering::SeqCst;
 
     const SANDBOXES: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
+    const CLAIMS: &str =
+        "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxclaims";
     const PODS: &str = "/api/v1/namespaces/cma-test/pods";
     let (head, body) = request.into_parts();
     provider.calls.lock().unwrap().push(head.method.clone());
@@ -175,6 +192,16 @@ async fn provider_response(
                 "metadata":{"resourceVersion":"11"},"items":items}),
             ))
         }
+        Method::GET if path == CLAIMS => Ok(response(
+            200,
+            json!({"apiVersion":"extensions.agents.x-k8s.io/v1beta1",
+                "kind":"SandboxClaimList","metadata":{"resourceVersion":"13"},"items":[]}),
+        )),
+        Method::GET if path.starts_with(CLAIMS) => Ok(response(
+            404,
+            json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                "reason":"NotFound","code":404,"message":"absent"}),
+        )),
         Method::GET if path == PODS => {
             let items = if provider.surviving_pod.load(SeqCst) {
                 vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
@@ -402,4 +429,125 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         *provider.calls.lock().unwrap(),
         [Method::POST, Method::GET, Method::GET, Method::GET]
     );
+}
+
+#[tokio::test]
+async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    use crate::agent_sandbox::{NativePoolBinding, NativePoolClaimRequest};
+    use crate::create_allocation::CreateAllocationClaim;
+
+    let provider = Arc::new(Provider::default());
+    provider.refuse_post.store(true, SeqCst);
+    let transport = provider.clone();
+    let service = tower::service_fn(move |request| provider_response(transport.clone(), request));
+    let config = super::super::tests::config();
+    let client = AgentSandboxClient::new(
+        kube::Client::new(service, "cma-test"),
+        config.clone(),
+        "fixture",
+    )
+    .unwrap();
+    let provision = model::direct_native_provision_request();
+    let request = crate::hosted::HostedDeployment::default()
+        .render_request(&provision)
+        .unwrap();
+    let allocation = CreateAllocation {
+        sandbox_id: request.metadata["cma/sandbox"].clone(),
+        allocation_id: request.metadata
+            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            .clone(),
+        originating_fence: 1,
+        operation_id: "mixed-create-fixture".into(),
+        runtime_generation: provision.generation,
+    };
+    let spec = super::super::pool::create_rollback_test_pool_spec();
+    let plan = client.warm_pools().plan(&spec).unwrap();
+    let prefix = &plan.config_sha256[..48];
+    let target = NativePoolClaimRequest {
+        home: crate::HomeVolumeRequest {
+            scope: Some(client.legacy_home_scope.clone()),
+            volume_id: "fixture-home".into(),
+            sandbox_id: allocation.sandbox_id.clone(),
+            policy: spec.home.clone(),
+        },
+        pool: NativePoolBinding {
+            spec,
+            pod_policy: plan.pod_policy,
+            name: format!("cma-pool-{prefix}"),
+            uid: "fixture-pool-uid".into(),
+            template_name: format!("cma-template-{prefix}"),
+            template_uid: "fixture-template-uid".into(),
+            config_sha256: plan.config_sha256,
+        },
+        runtime_generation: provision.generation,
+    };
+    let name = super::super::pool::create_rollback_test_claim_name(
+        &config.deployment,
+        &allocation.sandbox_id,
+        allocation.runtime_generation,
+    )
+    .unwrap();
+    let post = AllocationPost {
+        allocation: allocation.clone(),
+        scope: client.scope.clone(),
+        namespace: config.namespace,
+        resource: AllocationResource::Claim,
+        name,
+        request_digest: "a".repeat(64),
+    };
+    let journal = Arc::new(Journal::default());
+    assert!(
+        with_allocation_dispatch(allocation.clone(), journal.clone(), client.create(&request))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Send
+    );
+    journal.closed.store(true, SeqCst);
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Closed
+    );
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "successor".into(),
+        owner_epoch: 2,
+        write_fence: 2,
+        action_key: "fence-fixture".into(),
+        original_runtime: None,
+        native_claim: Some(Box::new(CreateAllocationClaim {
+            request: target,
+            recorded: None,
+        })),
+    };
+    assert!(client
+        .finalize_create_allocation(&rollback, journal.as_ref())
+        .await
+        .unwrap()
+        .is_none());
+
+    journal.refuse_post(&post).await.unwrap();
+    let proof = client
+        .finalize_create_allocation(&rollback, journal.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(proof.matches(&rollback));
+    assert!(proof.controller().is_none());
+    assert!(proof.claim().is_none());
+    assert_eq!(proof.claim_list_version(), Some("13"));
+    assert_eq!(proof.claim_compute_inventory(), Some(("11", "12")));
+    let calls = provider.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|method| **method == Method::POST)
+            .count(),
+        1
+    );
+    assert!(!calls.contains(&Method::DELETE));
 }

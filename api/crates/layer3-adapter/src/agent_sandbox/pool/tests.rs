@@ -3,7 +3,7 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub(super) fn spec() -> NativePoolSpec {
+pub(in crate::agent_sandbox) fn spec() -> NativePoolSpec {
     NativePoolSpec {
         cold_canary: false,
         image: crate::RuntimeImage {

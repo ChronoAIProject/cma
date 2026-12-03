@@ -389,3 +389,8 @@ mod home_inventory_tests;
 
 #[cfg(test)]
 mod cleanup_inventory_tests;
+
+#[cfg(test)]
+pub(super) use home_origin::claim_name as create_rollback_test_claim_name;
+#[cfg(test)]
+pub(super) use tests::spec as create_rollback_test_pool_spec;
