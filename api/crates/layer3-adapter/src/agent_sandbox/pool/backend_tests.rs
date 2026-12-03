@@ -16,6 +16,7 @@ mod assignment_cache;
 struct Transport {
     state: Arc<Mutex<State>>,
     binds: Mutex<Vec<RuntimeHandle>>,
+    native_digests: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -28,6 +29,18 @@ impl HostedControlTransport for Transport {
         );
         self.binds.lock().unwrap().push(handle.clone());
         Ok(())
+    }
+    async fn bind_native_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox: &str,
+        request_sha256: &str,
+    ) -> Result<()> {
+        self.native_digests
+            .lock()
+            .unwrap()
+            .push(request_sha256.into());
+        self.bind_runtime(handle, sandbox).await
     }
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no control before assignment");
@@ -62,6 +75,7 @@ async fn production_backend_assigns_original_warm_pod_before_binding_and_replays
     let transport = Arc::new(Transport {
         state: fixture.state.clone(),
         binds: Mutex::new(vec![]),
+        native_digests: Mutex::new(vec![]),
     });
     let backend = || AgentSandboxBackend::new(client(&fixture, true), transport.clone());
     let result = tokio::time::timeout(

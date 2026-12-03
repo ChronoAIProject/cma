@@ -30,18 +30,34 @@ mod adoption_routing;
 #[path = "backend_owner_reopen_tests.rs"]
 mod owner_reopen;
 
+#[path = "backend_native_keyless_tests.rs"]
+mod native_keyless;
+
 struct StatusTransport {
     state: Arc<Mutex<State>>,
     client: AgentSandboxClient,
     calls: AtomicUsize,
     replace_volume: AtomicBool,
     after_status: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    native_digests: Mutex<Vec<String>>,
 }
 #[async_trait::async_trait]
 impl HostedControlTransport for StatusTransport {
     async fn bind_runtime(&self, _: &RuntimeHandle, sandbox: &str) -> Result<()> {
         assert_eq!(sandbox, "sbx_one");
         Ok(())
+    }
+    async fn bind_native_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox: &str,
+        request_sha256: &str,
+    ) -> Result<()> {
+        self.native_digests
+            .lock()
+            .unwrap()
+            .push(request_sha256.into());
+        self.bind_runtime(handle, sandbox).await
     }
     async fn exchange(
         &self,
@@ -108,64 +124,13 @@ async fn inspection_fixture_with_home_authority(
 ) -> InspectionFixture {
     let bound = bound(explicit_policy).await;
     let home = adopted(&bound.fixture, &bound.claim).await;
-    let transport = Arc::new(StatusTransport {
-        state: bound.fixture.state.clone(),
-        client: client(&bound.fixture, false),
-        calls: AtomicUsize::new(0),
-        replace_volume: AtomicBool::new(false),
-        after_status: Mutex::new(None),
-    });
-    let backend = Arc::new(AgentSandboxBackend::new(
-        client(&bound.fixture, false),
-        transport.clone(),
-    ));
+    let (adapter, backend, transport, spec) =
+        native_keyless::status_stack(&bound.fixture, &home, authority);
     assert_eq!(
         backend.provision(bound.request.clone()).await.unwrap(),
         bound.runtime
     );
-    let config = super::super::super::tests::spec();
-    let adapter = CodexAdapter::new(
-        backend.clone(),
-        CodexSandboxSpec {
-            deployment: HostedDeployment {
-                image: config.image.clone(),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    )
-    .with_home_volumes(Arc::new(
-        crate::RoutedHomeVolumes::new(
-            None,
-            Some((
-                Arc::new(
-                    NativeHomeVolumes::new(
-                        bound.fixture.kubernetes.clone(),
-                        bound.fixture.client.config.clone(),
-                        authority,
-                    )
-                    .unwrap(),
-                ),
-                home.request.policy.clone(),
-            )),
-        )
-        .unwrap(),
-    ));
-    let adoption = RuntimeAdoptionRequest::new(
-        1,
-        bound.runtime.clone(),
-        SandboxSpec {
-            sandbox_id: home.request.sandbox_id.clone(),
-            runtime_image: Some(config.image.uri),
-            created_by: Some("cma-test".into()),
-            home_volume: Some(Box::new(home.clone())),
-            capacity: SandboxCapacity {
-                cpu_millis: config.cpu_millis,
-                memory_mib: config.memory_mib,
-            },
-            ..Default::default()
-        },
-    );
+    let adoption = RuntimeAdoptionRequest::new(1, bound.runtime.clone(), spec);
     bound.fixture.state.lock().unwrap().calls.clear();
     InspectionFixture {
         bound,

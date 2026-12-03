@@ -140,9 +140,9 @@ super::adapter::native_hosted_backend! {
     }
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
         let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let handle = match self.client.provision_pool_runtime(&request).await? {
-            Some(handle) => handle,
-            None => self.client.create(&request).await?,
+        let (handle, request) = match self.client.provision_native_pool(&request).await? {
+            Some(admitted) => admitted,
+            None => (self.client.create(&request).await?, request),
         };
         timing.completed("runtime_admission");
         self.bind(&handle, &request).await?;
@@ -158,9 +158,9 @@ super::adapter::native_hosted_backend! {
             return self.provision(request).await;
         }
         let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let handle = self
+        let (handle, request) = self
             .client
-            .provision_pool_runtime_with_home(&request, home)
+            .provision_native_pool_with_home(request, home)
             .await?;
         timing.completed("runtime_admission");
         self.bind(&handle, &request).await?;
