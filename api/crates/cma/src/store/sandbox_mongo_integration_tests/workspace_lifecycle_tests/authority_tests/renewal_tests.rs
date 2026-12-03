@@ -1,3 +1,4 @@
+use super::floor_tests::{claim_work, read_claimed_workspace, seed_ordinary_work};
 use super::*;
 
 #[derive(Clone)]
@@ -7,6 +8,13 @@ enum Claim {
 }
 
 impl Claim {
+    async fn read_with_custody(store: &MongoSandboxStore, kind: Kind) -> Self {
+        match kind {
+            Kind::Sandbox => Self::read(store, kind).await,
+            Kind::Workspace => Self::Workspace(Box::new(read_claimed_workspace(store, kind).await)),
+        }
+    }
+
     async fn read(store: &MongoSandboxStore, kind: Kind) -> Self {
         match kind {
             Kind::Sandbox => Self::Sandbox(Box::new(
@@ -130,27 +138,27 @@ async fn expired_original_cannot_renew_before_or_after_takeover() {
     let (client, name) = database("work_expired_renewal").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
-    seed(&first).await;
+    seed_ordinary_work(&first).await;
     let mut claims = Vec::new();
     for kind in [Kind::Sandbox, Kind::Workspace] {
-        kind.claim(&first, "original", at(0), at(3))
+        claim_work(kind, &first, "original", at(0), at(3))
             .await
             .unwrap()
             .unwrap();
-        claims.push((kind, Claim::read(&first, kind).await));
+        claims.push((kind, Claim::read_with_custody(&first, kind).await));
     }
-    tokio::time::sleep(Duration::from_millis(3200)).await;
+    tokio::time::sleep(ActiveOpLease::LEASE_DURATION + Duration::from_millis(200)).await;
     for (kind, old) in claims {
         let expired = kind.row(&first).await;
         assert!(old.renew(&first, &at(15)).await.is_none());
         assert_eq!(kind.row(&first).await, expired);
         assert_eq!(
-            kind.claim(&second, "successor", at(0), at(10))
+            claim_work(kind, &second, "successor", at(0), at(10))
                 .await
                 .unwrap(),
             Some(2)
         );
-        let successor = Claim::read(&second, kind).await;
+        let successor = Claim::read_with_custody(&second, kind).await;
         let held = kind.row(&second).await;
         assert!(old.renew(&first, &at(15)).await.is_none());
         assert_eq!(kind.row(&second).await, held);
@@ -171,13 +179,13 @@ async fn delayed_renewal_cannot_extend_past_its_requested_deadline() {
     options.app_name = Some(app.clone());
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    seed(&store).await;
+    seed_ordinary_work(&store).await;
     for kind in [Kind::Sandbox, Kind::Workspace] {
-        kind.claim(&store, "original", at(0), at(10))
+        claim_work(kind, &store, "original", at(0), at(10))
             .await
             .unwrap()
             .unwrap();
-        let original = Claim::read(&store, kind).await;
+        let original = Claim::read_with_custody(&store, kind).await;
         let before = kind.row(&store).await;
         admin
             .database("admin")

@@ -9,6 +9,44 @@ async fn seed_ordinary_sandbox(store: &MongoSandboxStore) -> Sandbox {
     parent
 }
 
+pub(super) async fn seed_ordinary_work(store: &MongoSandboxStore) {
+    let parent = seed_ordinary_sandbox(store).await;
+    seed_workspace(store, &parent).await;
+}
+
+pub(super) async fn claim_work(
+    kind: Kind,
+    store: &MongoSandboxStore,
+    holder: &str,
+    now: String,
+    until: String,
+) -> Result<Option<u64>, SandboxStoreError> {
+    match kind {
+        Kind::Sandbox => store
+            .claim_sandbox_work(&SandboxId(kind.id().into()), holder, now, until)
+            .await
+            .map(|row| row.map(|row| row.work.lease.unwrap().fence)),
+        Kind::Workspace => kind.claim(store, holder, now, until).await,
+    }
+}
+
+pub(super) async fn read_claimed_workspace(store: &MongoSandboxStore, kind: Kind) -> Workspace {
+    let mut row = store
+        .get_workspace(&WorkspaceId(kind.id().into()))
+        .await
+        .unwrap()
+        .unwrap();
+    // The aggregate reader omits numbered custody. Retain the persisted
+    // operation when exercising the numbered renewal path.
+    let stored = kind.row(store).await;
+    let operation =
+        mongodb::bson::deserialize_from_document(stored.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    row.hydrate_operation_lease(Some(operation));
+    store.workspace_operation(&row).await.unwrap();
+    row
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_refuses_missing_downgraded_or_malformed_retained_floor() {
@@ -60,10 +98,10 @@ async fn short_claims_cap_server_expiry_and_retain_writer_floor_after_switch_off
         .unwrap()
         .with_renewable_work(true);
     let off = peer(&name).await;
-    seed(&enabled).await;
+    seed_ordinary_work(&enabled).await;
     for kind in [Kind::Sandbox, Kind::Workspace] {
         // An ahead clock cannot stretch the server's takeover bound.
-        kind.claim(&enabled, "original", at(3600), at(3615))
+        claim_work(kind, &enabled, "original", at(3600), at(3615))
             .await
             .unwrap()
             .unwrap();
@@ -104,7 +142,10 @@ async fn short_claims_cap_server_expiry_and_retain_writer_floor_after_switch_off
             "work_ready_at":at(-1),"record.work.ready_at":at(-1)},
         )
         .await;
-        kind.claim(&off, "compatible-off-successor", at(0), at(1860))
+        if matches!(kind, Kind::Workspace) {
+            kind.expire(&off).await;
+        }
+        claim_work(kind, &off, "compatible-off-successor", at(0), at(1860))
             .await
             .unwrap()
             .unwrap();
@@ -126,11 +167,7 @@ async fn short_claims_cap_server_expiry_and_retain_writer_floor_after_switch_off
                 off.renew_sandbox_work(&row, &at(0), &at(1860)).await
             }
             Kind::Workspace => {
-                let row = off
-                    .get_workspace(&WorkspaceId(kind.id().into()))
-                    .await
-                    .unwrap()
-                    .unwrap();
+                let row = read_claimed_workspace(&off, kind).await;
                 off.renew_workspace_work(&row, &at(0), &at(1860)).await
             }
         }
