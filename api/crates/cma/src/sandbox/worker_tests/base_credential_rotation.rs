@@ -122,6 +122,11 @@ pub(super) async fn admit_numbered_create(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
+    assert_expiring_create_rolls_back(false).await;
+    assert_expiring_create_rolls_back(true).await;
+}
+
+async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     use crate::sandbox::credential::SandboxCredentialCustody;
     use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
     use crate::sandbox::worker::fenced_timeout::{
@@ -179,15 +184,17 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
         HomeVolumeScope::from_authority("kubernetes-pvc-v1", &["fixture", "cma-test", "test"])
             .unwrap(),
     );
-    home.bind(HomeVolumeReceipt {
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "fixture-generation".into(),
-        native_authority: None,
-    })
-    .unwrap();
-    let attachment = home.attachment().unwrap();
+    if !hold_claim {
+        home.bind(HomeVolumeReceipt {
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "fixture-generation".into(),
+            native_authority: None,
+        })
+        .unwrap();
+    }
+    let attachment = home.attachment();
     parent.lifecycle.home = Some(Box::new(home));
     let revision = parent.revision;
     parent.revision += 1;
@@ -199,6 +206,21 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
         TransitionOutcome::Applied,
     );
     let provider = expiry_provider::Provider::new(&store, &ctx, &parent, attachment).await;
+    let claim_request = if hold_claim {
+        let home = parent.lifecycle.home.as_mut().unwrap();
+        let request = provider
+            .native_claim_request(&home.request, ctx.runtime_generation)
+            .await;
+        home.native_pool = Some(Box::new(layer2_core::sandbox::SandboxNativePool {
+            request: request.clone(),
+            claim: None,
+            cleanup: None,
+            cleaned: false,
+        }));
+        Some(request)
+    } else {
+        None
+    };
     parent.runtime = Some(RuntimeBinding {
         boot_id: Some("a".repeat(32)),
         runtime_id: provider.handle.0.clone(),
@@ -286,6 +308,11 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
             harness.policy.clone(),
         ),
     );
+    let held_claim = if let Some(request) = claim_request {
+        Some(provider.start_held_claim(&store, &ctx, request).await)
+    } else {
+        None
+    };
     let clock = || mongodb::bson::DateTime::now().timestamp_millis();
     let outcome = FencedTimeoutGuard::new(&store.sandbox_phases("provisioning"), &clock)
         .run(
@@ -360,6 +387,40 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
     }
     provider.assert_surviving_pod_and_one_delete();
     provider.remove_owned_pod();
+    if let Some(held_claim) = held_claim {
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store.get_sandbox(&id).await.unwrap().unwrap().status,
+            SandboxStatus::Provisioning
+        );
+        let pending = row.find_one(filter.clone()).await.unwrap().unwrap();
+        assert!(!pending.contains_key("op_terminal_result"));
+        let posts = pending.get_document("op_create_provider_posts").unwrap();
+        assert!(posts
+            .get_document("sandbox")
+            .unwrap()
+            .contains_key("object"));
+        let claim = posts.get_document("claim").unwrap();
+        assert!(!claim.contains_key("object"));
+        assert!(!claim.contains_key("refused"));
+
+        held_claim.finish().await;
+        let settled = row.find_one(filter.clone()).await.unwrap().unwrap();
+        assert!(settled
+            .get_document("op_create_provider_posts")
+            .unwrap()
+            .get_document("claim")
+            .unwrap()
+            .get_bool("refused")
+            .unwrap());
+        provider.assert_one_claim_post();
+    }
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &routing)

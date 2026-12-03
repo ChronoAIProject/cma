@@ -33,6 +33,7 @@ pub(in crate::sandbox::worker_tests) struct ApiState {
     pub assignments: Vec<RuntimeBootstrapRequest>,
     pub assignment_boundaries: Vec<usize>,
     pub before_delete: Option<DeleteCheck>,
+    pub before_refused_claim: Option<DeleteCheck>,
     pub lose_member_delete: bool,
     version: u64,
 }
@@ -79,6 +80,27 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
     } else {
         serde_json::from_slice(&bytes).unwrap()
     };
+    let path = parts.uri.path();
+    if parts.method == "POST" && path.ends_with("/sandboxclaims") {
+        let hold = {
+            let mut state = state.lock().unwrap();
+            let hold = state.before_refused_claim.as_ref().map(|f| f());
+            if hold.is_some() {
+                state.calls.push((parts.method.to_string(), path.into()));
+            }
+            hold
+        };
+        if let Some(hold) = hold {
+            assert!(body["metadata"]["annotations"]["cma/create-allocation-dispatch"].is_string());
+            hold.await;
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                    "reason":"Invalid","message":"fixture Claim rejection","code":422})),
+            )
+                .into_response();
+        }
+    }
     if parts.method == "DELETE" {
         let check = state.lock().unwrap().before_delete.as_ref().map(|f| f());
         if let Some(check) = check {
@@ -86,7 +108,6 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
         }
     }
     let mut state = state.lock().unwrap();
-    let path = parts.uri.path();
     state.calls.push((parts.method.to_string(), path.into()));
     let missing = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404});
     let (code, value) = match parts.method.as_str() {

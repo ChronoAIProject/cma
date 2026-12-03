@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer3_adapter::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
+use layer3_adapter::agent_sandbox::{
+    AgentSandboxClient, AgentSandboxConfig, NativePoolClaim, NativePoolClaimRequest,
+    NativePoolControl, NativePoolSpec,
+};
 use layer3_adapter::create_allocation::with_allocation_dispatch;
 use layer3_adapter::hosted::{
     AgentSandboxBackend, HostedControlTransport, HostedDeployment, HostedMutation,
@@ -11,8 +14,9 @@ use layer3_adapter::hosted::{
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
-use layer3_adapter::{HomeVolumeAttachment, RuntimeProvisionRequest};
+use layer3_adapter::{HomeVolumeAttachment, HomeVolumeRequest, RuntimeProvisionRequest};
 use serde_json::json;
+use tokio::sync::Notify;
 
 use super::super::native_suspension_tests::{
     api::{Api, ApiState},
@@ -27,7 +31,10 @@ use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::SandboxReceiverCustody;
-use crate::store::MongoSandboxStore;
+use crate::store::{
+    native_pool_admission::{MongoNativePoolAdmission, COLD_CREATE_LEASE},
+    MongoSandboxStore,
+};
 
 const SANDBOXES: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
 const POD: &str = "/api/v1/namespaces/cma-test/pods/expiry-fixture-pod";
@@ -47,7 +54,7 @@ impl Provider {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: &Sandbox,
-        attachment: HomeVolumeAttachment,
+        attachment: Option<HomeVolumeAttachment>,
     ) -> Self {
         let api = Api::new().await;
         let client = AgentSandboxClient::new(
@@ -68,22 +75,24 @@ impl Provider {
             "fixture",
         )
         .unwrap();
-        let home = &attachment.request;
-        let receipt = &attachment.receipt;
-        api.state.lock().unwrap().rows.insert(
-            format!(
-                "/api/v1/namespaces/cma-test/persistentvolumeclaims/{}",
-                receipt.storage_reference
-            ),
-            json!({"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{
-                "namespace":"cma-test","name":receipt.storage_reference,"uid":receipt.storage_generation,
-                "labels":{"cma/home-managed-by":"test"},
-                "annotations":{
-                    "cma/home-allocation":serde_json::to_string(home).unwrap(),
-                    "cma/home-request-sha256":home.computed_sha256()
-                }
-            }}),
-        );
+        if let Some(attachment) = &attachment {
+            let home = &attachment.request;
+            let receipt = &attachment.receipt;
+            api.state.lock().unwrap().rows.insert(
+                format!(
+                    "/api/v1/namespaces/cma-test/persistentvolumeclaims/{}",
+                    receipt.storage_reference
+                ),
+                json!({"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{
+                    "namespace":"cma-test","name":receipt.storage_reference,"uid":receipt.storage_generation,
+                    "labels":{"cma/home-managed-by":"test"},
+                    "annotations":{
+                        "cma/home-allocation":serde_json::to_string(home).unwrap(),
+                        "cma/home-request-sha256":home.computed_sha256()
+                    }
+                }}),
+            );
+        }
         let image = runtime_image();
         let mut deployment = HostedDeployment::default();
         deployment.image.uri = image.clone();
@@ -123,18 +132,20 @@ impl Provider {
             original: handle.clone(),
             provider: api.state.clone(),
         });
-        let adapter = Arc::new(
-            CodexAdapter::with_backend(
-                AgentSandboxBackend::new(client.clone(), transport.clone()),
-                CodexSandboxSpec {
-                    deployment,
-                    ..Default::default()
-                },
-            )
-            .with_home_volumes(Arc::new(
+        let adapter = CodexAdapter::with_backend(
+            AgentSandboxBackend::new(client.clone(), transport.clone()),
+            CodexSandboxSpec {
+                deployment,
+                ..Default::default()
+            },
+        );
+        let adapter = match attachment {
+            Some(attachment) => adapter.with_home_volumes(Arc::new(
                 super::super::funding_tests::mongo::FundingHome(attachment),
             )),
-        );
+            None => adapter,
+        };
+        let adapter = Arc::new(adapter);
         Self {
             api,
             client,
@@ -144,6 +155,95 @@ impl Provider {
             image,
             adapter,
         }
+    }
+
+    pub(super) async fn native_claim_request(
+        &self,
+        home: &HomeVolumeRequest,
+        generation: u64,
+    ) -> NativePoolClaimRequest {
+        let pool = self
+            .client
+            .warm_pools()
+            .configure(
+                &NativePoolSpec {
+                    cold_canary: false,
+                    image: layer3_adapter::RuntimeImage {
+                        uri: self.image.clone(),
+                        labels: [
+                            (
+                                layer3_adapter::RUNTIME_CONTRACT_LABEL.into(),
+                                layer3_adapter::RUNTIME_CONTRACT_VERSION.into(),
+                            ),
+                            (
+                                layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+                                "1".into(),
+                            ),
+                        ]
+                        .into(),
+                    },
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    home: home.policy.clone(),
+                },
+                0,
+            )
+            .await
+            .unwrap()
+            .binding;
+        NativePoolClaimRequest {
+            pool,
+            home: home.clone(),
+            runtime_generation: generation,
+        }
+    }
+
+    pub(super) async fn start_held_claim(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        request: NativePoolClaimRequest,
+    ) -> HeldClaim {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        self.api.state.lock().unwrap().before_refused_claim = Some(Box::new({
+            let entered = entered.clone();
+            let release = release.clone();
+            move || {
+                let entered = entered.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    entered.notify_one();
+                    release.notified().await;
+                })
+            }
+        }));
+        let admission =
+            MongoNativePoolAdmission::for_sandbox_store(store, "fixture", "cma-test", "test")
+                .unwrap();
+        let client = self
+            .client
+            .clone()
+            .with_native_pool_admission(Arc::new(admission));
+        let (allocation, journal) = store.create_allocation_journal(ctx).unwrap();
+        let ctx = ctx.clone();
+        let mut task = tokio::spawn(COLD_CREATE_LEASE.scope(ctx, async move {
+            let key = allocation.allocation_id.clone();
+            with_allocation_dispatch(
+                allocation,
+                journal,
+                NativePoolControl::claim_named(client.warm_pools(), &request, &key),
+            )
+            .await
+        }));
+        tokio::select! {
+            biased;
+            finished = &mut task => panic!("Claim finished before its provider barrier: {finished:?}"),
+            result = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => {
+                result.expect("Claim POST did not reach its provider barrier");
+            }
+        }
+        HeldClaim { release, task }
     }
 
     pub(super) async fn assert_late_create_closed(
@@ -219,6 +319,22 @@ impl Provider {
         (worker, dispatch)
     }
 
+    pub(super) fn assert_one_claim_post(&self) {
+        let state = self.api.state.lock().unwrap();
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .filter(|(method, path)| method == "POST" && path.ends_with("/sandboxclaims"))
+                .count(),
+            1
+        );
+        assert!(state
+            .rows
+            .keys()
+            .all(|path| !path.contains("/sandboxclaims/")));
+    }
+
     pub(super) fn assert_no_bootstrap_or_credential_delivery(&self) {
         assert_eq!(self.transport.bootstrap.load(Ordering::Relaxed), 0);
         assert_eq!(self.transport.credentials.load(Ordering::Relaxed), 0);
@@ -252,6 +368,21 @@ impl Provider {
                 .count(),
             1
         );
+    }
+}
+
+pub(super) struct HeldClaim {
+    release: Arc<Notify>,
+    task: tokio::task::JoinHandle<layer3_adapter::Result<NativePoolClaim>>,
+}
+
+impl HeldClaim {
+    pub(super) async fn finish(self) {
+        self.release.notify_one();
+        assert!(matches!(
+            self.task.await.unwrap(),
+            Err(layer3_adapter::AdapterError::Rejected(_))
+        ));
     }
 }
 
