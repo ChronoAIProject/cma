@@ -97,16 +97,21 @@ it('renders a lazy panel only once it is first opened, then keeps it', () => {
 
 it('reveals the selected tab on external selection, keyboard navigation, and narrow resize', async () => {
   const user = userEvent.setup();
-  const observers: ResizeObserverCallback[] = [];
+  const resizeCallbacks = new Set<() => void>();
+  const nextFrame = () =>
+    act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   vi.stubGlobal(
     'ResizeObserver',
-    class {
-      constructor(callback: ResizeObserverCallback) {
-        observers.push(callback);
+    class implements ResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      private readonly deliver = () => this.callback([], this);
+      observe() {
+        resizeCallbacks.add(this.deliver);
       }
-      observe() {}
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        resizeCallbacks.delete(this.deliver);
+      }
     },
   );
   const layout = stubHorizontalStripLayout({
@@ -132,6 +137,15 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
       <SandboxTabs label="Sandbox sections" selected="overview" onSelect={onSelect} tabs={tabs} />,
     );
     const list = screen.getByRole('tablist', { name: 'Sandbox sections' });
+    // React Aria assigns scrollLeft directly in tests. The browser clamps the
+    // assignment to the strip's scroll range, while jsdom stores it as given.
+    let scrollLeft = list.scrollLeft;
+    Object.defineProperty(list, 'scrollLeft', {
+      get: () => scrollLeft,
+      set: (value: number) => {
+        scrollLeft = Math.max(0, Math.min(value, list.scrollWidth - list.clientWidth));
+      },
+    });
     const activity = screen.getByRole('tab', { name: 'Activity' });
     const overview = screen.getByRole('tab', { name: 'Overview' });
     expect(list.scrollLeft).toBe(0);
@@ -158,6 +172,7 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     rerender(
       <SandboxTabs label="Sandbox sections" selected="overview" onSelect={onSelect} tabs={tabs} />,
     );
+    await nextFrame();
     expect(list.scrollLeft).toBe(0);
     expect(overview.getBoundingClientRect().left).toBeGreaterThanOrEqual(
       list.getBoundingClientRect().left,
@@ -170,19 +185,20 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     rerender(
       <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
     );
+    await nextFrame();
     expect(list.scrollLeft).toBe(39);
 
     // Widening then narrowing via ResizeObserver keeps the selected tab revealed.
     layout.setClientWidth(500);
     list.scrollLeft = 0;
     act(() => {
-      for (const callback of observers) callback([], {} as ResizeObserver);
+      for (const callback of resizeCallbacks) callback();
     });
     expect(list.scrollLeft).toBe(0);
 
     layout.setClientWidth(333);
     act(() => {
-      for (const callback of observers) callback([], {} as ResizeObserver);
+      for (const callback of resizeCallbacks) callback();
     });
     expect(list.scrollLeft).toBe(39);
   } finally {
