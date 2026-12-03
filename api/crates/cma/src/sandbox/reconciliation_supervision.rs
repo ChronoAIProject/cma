@@ -1,5 +1,7 @@
 //! Keep runtime-recovery scheduling observable while one owned batch runs.
 use super::SandboxReconciler;
+use crate::background::BackgroundWork;
+use layer2_core::sandbox::store::SandboxStoreError;
 use std::{sync::Arc, time::Duration, time::SystemTime};
 use tokio::{
     sync::watch,
@@ -11,13 +13,28 @@ const RECONCILIATION_INTERVAL: Duration = Duration::from_secs(15);
 const SCHEDULING_INTERVAL: Duration = Duration::from_secs(1);
 const STARTUP_PLACEMENT_WINDOW: Duration = Duration::from_secs(10);
 
+#[derive(Default)]
+struct StartupAdmission {
+    reservation: Option<BackgroundWork>,
+}
+
+enum BatchOutcome {
+    Finished(Result<Option<bool>, SandboxStoreError>),
+    StartupPlacementLost,
+}
+
 impl SandboxReconciler {
     pub(crate) fn spawn_supervised(
         mut self,
         shutdown: watch::Receiver<bool>,
         activity: crate::worker_supervision::Activity,
     ) -> JoinHandle<()> {
-        let startup_work = self.startup_work.take();
+        let startup_work = self
+            .startup_work
+            .take()
+            .map(|reservation| StartupAdmission {
+                reservation: Some(reservation),
+            });
         let startup_deadline = Instant::now() + STARTUP_PLACEMENT_WINDOW;
         crate::worker_supervision::spawn(
             (Arc::new(self), JoinSet::new(), startup_work),
@@ -45,8 +62,11 @@ impl SandboxReconciler {
                         if *shutdown.borrow() {
                             break;
                         }
-                        if Instant::now() >= startup_deadline {
-                            drop(startup_work.take());
+                        if let Some(startup) = startup_work
+                            .as_mut()
+                            .filter(|_| Instant::now() >= startup_deadline)
+                        {
+                            drop(startup.reservation.take());
                         }
                         // An unplaced member cannot start a reconciliation batch.
                         // Recheck on the supervision tick while startup admission is held.
@@ -59,8 +79,12 @@ impl SandboxReconciler {
                             }
                             result = tasks.join_next(), if !tasks.is_empty() => {
                                 let outcome = match result {
-                                    Some(Ok(Ok(_))) => "ok",
-                                    Some(Ok(Err(error))) => {
+                                    Some(Ok(BatchOutcome::StartupPlacementLost)) => {
+                                        *startup_work = Some(StartupAdmission::default());
+                                        continue;
+                                    }
+                                    Some(Ok(BatchOutcome::Finished(Ok(_)))) => "ok",
+                                    Some(Ok(BatchOutcome::Finished(Err(error)))) => {
                                         tracing::error!(%error, "sandbox runtime reconciliation failed");
                                         "error"
                                     }
@@ -83,30 +107,25 @@ impl SandboxReconciler {
                                 }
                             }, if !waiting_for_placement && (!reconciler.resume_background || tasks.is_empty()) => {
                                 if tasks.is_empty() {
-                                    // Bind a fresh view to the initial attempt before spending its slot.
-                                    let startup_placement = startup_work.as_ref()
-                                        .and_then(|_| reconciler.current_placement());
                                     if startup_work.is_some() {
-                                        if reconciler.routing.is_some() && startup_placement.is_none() {
-                                            continue;
-                                        }
                                         batches.reset();
                                     }
                                     let reconciler = Arc::clone(reconciler);
                                     let activity = activity.clone();
                                     let child_shutdown = shutdown.clone();
-                                    // The owned child returns the reservation when
-                                    // its one attempt ends, even after supervisor restart.
-                                    let work = startup_work.take()
-                                        .unwrap_or_else(|| reconciler.background_work.clone());
+                                    let startup = startup_work.take();
                                     tasks.spawn(async move {
                                         let _phase = activity.reconciliation();
                                         // The owned child runs outside the cancellable wait.
                                         // Busy/yield/backoff timing comes from BackgroundWork;
                                         // shutdown still drains its bounded durable operation.
-                                        work.run_resumable(|| {
-                                            reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, startup_placement)
-                                        }).await
+                                        if let Some(startup) = startup {
+                                            reconciler.run_first_batch(startup, child_shutdown).await
+                                        } else {
+                                            BatchOutcome::Finished(reconciler.background_work.run_resumable(|| {
+                                                reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, None)
+                                            }).await)
+                                        }
                                     });
                                 }
                             }
@@ -123,5 +142,49 @@ impl SandboxReconciler {
                 })
             },
         )
+    }
+
+    async fn run_first_batch(
+        &self,
+        startup: StartupAdmission,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> BatchOutcome {
+        if *shutdown.borrow() {
+            return BatchOutcome::Finished(Ok(None));
+        }
+        let (work, permit) = match startup.reservation {
+            Some(work) => (work, None),
+            None => {
+                let permit = tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => return BatchOutcome::Finished(Ok(None)),
+                    _ = self.wait_for_placement_loss(), if self.routing.is_some() => {
+                        return BatchOutcome::StartupPlacementLost;
+                    }
+                    permit = self.background_work.acquire_startup_permit() => permit,
+                };
+                (self.background_work.clone(), Some(permit))
+            }
+        };
+        let placement = self.current_placement();
+        if self.routing.is_some() && placement.is_none() {
+            return BatchOutcome::StartupPlacementLost;
+        }
+        let run = || self.run_due_supervised(SystemTime::now(), &shutdown, placement);
+        BatchOutcome::Finished(match permit {
+            Some(permit) => work.run_resumable_with_permit(permit, run).await,
+            None => work.run_resumable(run).await,
+        })
+    }
+
+    async fn wait_for_placement_loss(&self) {
+        let mut checks = tokio::time::interval(SCHEDULING_INTERVAL);
+        checks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            checks.tick().await;
+            if self.current_placement().is_none() {
+                return;
+            }
+        }
     }
 }

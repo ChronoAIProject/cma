@@ -168,15 +168,16 @@ async fn expired_startup_placement_cannot_renew_the_global_claim() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn unplaced_worker_returns_unused_startup_slot_at_deadline() {
+async fn late_startup_placement_queues_once_on_the_shared_semaphore() {
     let (store, mut reconciler) = setup(1, Duration::ZERO).await;
-    let (_, routing) =
+    let (router, routing) =
         crate::agent_manager::shard_router::DispatchRouting::standalone("fixture".into());
     reconciler.routing = Some(routing);
     let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
     let (stop, scheduler) = spawn(
         reconciler
-            .with_background_work(work(shared.clone()))
+            .with_background_work(work.clone())
             .reserve_startup_attempt()
             .unwrap(),
     );
@@ -187,10 +188,54 @@ async fn unplaced_worker_returns_unused_startup_slot_at_deadline() {
         "waiting for eligible placement"
     );
 
-    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::advance(Duration::from_secs(11)).await;
     settle().await;
     assert!(store.keys("authority").is_empty());
     assert!(shared.reserve(1).is_some(), "startup slot must be returned");
+
+    let mut occupied = Vec::new();
+    for _ in 0..2 {
+        let (release, held) = tokio::sync::oneshot::channel();
+        let optional = BackgroundWork::new(
+            shared.clone(),
+            "fixture_optional",
+            Duration::from_secs(60),
+            Duration::ZERO,
+        );
+        let attempt = tokio::spawn(async move {
+            optional
+                .run(|| async {
+                    held.await.unwrap();
+                    Ok(())
+                })
+                .await
+        });
+        occupied.push((release, attempt));
+    }
+    settle().await;
+    let _foreground = shared.foreground();
+    publish_startup_placement(&router);
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        settle().await;
+        assert!(store.keys("global_claim").is_empty(), "both slots are held");
+    }
+    let (release, attempt) = occupied.pop().unwrap();
+    release.send(()).unwrap();
+    assert_eq!(attempt.await.unwrap().unwrap(), Some(()));
+    settle().await;
+    assert_eq!(store.keys("global_claim"), ["fixture"]);
+
+    tokio::time::advance(Duration::from_secs(15)).await;
+    settle().await;
+    assert_eq!(store.keys("global_claim"), ["fixture"]);
+    assert!(
+        work.next_run_at() > Instant::now(),
+        "ordinary pass was deferred"
+    );
+    let (release, attempt) = occupied.pop().unwrap();
+    release.send(()).unwrap();
+    assert_eq!(attempt.await.unwrap().unwrap(), Some(()));
     stop.send(true).unwrap();
     scheduler.await.unwrap();
 }

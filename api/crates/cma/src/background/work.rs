@@ -60,7 +60,7 @@ impl BackgroundWork {
     where
         F: Future<Output = Result<T, SandboxStoreError>>,
     {
-        self.run_with(operation, |_| true).await
+        self.run_with(operation, |_| true, None).await
     }
 
     /// `false` yields a resumable sweep without counting a completion or failure.
@@ -71,20 +71,39 @@ impl BackgroundWork {
     where
         F: Future<Output = Result<bool, SandboxStoreError>>,
     {
-        self.run_with(operation, |complete| *complete).await
+        self.run_with(operation, |complete| *complete, None).await
+    }
+
+    pub(crate) async fn acquire_startup_permit(&self) -> OwnedSemaphorePermit {
+        // Queue on the shared semaphore even if foreground work is active.
+        // Startup still consumes one of the existing slots.
+        self.budget.slots.clone().acquire_owned().await.unwrap()
+    }
+
+    pub(crate) async fn run_resumable_with_permit<F>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        operation: impl FnOnce() -> F,
+    ) -> Result<Option<bool>, SandboxStoreError>
+    where
+        F: Future<Output = Result<bool, SandboxStoreError>>,
+    {
+        self.run_with(operation, |complete| *complete, Some(permit))
+            .await
     }
 
     async fn run_with<T, F>(
         &self,
         operation: impl FnOnce() -> F,
         complete: impl FnOnce(&T) -> bool,
+        permit: Option<OwnedSemaphorePermit>,
     ) -> Result<Option<T>, SandboxStoreError>
     where
         F: Future<Output = Result<T, SandboxStoreError>>,
     {
         let next = self.progress.lock().unwrap().next;
         tokio::time::sleep_until(next).await;
-        let Some(mut attempt) = self.try_start() else {
+        let Some(mut attempt) = self.try_start(permit) else {
             return Ok(None);
         };
         // Dropping the timeout releases the operation before its budget permit.
@@ -131,7 +150,7 @@ impl BackgroundWork {
         })
     }
 
-    fn try_start(&self) -> Option<Attempt> {
+    fn try_start(&self, permit: Option<OwnedSemaphorePermit>) -> Option<Attempt> {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
         if progress.active || now < progress.next {
@@ -144,7 +163,7 @@ impl BackgroundWork {
             crate::telemetry::timestamp() - progress.pending_since.unwrap().elapsed().as_secs_f64();
         metrics::gauge!("cma_background_pending_since_timestamp_seconds", "work" => self.name)
             .set(pending);
-        let Some(permit) = self.budget.try_enter() else {
+        let Some(permit) = permit.or_else(|| self.budget.try_enter()) else {
             progress.next = now + jitter(BUSY_DELAY);
             metrics::counter!("cma_background_deferred_total", "work" => self.name).increment(1);
             tracing::info!(parent: None,
