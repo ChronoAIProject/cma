@@ -1,10 +1,15 @@
 //! Keep runtime-recovery scheduling observable while one owned batch runs.
 use super::SandboxReconciler;
 use std::{sync::Arc, time::Duration, time::SystemTime};
-use tokio::{sync::watch, task::JoinHandle, task::JoinSet, time::MissedTickBehavior};
+use tokio::{
+    sync::watch,
+    task::{JoinHandle, JoinSet},
+    time::{Instant, MissedTickBehavior},
+};
 
 const RECONCILIATION_INTERVAL: Duration = Duration::from_secs(15);
 const SCHEDULING_INTERVAL: Duration = Duration::from_secs(1);
+const STARTUP_PLACEMENT_WINDOW: Duration = Duration::from_secs(10);
 
 impl SandboxReconciler {
     pub(crate) fn spawn_supervised(
@@ -13,11 +18,12 @@ impl SandboxReconciler {
         activity: crate::worker_supervision::Activity,
     ) -> JoinHandle<()> {
         let startup_work = self.startup_work.take();
+        let startup_deadline = Instant::now() + STARTUP_PLACEMENT_WINDOW;
         crate::worker_supervision::spawn(
             (Arc::new(self), JoinSet::new(), startup_work),
             activity,
             shutdown,
-            |(reconciler, tasks, startup_work), activity, mut shutdown| {
+            move |(reconciler, tasks, startup_work), activity, mut shutdown| {
                 Box::pin(async move {
                     let telemetry =
                         crate::telemetry::worker::Worker::start("sandbox_reconciliation");
@@ -39,6 +45,14 @@ impl SandboxReconciler {
                         if *shutdown.borrow() {
                             break;
                         }
+                        if Instant::now() >= startup_deadline {
+                            drop(startup_work.take());
+                        }
+                        // An unplaced member cannot start a reconciliation batch.
+                        // Recheck on the supervision tick while startup admission is held.
+                        let waiting_for_placement = startup_work.is_some()
+                            && reconciler.routing.is_some()
+                            && reconciler.current_placement().is_none();
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() { break; }
@@ -65,7 +79,7 @@ impl SandboxReconciler {
                                 } else {
                                     batches.tick().await;
                                 }
-                            }, if !reconciler.resume_background || tasks.is_empty() => {
+                            }, if !waiting_for_placement && (!reconciler.resume_background || tasks.is_empty()) => {
                                 if tasks.is_empty() {
                                     let reconciler = Arc::clone(reconciler);
                                     let activity = activity.clone();

@@ -79,6 +79,34 @@ async fn startup_pass_under_contention_returns_its_slot_and_later_passes_share_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn unplaced_worker_returns_unused_startup_slot_at_deadline() {
+    let (store, mut reconciler) = setup(1, Duration::ZERO).await;
+    let (_, routing) =
+        crate::agent_manager::shard_router::DispatchRouting::standalone("fixture".into());
+    reconciler.routing = Some(routing);
+    let shared = BackgroundBudget::new();
+    let (stop, scheduler) = spawn(
+        reconciler
+            .with_background_work(work(shared.clone()))
+            .reserve_startup_attempt()
+            .unwrap(),
+    );
+    settle().await;
+    assert!(store.keys("authority").is_empty());
+    assert!(
+        shared.reserve(1).is_none(),
+        "waiting for eligible placement"
+    );
+
+    tokio::time::advance(Duration::from_secs(10)).await;
+    settle().await;
+    assert!(store.keys("authority").is_empty());
+    assert!(shared.reserve(1).is_some(), "startup slot must be returned");
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn budget_denial_resumes_at_work_deadline_while_disabled_mode_keeps_its_tick() {
     for enabled in [false, true] {
         let shared = BackgroundBudget::new();
