@@ -107,9 +107,12 @@ pub(super) fn spawn_observed(
         };
         match authority {
             Some(authority) => {
-                let _ = authority.run(recording).await;
-                if let Some(registry) = cleanup.upgrade() {
-                    registry.detach_owner(&authority.token);
+                // Normal completion already retires the exact recorder nonce.
+                // Owner-wide cleanup is reserved for lost execution authority.
+                if authority.run(recording).await.is_err() {
+                    if let Some(registry) = cleanup.upgrade() {
+                        registry.detach_owner(&authority.token);
+                    }
                 }
             }
             None => recording.await,

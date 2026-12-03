@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use layer2_core::sandbox::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
@@ -96,6 +96,7 @@ struct RegistryState {
 pub(crate) struct LiveAgentRegistry {
     ownership: OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     state: Mutex<RegistryState>,
+    verified_attachment_locks: Mutex<HashMap<AgentId, Weak<tokio::sync::Mutex<()>>>>,
     next_nonce: AtomicU64,
     loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
     #[cfg(test)]
@@ -104,6 +105,31 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
+    /// Serialize receiver replacement and publication for each Agent across workers.
+    pub(crate) async fn lock_verified_attachment(
+        &self,
+        id: &AgentId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .verified_attachment_locks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if locks.len() >= 64 {
+                locks.retain(|_, lock| lock.strong_count() > 0);
+            }
+            match locks.get(id).and_then(Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::new(tokio::sync::Mutex::new(()));
+                    locks.insert(id.clone(), Arc::downgrade(&lock));
+                    lock
+                }
+            }
+        };
+        lock.lock_owned().await
+    }
+
     #[cfg(test)]
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
         self.lock().entries.get(&target.agent_id).and_then(|entry| {
