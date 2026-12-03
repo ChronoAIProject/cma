@@ -177,6 +177,11 @@ async fn revived_setup_resolves_before_image_update_admission() {
         .confirm_open(&binding, conversation)
         .await
         .expect("the published Revive attachment must authorize confirmation");
+    let bearer = tools.setup_fixture_bearer(&agent.id, &runtime_handle).await;
+    tools
+        .authenticate_setup(&bearer)
+        .await
+        .expect("the confirmed Revive attachment must authorize discovery");
     assert_eq!(
         f.store
             .agent_access_tools
