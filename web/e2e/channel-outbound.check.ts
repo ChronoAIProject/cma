@@ -210,7 +210,11 @@ for (const width of [390, 1600]) {
         previous.getByRole('button', { name: 'Check previous delivery status' }),
       ).toBeEnabled();
       expect(calls[4]).toMatchObject({ method: 'GET', path: `${base}/original-delivery` });
-      await composer.getByLabel('Message text').fill('Synthetic separate message');
+      const firstLine = '短行甲';
+      const secondLine = 'Short B';
+      const lastParagraph = `Synthetic separate message ${'wrapped'.repeat(24)} End.`;
+      const separateMessage = `${firstLine}\n${secondLine}\n\n${lastParagraph}`;
+      await composer.getByLabel('Message text').fill(separateMessage);
       expect(calls).toHaveLength(5);
       await composer.getByRole('button', { name: 'Review message', exact: true }).click();
       await expect(
@@ -219,7 +223,41 @@ for (const width of [390, 1600]) {
       expect(calls).toHaveLength(6);
       expect(calls[5]?.key).toBeTruthy();
       expect(calls[5]?.key).not.toBe(calls[0]?.key);
-      expect(calls[5]?.body).toMatchObject({ message: { text: 'Synthetic separate message' } });
+      expect(calls[5]?.body).toMatchObject({ message: { text: separateMessage } });
+      const preview = composer.locator('p').filter({ hasText: firstLine });
+      await expect(preview).toBeVisible();
+      const layout = await preview.evaluate(
+        (element, lines) => {
+          const text = element.firstChild!;
+          const bounds = element.getBoundingClientRect();
+          const range = document.createRange();
+          const rangeAt = (start: number, end: number) => {
+            range.setStart(text, start);
+            range.setEnd(text, end);
+            return range.getBoundingClientRect();
+          };
+          const first = rangeAt(0, 1);
+          const second = rangeAt(lines.first + 1, lines.first + 2);
+          const paragraphStart = lines.first + lines.second + 3;
+          const paragraph = rangeAt(paragraphStart, paragraphStart + 1);
+          const finalCharacter = rangeAt(text.textContent!.length - 1, text.textContent!.length);
+          return {
+            explicitBreak: second.top > first.top,
+            blankLine: paragraph.top - second.top > second.top - first.top,
+            fits: element.scrollWidth <= element.clientWidth + 1,
+            endVisible:
+              finalCharacter.right <= bounds.right + 1 &&
+              finalCharacter.bottom <= bounds.bottom + 1,
+          };
+        },
+        { first: firstLine.length, second: secondLine.length },
+      );
+      expect(layout).toEqual({
+        explicitBreak: true,
+        blankLine: true,
+        fits: true,
+        endVisible: true,
+      });
       await composer.getByRole('button', { name: 'Send message', exact: true }).click();
       await expect(
         composer.getByRole('button', { name: 'New message', exact: true }),
@@ -230,7 +268,7 @@ for (const width of [390, 1600]) {
       expect(calls[6]).toMatchObject({
         method: 'POST',
         path: `${base}/separate-delivery/send`,
-        body: { text: 'Synthetic separate message' },
+        body: { text: separateMessage },
       });
       await composer.getByRole('button', { name: 'New message', exact: true }).click();
       await composer.getByLabel('Message text').fill('Synthetic expiring message');

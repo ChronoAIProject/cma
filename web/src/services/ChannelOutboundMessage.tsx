@@ -228,7 +228,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
           <p className="channel-field-hint">
             Destination: {draft?.body.route_id ?? receipt?.route_id}
           </p>
-          <p>{draft?.body.message.text}</p>
+          <p className="channel-outbound-preview">{draft?.body.message.text}</p>
           <OutboundMediaReview items={draft?.body.message.native_attachments ?? []} />
         </div>
       ) : null}
