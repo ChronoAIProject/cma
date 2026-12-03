@@ -300,7 +300,12 @@
  * stays visible while its portalled list is open.
  */
 .tree-row[data-layout='line']:not(:hover, :focus-within, [aria-selected='true']) .tree-row__age {
-  display: none;
+  /* Retain the same localized text in the accessible name when the fact is concealed. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 @media (hover: hover) and (pointer: fine) {

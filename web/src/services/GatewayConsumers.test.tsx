@@ -74,7 +74,8 @@ it('keeps same-name consumers selectable without reading internal owner IDs', as
     expect(row.textContent).not.toContain(owner);
     expect(row.textContent).not.toContain(created_at);
     expect(row.querySelector('time')).toHaveTextContent(date);
-    expect(row.querySelector('.sr-only')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).not.toHaveAttribute('aria-hidden', 'true');
     expect(row).not.toHaveAttribute('aria-label');
     for (const title of row.querySelectorAll('[title]')) {
       expect(title.getAttribute('title')).not.toContain(owner);

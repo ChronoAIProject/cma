@@ -42,9 +42,7 @@ export function GatewayRecordMeta({
     return (
       <>
         {' '}
-        <span className="sr-only">{formattedDate}</span>
-        <span className="tree-row__age" aria-hidden="true" title={`Created ${formattedDate}`}>
-          {' '}
+        <span className="tree-row__age" title={`Created ${formattedDate}`}>
           {timestamp ? <time dateTime={timestamp}>{formattedDate}</time> : formattedDate}
         </span>
       </>
