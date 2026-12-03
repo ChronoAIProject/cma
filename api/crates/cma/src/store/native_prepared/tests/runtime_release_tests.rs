@@ -4,6 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let old = plan();
     let store = store.with_managed_runtime_version(old.warm.runtime_version.clone());
     store
@@ -114,6 +115,7 @@ async fn insert_only_refill_rechecks_the_released_lane_before_inserting() {
 
     for machine in [false, true] {
         let (client, name, mut stale_replica) = database().await;
+        open_ready_fixture::install_admission_routing(&stale_replica);
         let lane = if machine {
             ReleasedLane::Machine
         } else {

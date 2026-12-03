@@ -9,6 +9,7 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
     let client = gate.client().await;
     let name = format!("cma_native_refill_{}", uuid::Uuid::new_v4().simple());
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -66,6 +67,7 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_refill_ignores_misses_replays_and_failed_admission() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let metrics = recorder.handle();
     let _recording = metrics::set_default_local_recorder(&recorder);
@@ -127,6 +129,7 @@ async fn native_prepared_hit_metrics_and_refill_cover_plain_and_machine() {
     let _recording = metrics::set_default_local_recorder(&recorder);
     for machine in [false, true] {
         let (client, name, store) = database().await;
+        open_ready_fixture::install_admission_routing(&store);
         let desired = if machine {
             super::super::machine_tests::machine_plan()
         } else {

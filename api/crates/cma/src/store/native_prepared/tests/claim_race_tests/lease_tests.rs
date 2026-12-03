@@ -129,6 +129,7 @@ async fn native_prepared_two_clients_share_target_and_fence_expired_renewal() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn native_prepared_ready_lease_fences_admission_during_retry_and_after_expiry() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)

@@ -38,6 +38,7 @@ fn created(result: SandboxAdmissionResult) -> Sandbox {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_health_completion_after_admission_is_exclusive_and_replayable() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -128,6 +129,7 @@ async fn native_prepared_health_completion_after_admission_is_exclusive_and_repl
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_busy_budget_falls_back_without_stealing_the_health_lease() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -160,6 +162,7 @@ async fn native_prepared_busy_budget_falls_back_without_stealing_the_health_leas
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_available_second_candidate_does_not_wait_for_health_lease() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 2, NOW)
@@ -195,6 +198,7 @@ async fn native_prepared_available_second_candidate_does_not_wait_for_health_lea
 async fn native_prepared_expired_stale_and_unmatched_capacity_never_waits_or_claims() {
     for case in ["stale", "expired", "target_mismatch", "disabled"] {
         let (client, name, store) = database().await;
+        open_ready_fixture::install_admission_routing(&store);
         let plan = plan();
         store
             .reconcile_native_prepared_target(Some(&plan), 1, NOW)

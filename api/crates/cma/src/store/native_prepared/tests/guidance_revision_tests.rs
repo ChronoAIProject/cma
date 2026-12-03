@@ -142,6 +142,7 @@ async fn native_prepared_guidance_revision_replaces_only_unclaimed_older_homes()
         (4, crate::agent_lifecycle::guidance::managed_v3()),
     ] {
         let (client, name, store) = database().await;
+        open_ready_fixture::install_admission_routing(&store);
         let current = plan();
         let old = historical(current.clone(), revision, prompt);
         assert_ne!(old, current);

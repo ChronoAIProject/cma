@@ -84,6 +84,7 @@ pub(crate) async fn admit_machine_for_pointer_fixture(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn health_probe_scheduling_keeps_each_classes_other_reservation_admissible() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let agent = plan();
     let machine = machine_plan();
     let store = store
@@ -229,6 +230,7 @@ async fn two_prepared_classes_have_independent_caps_and_retirement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let agent = plan();
     let machine = machine_plan();
     let store = store
@@ -272,6 +274,7 @@ async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
         .await
         .unwrap();
     let spare = ready_machine(&store).await;
+    open_ready_fixture::install_admission_routing(&reopened);
     let request = admission(&reopened, &machine, "owner", "stale-machine-claim").await;
     let SandboxAdmissionResult::Created(cold) = admit_at(&reopened, request, NOW).await.unwrap()
     else {
@@ -287,6 +290,7 @@ async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_selected_image_cannot_consume_a_managed_machine_member() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let machine = machine_plan();
     let store = store.with_machine_runtime_version(Some(machine.warm.runtime_version.clone()));
     store
