@@ -68,10 +68,13 @@ test('Web CI prepares the encoder unconditionally before recorded design contrac
   const workflow = yaml.load(
     readFileSync(new URL('../workflows/ci-web.yml', import.meta.url), 'utf8'),
   );
+  const journeys = yaml.load(
+    readFileSync(new URL('../workflows/ci-web-journeys.yml', import.meta.url), 'utf8'),
+  );
   const prepares = (step) =>
     step.run?.includes('node ../.github/scripts/install-contract-video.mjs');
   // Each browser job prepares its own encoder; every copy is unconditional.
-  for (const job of Object.values(workflow.jobs)) {
+  for (const job of Object.values({ ...workflow.jobs, ...journeys.jobs })) {
     const copies = (job.steps ?? []).filter(prepares);
     assert.ok(copies.length <= 1);
     for (const copy of copies) {
