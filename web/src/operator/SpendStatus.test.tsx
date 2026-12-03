@@ -59,6 +59,127 @@ async function check(spend: PlatformSpend) {
   return { client, user };
 }
 
+function enterObservation(observedThrough: string, units = '55') {
+  fireEvent.change(screen.getByLabelText('Observed through (RFC 3339)'), {
+    target: { value: observedThrough },
+  });
+  fireEvent.change(screen.getByLabelText('Cloud units'), { target: { value: units } });
+}
+
+it.each([
+  '2025-02-29T12:00:00Z',
+  '2026-04-31T12:00:00Z',
+  '1900-02-29T12:00:00Z',
+  '2026-13-01T12:00:00Z',
+  '2026-00-01T12:00:00Z',
+  '2026-01-32T12:00:00Z',
+  '2026-01-00T12:00:00Z',
+  '2026-11-21T24:00:00Z',
+  '2026-11-21T12:60:00Z',
+  '2026-11-21T12:00:61Z',
+  '2025-02-29T00:30:00+01:00',
+  '2026-04-31T23:30:00-02:00',
+  '2026-11-21T24:00:00+08:00',
+  '2026-11-21T12:00:00+24:00',
+  '2026-11-21T12:00:00+01:60',
+  '2026-11-21T12:00:00',
+])('rejects invalid observation timestamp %s before writing (#5882)', async (timestamp) => {
+  const { client, user } = await check(open);
+  client.admin.recordSpendObservation.mockResolvedValue(open);
+  enterObservation(timestamp);
+
+  await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+
+  expect(client.admin.recordSpendObservation).not.toHaveBeenCalled();
+  expect(screen.getByText(/Enter an RFC 3339 time/)).toBeVisible();
+  expect(screen.getByLabelText('Observed through (RFC 3339)')).toBeInvalid();
+  expect(screen.getByLabelText('Observed through (RFC 3339)')).toHaveValue(timestamp);
+  expect(screen.getByLabelText('Cloud units')).toHaveValue('55');
+});
+
+it.each([
+  '2024-02-29T23:59:59Z',
+  '2000-02-29T12:00:00Z',
+  '2026-04-30T12:00:00Z',
+  '2024-02-29T00:30:00+01:00',
+  '2024-02-29T23:30:00-02:00',
+  '2026-12-31T23:59:59.123456789-05:30',
+  '2026-11-21T12:00:00+08:00',
+  '2026-11-21T12:00:00+00:00',
+  '2026-11-21T12:00:00-00:00',
+])('records valid observation timestamp %s unchanged (#5882)', async (timestamp) => {
+  const { client, user } = await check(open);
+  client.admin.recordSpendObservation.mockResolvedValue(open);
+  enterObservation(timestamp);
+
+  await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+
+  expect(client.admin.recordSpendObservation).toHaveBeenCalledExactlyOnceWith({
+    source: 'cloud',
+    observed_through: timestamp,
+    units: 55,
+  });
+  expect(screen.getByText('Cloud observation recorded.')).toBeVisible();
+  expect(screen.getByLabelText('Observed through (RFC 3339)')).toHaveValue('');
+  expect(screen.getByLabelText('Cloud units')).toHaveValue('');
+});
+
+it.each([
+  ['', '9', /Enter an RFC 3339 time/],
+  ['2026-11-22T00:00:00Z', '4.5', /Enter a whole number of accounting units/],
+])(
+  'clears previous success when validation rejects %s / %s (#5893)',
+  async (time, units, error) => {
+    const { client, user } = await check(open);
+    client.admin.recordSpendObservation.mockResolvedValue(open);
+    enterObservation('2026-11-21T00:00:00Z');
+    await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+    expect(screen.getByText('Cloud observation recorded.')).toBeVisible();
+
+    enterObservation(time, units);
+    await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+
+    expect(screen.getByText(error)).toBeVisible();
+    expect(screen.queryByText('Cloud observation recorded.')).not.toBeInTheDocument();
+    expect(client.admin.recordSpendObservation).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Observed through (RFC 3339)')).toHaveValue(time);
+    expect(screen.getByLabelText('Cloud units')).toHaveValue(units);
+
+    enterObservation('2026-11-22T00:00:00Z', '9');
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+    expect(client.admin.recordSpendObservation).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Cloud observation recorded.')).toBeVisible();
+  },
+);
+
+it('clears previous success while the next observation is pending and after server rejection (#5893)', async () => {
+  const { client, user } = await check(open);
+  client.admin.recordSpendObservation.mockResolvedValueOnce(open);
+  enterObservation('2026-11-21T00:00:00Z');
+  await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+  expect(screen.getByText('Cloud observation recorded.')).toBeVisible();
+
+  let reject!: (error: unknown) => void;
+  client.admin.recordSpendObservation.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  enterObservation('2026-11-22T00:00:00Z', '9');
+  await user.click(screen.getByRole('button', { name: 'Record cloud observation' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Recording cloud observation…');
+  expect(screen.queryByText('Cloud observation recorded.')).not.toBeInTheDocument();
+
+  await act(async () => reject(new ApiError(422, 'Invalid', 'invalid_request')));
+  expect(screen.getByRole('alert')).toHaveTextContent('The observation was refused.');
+  expect(screen.queryByText('Cloud observation recorded.')).not.toBeInTheDocument();
+  expect(client.admin.recordSpendObservation).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText('Observed through (RFC 3339)')).toHaveValue('2026-11-22T00:00:00Z');
+  expect(screen.getByLabelText('Cloud units')).toHaveValue('9');
+});
+
 it('distinguishes metering that is not enabled from an unavailable enabled period (#4955)', async () => {
   const { client } = await check({ metering_enabled: false, settings_revision: 1 });
   const status = screen.getByRole('status');
