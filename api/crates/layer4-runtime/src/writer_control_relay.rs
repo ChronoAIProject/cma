@@ -154,8 +154,12 @@ fn runs_translated_interpreter(
     executes_only(&maps, interpreter, &translator, host)
 }
 
-/// The lowest executable file mapping is the guest program. Every other
-/// executable file mapping is that program, the translator or a trusted library.
+/// Every executable mapping is accounted for. The lowest is the guest
+/// program. Each other one is that program, the translator, a trusted library,
+/// the kernel's own code page, or unnamed anonymous memory at or above the
+/// translator's base: its code cache. Any other executable memory, including
+/// anonymous guest memory below that base, named regions and deleted or memfd
+/// files, keeps the process a writer.
 fn executes_only(
     maps: &[u8],
     interpreter: Image<'_>,
@@ -166,7 +170,7 @@ fn executes_only(
         path: &translator.path,
         identity: translator.identity,
     };
-    let mut images = mapped_images(maps).filter(|image| image.executable && image.is_file());
+    let mut images = mapped_images(maps).filter(|image| image.executable);
     let Some(first) = images.next() else {
         return Ok(false);
     };
@@ -174,10 +178,14 @@ fn executes_only(
         return Ok(false);
     }
     for image in images {
-        if !interpreter.is(&image)
-            && !own.is(&image)
-            && !host.trusted_library(&image.path, image.identity)?
-        {
+        let accounted = interpreter.is(&image)
+            || own.is(&image)
+            || image.kernel_page()
+            || (image.anonymous() && image.start >= translator.base)
+            || (image.is_file()
+                && !image.path.ends_with(b" (deleted)")
+                && host.trusted_library(&image.path, image.identity)?);
+        if !accounted {
             return Ok(false);
         }
     }
@@ -185,7 +193,8 @@ fn executes_only(
 }
 
 /// The one file-backed executable mapping in the supervisor's own maps that
-/// is neither its program, its dynamic loader nor a shared object.
+/// is neither its program, its dynamic loader nor a shared object, with the
+/// lowest address at which that file is mapped.
 fn binfmt_translator(
     maps: &[u8],
     own: FileIdentity,
@@ -207,13 +216,19 @@ fn binfmt_translator(
                 found = Some(Translator {
                     path: image.path,
                     identity: image.identity,
+                    base: 0,
                 })
             }
             Some(known) if known.path == image.path && known.identity == image.identity => {}
             Some(_) => return None,
         }
     }
-    found
+    let mut found = found?;
+    found.base = mapped_images(maps)
+        .filter(|image| image.path == found.path && image.identity == found.identity)
+        .map(|image| image.start)
+        .min()?;
+    Some(found)
 }
 
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
@@ -253,6 +268,8 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 struct Translator {
     path: Vec<u8>,
     identity: FileIdentity,
+    /// The lowest address of the translator in the supervisor's own maps.
+    base: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +311,20 @@ struct MappedImage {
 impl MappedImage {
     fn is_file(&self) -> bool {
         self.identity.inode != 0
+    }
+
+    fn unbacked(&self) -> bool {
+        self.identity.device == (0, 0) && self.identity.inode == 0
+    }
+
+    /// Unnamed anonymous memory.
+    fn anonymous(&self) -> bool {
+        self.unbacked() && self.path.is_empty()
+    }
+
+    /// The kernel's own code page.
+    fn kernel_page(&self) -> bool {
+        self.unbacked() && (self.path == b"[vdso]" || self.path == b"[vsyscall]")
     }
 
     fn parse(line: &[u8]) -> Option<Self> {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 const LIBC: &str = "/usr/lib/x86_64-linux-gnu/libc.so.6";
 const SOCKET: &str = "/usr/lib/python3.13/lib-dynload/_socket.cpython-313-x86_64-linux-gnu.so";
+const BASE: u64 = 0x800000027000;
 
 fn expected() -> PathBuf {
     std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM).unwrap()
@@ -41,6 +42,11 @@ fn line(start: u64, perms: &str, identity: FileIdentity, path: &str) -> String {
     )
 }
 
+/// A mapping with no device or inode, optionally named (`[heap]`, `[vdso]`).
+fn unbacked(start: u64, perms: &str, name: &str) -> String {
+    format!("{start:x}-{:x} {perms} 0 00:00 0 {name}\n", start + 1)
+}
+
 /// `/proc/<pid>/stat` whose command contains `) ` and whose field 22 is `start`.
 fn stat(start: u64) -> String {
     format!("4242 (python3) x) S {} {start} 0 0\n", ["0"; 18].join(" "))
@@ -64,6 +70,7 @@ impl Fixture {
         let translator = Translator {
             path: translator_path.as_os_str().as_bytes().to_vec(),
             identity: FileIdentity::of(&std::fs::metadata(&translator_path).unwrap()),
+            base: BASE,
         };
         Self {
             root,
@@ -99,8 +106,8 @@ impl Fixture {
         self.guest_maps_under(&self.translator)
     }
 
-    /// A translated interpreter: guest image, trusted libraries, an anonymous
-    /// executable region and the translator itself.
+    /// A translated interpreter: guest image and trusted libraries, then the
+    /// translator, its anonymous code cache and the kernel's code page.
     fn guest_maps_under(&self, translator: &Translator) -> String {
         let python = expected().display().to_string();
         [
@@ -108,13 +115,14 @@ impl Fixture {
             line(0x420000, "r-xp", pinned(), &python),
             line(0x7f0000000000, "r-xp", library(11), LIBC),
             line(0x7f0000100000, "r-xp", library(12), SOCKET),
-            "7f0000200000-7f0000201000 r-xp 00000000 00:00 0 \n".into(),
             line(
-                0x800000027000,
+                BASE,
                 "r-xp",
                 translator.identity,
                 &String::from_utf8(translator.path.clone()).unwrap(),
             ),
+            unbacked(0xeffff7ff8000, "rwxp", ""),
+            unbacked(0xffffb7ff0000, "r-xp", "[vdso]"),
         ]
         .concat()
     }
@@ -151,7 +159,9 @@ impl Host for FakeHost {
     }
 
     fn trusted_library(&self, path: &[u8], identity: FileIdentity) -> Result<bool, String> {
-        Ok([(LIBC, 11), (SOCKET, 12)]
+        // A host that would also trust a deleted library: the classifier refuses it.
+        let deleted = format!("{LIBC} (deleted)");
+        Ok([(LIBC, 11), (SOCKET, 12), (deleted.as_str(), 13)]
             .into_iter()
             .any(|(trusted, inode)| path == trusted.as_bytes() && identity == library(inode)))
     }
@@ -219,6 +229,12 @@ fn translated_relay_is_exempt_only_under_the_supervisors_own_translator() {
         ..fixture.translator.clone()
     };
     assert_eq!(inspect(&process, &host(Some(elsewhere))), Ok(false));
+    // The translator's code cache may start exactly at its base.
+    let at_base = fixture.translated_relay(&(fixture.guest_maps() + &unbacked(BASE, "rwxp", "")));
+    assert_eq!(
+        inspect(&at_base, &host(Some(fixture.translator.clone()))),
+        Ok(true)
+    );
 }
 
 #[test]
@@ -226,6 +242,7 @@ fn other_executable_images_remain_writers() {
     let fixture = Fixture::new();
     let python = expected().display().to_string();
     let guest = fixture.guest_maps();
+    let deleted = format!("{LIBC} (deleted)");
     let replaced = FileIdentity {
         inode: pinned().inode + 1,
         ..pinned()
@@ -267,6 +284,17 @@ fn other_executable_images_remain_writers() {
             &line(0x420000, "r-xp", replaced, &python),
         ),
         guest.replace(&format!(" {python}\n"), &format!(" {python} (deleted)\n")),
+        // Executable memory the relay never creates: guest anonymous code,
+        // also just below the translator, and named or file-less regions.
+        format!("{guest}{}", unbacked(0x7f0000200000, "r-xp", "")),
+        format!("{guest}{}", unbacked(BASE - 0x1000, "rwxp", "")),
+        format!("{}{guest}", unbacked(0x300000, "r-xp", "")),
+        format!("{guest}{}", unbacked(0xa00000, "rwxp", "[heap]")),
+        format!("{guest}{}", unbacked(0xfffff0000000, "rwxp", "[stack]")),
+        format!("{guest}{}", unbacked(0xf00000000000, "rwxp", "[anon:jit]")),
+        guest.clone() + &line(0xffffb7ff2000, "r-xp", library(24), "[vdso]"),
+        guest.clone() + &line(0x7f0000300000, "r-xp", library(25), "/memfd:evil"),
+        guest.clone() + &line(0x7f0000400000, "r-xp", library(13), &deleted),
     ] {
         let process = fixture.translated_relay(&maps);
         assert_eq!(
@@ -352,8 +380,12 @@ fn supervisor_translator_is_the_one_foreign_executable_program_mapping() {
     let found = Translator {
         path: b"/opt/binfmt/translator".to_vec(),
         identity: library(2),
+        base: BASE - 0x27000,
     };
-    let translated = native + &line(0x800000027000, "r-xp", library(2), "/opt/binfmt/translator");
+    // Its base is the lowest of its mappings, whatever their permissions.
+    let translated = native
+        + &line(BASE - 0x27000, "r--p", library(2), "/opt/binfmt/translator")
+        + &line(BASE, "r-xp", library(2), "/opt/binfmt/translator");
     assert_eq!(
         binfmt_translator(translated.as_bytes(), own, Some(base)),
         Some(found)
