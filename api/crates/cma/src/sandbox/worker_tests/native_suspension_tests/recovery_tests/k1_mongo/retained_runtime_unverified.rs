@@ -5,7 +5,7 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
     use layer2_core::sandbox::store::SandboxWorkerStore;
 
     let (fixture, active) = active_native().await;
-    fixture.backend().lose_process().await;
+    fixture.backend().lose_process_and_report_suspended().await;
     let recovering = observe_loss(&fixture, &active).await;
     let admitted = fixture.context(&active.id).await;
     let phases = fixture.store.sandbox_phases("reviving");
