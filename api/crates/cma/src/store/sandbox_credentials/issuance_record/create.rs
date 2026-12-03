@@ -104,7 +104,7 @@ impl MongoSandboxCredentialStore {
                 { "$lte": [due, "$$NOW"] },
             ] },
         };
-        let Some(mut session) = self
+        let Some((mut session, measurement)) = self
             .begin_admitted_issuance(
                 sandbox,
                 CredentialIssuanceFence::Create(ctx),
@@ -130,7 +130,9 @@ impl MongoSandboxCredentialStore {
             }
             Ok(true)
         }.await;
-        finish_issuance(&mut session, result).await.map(|_| ())
+        finish_issuance(&mut session, measurement, result)
+            .await
+            .map(|_| ())
     }
 
     /// Qualify the accepted mint before settling its D1 guard in Phase C.

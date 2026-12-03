@@ -1,13 +1,15 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::transaction_terminal::GuardedTerminal;
+use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome,
 };
 use mongodb::bson;
 
 use super::super::atomic_retire::guard_error;
-use super::super::sandbox_save::operation_phase::{unavailable, MongoSandboxPhases};
+use super::super::sandbox_save::operation_phase::{
+    abort_attempt, finish_readback, unavailable, MongoSandboxPhases,
+};
 
 impl MongoSandboxPhases<'_> {
     pub(crate) async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
@@ -52,23 +54,31 @@ impl MongoSandboxPhases<'_> {
                 .start_session()
                 .await
                 .map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
+            let measurement = Transaction::begin(ctx.lease.op_kind, TransactionPhase::Admission);
+            if let Err(error) = start_transaction(&mut session).await {
+                measurement.finish(TransactionOutcome::Aborted);
+                return Err(unavailable(error));
+            }
             let successor = match self
                 .claim_expired_in_session(ctx, member, epoch, now, &mut session)
                 .await
             {
                 Ok(Confirmed::Applied(successor)) => successor,
                 Ok(refusal) => {
-                    session.abort_guarded().await.map_err(unavailable)?;
+                    abort_attempt(&mut session, measurement, TransactionOutcome::Refused)
+                        .await
+                        .map_err(unavailable)?;
                     return Ok(refusal);
                 }
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
+                    let _ =
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
                     last_error = Some(error);
                     continue;
                 }
                 Err(error) => {
-                    let _ = session.abort_guarded().await;
+                    let _ =
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
                     return Err(match error {
                         ApplyError::Domain(error) => error,
                         ApplyError::Driver(error) => unavailable(error),
@@ -76,16 +86,29 @@ impl MongoSandboxPhases<'_> {
                 }
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(Confirmed::Applied(successor)),
-                CommitOutcome::Unknown(error) => {
-                    let filter = self.filters(&successor, successor.lease.phase, true)?;
-                    self.store
-                        .read_sandbox_operation_commit(&session, filter, error)
-                        .await?;
-                    return Ok(Confirmed::Replayed(successor));
+                CommitOutcome::Committed => {
+                    measurement.finish(TransactionOutcome::Committed);
+                    return Ok(Confirmed::Applied(successor));
                 }
-                CommitOutcome::Retry(error) => last_error = Some(error),
-                CommitOutcome::Failed(error) => return Err(unavailable(error)),
+                CommitOutcome::Unknown(error) => {
+                    let result = async {
+                        let filter = self.filters(&successor, successor.lease.phase, true)?;
+                        self.store
+                            .read_sandbox_operation_commit(&session, filter, error)
+                            .await?;
+                        Ok(Confirmed::Replayed(successor))
+                    }
+                    .await;
+                    return finish_readback(measurement, result);
+                }
+                CommitOutcome::Retry(error) => {
+                    measurement.finish(TransactionOutcome::Aborted);
+                    last_error = Some(error);
+                }
+                CommitOutcome::Failed(error) => {
+                    measurement.finish(TransactionOutcome::Aborted);
+                    return Err(unavailable(error));
+                }
             }
         }
         Err(unavailable(
