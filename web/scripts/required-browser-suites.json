@@ -5,7 +5,11 @@
     "projects": [""],
     "titles": [
       "table scrolls within the catalogue at 390px in light",
+      "empty table fits the catalogue at 390px in light",
+      "toolbar button has readable enabled text in light",
       "table scrolls within the catalogue at 390px in dark",
+      "empty table fits the catalogue at 390px in dark",
+      "toolbar button has readable enabled text in dark",
       "shared collection examples respond to keyboard and pointer input",
       "ActionButton demonstrates an unknown result and a separate reconciliation",
       "Form exposes a visible label and reports a native keyboard submission",
