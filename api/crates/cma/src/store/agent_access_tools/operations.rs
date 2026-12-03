@@ -183,6 +183,17 @@ impl MongoAgentAccessToolSource {
                 return Err(Error::Refused);
             }
         } else {
+            // A settled initial reconnect must preserve an existing numbered
+            // binding unless it exactly matched the numbered path above.
+            if agent.status == layer2_core::sandbox::AgentStatus::Ready
+                && request.resume_conversation.is_some()
+                && !Self::is_restart_attachment(request)
+                && previous
+                    .as_ref()
+                    .is_some_and(|record| record.numbered.is_some())
+            {
+                return Err(Error::Refused);
+            }
             self.verify_open_in(&snapshot, request, fence, session)
                 .await?;
         }

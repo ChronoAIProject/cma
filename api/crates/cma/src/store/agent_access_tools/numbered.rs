@@ -3,6 +3,7 @@ use crate::store::{
     agent_control_transaction::restart::plan::{
         PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
     },
+    agent_runtime_attachment::{self, FIELD as RUNTIME_ATTACHMENT},
     agent_tool_open::{self, OpenIdentity, OpenPublication},
 };
 use layer2_core::resource_access::ResourceLineage;
@@ -79,19 +80,50 @@ impl MongoAgentAccessToolSource {
         fence: u64,
         session: &mut ClientSession,
     ) -> Result<()> {
-        if !Self::is_restart_attachment(request) {
-            return validation::request(snapshot, request, fence);
+        let lineage = &snapshot.resource.lineage;
+        if Self::is_restart_attachment(request) {
+            return Self::restart_attachment_in(&self.store, session, lineage, request, fence)
+                .await?
+                .map(|_| ())
+                .ok_or(Error::Refused);
         }
-        Self::restart_attachment_in(
-            &self.store,
-            session,
-            &snapshot.resource.lineage,
-            request,
-            fence,
+        let Some((agent, conversation)) = lineage
+            .agent
+            .as_ref()
+            .filter(|agent| {
+                agent.status == AgentStatus::Ready && agent.conversation.active_turn.is_none()
+            })
+            .zip(request.resume_conversation.as_deref())
+        else {
+            return validation::request(snapshot, request, fence);
+        };
+
+        validation::retained_request(snapshot, request, fence)?;
+        self.require_owner_available(&lineage.sandbox.owner).await?;
+        // A replacement boot publishes a new attachment with the retained Open
+        // and conversation. Read it in the same transaction as the lineage.
+        let row = self
+            .store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .projection(doc! {RUNTIME_ATTACHMENT: 1})
+            .session(&mut *session)
+            .await?
+            .ok_or(Error::Refused)?;
+        let attachment = agent_runtime_attachment::decode(
+            row.get_document(RUNTIME_ATTACHMENT)
+                .map_err(|_| Error::Refused)?,
         )
-        .await?
-        .map(|_| ())
-        .ok_or(Error::Refused)
+        .map_err(|_| Error::Refused)?;
+        if !attachment.matches_runtime(&lineage.sandbox)
+            || attachment.rt_op_id != request.operation_id
+            || attachment.authority_fence != fence
+            || attachment.conversation_id != conversation
+            || agent.conversation.runtime_generation != Some(attachment.conversation_generation)
+        {
+            return Err(Error::Refused);
+        }
+        Ok(())
     }
 
     pub(super) async fn restart_attachment_in(
