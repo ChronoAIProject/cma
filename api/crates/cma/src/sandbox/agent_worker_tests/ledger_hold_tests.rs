@@ -89,6 +89,7 @@ enum Reply {
     },
     Lost,
     PauseAttach {
+        after_attach: bool,
         entered: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
     },
@@ -167,11 +168,25 @@ impl ReceiverBackend {
     }
 
     pub(super) fn pause_attach(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.pause_attach_at(false)
+    }
+
+    pub(super) fn pause_attach_reply(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.pause_attach_at(true)
+    }
+
+    fn pause_attach_at(
+        &self,
+        after_attach: bool,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
         self.replies.lock().unwrap().push_back((
             ReceiverEffect::Attach,
             Reply::PauseAttach {
+                after_attach,
                 entered: entered.clone(),
                 release: release.clone(),
             },
@@ -338,22 +353,38 @@ impl HostedBackend for ReceiverBackend {
             operation: conversation_id.to_owned(),
             digest: layer2_core::profiles::content_digest(&(slot, cwd)).unwrap(),
         });
-        match reply {
+        let pause_reply = match reply {
             Some(Reply::Refuse { error, delay }) => {
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
                 return Err(error);
             }
-            Some(Reply::PauseAttach { entered, release }) => {
+            Some(Reply::PauseAttach {
+                after_attach: false,
+                entered,
+                release,
+            }) => {
                 entered.notify_one();
                 release.notified().await;
+                None
             }
-            _ => {}
-        }
-        self.backend
+            Some(Reply::PauseAttach {
+                after_attach: true,
+                entered,
+                release,
+            }) => Some((entered, release)),
+            _ => None,
+        };
+        let channel = self
+            .backend
             .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
-            .await
+            .await?;
+        if let Some((entered, release)) = pause_reply {
+            entered.notify_one();
+            release.notified().await;
+        }
+        Ok(channel)
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
