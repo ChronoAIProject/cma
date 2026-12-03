@@ -105,8 +105,15 @@ pub(super) mod mongo {
         let origin = format!("http://{bind}");
         let launched = profile::clock(&fixture.db).await;
         let started = Instant::now();
-        let mut process =
-            fixture.launch_readiness_sample(&bind, &inventory_addr.to_string(), "isolated");
+        let mut process = fixture
+            .readiness_sample_command(&bind, &inventory_addr.to_string(), "isolated")
+            // A denied shared-budget tick otherwise defers this page for 15 seconds.
+            .env(
+                "CHRONO_SANDBOX_RECONCILIATION_RESERVED_LANE_ENABLED",
+                "true",
+            )
+            .spawn()
+            .unwrap();
         let http = http();
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         let first_response = profile::clock(&fixture.db).await;

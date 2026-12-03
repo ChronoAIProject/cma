@@ -41,7 +41,10 @@ async fn startup_migration_provisions_reporting_before_serving() {
     before.sort_unstable();
     let launched = profile::clock(&fixture.db).await;
     let started = Instant::now();
-    let mut process = fixture.launch_readiness_sample(&bind, &provider.to_string(), "isolated");
+    let mut process = fixture
+        .readiness_sample_command(&bind, &provider.to_string(), "isolated")
+        .spawn()
+        .unwrap();
     let http = http();
     until_ready(&http, &origin, "/readyz", &mut process, started).await;
     let first_response = profile::clock(&fixture.db).await;

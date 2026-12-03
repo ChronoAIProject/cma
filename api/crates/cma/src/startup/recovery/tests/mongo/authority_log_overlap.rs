@@ -3,7 +3,7 @@ use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::{
     bson::{doc, Bson, Document},
     options::ClientOptions,
-    Client,
+    Client, Database,
 };
 
 pub(super) async fn check() {
@@ -26,7 +26,9 @@ pub(super) async fn check() {
         .unwrap();
     let mut log = AuthorityLog::enable(&db).await;
     options.app_name = Some(profile::APP.to_owned());
-    let serving = Client::with_options(options).unwrap().database(db.name());
+    let serving = Client::with_options(options.clone())
+        .unwrap()
+        .database(db.name());
     let started = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand",
@@ -44,24 +46,7 @@ pub(super) async fn check() {
         Bson::Int64(count) => *count,
         count => panic!("unexpected failpoint count {count:?}"),
     };
-    let read = tokio::spawn(async move {
-        let buckets = (0..SHARD_BUCKET_COUNT).map(i32::from).collect::<Vec<_>>();
-        let mut cursor = serving
-            .collection::<Document>("sandboxes")
-            .find(doc! {
-                "shard_id": {"$in": buckets},
-                "retained_sandbox_quarantine": {"$exists": false},
-            })
-            .sort(doc! {"_id": 1})
-            .limit(33)
-            .await
-            .unwrap();
-        let mut returned = 0;
-        while cursor.advance().await.unwrap() {
-            returned += 1;
-        }
-        returned
-    });
+    let read = tokio::spawn(async move { read_page(&serving).await });
     admin
         .run_command(doc! {
             "waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 5_000,
@@ -78,6 +63,33 @@ pub(super) async fn check() {
         Err("Mongo received a serving page before inventory release")
     );
     log.restore().await;
-    db.drop().await.unwrap();
     println!("readyz_authority_overlap_rejected");
+
+    let mut log = AuthorityLog::enable(&db).await;
+    let serving = Client::with_options(options).unwrap().database(db.name());
+    profile::mark_inventory(&db, false).await.unwrap();
+    profile::mark_inventory(&db, true).await.unwrap();
+    assert_eq!(read_page(&serving).await, 33);
+    assert_eq!(log.saw_released_page().await, Ok(true));
+    log.restore().await;
+    db.drop().await.unwrap();
+}
+
+async fn read_page(serving: &Database) -> usize {
+    let buckets = (0..SHARD_BUCKET_COUNT).map(i32::from).collect::<Vec<_>>();
+    let mut cursor = serving
+        .collection::<Document>("sandboxes")
+        .find(doc! {
+            "shard_id": {"$in": buckets},
+            "retained_sandbox_quarantine": {"$exists": false},
+        })
+        .sort(doc! {"_id": 1})
+        .limit(33)
+        .await
+        .unwrap();
+    let mut returned = 0;
+    while cursor.advance().await.unwrap() {
+        returned += 1;
+    }
+    returned
 }
