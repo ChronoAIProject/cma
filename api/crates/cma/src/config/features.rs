@@ -37,7 +37,6 @@ impl FeatureFlags {
     ) -> Result<Self, String> {
         let tail = rollout_tail::read(lookup)?;
         let flags = Self {
-            binding_diagnostics: flag(lookup, "CHRONO_BINDING_DIAGNOSTICS_ENABLED")?,
             session_guidance_v4: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED")?,
             session_guidance_v5: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V5_ENABLED")?,
             session_guidance_v6: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V6_ENABLED")?,

@@ -295,4 +295,4 @@ fn valid_sample(sample: &BindingHoldSample) -> Result<(), ()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
