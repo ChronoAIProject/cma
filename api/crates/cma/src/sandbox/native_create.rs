@@ -58,6 +58,7 @@ pub(crate) struct CreateRollbackReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) startup: Option<CreateStartup>,
     pub(crate) observed_home: Option<layer3_adapter::HomeVolumeReceipt>,
+    pub(crate) claim_cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
 }
 
 /// The Workspace identity and configuration captured during Sandbox admission.

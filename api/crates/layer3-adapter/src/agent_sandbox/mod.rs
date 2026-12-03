@@ -175,7 +175,10 @@ impl AgentSandboxClient {
             resume_attachments: config
                 .native_resume_placement_enabled
                 .then(|| resume_placement::AttachmentReader::new(client.clone())),
-            pools: std::sync::Arc::new(AgentSandboxPools::new(client.clone(), config.clone())),
+            pools: std::sync::Arc::new(
+                AgentSandboxPools::new(client.clone(), config.clone())
+                    .with_create_scope(scope.clone()),
+            ),
             sandboxes: Api::namespaced_with(client.clone(), &config.namespace, &resource),
             pods: Api::namespaced(client.clone(), &config.namespace),
             claims: Api::namespaced(client, &config.namespace),

@@ -3,6 +3,9 @@ use super::*;
 use layer2_core::agent_ownership::WorkScope;
 use mongodb::bson::doc;
 
+#[path = "base_credential_expiry_provider.rs"]
+mod expiry_provider;
+
 pub(super) async fn assert_rotation_due_uses_age_or_expiry(
     fixture: &Fixture,
     scope: &WorkScope<'_>,
@@ -119,18 +122,16 @@ pub(super) async fn admit_numbered_create(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
-    use super::harness::fenced_mongo::allocation_proof;
     use crate::sandbox::credential::SandboxCredentialCustody;
-    use crate::sandbox::runtime_mapping::sandbox_spec;
     use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
     use crate::sandbox::worker::fenced_timeout::{
-        FencedTimeoutGuard, Outcome, PhaseBError, QuiescenceProof, RollbackCause,
+        FencedTimeoutGuard, Outcome, PhaseBError, QuiescenceProof,
     };
     use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
     use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::{lifecycle::OpExecPhase, RuntimeBinding, SandboxHome};
-    use layer3_adapter::{HomeVolumeReceipt, HomeVolumeScope, RuntimeProvisionRequest};
+    use layer3_adapter::{HomeVolumeReceipt, HomeVolumeScope};
 
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let (database, store) = open_numbered_create_fixture().await;
@@ -138,13 +139,18 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
     let id = ctx.sandbox_id.clone();
     let at = layer2_core::now_rfc3339();
     assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        store
+            .begin_journaled_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied,
     );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let mut home = SandboxHome::reserve(&id, home_tests::home_policy()).unwrap();
-    home.request.scope =
-        Some(HomeVolumeScope::from_authority("fixture-storage", &["expiry-fixture"]).unwrap());
+    home.request.scope = Some(
+        HomeVolumeScope::from_authority("kubernetes-pvc-v1", &["fixture", "cma-test", "test"])
+            .unwrap(),
+    );
     home.bind(HomeVolumeReceipt {
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
@@ -164,22 +170,11 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
             .unwrap(),
         TransitionOutcome::Applied,
     );
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
-            .with_home_volumes(Arc::new(super::funding_tests::mongo::FundingHome(
-                attachment,
-            ))),
-    );
-    let spec = sandbox_spec(&parent, "test").unwrap();
-    let handle = adapter
-        .provision_runtime(&RuntimeProvisionRequest::new(ctx.runtime_generation, spec))
-        .await
-        .unwrap();
-    let runtime = adapter.runtime_status(&handle).await.unwrap();
+    let provider = expiry_provider::Provider::new(&store, &ctx, &parent, attachment).await;
     parent.runtime = Some(RuntimeBinding {
-        boot_id: Some(runtime.boot_id),
-        runtime_id: handle.0.clone(),
-        runtime_version: runtime_image(),
+        boot_id: Some("a".repeat(32)),
+        runtime_id: provider.handle.0.clone(),
+        runtime_version: provider.image.clone(),
         provision_generation: Some(ctx.runtime_generation),
         bound_at: at.clone(),
     });
@@ -251,11 +246,15 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
     .unwrap();
     let store = Arc::new(store);
     let worker = SandboxWorker::new(
-        harness.worker_dependencies(store.clone(), adapter.clone(), harness.credentials.clone()),
+        harness.worker_dependencies(
+            store.clone(),
+            provider.adapter.clone(),
+            harness.credentials.clone(),
+        ),
         SandboxWorkerConfig::new(
             &ctx.lease.owner_member,
             "test",
-            runtime_image(),
+            provider.image.clone(),
             harness.policy.clone(),
         ),
     );
@@ -283,9 +282,7 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
         .await
         .unwrap();
     assert_eq!(outcome, Outcome::AwaitingQuiescence);
-    assert!(harness.backend.bootstrap_requests().is_empty());
-    let snapshot = harness.backend.snapshot(&handle).await.unwrap();
-    assert!(!snapshot.credential_delivered);
+    provider.assert_no_bootstrap_or_credential_delivery();
     assert_eq!(
         store.get_sandbox(&id).await.unwrap().unwrap().status,
         SandboxStatus::Provisioning,
@@ -301,34 +298,68 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
         .unwrap();
     assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
     assert_eq!(rollback.lease.op_id, ctx.lease.op_id);
-    let outcome = FencedTimeoutGuard::new(&store.sandbox_phases("provisioning"), &clock)
-        .run(
-            &rollback,
-            async { panic!("a persisted rollback must not redispatch Bootstrap") },
-            async |fenced| {
-                adapter.teardown(&handle).await.unwrap();
-                assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-                let proof = allocation_proof(fenced, 0).unwrap();
-                Ok(worker
-                    .capture_create_rollback(&store, fenced, proof)
-                    .await?
-                    .map(|(proof, receipt)| (proof, (fenced.clone(), receipt))))
-            },
-            async |()| panic!("an expiring managed credential must not publish Create"),
-            async |(proof, (fenced, receipt)), cause| {
-                assert_eq!(cause, RollbackCause::CreateCredentialExpiry);
-                store
-                    .commit_create_rollback(&fenced, proof, cause, receipt, &at)
-                    .await
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(outcome, Outcome::RolledBack);
+    let store = Arc::new(store);
+    let row = database.collection::<mongodb::bson::Document>("sandboxes");
+    let filter = doc! { "_id": id.as_str() };
+    assert_eq!(
+        row.find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get_str("op_rollback_cause")
+            .unwrap(),
+        "create_credential_expiry"
+    );
+    provider.assert_late_create_closed(&ctx, &store).await;
+    let (worker, routing) = provider
+        .restart_worker(&harness, &database, store.clone(), rollback)
+        .await;
+
+    // The first sweep issues the UID-fenced foreground DELETE. The next sweep
+    // observes the controller gone but must still wait for its label-less Pod.
+    for _ in 0..2 {
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store.get_sandbox(&id).await.unwrap().unwrap().status,
+            SandboxStatus::Provisioning
+        );
+    }
+    provider.assert_surviving_pod_and_one_delete();
+    provider.remove_owned_pod();
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &routing)
+            .await
+            .unwrap(),
+        1
+    );
     let failed = store.get_sandbox(&id).await.unwrap().unwrap();
     assert_eq!(failed.status, SandboxStatus::Failed);
     assert_eq!(failed.failure.as_ref().unwrap().class, "terminal_security");
-    assert!(harness.backend.bootstrap_requests().is_empty());
+    assert!(failed.runtime.is_none());
+    let raw = row.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        raw.get_str("op_committed_phase").unwrap(),
+        "fencing_rollback"
+    );
+    assert!(raw.get_bool("owner_slot_released").unwrap());
+    assert!(raw.contains_key("op_terminal_result"));
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &routing)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(row.find_one(filter).await.unwrap().unwrap(), raw);
+    provider.assert_absent_and_one_delete();
+    provider.assert_no_bootstrap_or_credential_delivery();
     database.drop().await.unwrap();
 }
 
@@ -419,6 +450,7 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
         write_fence: ctx.lease.op_fence,
         action_key: ctx.quiescence_key().to_string(),
         original_runtime: None,
+        native_claim: None,
     };
     let pending = successor
         .fenced_post(&rollback, AllocationResource::Sandbox)

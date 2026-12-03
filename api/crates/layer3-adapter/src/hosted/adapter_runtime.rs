@@ -120,6 +120,23 @@ impl HostedAdapter {
     ) -> crate::Result<RuntimeHandle> {
         let mut request = self.deployment.render_runtime(spec, generation)?;
         request.funded_until = funded_until;
+        self.provision_rendered(spec, request).await
+    }
+
+    pub(super) async fn provision_rendered(
+        &self,
+        spec: &SandboxSpec,
+        request: ProviderSandboxRequest,
+    ) -> crate::Result<RuntimeHandle> {
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_ok()
+            && !self.backend.supports_journaled_create(&request).await?
+        {
+            return Err(crate::AdapterError::Rejected(
+                "runtime route does not support journaled Create".into(),
+            ));
+        }
         self.verify_spec_home(spec).await?;
         if let Some(home) = &spec.home_volume {
             self.backend

@@ -370,6 +370,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 }
             }),
             observed_home: None,
+            claim_cleanup: None,
         };
         let parent_row = database.collection::<Document>("sandboxes");
         let filter = doc! {"_id": parent.id.as_str()};

@@ -27,7 +27,7 @@ pub(super) const VOLUME: &str =
 type DeleteCheck = Box<dyn Fn() -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
 #[derive(Default)]
-pub(super) struct ApiState {
+pub(in crate::sandbox::worker_tests) struct ApiState {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, String)>,
     pub assignments: Vec<RuntimeBootstrapRequest>,
@@ -37,7 +37,7 @@ pub(super) struct ApiState {
     version: u64,
 }
 
-pub(super) struct Api {
+pub(in crate::sandbox::worker_tests) struct Api {
     pub client: kube::Client,
     pub state: Arc<Mutex<ApiState>>,
     task: tokio::task::JoinHandle<()>,

@@ -242,7 +242,10 @@ pub(super) async fn reopen(fixture: &Fixture) -> Fixture {
     }
 }
 
-pub(super) fn routing(fixture: &Fixture, member: &str) -> (Arc<ShardRouter>, DispatchRouting) {
+pub(in crate::sandbox::worker_tests) fn routing(
+    fixture: &Fixture,
+    member: &str,
+) -> (Arc<ShardRouter>, DispatchRouting) {
     let (router, routing) = DispatchRouting::standalone(member.to_owned());
     let now = Instant::now();
     router

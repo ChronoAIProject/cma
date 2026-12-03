@@ -280,6 +280,9 @@ super::adapter::native_hosted_backend! {
         self.bind(receipt.handle(), &request).await?;
         Ok(receipt)
     }
+    async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
+        Ok(true)
+    }
     async fn finalize_create_allocation(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,

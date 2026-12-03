@@ -317,6 +317,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
                 parent: observed.clone(),
                 startup: None,
                 observed_home: None,
+                claim_cleanup: None,
             };
             async move {
                 store

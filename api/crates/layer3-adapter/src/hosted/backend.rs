@@ -274,6 +274,9 @@ hosted_backend! {
             "original hosted provider receipts are unavailable".into(),
         ))
     }
+    async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
+        Ok(false)
+    }
     async fn finalize_create_allocation(
         &self,
         _rollback: &crate::create_allocation::CreateAllocationRollback,

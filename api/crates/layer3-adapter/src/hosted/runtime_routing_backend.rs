@@ -286,6 +286,10 @@ super::super::adapter::routing_hosted_backend! {
             .provision_receipted(request, op, digest)
             .await
     }
+    async fn supports_journaled_create(&self, request: &ProviderSandboxRequest) -> Result<bool> {
+        let provider = self.allocation_provider(request).await?;
+        self.select(provider)?.supports_journaled_create(request).await
+    }
     async fn finalize_create_allocation(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,

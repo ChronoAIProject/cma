@@ -186,3 +186,136 @@ async fn late_orphan_claim_persists_cleanup_authority_and_retained_pvc_still_wai
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    use crate::agent_sandbox::{
+        allocation_dispatch, allocation_rollback::tests::Journal, AgentSandboxClient,
+    };
+    use crate::create_allocation::{
+        AllocationDispatchJournal, AllocationPost, AllocationResource, AllocationSend,
+        CreateAllocation, CreateAllocationClaim, CreateAllocationRollback,
+    };
+
+    let fixture = Fixture::new().await;
+    let mut spec = super::tests::spec();
+    spec.home.mode = crate::HomeVolumeMode::NativeVctEmptyV1;
+    let claim = super::home_tests::assigned_spec(&fixture, &spec).await;
+    pod(&fixture, "warm-member", "member-uid");
+    let config = super::super::tests::config();
+    let provider =
+        AgentSandboxClient::new(fixture.kubernetes.clone(), config.clone(), "fixture").unwrap();
+    let desired = model::claim(&config, &claim.request).unwrap();
+    let scope = crate::HomeVolumeScope::from_authority(
+        "agent-sandbox-v1beta1",
+        &["fixture", &config.namespace, &config.deployment],
+    )
+    .unwrap();
+    let allocation = CreateAllocation {
+        sandbox_id: claim.request.home.sandbox_id.clone(),
+        allocation_id: format!("sbx-{}", claim.request.home.sandbox_id),
+        operation_id: "fixture-create".into(),
+        originating_fence: 1,
+        runtime_generation: claim.request.runtime_generation,
+    };
+    let post = AllocationPost {
+        allocation: allocation.clone(),
+        scope,
+        namespace: config.namespace,
+        resource: AllocationResource::Claim,
+        name: claim.name.clone(),
+        request_digest: allocation_dispatch::request_digest(&desired).unwrap(),
+    };
+    // The fixture's original Claim POST has applied, and its reply was lost.
+    fixture.edit("sandboxclaims", &claim.name, |row| {
+        row["metadata"]["annotations"][allocation_dispatch::DISPATCH_ANNOTATION] =
+            json!(post.marker().unwrap());
+    });
+    let journal = Journal::default();
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Send
+    );
+    journal.closed.store(true, SeqCst);
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Closed
+    );
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "successor".into(),
+        owner_epoch: 2,
+        write_fence: 2,
+        action_key: "fixture-fence".into(),
+        original_runtime: Some(crate::RuntimeHandle(
+            "agent-sandbox:warm-member:member-uid".into(),
+        )),
+        native_claim: Some(Box::new(CreateAllocationClaim {
+            request: claim.request.clone(),
+            recorded: Some(claim.clone()),
+        })),
+    };
+    let before = fixture.state.lock().unwrap().calls.len();
+    assert!(provider
+        .finalize_create_allocation(&rollback, &journal)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        journal
+            .claim
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .claim_cleanup
+            .as_ref()
+            .unwrap()
+            .members[0]
+            .uid,
+        "member-uid",
+    );
+    assert!(fixture.state.lock().unwrap().calls[before..]
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
+    fixture.lost("DELETE", "sandboxclaims");
+    assert!(provider
+        .finalize_create_allocation(&rollback, &journal)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(provider
+        .finalize_create_allocation(&rollback, &journal)
+        .await
+        .unwrap()
+        .is_none());
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(!state.rows.contains_key(MEMBER));
+        assert!(state.rows.contains_key(VOLUME));
+        assert!(state.rows.remove(POD).is_some());
+    }
+    let proof = provider
+        .finalize_create_allocation(&rollback, &journal)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(proof.matches(&rollback));
+    assert_eq!(proof.claim().unwrap().uid, claim.uid);
+    assert_eq!(proof.claim_cleanup().unwrap().members[0].uid, "member-uid");
+    let state = fixture.state.lock().unwrap();
+    assert!(state.calls[before..]
+        .iter()
+        .all(|(call, _)| !call.starts_with("POST ")));
+    let deletes: Vec<_> = state.calls[before..]
+        .iter()
+        .filter(|(call, _)| call.starts_with("DELETE "))
+        .collect();
+    assert_eq!(deletes.len(), 2);
+    assert!(deletes[0].0.ends_with(&claim.name));
+    assert_eq!(deletes[0].1["preconditions"]["uid"], claim.uid);
+    assert_eq!(deletes[1].0, format!("DELETE {MEMBER}"));
+    assert_eq!(deletes[1].1["preconditions"]["uid"], "member-uid");
+}

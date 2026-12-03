@@ -3,6 +3,8 @@ use kube::{
     ResourceExt,
 };
 
+use super::create_rollback::ClaimRollbackGuard;
+
 use super::{
     api_error, create_observed, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
@@ -74,10 +76,39 @@ impl AgentSandboxPools {
             generation: request.runtime_generation,
             config_sha256: &request.pool.config_sha256,
         };
+        use super::super::allocation_dispatch;
+        use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
+        let journal = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone).ok();
+        let post = if journal.is_some() {
+            if allocation_key.is_none() {
+                return Err(rejected("journaled Claim lacks an admitted allocation key"));
+            }
+            let scope = self
+                .create_scope
+                .as_ref()
+                .ok_or_else(|| rejected("journaled Claim lacks its compute provider scope"))?;
+            allocation_dispatch::recorded_post(
+                &request.home.sandbox_id,
+                request.runtime_generation,
+                scope,
+                AllocationResource::Claim,
+                &desired,
+            )?
+        } else {
+            None
+        };
         let mut permit = None;
         let mut outcome = self.dispatch_outcome(None);
+        let mut attempted_post = false;
         let actual = match observed.map_err(api_error)? {
-            Some(actual) => actual,
+            Some(actual) => {
+                if let Some((post, journal)) = post.as_ref().zip(journal.as_ref()) {
+                    verify_claim(&actual, &desired)?;
+                    let object = allocation_dispatch::observe(post, &actual)?;
+                    journal.journal.observe_post(post, &object).await?;
+                }
+                actual
+            }
             None => {
                 request.pool.spec.validate()?;
                 if let Some(policy) = policy {
@@ -95,7 +126,22 @@ impl AgentSandboxPools {
                     (None, _) => self.reserve_allocation(&allocation).await?,
                 };
                 outcome = self.dispatch_outcome(permit.as_deref());
-                let created = create_observed(&self.claims, &desired, &mut outcome).await;
+                let created = if let Some(post) = post {
+                    allocation_dispatch::create(
+                        &self.claims,
+                        &desired,
+                        post,
+                        async |desired| {
+                            attempted_post = true;
+                            outcome.create_once(&self.claims, desired).await
+                        },
+                        verify_claim,
+                    )
+                    .await
+                } else {
+                    attempted_post = true;
+                    create_observed(&self.claims, &desired, &mut outcome).await
+                };
                 outcome.seal_audit().await?;
                 created?
             }
@@ -103,7 +149,7 @@ impl AgentSandboxPools {
         verify_claim(&actual, &desired)?;
         let receipt = receipt(request, &actual)?;
         if let Some(admission) = &self.admission {
-            let confirmed = if outcome.uncertain {
+            let confirmed = if outcome.uncertain || !attempted_post {
                 None
             } else {
                 permit.as_deref()
@@ -162,6 +208,14 @@ impl AgentSandboxPools {
     /// claim and original owned Pod absence before releasing the adopted home.
     /// A missing claim alone is deliberately not returned as a finality receipt.
     pub async fn delete_claim(&self, original: &NativePoolClaim) -> Result<()> {
+        self.delete_claim_after_confirmation(original, None).await
+    }
+
+    pub(super) async fn delete_claim_after_confirmation(
+        &self,
+        original: &NativePoolClaim,
+        guard: Option<&ClaimRollbackGuard<'_>>,
+    ) -> Result<()> {
         let desired = model::claim(&self.config, &original.request)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
@@ -198,6 +252,9 @@ impl AgentSandboxPools {
             }),
             ..Default::default()
         };
+        if let Some(guard) = guard {
+            guard.confirm().await?;
+        }
         match self.claims.delete(&original.name, &params).await {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(error)) if error.code == 404 => Ok(()),

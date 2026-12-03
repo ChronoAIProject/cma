@@ -9,6 +9,7 @@ use crate::store::{ImageUpdateEffect, ImageUpdatePermit, MongoSandboxStore};
 #[derive(Clone)]
 pub(super) enum ProviderReplay {
     ColdAllocation,
+    CreateRollback,
     Pause(RuntimeTransitionPermit),
     Revive(RuntimeTransitionPermit),
     ImageUpdate(ImageUpdateEffect, ImageUpdatePermit),
@@ -19,6 +20,12 @@ pub(super) async fn read_provider_replay(
     claim: &OperationContext,
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     match claim.lease.op_kind {
+        MajorOpKind::ProvisionSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
+            Ok(store
+                .has_journaled_cold_allocation(claim)
+                .await?
+                .then_some(ProviderReplay::CreateRollback))
+        }
         MajorOpKind::ProvisionSandbox => Ok(store
             .confirm_recorded_cold_allocation(claim)
             .await?

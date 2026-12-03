@@ -410,6 +410,7 @@ pub(super) async fn verify_create_rollback(
                     parent: receipt.parent.clone(),
                     startup: None,
                     observed_home: receipt.observed_home.clone(),
+                    claim_cleanup: receipt.claim_cleanup.clone(),
                 };
                 let applied = store
                     .commit_create_rollback(&fenced, proof, cause, receipt, &now)

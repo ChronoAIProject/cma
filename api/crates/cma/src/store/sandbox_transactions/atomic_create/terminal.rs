@@ -109,6 +109,7 @@ impl MongoSandboxStore {
             parent,
             startup,
             observed_home,
+            claim_cleanup,
         } = receipt;
         let parent = &parent;
         if ctx.sandbox_id != parent.id || parent.status != SandboxStatus::Provisioning {
@@ -131,6 +132,16 @@ impl MongoSandboxStore {
             (Some(home), None) => home.released = true,
             (None, Some(_)) => return Err(SandboxStoreError::Conflict),
             (None, None) => {}
+        }
+        if let Some(cleanup) = &claim_cleanup {
+            let native = failed
+                .lifecycle
+                .home
+                .as_deref_mut()
+                .and_then(|home| home.native_pool.as_deref_mut())
+                .filter(|native| cleanup.request == native.request)
+                .ok_or(SandboxStoreError::Conflict)?;
+            native.cleanup = Some(cleanup.clone());
         }
         failed.runtime = None;
         settle_create_work(&mut failed, at);
@@ -204,6 +215,19 @@ impl MongoSandboxStore {
                 FenceCheck::Current => {}
             }
             let persisted = guard_rollback_snapshot(self, &mut session, parent).await?;
+            if let Some(cleanup) = &claim_cleanup {
+                let recorded = persisted
+                    .get_document("op_create_provider_posts")
+                    .ok()
+                    .and_then(|posts| posts.get_document("claim").ok())
+                    .and_then(|claim| claim.get_document("claim_cleanup").ok());
+                let expected = mongodb::bson::serialize_to_document(cleanup).map_err(|error| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                })?;
+                if recorded != Some(&expected) {
+                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                }
+            }
             let result = phases
                 .publish_terminal_in_session(&write, &mut session)
                 .await?;

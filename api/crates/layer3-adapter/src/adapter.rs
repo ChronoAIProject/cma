@@ -194,6 +194,12 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<crate::RuntimeProvisionReceipt> {
         Err(refusals::provision_receipts())
     }
+    async fn supports_journaled_create(
+        &self,
+        _request: &crate::RuntimeProvisionRequest,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Close an already-dispatched Create only after exact provider finality.
     async fn finalize_create_allocation(
         &self,

@@ -148,6 +148,13 @@ impl SandboxAdapter for HostedAdapter {
         self.provision_receipted_exact(request, operation_id).await
     }
 
+    async fn supports_journaled_create(
+        &self,
+        request: &crate::RuntimeProvisionRequest,
+    ) -> Result<bool> {
+        let rendered = self.deployment.render_request(request)?;
+        self.backend.supports_journaled_create(&rendered).await
+    }
     async fn finalize_create_allocation(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,
@@ -245,12 +252,22 @@ impl SandboxAdapter for HostedAdapter {
     }
 
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
-        self.provision_exact(
-            &request.released_spec(),
-            request.generation,
-            request.funded_until,
-        )
-        .await
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_err()
+        {
+            return self
+                .provision_exact(
+                    &request.released_spec(),
+                    request.generation,
+                    request.funded_until,
+                )
+                .await;
+        }
+        let mut rendered = self.deployment.render_request(request)?;
+        rendered.funded_until = request.funded_until;
+        self.provision_rendered(&request.released_spec(), rendered)
+            .await
     }
 
     async fn runtime_termination(
