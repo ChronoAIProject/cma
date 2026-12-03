@@ -200,6 +200,23 @@ impl FencedNativeFixture {
         image: &str,
         holder: &str,
     ) -> Arc<SandboxWorker> {
+        self.worker_for_routing(
+            image,
+            holder,
+            self.store.clone(),
+            self.custody.clone(),
+            DispatchRouting::fixture(),
+        )
+    }
+
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) fn worker_for_routing(
+        &self,
+        image: &str,
+        holder: &str,
+        store: Arc<MongoSandboxStore>,
+        custody: Arc<MongoSandboxCredentialStore>,
+        routing: DispatchRouting,
+    ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
         let credentials = harness.credentials.clone();
         let adapter = self.adapter(image);
@@ -207,32 +224,32 @@ impl FencedNativeFixture {
             .with_home_policy(Some(self.provider.home_policy()));
         config.retry_delay = self.provider.retry_delay;
         let worker = SandboxWorker::new_with_funding(
-            harness.worker_dependencies(self.store.clone(), adapter.clone(), credentials.clone()),
+            harness.worker_dependencies(store.clone(), adapter.clone(), credentials.clone()),
             config,
             self.funding.clone(),
         );
         let receiver = DurableSandboxReceiverCustody::new(
             Arc::new(MongoOperationGrant {
-                store: self.store.clone(),
-                routing: DispatchRouting::fixture(),
+                store: store.clone(),
+                routing,
             }),
-            Arc::new(Receiver::new(adapter.clone(), self.store.clone())),
+            Arc::new(Receiver::new(adapter.clone(), store.clone())),
         );
         worker
             .install_scoped_operations(
-                self.store.clone(),
+                store.clone(),
                 receiver,
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&worker),
-                    store: self.store.clone(),
+                    store: store.clone(),
                     managed_credentials: None,
-                    credential_store: self.custody.clone(),
+                    credential_store: custody.clone(),
                     image_update: NativeImageUpdate::new(
-                        self.store.clone(),
+                        store.clone(),
                         adapter,
                         self.funding.clone(),
                         credentials,
-                        self.custody.clone(),
+                        custody.clone(),
                         "test".into(),
                     ),
                 },
