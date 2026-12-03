@@ -12,12 +12,12 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
 
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let (database, store) = open_numbered_create_fixture().await;
-    let ctx = admit_numbered_create(&store, harness.create().await).await;
-    let id = ctx.sandbox_id.clone();
     use layer3_adapter::hosted::RuntimeRoutingStore as _;
     let routing = crate::store::runtime_routing::MongoRuntimeRouting::open(&database, "test", true)
         .await
         .unwrap();
+    let ctx = admit_numbered_create(&store, harness.create().await).await;
+    let id = ctx.sandbox_id.clone();
     let route_rows = database.collection::<mongodb::bson::Document>("runtime_backend_routes");
     let sandbox_rows = database.collection::<mongodb::bson::Document>("sandboxes");
     let filter = doc! { "_id": id.as_str() };
