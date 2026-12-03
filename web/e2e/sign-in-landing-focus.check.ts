@@ -33,6 +33,30 @@ test('LOCAL opens a direct signed-out section link on a narrow screen after the 
   await expect(heading).toBeInViewport({ ratio: 1 });
 });
 
+test('LOCAL signed-out service buttons keep a keyboard focus outline in forced colors', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await new LocalStartup().route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { authenticated: false } }));
+  await page.goto('/');
+  await page.getByRole('link', { name: 'See how it works' }).press('Enter');
+
+  for (const name of ['Open Agent Manager', 'Open Event Gateway']) {
+    await page.keyboard.press('Tab');
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toBeFocused();
+    await expect(button).toHaveCSS('outline-style', 'solid');
+    await expect(button).toHaveCSS('outline-width', '2px');
+  }
+  await expect(page.getByRole('button', { name: 'Open Agent Manager' })).toHaveCSS(
+    'outline-style',
+    'none',
+  );
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL the landing shortcut focuses its heading at ${width}px in ${theme}`, async ({
