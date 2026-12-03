@@ -119,7 +119,7 @@ impl MongoPlatformSettingsStore {
     }
 
     #[cfg(test)]
-    pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
+    pub(crate) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         Self::open_with_defaults(client, database, Default::default()).await
     }
 
