@@ -24,7 +24,7 @@ async fn unpublished_recovery_anchor_reopens_then_resumes_owner_pause() {
 
 async fn exercise_owner_pause(rollback: bool, notice: Option<String>) {
     let f = FencedNativeFixture::new().await;
-    let created = f.create().await;
+    let created = f.create_with_empty_bootstrap_roster().await;
     let active = f
         .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;

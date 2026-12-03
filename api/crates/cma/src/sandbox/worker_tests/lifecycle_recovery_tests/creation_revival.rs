@@ -27,7 +27,7 @@ async fn paused_create_scenario() {
     fixture
         .runtime_observations()
         .record_receiver_observations();
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let now = start_time(&created);
     let image = native_fixture_image();
     let active = fixture
@@ -330,7 +330,7 @@ async fn paused_workspace_create_scenario() {
     let fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
     let backend = fixture.runtime_observations();
     backend.record_credential_requests();
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let now = start_time(&created);
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &native_fixture_image())

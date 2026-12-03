@@ -122,7 +122,7 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_recovery_absence_requires_exact_suspension_and_no_child_history() {
     let fixture = FencedNativeFixture::new().await;
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let now = start_time(&created);
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &runtime_image())

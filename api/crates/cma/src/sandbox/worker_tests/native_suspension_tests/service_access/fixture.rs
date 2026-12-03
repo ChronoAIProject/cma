@@ -12,7 +12,7 @@ use crate::sandbox::SandboxReconciler;
 use crate::store::{
     DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
 };
-use layer2_core::profiles::ThinkingEffort;
+use layer2_core::profiles::{ThinkingEffort, WorkspaceProfileStore};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, WorktreeStore,
 };
@@ -186,7 +186,48 @@ impl ScopeFixture {
     }
 
     pub(super) async fn create(&self) -> Sandbox {
-        let sandbox = self.harness.create().await;
+        let mut sandbox = self.harness.create().await;
+        // Pause refuses a Ready Workspace whose pinned profile Agents are
+        // missing. This fixture never creates profile Agents, so it pins an
+        // empty bootstrap roster instead of the default Workspace profile.
+        let profiles = MongoProfileStore::open(&self.mongo.client, &self.mongo.rows.namespace().db)
+            .await
+            .unwrap();
+        let profile = WorkspaceProfileId::generate();
+        let at = layer2_core::now_rfc3339();
+        profiles
+            .create_workspace_profile(WorkspaceProfile {
+                internal: false,
+                id: profile.clone(),
+                owner: sandbox.owner.clone(),
+                name: "Scope bootstrap".into(),
+                description: "Bootstrap workspace for the service access fixture.".into(),
+                visibility: ProfileVisibility::Private,
+                forked_from: None,
+                uses_count: 0,
+                draft: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "workspace".into(),
+                    },
+                    name: "workspace".into(),
+                    setup_commands: Vec::new(),
+                    agent_profiles: Vec::new(),
+                },
+                draft_version: 1,
+                created_at: at.clone(),
+                updated_at: at.clone(),
+                retired_at: None,
+            })
+            .await
+            .unwrap();
+        let revision = profiles
+            .publish_workspace_profile(&profile, 1, at)
+            .await
+            .unwrap();
+        sandbox.profile.content.workspace_profiles =
+            vec![WorkspaceProfileRef::new(profile, revision.revision)];
+        sandbox.profile.digest =
+            layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
         let id = sandbox.id.clone();
         let name = sandbox.name.clone();
         self.store

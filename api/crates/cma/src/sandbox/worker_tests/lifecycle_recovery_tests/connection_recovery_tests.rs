@@ -72,7 +72,7 @@ async fn live_skill_pending_install_resumes_after_retained_revival_publishes_act
 async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skill: bool) {
     let mut fixture = FencedNativeFixture::new().await;
     let image = native_fixture_image();
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let now = start_time(&created);
     let mut active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
