@@ -183,19 +183,16 @@ impl MongoAgentAccessToolSource {
                 return Err(Error::Refused);
             }
         } else {
-            // A settled initial reconnect must preserve an existing numbered
-            // binding unless it exactly matched the numbered path above.
-            if agent.status == layer2_core::sandbox::AgentStatus::Ready
-                && request.resume_conversation.is_some()
-                && !Self::is_restart_attachment(request)
+            let reopened = self
+                .verify_open_in(&snapshot, request, fence, session)
+                .await?;
+            if reopened
                 && previous
                     .as_ref()
                     .is_some_and(|record| record.numbered.is_some())
             {
                 return Err(Error::Refused);
             }
-            self.verify_open_in(&snapshot, request, fence, session)
-                .await?;
         }
         let authority = previous.as_ref().map_or(0, |record| record.authority);
         let capability = self.capability_at(&scope, authority)?;
@@ -406,6 +403,9 @@ impl MongoAgentAccessToolSource {
             )
             .await?
                 == Some(OpenPublication::Published)
+                || self
+                    .reopened_attachment_in(lineage, &record.request, record.fence, session)
+                    .await?
         } else {
             agent_tool_open::published(lineage, &record.request)
         };
