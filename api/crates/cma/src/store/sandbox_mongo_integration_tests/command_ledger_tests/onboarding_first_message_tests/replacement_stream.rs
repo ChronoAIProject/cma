@@ -90,6 +90,53 @@ async fn revived_attachment_uses_only_the_replacement_generation_output_checkpoi
         corroborated.attachment.conversation_id,
         before.attachment.conversation_id
     );
+
+    // Restart Ready can advance the conversation incarnation on the same
+    // Sandbox boot. Keep the provision generation fixed in this reader case.
+    let next_conversation_generation = 3_i64;
+    let filter = doc! {"_id": before.agent.id.as_str()};
+    let mut restarted = before.agent;
+    restarted.conversation.runtime_generation = Some(3);
+    let result = fresh
+        .agents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "runtime_generation": next_conversation_generation,
+                "record.conversation.runtime_generation": next_conversation_generation,
+                "runtime_attachment.conversation_generation": next_conversation_generation,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+
+    let restarted_stream = Uuid::from_u128(3);
+    persist_checkpoint(&fresh, &restarted, restarted_stream).await;
+    let witness = fresh
+        .read_runtime_attachment(&owner.token, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(witness.attachment.provision_generation, 2);
+    assert_eq!(witness.attachment.conversation_generation, 3);
+    assert_eq!(witness.attachment.stream_id, Some(restarted_stream));
+
+    let result = fresh
+        .agents
+        .update_one(
+            filter,
+            doc! {"$set": {
+                "runtime_attachment.stream_id": replacement_stream.to_string(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+    assert!(matches!(
+        fresh.read_runtime_attachment(&owner.token, None).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     f.close().await;
 }
 
