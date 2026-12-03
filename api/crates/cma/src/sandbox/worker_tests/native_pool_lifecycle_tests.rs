@@ -1,52 +1,205 @@
 use super::*;
 
-use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::sandbox::worker_tests::{
     execution_tests::k1_cold::ColdFixture,
     native_suspension_tests::runtime_image as fenced_runtime_image,
 };
 use crate::store::MongoSandboxStore;
+use mongodb::bson::doc;
 
 #[path = "native_pool_lifecycle_tests/retirement.rs"]
 mod retirement;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let pools = pools(&harness, &["claim", "observe", "adopt"]);
-    let now = start_time(&created);
-    for step in 0..12 {
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
-            .await
-            .unwrap();
-        let record = harness.stored(&created.id).await;
-        if record.status == SandboxStatus::Active {
-            break;
+    let mut fixture = ColdFixture::open(vec![], None).await;
+    let original = fixture.context.clone();
+    let mut pools = pools_with_store(
+        Arc::new(fixture.mongo.store.clone()),
+        &["claim", "observe", "adopt"],
+    );
+    Arc::get_mut(&mut pools).unwrap().released_selections = Some(Mutex::new(vec![]));
+    let admitted_image = fenced_runtime_image();
+    let changed_default = format!("registry.example/runtime@sha256:{}", "f".repeat(64));
+    assert_ne!(admitted_image, changed_default);
+    let mut policy = home_tests::home_policy();
+    policy.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
+    policy.template_name.clear();
+    policy.template_generation.clear();
+    let mut context = original.clone();
+    let mut store = Arc::new(fixture.mongo.store.clone());
+    let mut image = admitted_image.as_str();
+    let mut request = None;
+    let mut home_digest = None;
+    let mut first_claim: Option<NativePoolClaim> = None;
+    let mut assigned_claim = None;
+    let mut adopted_disk = None;
+
+    for stage in ["claim", "observe", "adopt"] {
+        let worker =
+            fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy.clone());
+        fixture.context = context.clone();
+        let outcome = fixture.execute(&worker).await;
+        let error = outcome
+            .err()
+            .expect("lost native response must prevent completion");
+        match stage {
+            "claim" => assert!(
+                matches!(error, PhaseBError::RetryAfter(_)),
+                "{stage}: {error:?}"
+            ),
+            _ => assert!(
+                matches!(error, PhaseBError::RetryNativeHomeAt { .. }),
+                "{stage}: {error:?}"
+            ),
         }
+        assert_eq!(pools.calls.lock().unwrap().last().copied(), Some(stage));
+
+        let pending = store
+            .get_sandbox(&original.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending.status, SandboxStatus::Provisioning);
+        assert!(pending.runtime.is_none(), "{stage}");
+        let home = pending.lifecycle.home.unwrap();
+        assert!(home.receipt.is_none(), "{stage}");
+        assert!(home.request.scope.is_some());
+        assert_eq!(
+            home.request.policy.mode,
+            layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2
+        );
+        assert!(home.request.policy.template_name.is_empty());
+        assert!(home.request.policy.template_generation.is_empty());
+        let digest = home.request.computed_sha256();
+        if let Some(original_digest) = &home_digest {
+            assert_eq!(&digest, original_digest, "{stage}");
+        } else {
+            home_digest = Some(digest);
+        }
+        let native = home.native_pool.as_ref().unwrap();
+        assert_eq!(native.request.home, home.request, "{stage}");
+        if let Some(original_request) = &request {
+            assert_eq!(&native.request, original_request, "{stage}");
+        } else {
+            request = Some(native.request.clone());
+        }
+        let physical_claim = pools.claim.lock().unwrap().clone().unwrap();
+        assert_eq!(physical_claim.request, native.request);
+        if let Some(first) = &first_claim {
+            assert_eq!(physical_claim.uid, first.uid, "{stage}");
+            assert_eq!(physical_claim.name, first.name, "{stage}");
+            assert_eq!(physical_claim.request, first.request, "{stage}");
+        } else {
+            first_claim = Some(physical_claim.clone());
+        }
+        match stage {
+            "claim" => assert!(native.claim.is_none()),
+            "observe" => {
+                assert!(native.claim.as_ref().unwrap().sandbox_name.is_none());
+                assert!(physical_claim.sandbox_name.is_some());
+                assigned_claim = Some(physical_claim.clone());
+            }
+            "adopt" => {
+                assert_eq!(native.claim.as_ref(), Some(&physical_claim));
+                assert_eq!(assigned_claim.as_ref(), Some(&physical_claim));
+                let disk = pools.disk.lock().unwrap().clone().unwrap();
+                assert_eq!(disk.request, home.request);
+                assert_eq!(disk.receipt.request_sha256, home.request.computed_sha256());
+                let origin = disk.receipt.native_authority.as_ref().unwrap();
+                assert_eq!(origin.claim, physical_claim);
+                assert_eq!(origin.sandbox_uid, "member-uid");
+                assert_eq!(origin.pvc_uid, "pvc-uid");
+                adopted_disk = Some(disk);
+            }
+            _ => unreachable!(),
+        }
+
+        let phases = store.sandbox_phases("provisioning");
+        let now = phases.server_time_ms().await.unwrap();
+        assert_eq!(
+            fixture.mongo.rows.update_one(
+                doc! { "_id": original.resource_id(), "op_lease.op_fence": i64::try_from(context.lease.op_fence).unwrap() },
+                doc! { "$set": { "op_lease.lease_until_ms": now - 1 } },
+            ).await.unwrap().matched_count,
+            1,
+        );
+        drop(worker);
+        store = Arc::new(
+            MongoSandboxStore::open(&fixture.mongo.client, &fixture.mongo.rows.namespace().db)
+                .await
+                .unwrap(),
+        );
+        let previous = store
+            .read_admitted_sandbox_operation(
+                &original.sandbox_id,
+                layer2_core::sandbox_shard_id(original.resource_id()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let member = format!("replacement-after-{stage}");
+        let Confirmed::Applied(successor) = store
+            .sandbox_phases("provisioning")
+            .claim_expired_operation(&previous, &member, previous.owner_epoch + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("takeover did not claim Create after the lost {stage} reply");
+        };
+        assert_eq!(successor.lease.op_id, original.lease.op_id);
+        assert_eq!(successor.lease.originating_fence(), original.lease.op_fence);
+        assert_eq!(successor.lease.op_fence, previous.lease.op_fence + 1);
+        context = successor;
+        image = &changed_default;
+        policy.capacity_gib = 128;
     }
-    let active = harness.stored(&created.id).await;
+
+    let worker = fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy);
+    fixture.context = context.clone();
+    let receipt = fixture.execute(&worker).await.unwrap();
+    assert_eq!(
+        store
+            .commit_cold_create(
+                &context,
+                &fixture.custody,
+                receipt,
+                &layer2_core::now_rfc3339()
+            )
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+    let active = store
+        .get_sandbox(&original.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
     let home = active.lifecycle.home.as_ref().unwrap();
     assert!(home.request.scope.is_some());
-    assert_eq!(home.request.policy.template_name, "remote-seed");
-    assert_eq!(home.request.policy.template_generation, "remote-seed-uid");
     assert_eq!(
-        home.native_pool.as_ref().unwrap().request.home,
-        home.request
+        home.request.policy.mode,
+        layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2
     );
+    assert!(home.request.policy.template_name.is_empty());
+    assert!(home.request.policy.template_generation.is_empty());
+    assert_eq!(home.request.computed_sha256(), home_digest.unwrap());
+    let native = home.native_pool.as_ref().unwrap();
+    assert_eq!(native.request, request.unwrap());
+    assert_eq!(native.request.home, home.request);
+    assert_eq!(native.claim, assigned_claim);
+    assert_eq!(home.attachment(), adopted_disk);
     assert_eq!(home.receipt.as_ref().unwrap().storage_generation, "pvc-uid");
+    let runtime = active.runtime.as_ref().unwrap();
+    assert_eq!(runtime.runtime_version, native.request.pool.spec.image.uri);
+    assert_eq!(runtime.runtime_version, admitted_image);
+    assert_ne!(runtime.runtime_version, changed_default);
     assert_eq!(
-        active.runtime.as_ref().unwrap().runtime_version,
-        home.native_pool
-            .as_ref()
-            .unwrap()
-            .request
-            .pool
-            .spec
-            .image
-            .uri
+        *pools.released_selections.as_ref().unwrap().lock().unwrap(),
+        [admitted_image],
     );
     assert_eq!(
         pools
@@ -54,11 +207,12 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
             .lock()
             .unwrap()
             .iter()
-            .filter(|v| **v == "select")
+            .filter(|call| **call == "select")
             .count(),
         1
     );
     assert!(pools.failures.lock().unwrap().is_empty());
+    fixture.mongo.drop_database().await;
 }
 
 fn fenced_native_pool_worker(

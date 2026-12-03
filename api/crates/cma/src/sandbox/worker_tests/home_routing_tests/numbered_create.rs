@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::runtime_routing::MongoRuntimeRouting;
+use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::SandboxHome;
 use mongodb::bson::{doc, Document};
@@ -156,6 +157,169 @@ async fn historical_local_scoped_home_replays_when_native_becomes_default() {
     assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 2);
     assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 0);
     assert_local_generation_one(&database, &ctx.sandbox_id).await;
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn historical_remote_seeded_home_replays_before_native_receiver_publication() {
+    let fixture = ColdFixture::open(Vec::new(), None).await;
+    let database = fixture
+        .mongo
+        .client
+        .database(&fixture.mongo.rows.namespace().db);
+    let store = &fixture.mongo.store;
+    let ctx = &fixture.context;
+    let routed = Routed::with_authority(&fixture.harness, Arc::new(store.clone()));
+    MongoRuntimeRouting::open(&database, DEPLOYMENT, false)
+        .await
+        .unwrap();
+    let native = MongoRuntimeRouting::open(&database, DEPLOYMENT, true)
+        .await
+        .unwrap();
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = IMAGE.into();
+    let adapter = routed.adapter(&fixture.harness, true, "remote-seed", native, spec.clone());
+
+    assert_eq!(
+        store.begin_cold_create_allocation(ctx).await.unwrap(),
+        TransitionOutcome::Applied
+    );
+    let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
+    let mut home = SandboxHome::reserve(&parent.id, home_policy()).unwrap();
+    let runtime = layer3_adapter::RuntimeProvisionRequest::new(
+        ctx.runtime_generation,
+        crate::sandbox::runtime_mapping::sandbox_spec(&parent, DEPLOYMENT).unwrap(),
+    );
+    home.request = adapter
+        .reserve_home_request(&runtime, &home.request)
+        .await
+        .unwrap();
+    assert_eq!(home.request.scope.as_ref(), Some(&routed.remote.scope));
+    assert_eq!(
+        home.request.policy.mode,
+        layer3_adapter::HomeVolumeMode::LegacySnapshot
+    );
+    assert_eq!(home.request.policy.template_name, "remote-seed");
+    assert_eq!(home.request.policy.template_generation, "remote-seed-uid");
+    assert!(home.native_pool.is_none() && home.receipt.is_none());
+    parent.lifecycle.home = Some(Box::new(home.clone()));
+    let revision = parent.revision;
+    parent.revision += 1;
+    assert_eq!(
+        store
+            .save_cold_create_progress(ctx, revision, &parent)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert_eq!(
+        store
+            .begin_cold_home_dispatch(ctx, &home.request)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+
+    routed.remote.lose_response.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        crate::sandbox::home::next_home(adapter.as_ref(), &parent.id, Some(&home), None).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let original_disk = routed.remote.inventory().await.unwrap().pop().unwrap();
+    assert_eq!(original_disk.request, home.request);
+    assert_eq!(
+        original_disk.receipt.request_sha256,
+        home.request.computed_sha256()
+    );
+    assert!(original_disk.receipt.native_authority.is_none());
+    assert_eq!(original_disk.receipt.storage_generation, "original-disk");
+    assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 1);
+    drop(adapter);
+
+    let peer = MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let mut pending = peer.read_executing_create(ctx).await.unwrap().unwrap();
+    assert_eq!(pending.lifecycle.home.as_deref(), Some(&home));
+    assert!(pending.runtime.is_none());
+    let local_default = MongoRuntimeRouting::open(&database, DEPLOYMENT, false)
+        .await
+        .unwrap();
+    let adapter = routed.adapter(
+        &fixture.harness,
+        false,
+        "replacement-seed",
+        local_default,
+        spec,
+    );
+    assert_eq!(
+        adapter
+            .reserve_home_request(&runtime, &home.request)
+            .await
+            .unwrap(),
+        home.request
+    );
+    assert_eq!(
+        peer.begin_cold_home_dispatch(ctx, &home.request)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let bound = crate::sandbox::home::next_home(
+        adapter.as_ref(),
+        &pending.id,
+        pending.lifecycle.home.as_deref(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(bound.attachment().as_ref(), Some(&original_disk));
+    assert!(bound.native_pool.is_none());
+    pending.lifecycle.home = Some(Box::new(bound.clone()));
+    let revision = pending.revision;
+    pending.revision += 1;
+    assert_eq!(
+        peer.save_cold_create_progress(ctx, revision, &pending)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+
+    let stored = peer.read_executing_create(ctx).await.unwrap().unwrap();
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
+    assert!(stored.runtime.is_none());
+    assert_eq!(stored.lifecycle.home.as_deref(), Some(&bound));
+    assert!(peer
+        .read_executing_cold_create_receiver(ctx)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(crate::sandbox::home::next_home(
+        adapter.as_ref(),
+        &stored.id,
+        stored.lifecycle.home.as_deref(),
+        None
+    )
+    .await
+    .unwrap()
+    .is_none());
+    assert_eq!(
+        routed.remote.inventory().await.unwrap(),
+        vec![original_disk]
+    );
+    assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 0);
+    assert!(routed.local.inventory().await.unwrap().is_empty());
+    assert!(routed.native.inventory().await.unwrap().is_empty());
+    assert!(fixture
+        .harness
+        .backend
+        .inventory()
+        .await
+        .unwrap()
+        .is_empty());
     database.drop().await.unwrap();
 }
 
