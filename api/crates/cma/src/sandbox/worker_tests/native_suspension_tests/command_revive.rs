@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::fenced_timeout::{OperationContext, TimeoutPersistence};
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::store::{SandboxLifecycleCommandResult, SandboxStore};
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
@@ -129,7 +129,8 @@ impl SandboxWorker {
         );
         let child = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(child.status, AgentStatus::Ready);
-        assert_eq!(child.operation_lease(), Some(parked_lease));
+        assert!(child.operation_lease().is_none());
+        assert_eq!(child.operation_fence(), parked_lease.op_fence);
         let child_row = fixture
             .database()
             .collection::<Document>("agents")
