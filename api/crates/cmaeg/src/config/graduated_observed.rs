@@ -127,10 +127,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_message_events_writes_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_WRITES_ENABLED",
-            config.native_lark_writes_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
             config.native_whatsapp_groups_writes_enabled,
         ),
@@ -172,10 +168,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_writes_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_THREAD_START_ENABLED",
-            config.native_lark_thread_start_enabled,
-        ),
-        (
             "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
             config.native_media_presentations_enabled,
         ),
@@ -190,10 +182,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
             config.native_telegram_albums_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
-            config.native_lark_outbound_media_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",

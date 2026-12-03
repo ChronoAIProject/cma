@@ -74,8 +74,7 @@ cma_effective_config::settings! {
         pub(crate) WHATSAPP_FLOW_WRITES: bool = Setting::boolean("whatsapp_flow_writes", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED"]);
         pub(crate) LARK_CONTROLS: bool = Setting::boolean("native_lark_controls", Serve, Startup).as_effect();
-        pub(crate) LARK_THREAD_START: bool = Setting::boolean("native_lark_thread_start", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_LARK_THREAD_START_ENABLED"]);
+        pub(crate) LARK_THREAD_START: bool = Setting::boolean("native_lark_thread_start", Serve, Startup).as_effect();
         pub(crate) TELEGRAM_INGRESS_EFFECTS: bool = Setting::boolean("telegram_ingress_effects", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED", "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED"]);
         pub(crate) LARK_MEDIA_CONTROLS: bool = Setting::boolean("lark_media_controls", Serve, Startup).as_effect()

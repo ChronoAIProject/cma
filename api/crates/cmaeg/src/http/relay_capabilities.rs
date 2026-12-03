@@ -129,9 +129,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         custom_durable_execution_enabled: Some(state.custom_durable_execution_enabled),
         routed_custom_sync_enabled: Some(state.routed_custom_sync_enabled),
         response_recovery_providers: Some(state.providers.response_recovery_providers()),
-        native_lark_writes_enabled: Some(
-            state.native_lark_writes_enabled && state.native_lark_admission_enabled,
-        ),
+        native_lark_writes_enabled: Some(state.native_lark_admission_enabled),
         native_lark_controls_enabled: Some(state.native_lark_admission_enabled),
         native_lark_forms_enabled: Some(state.native_lark_admission_enabled),
         native_lark_intake_enabled: Some(state.native_lark_admission_enabled),

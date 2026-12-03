@@ -106,7 +106,8 @@ impl NativeMediaCapabilities {
                     && native_whatsapp_templates(true, channel, event, activity, verified),
             )
         } else if matches!(activity.source, SourceKind::NativeLark(_)) {
-            Self::native_lark(state.native_lark_outbound_media_enabled).map(|mut capabilities| {
+            crate::native_lark::credentials(&channel.definition, &event.reply).map(|_| {
+                let mut capabilities = Self::native_lark();
                 if verified
                     && state.native_lark_media_controls_enabled
                     && crate::interactions::native_lark::eligible(channel, event, activity)
@@ -232,8 +233,8 @@ impl NativeMediaCapabilities {
         }
     }
 
-    pub(super) fn native_lark(enabled: bool) -> Option<Self> {
-        enabled.then(|| Self {
+    pub(super) fn native_lark() -> Self {
+        Self {
             presentation_profiles: None,
             albums: None,
             controls: None,
@@ -251,7 +252,7 @@ impl NativeMediaCapabilities {
             max_caption_chars: Some(0),
             sticker: None,
             video: Some(NativeVideoCapabilities::bounded_baseline()),
-        })
+        }
     }
 
     pub(super) fn native_whatsapp(enabled: bool) -> Option<Self> {

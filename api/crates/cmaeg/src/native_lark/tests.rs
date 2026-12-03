@@ -89,15 +89,14 @@ fn receive_keys_are_message_scoped_reactions_are_deltas_and_edits_are_not_inferr
     assert!(message::extract(&source, &unknown, NOW).unwrap().is_none());
 }
 #[test]
-fn sealed_source_authoring_gate_and_credential_revision_revoke_exact_authority() {
+fn sealed_source_preserves_credentials_and_rotation_changes_authority() {
     let mut value = crate::channels::routing_fixture::routed();
     value["sources"] = json!([source()]);
     let c = credentials();
     value["secrets"]["native_lark"] = json!({"app_secret":c.app_secret.as_str(),"encrypt_key":c.encrypt_key.as_str(),"verification_token":c.verification_token.as_str()});
     let definition = crate::channels::routing_fixture::definition(value);
     definition.validate().unwrap();
-    assert!(crate::channels::write_gate::check(None, &definition, Default::default()).is_err());
-    crate::channels::write_gate::check(Some(&definition), &definition, Default::default()).unwrap();
+    crate::channels::write_gate::check(None, &definition, Default::default()).unwrap();
     let Source::NativeLark(source) = source() else {
         panic!()
     };

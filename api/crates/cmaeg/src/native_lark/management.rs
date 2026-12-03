@@ -35,9 +35,9 @@ pub(crate) fn initialize(
     }) {
         return Ok(());
     }
-    if !state.native_lark_writes_enabled || !state.native_lark_admission_enabled {
+    if !state.native_lark_admission_enabled {
         return Err(invalid(
-            "native Lark requires authoring, durable admission and recovery",
+            "native Lark requires durable admission and recovery",
         ));
     }
     if next.reply.thread_contract.is_some() {
