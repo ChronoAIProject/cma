@@ -3,6 +3,62 @@ import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
+for (const moduleAvailable of [true, false]) {
+  test(`Gateway loads its route module during the account check (${moduleAvailable ? 'available' : 'unavailable'})`, async ({
+    page,
+    baseURL,
+  }) => {
+    const startup = new LocalStartup();
+    await startup.route(page, baseURL!);
+    const portalAsset = /\/assets\/EventGatewayPortal-[^/]+\.js$/;
+    if (!moduleAvailable) {
+      await page.route(portalAsset, (route) => route.fulfill({ status: 503 }));
+    }
+    let releaseIdentity!: () => void;
+    const identityPending = new Promise<void>((resolve) => {
+      releaseIdentity = resolve;
+    });
+    await page.route(`${baseURL}/auth/session`, async (route) => {
+      await identityPending;
+      await route.fulfill({ json: cmaSession });
+    });
+    const gatewayReads: string[] = [];
+    await page.route(`${baseURL}/api/event-gateway/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      gatewayReads.push(path);
+      if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+      if (path.endsWith('/v1/channel-capabilities'))
+        return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    });
+
+    try {
+      const portalModule = page.waitForResponse((response) => portalAsset.test(response.url()), {
+        timeout: 5_000,
+      });
+      await page.goto('/event-gateway');
+      expect((await portalModule).ok()).toBe(moduleAvailable);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('status', { name: 'Signing you in' })).toBeVisible();
+      expect(startup.errors).toEqual([]);
+      expect(gatewayReads).toEqual([]);
+      releaseIdentity();
+      if (moduleAvailable) {
+        await expect(main.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+        await expect(
+          page.getByRole('region', { name: 'Channels', exact: true }).getByText('No channels yet.'),
+        ).toBeVisible();
+        expect(gatewayReads[0]).toBe('/api/event-gateway/auth/session');
+      } else {
+        await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+        expect(gatewayReads).toEqual([]);
+      }
+    } finally {
+      releaseIdentity();
+    }
+  });
+}
+
 for (const width of [390, 1600]) {
   test(`Gateway skip link leads to main content at ${width}px`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
