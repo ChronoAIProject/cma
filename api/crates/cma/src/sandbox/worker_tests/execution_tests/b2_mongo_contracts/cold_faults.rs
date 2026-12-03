@@ -114,7 +114,7 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
         assert!(match error {
             PhaseBError::RetryAfter(_) => scoped,
             PhaseBError::Fatal => !scoped,
-            PhaseBError::CustodyLost => false,
+            PhaseBError::CustodyLost | PhaseBError::CreateCredentialExpiry => false,
             PhaseBError::RetryNativeHomeAt { .. } => false,
         });
         let row = sandboxes

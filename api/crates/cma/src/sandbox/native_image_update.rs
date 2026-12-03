@@ -108,10 +108,12 @@ impl NativeImageUpdate {
                 | PhaseBError::RetryAfter(_)
                 | PhaseBError::RetryNativeHomeAt { .. },
             ) => Ok(None),
-            Err(PhaseBError::Fatal) => Err(SandboxStoreError::Unavailable(
-                "retained image rollback requires exact provider finality".into(),
-            )
-            .into()),
+            Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => {
+                Err(SandboxStoreError::Unavailable(
+                    "retained image rollback requires exact provider finality".into(),
+                )
+                .into())
+            }
         }
     }
 

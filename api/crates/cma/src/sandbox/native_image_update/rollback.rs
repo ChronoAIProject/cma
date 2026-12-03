@@ -214,7 +214,8 @@ impl NativeImageUpdate {
                 Ok(Err(
                     PhaseBError::RetryAfter(_)
                     | PhaseBError::RetryNativeHomeAt { .. }
-                    | PhaseBError::Fatal,
+                    | PhaseBError::Fatal
+                    | PhaseBError::CreateCredentialExpiry,
                 ))
                 | Err(_) => {
                     if self

@@ -171,6 +171,9 @@ impl MongoSandboxPhases<'_> {
             .map_err(ApplyError::Driver)?
         {
             let persisted_cause = Self::cause(&row).map_err(ApplyError::Domain)?;
+            if !persisted_cause.applies_to(ctx) {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
             let next = if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage {
                 super::super::atomic_update::prepare_rollback_marker(&row, ctx, persisted_cause)?
             } else {
@@ -189,6 +192,9 @@ impl MongoSandboxPhases<'_> {
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
         };
+        if !cause.applies_to(ctx) {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
         let mut ready = self
             .filters(ctx, OpExecPhase::Executing, true)
             .map_err(ApplyError::Domain)?;

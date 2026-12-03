@@ -392,6 +392,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         let timing = match cause {
             RollbackCause::Deadline => StartupTiming::ExecutionExpired,
             RollbackCause::EffectRefused => StartupTiming::Executing,
+            RollbackCause::CreateCredentialExpiry => return Err(SandboxStoreError::Conflict),
         };
         let encoded = serialize_to_bson(&cause)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

@@ -360,9 +360,9 @@ fn rollback_scope_result(
         Err(PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. }) => Err(
             AdapterError::Unavailable("retained provider scope temporarily unavailable".into()),
         ),
-        Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
-            "retained provider scope refused".into(),
-        )),
+        Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => Err(
+            AdapterError::Rejected("retained provider scope refused".into()),
+        ),
     }
 }
 

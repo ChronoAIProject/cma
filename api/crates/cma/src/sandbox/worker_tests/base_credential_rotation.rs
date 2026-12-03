@@ -54,23 +54,280 @@ pub(super) async fn assert_rotation_due_uses_age_or_expiry(
     assert_eq!(restored.matched_count, 1);
 }
 
-#[tokio::test]
-async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness.credentials.expire_after(CREDENTIAL_EXPIRY_MARGIN);
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    let runtime = harness.stored(&created.id).await.runtime.unwrap();
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    let failed = harness.stored(&created.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert_eq!(failed.failure.as_ref().unwrap().class, "terminal_security");
-    let snapshot = harness
-        .backend
-        .snapshot(&RuntimeHandle(runtime.runtime_id))
+pub(super) async fn open_numbered_create_fixture(
+) -> (mongodb::Database, crate::store::MongoSandboxStore) {
+    use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
+    use layer2_core::profiles::ThinkingEffort;
+
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    MongoProfileStore::open(database.client(), database.name())
+        .await
+        .unwrap()
+        .seed_default_profiles(
+            &DefaultProfileSpec {
+                cpu_millis: 1_000,
+                memory_mib: 1_024,
+                agent_model: "fixture-model".into(),
+                agent_effort: ThinkingEffort::High,
+            },
+            ProfileCapacityBounds {
+                min_cpu_millis: 100,
+                max_cpu_millis: 8_000,
+                min_memory_mib: 128,
+                max_memory_mib: 16_384,
+            },
+            &[],
+        )
         .await
         .unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    (database, store)
+}
+
+pub(super) async fn admit_numbered_create(
+    store: &crate::store::MongoSandboxStore,
+    mut parent: Sandbox,
+) -> crate::sandbox::worker::fenced_timeout::OperationContext {
+    use layer2_core::sandbox::store::{
+        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+    };
+
+    parent.work.execution.get_or_insert_with(Default::default);
+    let id = parent.id.clone();
+    let name = parent.name.clone();
+    store
+        .admit_sandbox(
+            SandboxAdmission::new(
+                parent,
+                SandboxAdmissionName::Allocate(name),
+                1,
+                layer2_core::now_rfc3339(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ctx = store
+        .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
+    ctx
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
+    use super::harness::fenced_mongo::allocation_proof;
+    use crate::sandbox::credential::SandboxCredentialCustody;
+    use crate::sandbox::runtime_mapping::sandbox_spec;
+    use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
+    use crate::sandbox::worker::fenced_timeout::{
+        FencedTimeoutGuard, Outcome, PhaseBError, QuiescenceProof, RollbackCause,
+    };
+    use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
+    use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::{lifecycle::OpExecPhase, RuntimeBinding, SandboxHome};
+    use layer3_adapter::{HomeVolumeReceipt, HomeVolumeScope, RuntimeProvisionRequest};
+
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let (database, store) = open_numbered_create_fixture().await;
+    let ctx = admit_numbered_create(&store, harness.create().await).await;
+    let id = ctx.sandbox_id.clone();
+    let at = layer2_core::now_rfc3339();
+    assert_eq!(
+        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        TransitionOutcome::Applied,
+    );
+    let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
+    let mut home = SandboxHome::reserve(&id, home_tests::home_policy()).unwrap();
+    home.request.scope =
+        Some(HomeVolumeScope::from_authority("fixture-storage", &["expiry-fixture"]).unwrap());
+    home.bind(HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-generation".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    let attachment = home.attachment().unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    let revision = parent.revision;
+    parent.revision += 1;
+    assert_eq!(
+        store
+            .save_cold_create_progress(&ctx, revision, &parent)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    let adapter = Arc::new(
+        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
+            .with_home_volumes(Arc::new(super::funding_tests::mongo::FundingHome(
+                attachment,
+            ))),
+    );
+    let spec = sandbox_spec(&parent, "test").unwrap();
+    let handle = adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(ctx.runtime_generation, spec))
+        .await
+        .unwrap();
+    let runtime = adapter.runtime_status(&handle).await.unwrap();
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: Some(runtime.boot_id),
+        runtime_id: handle.0.clone(),
+        runtime_version: runtime_image(),
+        provision_generation: Some(ctx.runtime_generation),
+        bound_at: at.clone(),
+    });
+    parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    let revision = parent.revision;
+    parent.revision += 1;
+    assert_eq!(
+        store
+            .save_cold_create_progress(&ctx, revision, &parent)
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    harness.credentials.expire_after(CREDENTIAL_EXPIRY_MARGIN);
+    let mut material = harness
+        .credentials
+        .issue(&parent, 1, SystemTime::now())
+        .await
+        .unwrap();
+    material.authority.grant_fingerprint =
+        layer2_core::profiles::content_digest(&parent.credential.effective_reaches()).unwrap();
+    let custody = store.create_credential_custody_fixture().await;
+    let intent = CredentialIssuance {
+        operation_id: ctx.keys().credential_issuance_key().to_string(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        generation: 1,
+        identity: IssuanceIdentity::Prepared {
+            provider_identity: "a".repeat(64),
+            request_digest: "b".repeat(64),
+        },
+        owner_authority: None,
+        original_holder: ctx.lease.owner_member.clone(),
+        original_fence: ctx.lease.originating_fence(),
+        created_at: at.clone(),
+        next_check_at: at.clone(),
+        state: IssuanceState::Unknown,
+    };
+    assert!(custody
+        .reserve_issued_credential(&parent, CredentialIssuanceFence::Create(&ctx), &intent)
+        .await
+        .unwrap());
+    custody
+        .accept_issued_credential(
+            &parent,
+            CredentialIssuanceFence::Create(&ctx),
+            &intent,
+            &material,
+        )
+        .await
+        .unwrap();
+    let material = custody.get(&id, 1).await.unwrap().unwrap();
+    assert!(material.authority.expires_at > material.authority.issued_at);
+    assert_eq!(
+        seconds_from_rfc3339(&material.authority.expires_at).unwrap()
+            - seconds_from_rfc3339(&material.authority.issued_at).unwrap(),
+        CREDENTIAL_EXPIRY_MARGIN.as_secs(),
+    );
+    let (parent, workspace, profile) = store
+        .read_cold_create_workspace(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = ColdWorkspaceSeed {
+        id: workspace,
+        profile,
+    }
+    .plan(parent.work.execution.unwrap().clone_depth)
+    .unwrap();
+    let store = Arc::new(store);
+    let worker = SandboxWorker::new(
+        harness.worker_dependencies(store.clone(), adapter.clone(), harness.credentials.clone()),
+        SandboxWorkerConfig::new(
+            &ctx.lease.owner_member,
+            "test",
+            runtime_image(),
+            harness.policy.clone(),
+        ),
+    );
+    let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+    let outcome = FencedTimeoutGuard::new(&store.sandbox_phases("provisioning"), &clock)
+        .run(
+            &ctx,
+            async {
+                let result = worker
+                    .execute_cold_bootstrap(&store, &ctx, workspace, material)
+                    .await;
+                assert!(matches!(result, Err(PhaseBError::CreateCredentialExpiry)));
+                result.map(|_| ())
+            },
+            async |fenced| {
+                assert!(worker
+                    .fence_create_allocation(&store, fenced)
+                    .await?
+                    .is_none());
+                Ok(None::<QuiescenceProof>)
+            },
+            async |()| panic!("an expiring managed credential must not publish Create"),
+            async |_, _| panic!("rollback requires conclusive allocation finality"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, Outcome::AwaitingQuiescence);
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    let snapshot = harness.backend.snapshot(&handle).await.unwrap();
     assert!(!snapshot.credential_delivered);
+    assert_eq!(
+        store.get_sandbox(&id).await.unwrap().unwrap().status,
+        SandboxStatus::Provisioning,
+    );
+
+    let store = crate::store::MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let rollback = store
+        .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(rollback.lease.op_id, ctx.lease.op_id);
+    let outcome = FencedTimeoutGuard::new(&store.sandbox_phases("provisioning"), &clock)
+        .run(
+            &rollback,
+            async { panic!("a persisted rollback must not redispatch Bootstrap") },
+            async |fenced| {
+                adapter.teardown(&handle).await.unwrap();
+                assert!(adapter.runtime_inventory().await.unwrap().is_empty());
+                let proof = allocation_proof(fenced, 0).unwrap();
+                Ok(worker
+                    .capture_create_rollback(&store, fenced, proof)
+                    .await?
+                    .map(|(proof, receipt)| (proof, (fenced.clone(), receipt))))
+            },
+            async |()| panic!("an expiring managed credential must not publish Create"),
+            async |(proof, (fenced, receipt)), cause| {
+                assert_eq!(cause, RollbackCause::CreateCredentialExpiry);
+                store
+                    .commit_create_rollback(&fenced, proof, cause, receipt, &at)
+                    .await
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, Outcome::RolledBack);
+    let failed = store.get_sandbox(&id).await.unwrap().unwrap();
+    assert_eq!(failed.status, SandboxStatus::Failed);
+    assert_eq!(failed.failure.as_ref().unwrap().class, "terminal_security");
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    database.drop().await.unwrap();
 }

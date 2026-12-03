@@ -134,13 +134,23 @@ impl MongoSandboxStore {
         }
         failed.runtime = None;
         settle_create_work(&mut failed, at);
+        let (class, detail) = match cause {
+            RollbackCause::Deadline => (
+                "sandbox_create_timeout",
+                "Sandbox creation did not complete",
+            ),
+            RollbackCause::EffectRefused => (
+                "sandbox_create_refused",
+                "Sandbox creation did not complete",
+            ),
+            RollbackCause::CreateCredentialExpiry => (
+                "terminal_security",
+                "The managed Sandbox credential expires within the safety margin",
+            ),
+        };
         let failure = layer2_core::sandbox::TypedFailure {
-            class: match cause {
-                RollbackCause::Deadline => "sandbox_create_timeout",
-                RollbackCause::EffectRefused => "sandbox_create_refused",
-            }
-            .into(),
-            detail: "Sandbox creation did not complete".into(),
+            class: class.into(),
+            detail: detail.into(),
         };
         failed
             .transition(SandboxStatus::Failed, at.to_owned(), Some(failure.clone()))
