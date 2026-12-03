@@ -25,6 +25,9 @@ mod receiver;
 mod steps;
 use receiver::Receiver;
 
+#[path = "fenced_native/empty_bootstrap.rs"]
+mod empty_bootstrap;
+
 /// Real numbered Sandbox operations with the deterministic native provider.
 pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in super::super) provider: Fixture,
@@ -119,6 +122,12 @@ impl FencedNativeFixture {
         self
     }
 
+    pub(in crate::sandbox::worker_tests) async fn new_managed(commands: Vec<String>) -> Self {
+        let mut fixture = Self::new_with_commands(commands).await;
+        fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
+        fixture
+    }
+
     pub(in crate::sandbox::worker_tests) fn credential_custody(
         &self,
     ) -> Arc<MongoSandboxCredentialStore> {
@@ -127,6 +136,12 @@ impl FencedNativeFixture {
 
     pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
         self.database.clone()
+    }
+
+    pub(in crate::sandbox::worker_tests) fn managed_provider(&self) -> &RoutedCredentialProvider {
+        self.managed
+            .as_ref()
+            .expect("fixture uses managed credentials")
     }
 
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {

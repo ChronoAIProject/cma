@@ -156,9 +156,10 @@ impl NativeBackend {
         if reopened {
             self.before_reopen(conversation_id, &updates).await?;
         }
-        let mut channel = self
-            .inner
-            .attach_agent(
+        let mut channel = InMemoryHostedBackend::with_routed_attachment(
+            handle,
+            &pod,
+            self.inner.attach_agent(
                 &pod,
                 slot,
                 authority_fence,
@@ -166,8 +167,9 @@ impl NativeBackend {
                 worktree_path,
                 settings,
                 updates,
-            )
-            .await?;
+            ),
+        )
+        .await?;
         if reopened {
             self.reopened_conversations
                 .lock()
