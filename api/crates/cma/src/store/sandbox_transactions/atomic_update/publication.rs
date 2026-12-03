@@ -308,7 +308,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let attachments = attachment_fields(ctx, &agents, &changes)?;
+        let attachments = attachment_fields(ctx, &rows, &agents, &changes)?;
         let outcomes = changes
             .agents
             .iter()

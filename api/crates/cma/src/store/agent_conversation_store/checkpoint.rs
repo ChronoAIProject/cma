@@ -56,6 +56,22 @@ pub(in crate::store) fn read(
     Ok(Some(checkpoint))
 }
 
+/// Only output that carries into the verified successor can pin its attachment.
+pub(in crate::store) fn reopened_stream(
+    row: &Document,
+    current: &Agent,
+    next: &Agent,
+    target_generation: u64,
+) -> Result<Option<String>, SandboxStoreError> {
+    Ok(read(row)?
+        .and_then(|checkpoint| checkpoint.advance(current, next))
+        .filter(|checkpoint| {
+            checkpoint.runtime_generation == target_generation && checkpoint.matches(next)
+        })
+        .and_then(|checkpoint| checkpoint.output)
+        .map(|output| output.stream_id))
+}
+
 mod published_text;
 
 pub(in crate::store) use published_text::finish_published_text;
