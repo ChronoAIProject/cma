@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { ChannelEditor } from '../ChannelEditor';
-import { enterChannelField } from './fields.test-support';
+import { channelInput, enterChannelField } from './fields.test-support';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -42,32 +42,42 @@ it('focuses a blank channel name before other required fields and submits a trim
 
 it('removes an added producer and keeps the surviving draft and its alternate connection settings', () => {
   render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Team channel' } });
-  fireEvent.change(screen.getByLabelText('NyxID channel key'), {
-    target: { value: 'fixture-key' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
-  expect(screen.queryByRole('button', { name: 'Remove producer 1' })).not.toBeInTheDocument();
-  const second = within(screen.getByRole('group', { name: 'Producer 2' }));
-  const third = within(screen.getByRole('group', { name: 'Producer 3' }));
-  fireEvent.change(second.getByLabelText('Prompt template'), { target: { value: 'Remove me' } });
-  fireEvent.change(third.getByLabelText('Prompt template'), { target: { value: 'Keep me' } });
+  // Follow native legends and labels to avoid repeated whole-editor accessibility scans in jsdom.
+  const connection = screen.getByText('Connection', { selector: 'legend' }).closest('fieldset')!;
+  const connectionFields = within(connection);
+  const producer = (name: string) =>
+    connectionFields.getByText(name, { selector: 'legend' }).closest('fieldset')!;
+
+  enterChannelField('Channel name', 'Team channel', connection);
+  enterChannelField('NyxID channel key', 'fixture-key', connection);
+  const addProducer = connectionFields.getByText('Add producer', { selector: 'button' });
+  fireEvent.click(addProducer);
+  fireEvent.click(addProducer);
+  const first = within(producer('Producer 1'));
+  expect(first.queryByRole('button', { name: 'Remove producer 1' })).not.toBeInTheDocument();
+  const secondProducer = producer('Producer 2');
+  const thirdProducer = producer('Producer 3');
+  const third = within(thirdProducer);
+  enterChannelField('Prompt template', 'Remove me', secondProducer);
+  enterChannelField('Prompt template', 'Keep me', thirdProducer);
   fireEvent.click(third.getByRole('button', { name: 'Producer 3 connection type' }));
   fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
-  fireEvent.change(third.getByLabelText('Bot ID'), { target: { value: '123' } });
+  enterChannelField('Bot ID', '123', thirdProducer);
 
-  fireEvent.click(second.getByRole('button', { name: 'Remove producer 2' }));
-  expect(screen.queryByRole('group', { name: 'Producer 3' })).not.toBeInTheDocument();
-  expect(screen.getByRole('group', { name: 'Producer 1' })).toHaveTextContent(
-    'NyxID messaging connection',
+  fireEvent.click(within(secondProducer).getByRole('button', { name: 'Remove producer 2' }));
+  expect(
+    connectionFields.queryByText('Producer 3', { selector: 'legend' }),
+  ).not.toBeInTheDocument();
+  expect(producer('Producer 1')).toHaveTextContent('NyxID messaging connection');
+  const survivingProducer = producer('Producer 2');
+  expect(channelInput('Bot ID', survivingProducer)).toHaveValue('123');
+  expect(channelInput('Channel name', connection)).toHaveValue('Team channel');
+  expect(channelInput('NyxID channel key', connection)).toHaveValue('fixture-key');
+  fireEvent.click(
+    within(survivingProducer).getByRole('button', { name: 'Producer 2 connection type' }),
   );
-  expect(second.getByLabelText('Bot ID')).toHaveValue('123');
-  expect(screen.getByLabelText('Channel name')).toHaveValue('Team channel');
-  expect(screen.getByLabelText('NyxID channel key')).toHaveValue('fixture-key');
-  fireEvent.click(second.getByRole('button', { name: 'Producer 2 connection type' }));
   fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
-  expect(second.getByLabelText('Prompt template')).toHaveValue('Keep me');
+  expect(channelInput('Prompt template', survivingProducer)).toHaveValue('Keep me');
 });
 
 it('keeps required Agent identity visible while optional expert controls stay collapsed', () => {
