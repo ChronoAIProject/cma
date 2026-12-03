@@ -219,8 +219,8 @@ it('retains an uncertain edit while switching channels and retries the original 
   vi.stubGlobal('EventSource', undefined);
   const view = await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
   const channels = within(screen.getByRole('region', { name: 'Channels' }));
-  const details = (name: string) =>
-    within(screen.getByLabelText(`${name} details`, { selector: 'section' }));
+  // Label queries scan all form controls, including the retained editors.
+  const details = (name: string) => within(screen.getByRole('region', { name: `${name} details` }));
   // Resolve the one intended native control before computing its accessibility.
   // Named role queries compute names for every button in a retained inspector.
   function editorAction(dialog: HTMLElement, name: string) {
@@ -241,7 +241,7 @@ it('retains an uncertain edit while switching channels and retries the original 
   }
   const alphaDialog = openSettings('Alpha');
   const alphaSettings = within(alphaDialog);
-  const closeAlpha = alphaSettings.getByLabelText('Close', { selector: 'button' });
+  const closeAlpha = alphaSettings.getByRole('button', { name: 'Close' });
   enterChannelField('Channel name', 'Renamed Alpha', alphaDialog);
   const destination = { url: '/agents', state: null };
   const proceed = vi.fn();
@@ -270,7 +270,7 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(isInaccessible(alphaRetry)).toBe(true);
   fireEvent.click(alphaRetry);
   expect(saves).toBe(1);
-  fireEvent.click(betaSettings.getByLabelText('Close', { selector: 'button' }));
+  fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
   expect(reloadBlocked()).toBe(true);
   act(() => requestNavigation(destination, proceed));
   const uncertain = screen.getByRole('dialog', { name: 'Leave before confirming the save?' });
