@@ -157,9 +157,22 @@ pub(super) async fn fenced_retirement_finality(
     assert!(!held.lifecycle.home.unwrap().released);
     {
         let state = native.api.state.lock().unwrap();
+        assert!(
+            !state.rows.contains_key(&native.claim_path),
+            "the original Claim must already be absent after the lost Member DELETE response"
+        );
         assert!(!state.rows.contains_key(api::MEMBER));
         assert!(!state.rows.contains_key(api::POD));
         assert!(!state.rows.contains_key(api::VOLUME));
+        let deletes: Vec<_> = state.calls[first_delete..]
+            .iter()
+            .filter_map(|(method, path)| (method == "DELETE").then_some(path.as_str()))
+            .collect();
+        assert_eq!(
+            deletes,
+            [native.claim_path.as_str(), api::MEMBER],
+            "the Claim DELETE must precede the Member DELETE at the lost-response boundary"
+        );
     }
     let candidate = next_home(retry_at).await;
     assert_eq!(candidate.debt_key, home_debt.debt_key);
