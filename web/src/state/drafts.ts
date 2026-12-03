@@ -8,6 +8,11 @@ interface Drafts extends DraftSnapshot {
   readonly clear: (scope: string) => void;
 }
 
+export function formDraftKey(scope: string) {
+  if (!scope.trim()) throw new Error('Form draft scope is required.');
+  return `form:${scope}`;
+}
+
 export function createDraftsStore(owner: string) {
   return persisted<Drafts, DraftSnapshot>(
     (set, get) => ({

@@ -35,15 +35,18 @@ export function prepareWizardSave(
   client: TriggerPublisherClient,
   document: TriggerDocument | undefined,
   { content, source, action, step }: TriggerSavePlan,
+  resume?: WizardProgress,
 ): PublisherOperation<WizardResult, WizardProgress> {
   const saveDraft = prepareTriggerDraftSave(client, document, content);
   const pendingSource = hasSourceDraft(source) ? { ...source } : undefined;
-  let savedSource: TriggerDocument | undefined;
+  let savedSource = resume?.sourceSaved ? resume.document : undefined;
   return async (options, report) => {
-    const savedDraft = await saveDraft({
-      ...options,
-      idempotencyKey: `${options.idempotencyKey}:draft`,
-    });
+    const savedDraft =
+      resume?.document ??
+      (await saveDraft({
+        ...options,
+        idempotencyKey: `${options.idempotencyKey}:draft`,
+      }));
     options.signal?.throwIfAborted();
     if (savedDraft !== document && savedSource === undefined) report({ document: savedDraft });
     // A failed publish can be retried after the source has already been registered.

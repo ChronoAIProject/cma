@@ -4,20 +4,53 @@ import {
   retainTriggerCreate,
   type TriggerSavePlan,
 } from '../state/triggerCreateRecovery';
-import type { PublisherOperation } from '../state/publisherCommands';
+import type { PublisherRequest } from '../state/publisherCommands';
 import type { TriggerPublisherClient } from './client';
 import type { WizardProgress, WizardResult } from './PublisherCommandScope';
 import { prepareWizardSave } from './saveDraft';
+import { emptySourceDraft } from './sourceDraft';
 
-function createOperation(
+function createRequest(
   client: TriggerPublisherClient,
   retained: NonNullable<ReturnType<typeof readTriggerCreate>>,
-): PublisherOperation<WizardResult, WizardProgress> {
-  const save = prepareWizardSave(client, undefined, retained.plan);
-  return async (options, report) => {
-    retained.assertCurrent();
-    return save(options, report);
+): PublisherRequest<WizardResult, WizardProgress> {
+  const save = prepareWizardSave(client, undefined, retained.plan, retained.progress);
+  let progress = retained.progress;
+  return {
+    key: retained.key,
+    operation: async (options, report) => {
+      retained.assertCurrent();
+      return save(options, (next) => {
+        // Pin confirmed steps before attempting any remaining writes.
+        retained.checkpoint(next);
+        progress = next;
+        report(next);
+      });
+    },
+    settle: (outcome) => {
+      // Add source keeps the wizard on its current route even on success.
+      const document = 'result' in outcome ? outcome.result.document : progress?.document;
+      if (document && ('failure' in outcome || outcome.result.sourceAdded)) {
+        retained.bind({
+          id: document.id,
+          draftVersion: document.draft_version,
+          step:
+            'failure' in outcome && outcome.failure.field?.startsWith('placements.')
+              ? 3
+              : retained.plan.step,
+        });
+      } else retained.settle();
+    },
   };
+}
+
+export function loadTriggerCreate(owner: string) {
+  try {
+    return readTriggerCreate(owner);
+  } catch {
+    console.warn('Could not read Trigger creation recovery from tab storage.');
+    return undefined;
+  }
 }
 
 export function useTriggerCreateRecovery(
@@ -25,34 +58,19 @@ export function useTriggerCreateRecovery(
   isNew: boolean,
   client: TriggerPublisherClient,
 ) {
-  const initial = useMemo(() => {
-    if (!isNew) return undefined;
-    try {
-      return readTriggerCreate(owner);
-    } catch {
-      console.warn('Could not read Trigger creation recovery from tab storage.');
-      return undefined;
-    }
-  }, [owner, isNew]);
+  const initial = useMemo(() => (isNew ? loadTriggerCreate(owner) : undefined), [owner, isNew]);
   const [settled, setSettled] = useState<typeof initial>();
-  const retained = settled === initial ? undefined : initial;
+  const retained = initial?.binding || settled === initial ? undefined : initial;
 
   return {
-    plan: retained?.plan,
-    restored: retained && {
-      key: retained.key,
-      operation: createOperation(client, retained),
-      settle: () => {
-        retained.settle();
-        setSettled(retained);
-      },
+    plan: retained?.progress?.sourceSaved
+      ? { ...retained.plan, source: emptySourceDraft }
+      : retained?.plan,
+    restored: retained && createRequest(client, retained),
+    settled: (key: string) => {
+      if (initial?.key === key) setSettled(initial);
     },
-    prepare: (key: string, plan: TriggerSavePlan) => {
-      const request = retainTriggerCreate(owner, key, plan);
-      return {
-        operation: createOperation(client, request),
-        settle: request.settle,
-      };
-    },
+    prepare: (key: string, plan: TriggerSavePlan) =>
+      createRequest(client, retainTriggerCreate(owner, key, plan)),
   };
 }

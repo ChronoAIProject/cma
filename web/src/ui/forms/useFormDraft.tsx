@@ -6,7 +6,7 @@ import {
   type NavigationTarget,
 } from '../../routing/navigationGuard';
 import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
-import type { createDraftsStore } from '../../state/drafts';
+import { formDraftKey, type createDraftsStore } from '../../state/drafts';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 
@@ -20,11 +20,6 @@ interface DraftOptions<Fields extends FieldValues> {
   readonly debounceMs?: number;
 }
 
-function draftKey(scope: string) {
-  if (!scope.trim()) throw new Error('Form draft scope is required.');
-  return `form:${scope}`;
-}
-
 /** Read once for a form keyed by its owner and scope, before passing defaults to useForm. */
 export function formDraftDefaults<Fields extends FieldValues>(
   store: DraftStore,
@@ -32,7 +27,7 @@ export function formDraftDefaults<Fields extends FieldValues>(
   initial: Fields,
   decode: (value: unknown) => Partial<Fields>,
 ): Fields {
-  const raw = store.getState().byScope[draftKey(scope)];
+  const raw = store.getState().byScope[formDraftKey(scope)];
   if (raw === undefined) return initial;
   try {
     return { ...initial, ...decode(JSON.parse(raw)) };
@@ -47,7 +42,7 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
   scope: string,
   { store, select, leaves, debounceMs = 300 }: DraftOptions<Fields>,
 ) {
-  const key = draftKey(scope);
+  const key = formDraftKey(scope);
   const {
     subscribe,
     formState: { isDirty },
