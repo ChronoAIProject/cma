@@ -12,7 +12,6 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
     RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
@@ -212,9 +211,7 @@ impl NativeImageUpdate {
                     )));
                 }
                 Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
-                Ok(Err(PhaseBError::RetainedRuntimeUnverified)) => {
-                    return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
-                }
+                Ok(Err(error @ PhaseBError::RetainedRuntimeUnverified)) => return Err(error),
                 Ok(Err(
                     PhaseBError::RetryAfter(_)
                     | PhaseBError::RetryNativeHomeAt { .. }
