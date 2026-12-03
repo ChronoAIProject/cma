@@ -56,26 +56,24 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
     let (client, name) = database("work_snapshot_renewal").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
-    seed(&first).await;
+    let parent = seed_ordinary_provisioning_sandbox(&first, Kind::Sandbox.id()).await;
     let mut sandbox = first
-        .claim_sandbox_work(
-            &SandboxId(Kind::Sandbox.id().into()),
-            "original",
-            at(0),
-            at(5),
-        )
+        .claim_sandbox_work(&parent.id, "original", at(0), at(5))
         .await
         .unwrap()
         .unwrap();
-    let mut workspace = first
-        .claim_workspace_work(
-            &WorkspaceId(Kind::Workspace.id().into()),
-            "original",
-            at(0),
-            at(5),
-        )
+    // The ordinary renewal path also accepts retained Workspace claims.
+    // Seed that preimage so the snapshot test exercises its original renewal path.
+    let mut workspace = workspace(&parent, Kind::Workspace.id(), "server-claim");
+    let fence = workspace
+        .claim_work("original".into(), &at(0), at(5))
+        .unwrap();
+    assert_eq!(fence, 1);
+    workspace.revision += 1;
+    first
+        .workspaces
+        .insert_one(crate::store::workspaces::workspace_document(&workspace).unwrap())
         .await
-        .unwrap()
         .unwrap();
     let until = at(12);
     assert_eq!(

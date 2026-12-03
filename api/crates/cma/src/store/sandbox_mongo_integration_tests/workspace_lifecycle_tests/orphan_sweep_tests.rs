@@ -42,6 +42,59 @@ fn removing(parent: &Sandbox, id: &str) -> Workspace {
     child
 }
 
+async fn workspace_row(store: &MongoSandboxStore, id: &WorkspaceId) -> Document {
+    store
+        .workspaces
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn workspace_with_operation(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+    row: &Document,
+) -> Workspace {
+    let mut workspace = store.get_workspace(id).await.unwrap().unwrap();
+    let operation =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    workspace.hydrate_operation_lease(Some(operation));
+    workspace
+}
+
+async fn seed_removal_admission(store: &MongoSandboxStore, child: &Workspace) {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+        .unwrap()
+        .timestamp_millis();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("workspace:{}:remove:{}", child.id, child.revision),
+        MajorOpKind::RemoveWorkspace,
+        "workspace-admission".into(),
+        admitted_at,
+    )
+    .unwrap();
+    lease.lease_until_ms = admitted_at;
+    assert!(child.has_valid_removal_lease(&lease));
+
+    let updated = store
+        .workspaces
+        .update_one(
+            doc! {"_id": child.id.as_str(), "op_lease": {"$exists": false}},
+            doc! {"$set": {
+                "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+                "workspace_removal_victims": {"agents": Bson::Array(vec![]), "worktrees": Bson::Array(vec![])},
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+}
+
 async fn mongo_time(store: &MongoSandboxStore) -> SystemTime {
     store
         .client
@@ -94,9 +147,11 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
         .create_sandbox(healthy_parent.clone())
         .await
         .unwrap();
+    place_sandbox(&peer_store, &healthy_parent).await;
     let mut healthy = removing(&healthy_parent, "wks_healthy");
     healthy.work.ready_at = MINUTE.into();
     insert(&peer_store, &healthy).await;
+    seed_removal_admission(&peer_store, &healthy).await;
     let mut orphans = Vec::new();
     for index in 0..DISCOVERY_PAGE {
         let parent = if index == 0 { &missing } else { &wrong_owner };
@@ -151,6 +206,9 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
     assert!(backend.requests().await.is_empty());
 
     peer_store.create_sandbox(missing.clone()).await.unwrap();
+    place_sandbox(&peer_store, &missing).await;
+    // Give the repaired retained row its removal custody without resetting its backoff.
+    seed_removal_admission(&peer_store, &deferred).await;
     assert!(!restarted.run_one(&repaired.id, now).await.unwrap());
     assert!(restarted_store
         .due_workspace_work(&rfc3339_at(now), DISCOVERY_PAGE)
@@ -206,11 +264,7 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     let child = workspace(&parent, "wks_repaired", "repaired");
     insert(&store, &child).await;
     peer.create_sandbox(parent.clone()).await.unwrap();
-    let pinned = peer.sandboxes.update_one(
-        doc! {"_id": parent.id.as_str()},
-        doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
-    ).await.unwrap();
-    assert_eq!(pinned.matched_count, 1);
+    place_sandbox(&peer, &parent).await;
     assert_eq!(
         store.defer_orphaned_workspace(&child).await,
         Ok(OrphanDeferral::ParentPresent)
@@ -224,6 +278,7 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
         .await
         .unwrap()
         .unwrap();
+    let claimed_row = workspace_row(&peer, &child.id).await;
     peer.sandboxes
         .delete_one(doc! {"_id": parent.id.as_str()})
         .await
@@ -231,12 +286,19 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     let mut stale = claimed.clone();
     stale.work.lease = None;
     store.defer_orphaned_workspace(&stale).await.unwrap();
+    let observed = workspace_row(&store, &child.id).await;
     assert_eq!(
-        store.get_workspace(&child.id).await.unwrap(),
-        Some(claimed.clone())
+        workspace_with_operation(&store, &child.id, &observed).await,
+        claimed
     );
+    assert_eq!(observed, claimed_row);
     store.defer_orphaned_workspace(&child).await.unwrap();
-    assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(claimed));
+    let observed = workspace_row(&store, &child.id).await;
+    assert_eq!(
+        workspace_with_operation(&store, &child.id, &observed).await,
+        claimed
+    );
+    assert_eq!(observed, claimed_row);
 
     let mut newer = child.clone();
     newer
@@ -308,17 +370,17 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
         verified: None,
     });
     let child = workspace(&parent, "wks_parent_hold", "held");
-    store.create_sandbox(parent.clone()).await.unwrap();
-    store
-        .sandboxes
-        .update_one(
-            doc! { "_id": parent.id.as_str() },
-            doc! { "$set": {
-                "op_lease": mongodb::bson::serialize_to_bson(parent.operation_lease().unwrap()).unwrap(),
-            }},
-        )
-        .await
-        .unwrap();
+    // Seed the retained revision with both the numbered operation and its placement.
+    let mut parent_row = crate::store::sandboxes::sandbox_document(&parent, 0).unwrap();
+    parent_row.insert(
+        "shard_id",
+        i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+    );
+    parent_row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(parent.operation_lease().unwrap()).unwrap(),
+    );
+    store.sandboxes.insert_one(parent_row).await.unwrap();
     insert(&store, &child).await;
     assert_eq!(
         store

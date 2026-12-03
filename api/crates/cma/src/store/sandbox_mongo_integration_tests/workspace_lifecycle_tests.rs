@@ -8,6 +8,18 @@ mod paused_removal_tests;
 mod ready_publication_tests;
 mod turn_timeout_purge_tests;
 
+async fn place_sandbox(store: &MongoSandboxStore, parent: &Sandbox) {
+    let placed = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(placed.matched_count, 1);
+}
+
 async fn seed_ordinary_provisioning_sandbox(store: &MongoSandboxStore, id: &str) -> Sandbox {
     let sandbox = provisioning_sandbox(id);
     store.create_sandbox(sandbox.clone()).await.unwrap();
@@ -100,6 +112,7 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = sandbox("sbx_workspace_claims");
     store.create_sandbox(parent.clone()).await.unwrap();
+    place_sandbox(&store, &parent).await;
     let candidate = workspace(&parent, "wks_claims", "claims-project");
     store.create_workspace(candidate.clone()).await.unwrap();
     drop(store);
@@ -121,12 +134,16 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let stale_fence = stale.work.lease.as_ref().unwrap().fence;
     assert_eq!(stale_fence, 1);
 
-    // Expire both mirrors; a fabricated caller clock is no longer authority.
+    // Expire the ordinary mirrors and the numbered lease before takeover.
     store
         .workspaces
         .update_one(
             doc! {"_id":candidate.id.as_str()},
-            doc! {"$set":{"work_lease_expires_at":NOW,"record.work.lease.expires_at":NOW}},
+            doc! {"$set":{
+                "work_lease_expires_at":NOW,
+                "record.work.lease.expires_at":NOW,
+                "op_lease.lease_until_ms":0_i64,
+            }},
         )
         .await
         .unwrap();
