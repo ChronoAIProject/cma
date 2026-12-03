@@ -35,6 +35,7 @@ impl OperatorError {
             | SandboxStoreError::InvalidTransaction(_) => Self::InvalidState(error.to_string()),
             SandboxStoreError::Unavailable(_)
             | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+            | SandboxStoreError::RetainedRuntimeUnverified
             | SandboxStoreError::Corrupt(_) => Self::Unavailable(error.to_string()),
         }
     }

@@ -41,7 +41,7 @@ fn record_rollback_failure(
 
 fn rollback_failure(cause: RollbackCause) -> TypedFailure {
     let (class, detail) = match cause {
-        RollbackCause::EffectRefused => (
+        RollbackCause::EffectRefused | RollbackCause::CreateCredentialExpiry => (
             "terminal_validation",
             "the runtime image update was refused",
         ),
@@ -149,6 +149,9 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         if let Some((_, cause)) = &publication.rollback {
+            if !cause.applies_to(ctx) {
+                return Err(conflict());
+            }
             record_rollback_failure(
                 next,
                 &target.target_image,

@@ -41,6 +41,8 @@ pub enum SandboxStoreError {
     GlobalCapacityReached,
     #[error("sandbox is not ready for workspace admission")]
     SandboxNotReady,
+    #[error("the original runtime image could not be verified")]
+    RetainedRuntimeUnverified,
     #[error("Resume the Sandbox, then retry Delete workspace.")]
     WorkspaceRemovalSandboxPaused,
     #[error("workspace name is already live in the sandbox")]

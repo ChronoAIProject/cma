@@ -220,6 +220,15 @@ impl SandboxAdapter for CodexAdapter {
             .provision_runtime_receipted(request, operation_id)
             .await
     }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        self.hosted
+            .finalize_create_allocation(rollback, journal)
+            .await
+    }
     async fn finalize_runtime(
         &self,
         original: &crate::RuntimeProvisionReceipt,
