@@ -1,96 +1,202 @@
 use super::*;
 
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use crate::sandbox::worker_tests::{
+    execution_tests::k1_cold::ColdFixture,
+    native_suspension_tests::runtime_image as fenced_runtime_image,
+};
+use crate::store::MongoSandboxStore;
+use mongodb::bson::doc;
+
+#[path = "native_pool_lifecycle_tests/retirement.rs"]
+mod retirement;
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let pools = pools(&harness, &["claim", "observe", "adopt"]);
-    let now = start_time(&created);
-    for step in 0..12 {
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now + Duration::from_secs(step * 31))
+    let mut fixture = ColdFixture::open(vec![], None).await;
+    let original = fixture.context.clone();
+    let pools = pools_with_store(
+        Arc::new(fixture.mongo.store.clone()),
+        &["claim", "observe", "adopt"],
+    );
+    let admitted_image = fenced_runtime_image();
+    let changed_default = format!("registry.example/runtime@sha256:{}", "f".repeat(64));
+    assert_ne!(admitted_image, changed_default);
+    let mut policy = home_tests::home_policy();
+    policy.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
+    policy.template_name.clear();
+    policy.template_generation.clear();
+    let mut context = original.clone();
+    let mut store = Arc::new(fixture.mongo.store.clone());
+    let mut image = admitted_image.as_str();
+    let mut request = None;
+
+    for stage in ["claim", "observe", "adopt"] {
+        let worker =
+            fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy.clone());
+        fixture.context = context.clone();
+        let outcome = fixture.execute(&worker).await;
+        assert!(
+            matches!(outcome, Err(PhaseBError::RetryAfter(_))),
+            "{stage}"
+        );
+        assert_eq!(pools.calls.lock().unwrap().last().copied(), Some(stage));
+
+        let pending = store
+            .get_sandbox(&original.sandbox_id)
             .await
+            .unwrap()
             .unwrap();
-        let record = harness.stored(&created.id).await;
-        if record.status == SandboxStatus::Active {
-            break;
+        assert_eq!(pending.status, SandboxStatus::Provisioning);
+        assert!(pending.runtime.is_none(), "{stage}");
+        let home = pending.lifecycle.home.unwrap();
+        assert!(home.receipt.is_none(), "{stage}");
+        let native = home.native_pool.as_ref().unwrap();
+        if let Some(original_request) = &request {
+            assert_eq!(&native.request, original_request, "{stage}");
+        } else {
+            request = Some(native.request.clone());
         }
+        let physical_claim = pools.claim.lock().unwrap().clone().unwrap();
+        assert_eq!(physical_claim.request, native.request);
+        match stage {
+            "claim" => assert!(native.claim.is_none()),
+            "observe" => assert!(native.claim.as_ref().unwrap().sandbox_name.is_none()),
+            "adopt" => {
+                assert_eq!(native.claim.as_ref(), Some(&physical_claim));
+                assert!(pools.disk.lock().unwrap().is_some());
+            }
+            _ => unreachable!(),
+        }
+
+        let phases = store.sandbox_phases("provisioning");
+        let now = phases.server_time_ms().await.unwrap();
+        assert_eq!(
+            fixture.mongo.rows.update_one(
+                doc! { "_id": original.resource_id(), "op_lease.op_fence": i64::try_from(context.lease.op_fence).unwrap() },
+                doc! { "$set": { "op_lease.lease_until_ms": now - 1 } },
+            ).await.unwrap().matched_count,
+            1,
+        );
+        drop(worker);
+        store = Arc::new(
+            MongoSandboxStore::open(&fixture.mongo.client, &fixture.mongo.rows.namespace().db)
+                .await
+                .unwrap(),
+        );
+        let previous = store
+            .read_admitted_sandbox_operation(
+                &original.sandbox_id,
+                layer2_core::sandbox_shard_id(original.resource_id()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let member = format!("replacement-after-{stage}");
+        let Confirmed::Applied(successor) = store
+            .sandbox_phases("provisioning")
+            .claim_expired_operation(&previous, &member, previous.owner_epoch + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("takeover did not claim Create after the lost {stage} reply");
+        };
+        assert_eq!(successor.lease.op_id, original.lease.op_id);
+        assert_eq!(successor.lease.originating_fence(), original.lease.op_fence);
+        assert_eq!(successor.lease.op_fence, previous.lease.op_fence + 1);
+        context = successor;
+        image = &changed_default;
     }
-    let active = harness.stored(&created.id).await;
+
+    let worker = fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy);
+    fixture.context = context.clone();
+    let receipt = fixture.execute(&worker).await.unwrap();
+    assert_eq!(
+        store
+            .commit_cold_create(
+                &context,
+                &fixture.custody,
+                receipt,
+                &layer2_core::now_rfc3339()
+            )
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+    let active = store
+        .get_sandbox(&original.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
     let home = active.lifecycle.home.as_ref().unwrap();
     assert!(home.request.scope.is_some());
     assert_eq!(home.request.policy.template_name, "remote-seed");
     assert_eq!(home.request.policy.template_generation, "remote-seed-uid");
-    assert_eq!(
-        home.native_pool.as_ref().unwrap().request.home,
-        home.request
-    );
+    let native = home.native_pool.as_ref().unwrap();
+    assert_eq!(native.request, request.unwrap());
+    assert_eq!(native.request.home, home.request);
     assert_eq!(home.receipt.as_ref().unwrap().storage_generation, "pvc-uid");
-    assert_eq!(
-        active.runtime.as_ref().unwrap().runtime_version,
-        home.native_pool
-            .as_ref()
-            .unwrap()
-            .request
-            .pool
-            .spec
-            .image
-            .uri
-    );
+    let runtime = active.runtime.as_ref().unwrap();
+    assert_eq!(runtime.runtime_version, native.request.pool.spec.image.uri);
+    assert_ne!(runtime.runtime_version, changed_default);
     assert_eq!(
         pools
             .calls
             .lock()
             .unwrap()
             .iter()
-            .filter(|v| **v == "select")
+            .filter(|call| **call == "select")
             .count(),
         1
     );
     assert!(pools.failures.lock().unwrap().is_empty());
+    fixture.mongo.drop_database().await;
+}
+
+fn fenced_native_pool_worker(
+    fixture: &ColdFixture,
+    store: &Arc<MongoSandboxStore>,
+    pools: &Arc<Pools>,
+    context: &OperationContext,
+    image: &str,
+    home_policy: layer3_adapter::HomeVolumePolicy,
+) -> Arc<SandboxWorker> {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = image.into();
+    let adapter = Arc::new(
+        CodexAdapter::with_backend(
+            Backend {
+                pools: pools.clone(),
+                backend: fixture.harness.backend.clone(),
+            },
+            spec,
+        )
+        .with_home_volumes(pools.clone()),
+    );
+    SandboxWorker::new(
+        fixture.harness.worker_dependencies(
+            store.clone(),
+            adapter,
+            fixture.harness.credentials.clone(),
+        ),
+        SandboxWorkerConfig::new(
+            &context.lease.owner_member,
+            "test",
+            image,
+            fixture.harness.policy.clone(),
+        )
+        .with_home_policy(Some(home_policy))
+        .with_native_create_retry(true),
+    )
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_retirement_recovers_unpublished_claim_and_disk_then_cleans_before_home_release() {
     for interruption in ["claim", "observe", "adopt"] {
-        let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = harness.create().await;
-        let pools = pools(&harness, &[interruption, "cleanup"]);
-        let now = start_time(&created);
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now)
-            .await
-            .unwrap();
-        assert!(harness.stored(&created.id).await.runtime.is_none());
-        harness
-            .service
-            .delete(
-                &caller("owner", [Capability::DeleteOwnSandbox]),
-                &created.id,
-            )
-            .await
-            .unwrap();
-        for step in 1..12 {
-            worker(&harness, pools.clone())
-                .run_one(&created.id, now + Duration::from_secs(step * 31))
-                .await
-                .unwrap();
-            if harness.stored(&created.id).await.status == SandboxStatus::Retired {
-                break;
-            }
-        }
-        let retired = harness.stored(&created.id).await;
-        assert_eq!(retired.status, SandboxStatus::Retired, "{interruption}");
-        let home = retired.lifecycle.home.unwrap();
-        assert!(home.released && home.native_pool.unwrap().cleaned);
-        assert!(pools.claim.lock().unwrap().is_none());
-        assert!(pools.disk.lock().unwrap().is_none());
-        assert!(!harness
-            .actions
-            .snapshot()
-            .iter()
-            .any(|v| v.starts_with("mint:")));
+        retirement::exercise(interruption).await;
     }
 }
 
