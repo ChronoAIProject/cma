@@ -1,7 +1,11 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useRef } from 'react';
 import { authorityQueryKey } from './authorityQueryKey';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
+
+export function isTransientReadCancellation(error: unknown, session?: AbortSignal): boolean {
+  return session?.aborted === true || isCancelledError(error);
+}
 
 /** An imperative read has one owner and one lifetime, even for repeated requests. */
 export function useTransientRead() {

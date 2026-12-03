@@ -1,6 +1,7 @@
 import { ApiError, ProtocolError } from '@cma/client';
 import { useEffect, useState } from 'react';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { SkillCatalogClient, SkillCatalogEntry } from '../profiles/client';
 import { rateLimitDelay } from './transport/readRetry';
 
@@ -46,6 +47,7 @@ export function useSkillCatalog(
   viewer?: string,
 ) {
   const read = useTransientRead();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const [state, setState] = useState(() => initial(source, active));
   if (state.source !== source || state.active !== active)
     setState(
@@ -58,22 +60,24 @@ export function useSkillCatalog(
     );
   const { query, cursor, revision, notBefore } = state;
   useEffect(() => {
-    if (!active || !source) return;
+    if (!active || !source || !sessionReady) return;
     let cancelled = false;
     let cancelRead: (() => void) | undefined;
     const isCurrent = (previous: CatalogState) =>
       !cancelled &&
+      !sessionSignal?.aborted &&
       previous.source === source &&
       previous.active &&
       previous.query === query &&
       previous.revision === revision;
     const timer = setTimeout(
       () => {
+        if (sessionSignal?.aborted) return;
         const request = read(viewer, (signal) => source.searchSkills(query, { cursor, signal }));
         cancelRead = request.cancel;
         void request.result
           .then((page) => {
-            if (cancelled) return;
+            if (cancelled || sessionSignal?.aborted) return;
             setState((previous) => {
               if (!isCurrent(previous)) return previous;
               if (
@@ -104,7 +108,7 @@ export function useSkillCatalog(
             });
           })
           .catch((failure: unknown) => {
-            if (cancelled) return;
+            if (cancelled || isTransientReadCancellation(failure, sessionSignal)) return;
             const delay = rateLimitDelay(
               failure,
               failure instanceof ApiError && failure.status === 429 ? 1000 : 0,
@@ -128,7 +132,19 @@ export function useSkillCatalog(
       cancelRead?.();
       clearTimeout(timer);
     };
-  }, [source, active, agentId, viewer, query, cursor, revision, notBefore, read]);
+  }, [
+    source,
+    active,
+    agentId,
+    viewer,
+    query,
+    cursor,
+    revision,
+    notBefore,
+    read,
+    sessionReady,
+    sessionSignal,
+  ]);
   useEffect(() => {
     if (!state.retryAt) return;
     const timer = setTimeout(
