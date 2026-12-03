@@ -167,6 +167,8 @@ for (const width of [390, 1600]) {
       };
       const expectUsableCard = async (side: 'top' | 'bottom') => {
         await expect(positioner).toHaveAttribute('data-placement', side);
+        await expect(positioner).toHaveCSS('box-shadow', /rgba?\(/);
+        await expect(positioner).toHaveCSS('overflow-y', 'auto');
         await expect
           .poll(async () =>
             done.evaluate((element) => {
