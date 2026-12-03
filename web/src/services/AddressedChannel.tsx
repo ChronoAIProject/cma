@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
 import { useDeleteChannel } from '../data/services/channels/delete';
 import { can, type Denied, type ServiceSession } from './client';
 import { ChannelEditor, DeleteChannel, type Channel } from './ChannelEditor';
@@ -57,7 +57,7 @@ export function AddressedChannel({
   }
   const current = channel;
   const activity = useChannelActivity(current.channel_id, session.subject, active);
-  const nodes = channelNodes(current);
+  const nodes = useMemo(() => channelNodes(current), [current]);
   const editable = can(session, 'channels:update');
   const candidate = currentSelection(current, selection);
   const newProducer =
@@ -71,6 +71,12 @@ export function AddressedChannel({
   const retainedEditorSelection = currentSelection(current, editorSelection);
   const canRead = can(session, 'channels:read');
   const consumers = canRead ? recoveryConsumers(current) : [];
+  const selectNode = useCallback((next: ChannelSelection) => {
+    setInspectorSection('overview');
+    setSelection(next);
+    if (next.kind !== 'toolsets') setEditorSelection(next);
+    setInspecting(true);
+  }, []);
   const openActivity = () => {
     setSelection({ kind: 'channel' });
     setEditorSelection({ kind: 'channel' });
@@ -172,12 +178,7 @@ export function AddressedChannel({
         selection={selected}
         activityPreview={<ChannelActivityPreview feed={activity} />}
         onActivity={openActivity}
-        onSelect={(next) => {
-          setInspectorSection('overview');
-          setSelection(next);
-          if (next.kind !== 'toolsets') setEditorSelection(next);
-          setInspecting(true);
-        }}
+        onSelect={selectNode}
         inspectorId={inspectorId}
         canAddProducer={editable && writable}
       />
