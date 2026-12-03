@@ -47,7 +47,8 @@ it('keeps same-name channel rows concise and independently selectable with the k
     expect(within(row).getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
     expect(within(row).getByText(`${label}`)).toBeVisible();
     expect(row).not.toHaveAttribute('aria-label');
-    expect(row.querySelector('.sr-only')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).not.toHaveAttribute('aria-hidden', 'true');
     expect(row.querySelector('time')).toHaveTextContent(date);
     expect(row.querySelector('time')).toHaveAttribute('datetime', created_at);
     for (const title of row.querySelectorAll('[title]')) {

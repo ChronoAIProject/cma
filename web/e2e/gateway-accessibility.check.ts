@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import axe from 'axe-core';
 import type { Bot } from '../src/api-client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import {
@@ -247,25 +248,41 @@ test('LOCAL a terminal gateway refusal stops automatic session reads until sign-
 });
 
 async function conciseRow(row: Locator, label: string, date: string) {
-  await expect(row).toHaveAccessibleName(`${label} , Created ${date}`);
-  await expect(row.getByRole('button')).toHaveAccessibleName(`${label} , Created ${date}`);
-  await expect(row.locator('time')).toHaveText(date);
-  await expect(row.locator('time')).toHaveAttribute('datetime', createdAt);
-  await expect(row.locator('.sr-only')).toHaveText(`, Created ${date}`);
-  await expect(row.locator('.tree-row__age')).toHaveAttribute('title', `Created ${date}`);
+  await expect(row).toHaveAccessibleName(`${label} ${date}`);
+  await expect(row).toHaveAccessibleDescription(`Created ${date}`);
+  await expect(row.getByRole('button')).toHaveAccessibleName(`${label} ${date}`);
+  await expect(row.getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
+  const age = row.locator('.tree-row__age');
+  await expect(age).toHaveText(date);
+  await expect(age).not.toHaveAttribute('aria-hidden', 'true');
+  await expect(age).toHaveAttribute('title', `Created ${date}`);
+  if (date === 'Not reported') await expect(row.locator('time')).toHaveCount(0);
+  else {
+    await expect(row.locator('time')).toHaveText(date);
+    await expect(row.locator('time')).toHaveAttribute('datetime', createdAt);
+  }
   const nameSources = await row.evaluate((element) =>
     [element, ...element.querySelectorAll('*')]
-      .map((node) => [
+      .flatMap((node) => [
         node.getAttribute('aria-label'),
+        node.getAttribute('aria-description'),
         node.getAttribute('title'),
         node.textContent,
       ])
-      .flat()
       .join(' '),
   );
   expect(nameSources).not.toContain(owner);
   expect(nameSources).not.toContain(createdAt);
   expect(nameSources).not.toContain('By ');
+}
+
+async function expectLabelInName(tree: Locator) {
+  const violations = await tree.evaluate(async (root) => {
+    const engine = (window as unknown as { axe: typeof axe }).axe;
+    const result = await engine.run(root, { runOnly: ['label-content-name-mismatch'] });
+    return result.violations.flatMap(({ nodes }) => nodes.map(({ target }) => target));
+  });
+  expect(violations).toEqual([]);
 }
 
 for (const settings of [
@@ -340,12 +357,16 @@ for (const settings of [
       for (let index = 0; index < 2; index++)
         await conciseRow(rows.nth(index), `Updates · Channel ${index + 1}`, settings.date);
       for (let index = 2; index < 4; index++) {
-        await expect(rows.nth(index)).toHaveAccessibleName(
-          `${index === 2 ? 'invalid' : 'missing'} date , Created Not reported`,
+        await conciseRow(
+          rows.nth(index),
+          `${index === 2 ? 'invalid' : 'missing'} date`,
+          'Not reported',
         );
-        await expect(rows.nth(index).locator('time')).toHaveCount(0);
       }
+      await page.addScriptTag({ content: axe.source });
       await rows.nth(0).focus();
+      await conciseRow(rows.nth(0), 'Updates · Channel 1', settings.date);
+      await expectLabelInName(tree);
       await page.keyboard.press('ArrowDown');
       await expect(rows.nth(1)).toBeFocused();
       await page.keyboard.press('Enter');
@@ -378,6 +399,8 @@ for (const settings of [
       for (let index = 0; index < 2; index++)
         await conciseRow(consumerRows.nth(index), 'Research assistant', settings.date);
       await consumerRows.nth(0).focus();
+      await conciseRow(consumerRows.nth(0), 'Research assistant', settings.date);
+      await expectLabelInName(page.getByRole('tree', { name: 'Consumers', exact: true }));
       await page.keyboard.press('ArrowDown');
       await expect(consumerRows.nth(1)).toBeFocused();
       await page.keyboard.press('Enter');
