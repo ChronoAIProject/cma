@@ -59,10 +59,10 @@ export function Modal({
 }: ModalProps) {
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
-  const opener = useRef<Element | null>(null);
+  const opener = useRef<WeakRef<Element> | null>(null);
   useInsertionEffect(() => {
-    // A descendant can claim focus during the layout phase of the opening commit.
-    if (active) opener.current = document.activeElement;
+    // Capture before descendants claim focus, without retaining a removed route.
+    if (active && document.activeElement) opener.current = new WeakRef(document.activeElement);
   }, [active]);
   const [hasOpened, setHasOpened] = useState(active);
   if (active && !hasOpened) setHasOpened(true);
@@ -139,7 +139,7 @@ function ModalPanel({
   children,
 }: Pick<ModalProps, 'getReturnFocus' | 'title' | 'placement' | 'layout' | 'children'> & {
   readonly active: boolean;
-  readonly opener: React.RefObject<Element | null>;
+  readonly opener: React.RefObject<WeakRef<Element> | null>;
   readonly restoreOnClose: boolean;
   readonly recoverFocusOnContentChange: boolean;
 }) {
