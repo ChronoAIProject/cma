@@ -32,11 +32,12 @@ struct Fixture {
 struct Capture {
     keys: Arc<MasterKeyRing>,
     port: u16,
+    v2: bool,
     bodies: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    async fn new(v2: bool) -> Self {
         use ring::rand::SecureRandom;
         let mut material = [0; 32];
         ring::rand::SystemRandom::new().fill(&mut material).unwrap();
@@ -50,6 +51,7 @@ impl Fixture {
             .with_state(Capture {
                 keys: Arc::new(MasterKeyRing::parse(&spec).unwrap()),
                 port,
+                v2,
                 bodies: captured.clone(),
             });
         let task = tokio::spawn(async move {
@@ -88,7 +90,9 @@ async fn capture(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let purpose = if uri.path() == DRAIN {
+    let purpose = if state.v2 {
+        "cmaeg_replica_operator_v2"
+    } else if uri.path() == DRAIN {
         "cmaeg_replica_drain_v1"
     } else {
         "cmaeg_replica_operator_v1"
@@ -101,13 +105,21 @@ async fn capture(
     let opened = open_connection(&state.keys, purpose, raw.as_bytes()).unwrap();
     let payload: serde_json::Value = serde_json::from_slice(&opened.payload).unwrap();
     assert_eq!(payload["purpose"], purpose);
-    assert_eq!(payload["port"], state.port);
+    if state.v2 {
+        assert!(payload.get("port").is_none());
+        assert_eq!(payload["nonce"].as_array().unwrap().len(), 16);
+    } else {
+        assert_eq!(payload["port"], state.port);
+    }
     assert_eq!(payload["method"], "POST");
     assert_eq!(payload["path"], uri.path());
     assert_eq!(
         payload["deployment"],
         format!("{:x}", Sha256::digest(ORIGIN.as_bytes()))
     );
+    if state.v2 || uri.path() != DRAIN {
+        assert_eq!(payload["body"], format!("{:x}", Sha256::digest(&body)));
+    }
     if uri.path() == DRAIN {
         assert!(body.is_empty());
         state
@@ -117,7 +129,6 @@ async fn capture(
             .push(serde_json::json!({"action":"drain"}));
         return StatusCode::NO_CONTENT.into_response();
     }
-    assert_eq!(payload["body"], format!("{:x}", Sha256::digest(&body)));
     let command: serde_json::Value = serde_json::from_slice(&body).unwrap();
     state.bodies.lock().unwrap().push(command.clone());
     axum::Json(serde_json::json!({"action":command["action"],"synthetic":true})).into_response()
@@ -186,7 +197,7 @@ fn commands() -> Vec<Vec<&'static str>> {
 
 #[tokio::test]
 async fn every_explicit_operator_command_runs_with_only_keys_and_public_url() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::new(true).await;
     for args in commands() {
         let mut command = fixture.command();
         command.args(args).args(["--target-url", &fixture.target()]);
@@ -210,7 +221,8 @@ async fn every_explicit_operator_command_runs_with_only_keys_and_public_url() {
 
 #[tokio::test]
 async fn explicit_target_ignores_listen_and_replica_mode_but_default_target_preserves_v1() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::new(true).await;
+    let legacy = Fixture::new(false).await;
     for flag in ["--replica-list-unresolved", "--replica-drain"] {
         let mut explicit = fixture.command();
         explicit
@@ -218,14 +230,15 @@ async fn explicit_target_ignores_listen_and_replica_mode_but_default_target_pres
             .env("CMAEG_LISTEN", "invalid-and-unused")
             .env("CMAEG_REPLICAS_ENABLED", "invalid-and-unused");
         assert!(run(explicit).await.status.success());
-        let mut local = fixture.command();
+        let mut local = legacy.command();
         local
             .arg(flag)
-            .env("CMAEG_LISTEN", format!("0.0.0.0:{}", fixture.port))
+            .env("CMAEG_LISTEN", format!("0.0.0.0:{}", legacy.port))
             .env("CMAEG_REPLICAS_ENABLED", "true");
         assert!(run(local).await.status.success());
     }
-    assert_eq!(fixture.captured.lock().unwrap().len(), 4);
+    assert_eq!(fixture.captured.lock().unwrap().len(), 2);
+    assert_eq!(legacy.captured.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -251,7 +264,7 @@ impl Drop for KeyFile {
 
 #[tokio::test]
 async fn secret_file_is_supported_and_ambiguous_sources_fail_without_disclosing_secrets() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::new(true).await;
     let file =
         KeyFile(std::env::temp_dir().join(format!("operator-fixture-{}", uuid::Uuid::new_v4())));
     std::fs::write(&file.0, format!("{}\n", fixture.spec)).unwrap();

@@ -4,16 +4,16 @@ use cmaeg_core::seal::open_connection;
 
 #[test]
 fn targets_accept_http_https_ipv4_ipv6_and_dns_but_refuse_ambiguous_urls() {
-    for (value, local) in [
-        ("http://127.0.0.1:8090", true),
-        ("http://[::1]:8090", true),
-        ("https://localhost:8090/", true),
-        ("http://operator.invalid:8090", false),
-        ("https://operator.invalid", false),
-        ("http://10.1.2.3:8090", false),
-        ("https://[fd00::2]:8443", false),
+    for value in [
+        "http://127.0.0.1:8090",
+        "http://[::1]:8090",
+        "https://localhost:8090/",
+        "http://operator.invalid:8090",
+        "https://operator.invalid",
+        "http://10.1.2.3:8090",
+        "https://[fd00::2]:8443",
     ] {
-        assert_eq!(Target::parse(value).unwrap().loopback(), local);
+        assert!(Target::parse(value).is_ok(), "{value}");
     }
     for value in [
         "",
@@ -60,7 +60,8 @@ fn minimal_environment_builds_v2_request_without_server_configuration() {
         let output = process.output().unwrap();
         assert!(
             output.status.success(),
-            "{}",
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -70,8 +71,18 @@ fn minimal_environment_builds_v2_request_without_server_configuration() {
 #[test]
 #[ignore = "runs in an isolated subprocess with only operator settings"]
 fn minimal_environment_child() {
-    let config =
-        Config::from_env(Some(Target::parse("http://operator.invalid:8090").unwrap())).unwrap();
+    for target in [
+        "http://operator.invalid:8090",
+        "http://127.0.0.1:8090",
+        "http://[::1]:8090",
+        "http://localhost:8090",
+    ] {
+        assert_explicit_target_uses_v2(target);
+    }
+}
+
+fn assert_explicit_target_uses_v2(target: &str) {
+    let config = Config::from_env(Some(Target::parse(target).unwrap())).unwrap();
     let client = client().unwrap();
     let bodies = [
         (
@@ -92,29 +103,28 @@ fn minimal_environment_child() {
         .collect::<Vec<_>>();
     let v2 = operator_auth::Verifier::new(std::sync::Arc::new(config.keys), &config.origin);
     for (request, (path, body)) in requests.iter().zip(&bodies) {
-        assert_eq!(
-            request.url().as_str(),
-            format!("http://operator.invalid:8090{path}")
-        );
+        assert_eq!(request.url().as_str(), format!("{target}{path}"));
         let raw = request.headers()["authorization"]
             .to_str()
             .unwrap()
             .strip_prefix("Bearer ")
             .unwrap();
-        assert!(v2
-            .authorize(
-                "10.1.2.3:42000".parse().unwrap(),
+        assert!(
+            v2.authorize(
+                "127.0.0.1:42000".parse().unwrap(),
                 raw,
                 path,
                 body,
                 time::OffsetDateTime::now_utc().unix_timestamp()
             )
-            .is_some());
+            .is_some(),
+            "expected v2 authorization for {target}{path}"
+        );
     }
 }
 
 #[test]
-fn loopback_targets_mint_existing_v1_formats() {
+fn implicit_local_target_mints_existing_v1_formats() {
     use ring::rand::SecureRandom;
     let mut material = [0; 32];
     ring::rand::SystemRandom::new().fill(&mut material).unwrap();
@@ -122,6 +132,7 @@ fn loopback_targets_mint_existing_v1_formats() {
         keys: MasterKeyRing::parse(&format!("1:{}", STANDARD.encode(material))).unwrap(),
         origin: "https://operator-fixture.invalid".into(),
         target: Target::parse("http://[::1]:8090").unwrap(),
+        use_v2: false,
     };
     for (path, purpose) in [
         (operator_http::PATH, "cmaeg_replica_operator_v1"),

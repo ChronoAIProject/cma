@@ -11,6 +11,7 @@ use std::{
 
 const PURPOSE: &str = "cmaeg_replica_operator_v2";
 const TTL: i64 = 25;
+const MAX_FORWARD_SKEW: i64 = 5;
 const MAX_NONCES: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
@@ -69,7 +70,7 @@ impl Verifier {
             || ticket.body != digest(body)
             || ticket.nonce == [0; 16]
             || !(1..=TTL).contains(&lifetime)
-            || ticket.issued_at > now
+            || ticket.issued_at > now.saturating_add(MAX_FORWARD_SKEW)
             || ticket.expires_at <= now
         {
             return None;

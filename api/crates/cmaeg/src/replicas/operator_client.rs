@@ -2,7 +2,7 @@ use super::{drain, operator_auth, operator_http};
 use crate::effective_config::{self as capture, registry};
 use cmaeg_core::seal::MasterKeyRing;
 use std::{net::SocketAddr, time::Duration};
-use url::{Host, Url};
+use url::Url;
 
 pub(super) struct Target(Url);
 
@@ -24,25 +24,18 @@ impl Target {
         }
         Ok(Self(url))
     }
-
-    fn loopback(&self) -> bool {
-        match self.0.host() {
-            Some(Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(Host::Ipv6(ip)) => ip.is_loopback(),
-            Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-            None => false,
-        }
-    }
 }
 
 pub(super) struct Config {
     keys: MasterKeyRing,
     origin: String,
     target: Target,
+    use_v2: bool,
 }
 
 impl Config {
     pub fn from_env(target: Option<Target>) -> Result<Self, &'static str> {
+        let use_v2 = target.is_some();
         let invalid = "operator configuration invalid";
         let spec = crate::config::secrets::read(
             &registry::CMAEG_MASTER_KEYS,
@@ -75,6 +68,7 @@ impl Config {
             keys,
             origin,
             target,
+            use_v2,
         })
     }
 
@@ -86,7 +80,10 @@ impl Config {
     ) -> Result<reqwest::RequestBuilder, &'static str> {
         let unavailable = "operator authentication unavailable";
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let token = if self.target.loopback() {
+        let token = if self.use_v2 {
+            operator_auth::ticket(&self.keys, &self.origin, path, &body, now)
+                .map_err(|_| unavailable)?
+        } else {
             let port = self.target.0.port_or_known_default().ok_or(unavailable)?;
             if path == drain::PATH {
                 drain::ticket(&self.keys, port, &self.origin, now)?
@@ -94,9 +91,6 @@ impl Config {
                 operator_http::ticket(&self.keys, &self.origin, port, &body, now)
                     .map_err(|_| unavailable)?
             }
-        } else {
-            operator_auth::ticket(&self.keys, &self.origin, path, &body, now)
-                .map_err(|_| unavailable)?
         };
         let mut url = self.target.0.clone();
         url.set_path(path);

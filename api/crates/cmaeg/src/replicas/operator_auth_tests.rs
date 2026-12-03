@@ -103,6 +103,38 @@ fn v2_admits_private_peers_and_loopback_once_with_authority_key_id() {
 }
 
 #[test]
+fn forward_clock_skew_is_bounded_to_five_seconds_and_tickets_remain_single_use() {
+    let keys = keys();
+    let verifier = Verifier::new(keys.clone(), ORIGIN);
+    for (skew, expected) in [(3, Some(7)), (5, Some(7)), (6, None), (10, None)] {
+        let token = ticket(&keys, ORIGIN, PATH, BODY, 1000 + skew).unwrap();
+        assert_eq!(
+            verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, 1000),
+            expected,
+            "forward skew: {skew}s"
+        );
+        assert_eq!(
+            verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, 1000),
+            None
+        );
+    }
+}
+
+#[test]
+fn forward_clock_skew_does_not_extend_ticket_expiry() {
+    let keys = keys();
+    let token = ticket(&keys, ORIGIN, PATH, BODY, 1003).unwrap();
+    for (now, expected) in [(1000, Some(7)), (1027, Some(7)), (1028, None), (1029, None)] {
+        let verifier = Verifier::new(keys.clone(), ORIGIN);
+        assert_eq!(
+            verifier.authorize(peer("10.1.2.3"), &token, PATH, BODY, now),
+            expected,
+            "verification time: {now}"
+        );
+    }
+}
+
+#[test]
 fn rejects_wrong_bindings_public_peers_and_times_without_consuming_nonce() {
     let keys = keys();
     let verifier = Verifier::new(keys.clone(), ORIGIN);
@@ -112,7 +144,7 @@ fn rejects_wrong_bindings_public_peers_and_times_without_consuming_nonce() {
         ("10.1.2.3", super::super::drain::PATH, BODY, 1000),
         ("8.8.8.8", PATH, BODY, 1000),
         ("2001:db8::1", PATH, BODY, 1000),
-        ("10.1.2.3", PATH, BODY, 999),
+        ("10.1.2.3", PATH, BODY, 994),
         ("10.1.2.3", PATH, BODY, 1025),
         ("10.1.2.3", PATH, BODY, 1026),
     ] {
