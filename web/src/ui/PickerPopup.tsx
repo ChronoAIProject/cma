@@ -1,11 +1,16 @@
 import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-aria';
 import { PopoverContext } from 'react-aria-components/Popover';
 import { SelectStateContext } from 'react-aria-components/Select';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { usePresenceExiting } from './Presence';
-import { focusElement } from './focus/focusElement';
 
-export function PickerPopup({ children }: { readonly children: ReactNode }) {
+export function PickerPopup({
+  children,
+  popupRef,
+}: {
+  readonly children: ReactNode;
+  readonly popupRef: RefObject<HTMLDivElement | null>;
+}) {
   const select = useContext(SelectStateContext);
   const ownerExiting = usePresenceExiting();
   const context = useContext(PopoverContext);
@@ -26,7 +31,7 @@ export function PickerPopup({ children }: { readonly children: ReactNode }) {
   if (ownerExiting || !select.isOpen || !triggerRef || modal === undefined) return null;
 
   return (
-    <OpenPickerPopup triggerRef={triggerRef} close={select.close} modal={modal}>
+    <OpenPickerPopup triggerRef={triggerRef} popup={popupRef} close={select.close} modal={modal}>
       {children}
     </OpenPickerPopup>
   );
@@ -34,34 +39,23 @@ export function PickerPopup({ children }: { readonly children: ReactNode }) {
 
 function OpenPickerPopup({
   triggerRef,
+  popup,
   close,
   modal,
   children,
 }: {
-  readonly triggerRef: React.RefObject<Element | null>;
+  readonly triggerRef: RefObject<Element | null>;
+  readonly popup: RefObject<HTMLDivElement | null>;
   readonly close: () => void;
   readonly modal: HTMLElement | null;
   readonly children: ReactNode;
 }) {
-  const popup = useRef<HTMLDivElement>(null);
-  const handlingEscape = useRef(false);
   const { overlayProps: interaction } = useOverlay(
     {
       isOpen: true,
       isDismissable: true,
       shouldCloseOnBlur: true,
-      onClose: () => {
-        const trigger = triggerRef.current;
-        if (
-          handlingEscape.current &&
-          trigger instanceof HTMLElement &&
-          popup.current?.contains(trigger.ownerDocument.activeElement)
-        ) {
-          // Restore focus before the list unmounts so the next Tab starts at the trigger.
-          focusElement(trigger, { preventScroll: true });
-        }
-        close();
-      },
+      onClose: close,
       shouldCloseOnInteractOutside: (element) => !triggerRef.current?.contains(element),
     },
     popup,
@@ -99,18 +93,26 @@ function OpenPickerPopup({
       resize.disconnect();
       view.removeEventListener('scroll', moveWithAnchor, true);
     };
-  }, [triggerRef, updatePosition]);
+  }, [popup, triggerRef, updatePosition]);
 
   return (
     <Overlay portalContainer={modal ?? undefined}>
       <div
         {...interaction}
-        onKeyDown={(event) => {
-          handlingEscape.current = event.key === 'Escape';
-          try {
-            interaction.onKeyDown?.(event);
-          } finally {
-            handlingEscape.current = false;
+        onKeyDownCapture={(event) => {
+          if (
+            event.key === 'Enter' &&
+            !event.nativeEvent.isComposing &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            event.target instanceof HTMLElement &&
+            (event.target.closest('[role="option"]') ||
+              event.target.hasAttribute('aria-activedescendant'))
+          ) {
+            // React Aria commits on keydown. Avoid a native click on the newly focused trigger.
+            event.preventDefault();
           }
         }}
         ref={popup}
