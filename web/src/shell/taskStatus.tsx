@@ -60,9 +60,12 @@ export function observedTaskStatus(
 }
 
 export function taskStatus(
-  agent: Pick<AgentSummary, 'status' | 'taskStatus' | 'taskAcceptance'>,
+  agent: Pick<AgentSummary, 'taskStatus' | 'taskAcceptance'> & {
+    readonly status: AgentSummary['status'] | 'unknown';
+  },
   sandbox?: SandboxSummary,
 ): TaskStatus {
+  if (agent.status === 'unknown') return 'unknown';
   if (agent.status === 'ready') {
     if (agent.taskStatus === 'failed') return 'failed';
     // The inventory uses the same wire value for a turn interruption and an
