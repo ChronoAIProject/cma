@@ -3,6 +3,8 @@ use kube::{
     ResourceExt,
 };
 
+use super::create_rollback::ClaimRollbackGuard;
+
 use super::{
     api_error, create_observed, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
@@ -206,14 +208,13 @@ impl AgentSandboxPools {
     /// claim and original owned Pod absence before releasing the adopted home.
     /// A missing claim alone is deliberately not returned as a finality receipt.
     pub async fn delete_claim(&self, original: &NativePoolClaim) -> Result<()> {
-        self.delete_claim_after_confirmation(original, async || Ok(()))
-            .await
+        self.delete_claim_after_confirmation(original, None).await
     }
 
     pub(super) async fn delete_claim_after_confirmation(
         &self,
         original: &NativePoolClaim,
-        confirm: impl AsyncFn() -> Result<()>,
+        guard: Option<&ClaimRollbackGuard<'_>>,
     ) -> Result<()> {
         let desired = model::claim(&self.config, &original.request)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
@@ -251,7 +252,9 @@ impl AgentSandboxPools {
             }),
             ..Default::default()
         };
-        confirm().await?;
+        if let Some(guard) = guard {
+            guard.confirm().await?;
+        }
         match self.claims.delete(&original.name, &params).await {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(error)) if error.code == 404 => Ok(()),

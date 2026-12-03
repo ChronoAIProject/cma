@@ -6,10 +6,31 @@ use super::{
 };
 use crate::agent_sandbox::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
-    AllocationObject, AllocationResource, AllocationRollbackJournal, CreateAllocationClaim,
-    CreateAllocationFinality, CreateAllocationRollback, RecordedAllocationPost,
+    AllocationResource, AllocationRollbackJournal, CreateAllocationClaim, CreateAllocationFinality,
+    CreateAllocationRollback, RecordedAllocationPost,
 };
 use crate::HomeVolumeScope;
+
+pub(super) struct ClaimRollbackGuard<'a> {
+    rollback: &'a CreateAllocationRollback,
+    journal: &'a dyn AllocationRollbackJournal,
+    record: &'a RecordedAllocationPost,
+}
+
+impl ClaimRollbackGuard<'_> {
+    pub(super) async fn confirm(&self) -> Result<()> {
+        if self
+            .journal
+            .fenced_post(self.rollback, AllocationResource::Claim)
+            .await?
+            .as_ref()
+            != Some(self.record)
+        {
+            return Err(unavailable("Create rollback Claim custody changed"));
+        }
+        Ok(())
+    }
+}
 
 impl AgentSandboxPools {
     pub(in crate::agent_sandbox) async fn finalize_create_claim(
@@ -117,19 +138,12 @@ impl AgentSandboxPools {
                 .await?;
             return Ok(None);
         }
-        let confirm = async || {
-            if journal
-                .fenced_post(rollback, AllocationResource::Claim)
-                .await?
-                .as_ref()
-                == Some(&record)
-            {
-                Ok(())
-            } else {
-                Err(unavailable("Create rollback Claim custody changed"))
-            }
+        let guard = ClaimRollbackGuard {
+            rollback,
+            journal,
+            record: &record,
         };
-        match self.cleanup_compute(&next, confirm).await {
+        match self.cleanup_compute(&next, Some(&guard)).await {
             Ok(()) => {}
             Err(crate::AdapterError::Unavailable(_)) => return Ok(None),
             Err(error) => return Err(error),
