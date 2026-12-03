@@ -133,7 +133,7 @@ impl AgentSandboxPools {
                         post,
                         async |desired| {
                             attempted_post = true;
-                            outcome.create(&self.claims, desired).await
+                            outcome.create_once(&self.claims, desired).await
                         },
                         verify_claim,
                     )
