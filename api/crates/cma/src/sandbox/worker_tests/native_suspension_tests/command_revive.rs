@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, TimeoutPersistence};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::store::{SandboxLifecycleCommandResult, SandboxStore};
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
@@ -138,6 +138,32 @@ impl SandboxWorker {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(
+            child_row.get_document("op_lease").unwrap(),
+            &bson::serialize_to_document(parked_lease).unwrap()
+        );
+        let attachment = child_row.get_document("runtime_attachment").unwrap();
+        assert_eq!(
+            attachment.get_str("runtime_id").unwrap(),
+            reopened.runtime_id
+        );
+        assert_eq!(
+            attachment.get_str("boot_id").unwrap(),
+            reopened.boot_id.as_deref().unwrap()
+        );
+        let generation = i64::try_from(claim.runtime_generation).unwrap();
+        assert_eq!(
+            attachment.get_i64("provision_generation").unwrap(),
+            generation
+        );
+        assert_eq!(
+            attachment.get_i64("conversation_generation").unwrap(),
+            generation
+        );
+        assert_eq!(
+            attachment.get_str("conversation_id").unwrap(),
+            parked.conversation.conversation_id.as_deref().unwrap()
+        );
         assert_eq!(
             child_row.get_document("agent_settled_operation").unwrap(),
             &doc! {
