@@ -429,6 +429,7 @@ jobs:
           retention-days: 1
       -
         name: "Design, shell and auth gate mechanics"
+        id: p1_mechanics
         timeout-minutes: 5
         run: "node --test ../.github/scripts/p1-browser-ci.test.mjs"
       -
@@ -476,6 +477,8 @@ jobs:
       -
         name: "Complete auth browser contracts"
         id: p1_auth
+        # Auth needs its setup and guard, but can run after a design timeout.
+        if: "!cancelled() && steps.p1_mechanics.outcome == 'success'"
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs auth"
       -
