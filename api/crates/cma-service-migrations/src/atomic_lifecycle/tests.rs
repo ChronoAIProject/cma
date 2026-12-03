@@ -11,6 +11,8 @@ use super::{convergence, debts::*, *};
 mod capture_holds;
 #[path = "safety_tests.rs"]
 mod safety;
+#[path = "work_step_tests.rs"]
+mod work_step_cleanup;
 
 #[test]
 fn deterministic_keys_and_crc_vectors() {
@@ -53,6 +55,24 @@ fn sandbox(id: &str, status: &str, step: &str) -> Document {
             "credential": {"revoke_debt": []}, "lifecycle": {},
         },
     }
+}
+
+/// The row the current strict reader accepts: no settled legacy work step.
+fn without_step(row: &Document) -> Document {
+    let mut row = row.clone();
+    let work = row
+        .get_document_mut("record")
+        .and_then(|record| record.get_document_mut("work"))
+        .unwrap();
+    assert!(work.remove("step").is_some());
+    row
+}
+
+fn has_step(row: &Document) -> bool {
+    row.get_document("record")
+        .and_then(|record| record.get_document("work"))
+        .unwrap()
+        .contains_key("step")
 }
 
 async fn runner(db: &Database) -> (Runner, Manifest) {
@@ -194,10 +214,12 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
         let saved = row.get_document("record").unwrap();
         assert_eq!(saved.get_str("status").unwrap(), "failed");
         assert!(!saved.get_document("work").unwrap().contains_key("lease"));
+        assert!(!has_step(row));
     }
     let paused = find("revive");
     assert_eq!(paused.get_str("status").unwrap(), "paused");
     assert!(!paused.get_bool("work_pending").unwrap());
+    assert!(!has_step(paused));
     let paused_lifecycle = paused
         .get_document("record")
         .unwrap()
@@ -217,12 +239,19 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
             i32::from(sandbox_shard_id(id))
         );
     }
-    assert_eq!(*find("assigned"), assigned);
-    assert_eq!(*find("retired"), initial_terminal);
+    assert_eq!(*find("assigned"), without_step(&assigned));
+    assert_eq!(*find("retired"), without_step(&initial_terminal));
     let failed_shard = i32::from(sandbox_shard_id("already-failed"));
-    let mut expected_failed = initial_failed;
+    let mut expected_failed = without_step(&initial_failed);
     expected_failed.insert("shard_id", failed_shard);
     assert_eq!(*find("already-failed"), expected_failed);
+    // Only pending legacy steps remain, held for reconciliation.
+    let pending: Vec<_> = snapshot
+        .iter()
+        .filter(|row| has_step(row))
+        .map(|row| row.get_str("_id").unwrap())
+        .collect();
+    assert_eq!(pending, ["active", "other-lifecycle", "retiring"]);
 
     let debts = rows(&db, OUTBOX_DEBTS).await;
     assert_eq!(debts.len(), 2);
