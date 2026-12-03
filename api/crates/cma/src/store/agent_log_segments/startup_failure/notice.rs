@@ -275,6 +275,14 @@ async fn matches_notice_agent(
     let mut expected = claimed.clone();
     expected.revision = current.revision;
     expected.updated_at.clone_from(&current.updated_at);
+    if claimed.work.resolved_skills.is_none()
+        && crate::store::startup_open::matches_new_skill_pin(row, current, claim)?
+    {
+        expected
+            .work
+            .resolved_skills
+            .clone_from(&current.work.resolved_skills);
+    }
     if expected.title != current.title {
         expected.title.clone_from(&current.title);
         expected.conversation.last_seq = expected

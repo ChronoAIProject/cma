@@ -141,7 +141,26 @@ pub(super) async fn exercise_startup_sign_in(
                 .unwrap();
             assert_eq!(&pending.receipt, receipt);
         }
-        if !timeout {
+        if timeout {
+            // The five-second lease starts after the fixture sets the deadline.
+            // Expire it at the deadline, before the incumbent can reserve Purge.
+            let changed = fixture
+                .database
+                .collection::<Document>("agents")
+                .update_one(
+                    doc! {
+                        "_id": initial.id.as_str(),
+                        "op_lease.op_id": &lease.op_id,
+                        "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap(),
+                        "op_lease.phase": "executing",
+                        "op_lease.lease_until_ms": lease.lease_until_ms,
+                    },
+                    doc! {"$set": {"op_lease.lease_until_ms": deadline}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(changed.matched_count, 1);
+        } else {
             release.notify_one();
         }
     };
