@@ -7,8 +7,9 @@ pub(super) async fn fenced_delete_during_reopen(peer: bool) {
         retained_provider_fixture::retained_dispatch_fixture_scope,
     };
     use crate::store::MongoSandboxStore;
-    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::store::{AgentLogStore, SandboxStore};
     use layer3_adapter::wire::v4::RuntimeIdentity;
+    use mongodb::bson::{doc, Document};
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let local = Arc::new(
@@ -70,12 +71,14 @@ pub(super) async fn fenced_delete_during_reopen(peer: bool) {
     let now_ms = phases.server_time_ms().await.unwrap();
     let batch = reopen_batch(&ctx, runtime, &agent, Vec::new(), now_ms);
     let app = mongo_hierarchy(local.clone()).await;
+    let agents = database.collection::<Document>("agents");
+    let child_identity = doc! { "_id": agent.id.as_str() };
     let dispatch = retained_dispatch_fixture_scope(
         dispatch_store,
         &ctx,
         worker.dispatch_retained_reopen(dispatch_store, &ctx, &reviving, &handle, &observed, batch),
     );
-    let (reply, (retiring, released_at)) = tokio::time::timeout(Duration::from_secs(10), async {
+    let (reply, sealed) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(
             dispatch,
             adapter.before_releasing_reply(async {
@@ -119,12 +122,28 @@ pub(super) async fn fenced_delete_during_reopen(peer: bool) {
                 .expect("owner DELETE must complete while the receiver reply is held");
                 assert_eq!(receipt["status"], "retiring");
                 let retiring = remote.get_sandbox(&reviving.id).await.unwrap().unwrap();
-                (retiring, tokio::time::Instant::now())
+                let sealed_child = remote.get_agent(&agent.id).await.unwrap().unwrap();
+                assert_eq!(sealed_child.status, AgentStatus::Deleted);
+                let sealed_row = agents
+                    .find_one(child_identity.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let sealed_log = remote.agent_log(&agent.id, 0, 200).await.unwrap();
+                assert_eq!(sealed_log.len() as u64, sealed_child.conversation.last_seq);
+                (
+                    retiring,
+                    sealed_child,
+                    sealed_row,
+                    sealed_log,
+                    tokio::time::Instant::now(),
+                )
             })
         )
     })
     .await
     .expect("owner DELETE and the stale reply must both complete");
+    let (retiring, sealed_child, sealed_row, sealed_log, released_at) = sealed;
     let publish_ms = phases.server_time_ms().await.unwrap();
     let ignored = tokio::time::timeout_at(
         released_at + Duration::from_secs(if peer { 5 } else { 3 }),
@@ -147,6 +166,15 @@ pub(super) async fn fenced_delete_during_reopen(peer: bool) {
     );
     assert_eq!(retiring.lifecycle.home, reviving.lifecycle.home);
     let closed = remote.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(closed, sealed_child);
+    assert_eq!(
+        agents.find_one(child_identity).await.unwrap(),
+        Some(sealed_row)
+    );
+    assert_eq!(
+        remote.agent_log(&agent.id, 0, 200).await.unwrap(),
+        sealed_log
+    );
     assert_eq!(closed.status, AgentStatus::Deleted);
     assert_eq!(closed.worktree_id, agent.worktree_id);
     assert_eq!(

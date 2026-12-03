@@ -4,6 +4,9 @@ use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::SandboxStore;
 use mongodb::bson::{doc, Document};
 
+#[path = "k1_mongo/recovery_audit.rs"]
+mod recovery_audit;
+
 async fn active_native() -> (FencedNativeFixture, Sandbox) {
     let fixture = FencedNativeFixture::new().await;
     let created = fixture.create().await;
@@ -110,7 +113,7 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
-    use layer2_core::sandbox::store::WorktreeStore;
+    use layer2_core::sandbox::store::{SandboxEventStore, WorktreeStore};
 
     let (mut fixture, active) = active_native().await;
     let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
@@ -127,6 +130,11 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         .unwrap()
         .unwrap();
     let original = fixture.backend().snapshot().await;
+    let before_events = fixture
+        .store
+        .sandbox_events(&active.id, 0, 200)
+        .await
+        .unwrap();
     let before_observation = SystemTime::now();
     fixture.backend().lose_process().await;
     let recovering = observe_loss(&fixture, &active).await;
@@ -144,6 +152,12 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         interruption.memory_limit_mib,
         active.profile.content.memory_mib
     );
+    let expected_interruption = layer2_core::sandbox::SandboxInterruption {
+        cause: layer2_core::sandbox::SandboxInterruptionCause::RuntimeUnavailable,
+        detected_at: interruption.detected_at.clone(),
+        memory_limit_mib: active.profile.content.memory_mib,
+    };
+    assert_eq!(interruption, &expected_interruption);
     let original_claim = fixture.context(&active.id).await;
     assert_eq!(original_claim.lease.op_kind, MajorOpKind::ReviveSandbox);
     let mut business_record = recovering.clone();
@@ -173,6 +187,14 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         replica.get_sandbox(&active.id).await.unwrap(),
         Some(recovering.clone())
     );
+    let loss_events = recovery_audit::assert_loss(
+        &replica,
+        &active.id,
+        &persisted,
+        &expected_interruption,
+        &before_events,
+    )
+    .await;
     assert_eq!(
         fixture
             .store
@@ -201,7 +223,7 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
     assert_eq!(awaiting_reply.lifecycle.home, active.lifecycle.home);
     assert_eq!(
         awaiting_reply.lifecycle.interruption,
-        recovering.lifecycle.interruption
+        Some(expected_interruption.clone())
     );
     assert_eq!(
         awaiting_reply.in_flight_operation().unwrap().op_id,
@@ -223,6 +245,15 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
     assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
     assert!(resumed.lifecycle.interruption.is_none());
     assert!(resumed.lifecycle.suspended_runtime.is_none());
+    recovery_audit::assert_completion(
+        &database,
+        &replica,
+        &resumed,
+        &original_claim.lease,
+        &loss_events,
+        &agent.id,
+    )
+    .await;
     let restored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(restored.status, AgentStatus::Ready);
     assert_eq!(
