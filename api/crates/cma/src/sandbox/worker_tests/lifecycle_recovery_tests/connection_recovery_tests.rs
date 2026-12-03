@@ -184,6 +184,14 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .unwrap();
     }
     let mut admitted = fixture.stored(&active.id).await;
+    if retained && !interrupt_revival {
+        // Startup admits runtime-loss Revive under "unclaimed"; a worker can
+        // claim it only after that lease expires.
+        wait_until(operation_available_at(
+            admitted.in_flight_operation().unwrap(),
+        ))
+        .await;
+    }
     let mut lost_receivers = Vec::new();
     let mut reopen_effects = Vec::new();
     if !retained || interrupt_revival {
