@@ -5,7 +5,7 @@ use crate::store::sandboxes::read_sandbox;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, Sandbox};
+use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
@@ -60,9 +60,7 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = sandbox
-            .retained_runtime_binding()
-            .ok_or(SandboxStoreError::Conflict)?;
+        let source = verified_revive_source(&sandbox, &row)?;
         let recovery = sandbox
             .retained_home_recovery()
             .ok_or(SandboxStoreError::Conflict)?;
@@ -86,7 +84,6 @@ impl MongoSandboxStore {
             || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
             || Some(recovery.source_generation) != source.provision_generation
             || recovery.source_generation >= ctx.runtime_generation
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
             || allocation_id != sandbox.id.as_str()
             || claim.as_ref().is_none_or(|claim| {
                 claim.uid != retained_claim.uid
@@ -237,14 +234,8 @@ impl MongoSandboxStore {
                 return Ok(None);
             };
             let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let retained = sandbox
-                .lifecycle
-                .suspended_runtime
-                .as_ref()
-                .ok_or_else(conflict)?;
-            if sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-                || row.get_str("runtime_image").ok() != Some(retained.runtime_version.as_str())
-            {
+            verified_revive_source(&sandbox, &row).map_err(ApplyError::Domain)?;
+            if sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation {
                 return Err(corrupt(
                     "Op 7 pins disagree with the retained runtime".into(),
                 ));
@@ -339,6 +330,18 @@ impl MongoSandboxStore {
         }
         Ok(agents)
     }
+}
+
+fn verified_revive_source<'a>(
+    sandbox: &'a Sandbox,
+    row: &Document,
+) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .filter(|source| row.get_str("runtime_image").ok() == Some(source.runtime_version.as_str()))
+        .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
 }
 
 pub(super) fn read_revive_authority(

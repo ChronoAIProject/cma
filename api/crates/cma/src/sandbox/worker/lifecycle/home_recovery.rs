@@ -78,6 +78,7 @@ impl SandboxWorker {
 
         let store_error = |error| match error {
             SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
+            SandboxStoreError::RetainedRuntimeUnverified => PhaseBError::RetainedRuntimeUnverified,
             SandboxStoreError::Unavailable(_) => {
                 PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
             }
@@ -362,6 +363,9 @@ fn rollback_scope_result(
         ),
         Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
             "retained provider scope refused".into(),
+        )),
+        Err(PhaseBError::RetainedRuntimeUnverified) => Err(AdapterError::Rejected(
+            layer2_core::sandbox::store::SandboxStoreError::RetainedRuntimeUnverified.to_string(),
         )),
     }
 }

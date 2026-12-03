@@ -179,6 +179,9 @@ pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
             AdapterError::Unavailable("provider scope temporarily unavailable".into()).into()
         }
         PhaseBError::Fatal => AdapterError::Rejected("provider scope refused".into()).into(),
+        PhaseBError::RetainedRuntimeUnverified => {
+            AdapterError::Rejected(SandboxStoreError::RetainedRuntimeUnverified.to_string()).into()
+        }
     }
 }
 

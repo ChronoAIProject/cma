@@ -33,6 +33,9 @@ impl Execution {
                 })
             }
             Some(PhaseBError::Fatal) => Err(PhaseBError::Fatal),
+            Some(PhaseBError::RetainedRuntimeUnverified) => {
+                Err(PhaseBError::RetainedRuntimeUnverified)
+            }
             Some(PhaseBError::CustodyLost) => Err(PhaseBError::CustodyLost),
         }
     }
@@ -295,4 +298,17 @@ async fn dispatcher_separates_retry_failure_and_custody_loss() {
         assert_eq!(dispatcher.run(&op).await.unwrap(), expected);
         assert_eq!(execution.steps.into_inner().unwrap(), steps);
     }
+
+    let execution = Execution {
+        error: Some(PhaseBError::RetainedRuntimeUnverified),
+        ..Execution::default()
+    };
+    let dispatcher = SandboxOperationDispatcher::new(&execution, &|| 1, &execution);
+    assert!(matches!(
+        dispatcher.run(&op).await,
+        Err(ExecError::Store(
+            SandboxStoreError::RetainedRuntimeUnverified
+        ))
+    ));
+    assert_eq!(execution.steps.into_inner().unwrap(), ["revive"]);
 }
