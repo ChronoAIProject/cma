@@ -9,6 +9,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Background,
   Controls,
@@ -115,9 +116,24 @@ export function DeliveryFlowCanvas({
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setStacked(element.clientWidth < 640));
+    let frame: number | undefined;
+    let currentStacked = false;
+    const observer = new ResizeObserver(() => {
+      const nextStacked = element.clientWidth < 640;
+      if (frame !== undefined || nextStacked === currentStacked) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        currentStacked = element.clientWidth < 640;
+        // Commit before delivery so React Flow cannot flush a pending layout
+        // change while processing its own observer notifications.
+        flushSync(() => setStacked(currentStacked));
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
   const overlayElement = useRef<HTMLDivElement>(null);
   const [overlayHeight, setOverlayHeight] = useState(0);
@@ -133,7 +149,7 @@ export function DeliveryFlowCanvas({
       // The overlay height sizes its observed map ancestor. Resize it after this delivery.
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        measure();
+        flushSync(measure);
       });
     });
     observer.observe(element);
