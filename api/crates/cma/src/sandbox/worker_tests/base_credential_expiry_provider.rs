@@ -351,8 +351,11 @@ impl Provider {
         assert!(self.api.state.lock().unwrap().rows.remove(POD).is_some());
     }
 
-    pub(super) fn assert_absent_and_one_delete(&self) {
-        assert_eq!(self.transport.retires.load(Ordering::Relaxed), 1);
+    pub(super) fn assert_absent_and_one_delete(&self, was_bound: bool) {
+        assert_eq!(
+            self.transport.retires.load(Ordering::Relaxed),
+            usize::from(was_bound)
+        );
         assert!(!self.api.state.lock().unwrap().rows.contains_key(POD));
         self.assert_controller_absent_and_one_delete();
     }

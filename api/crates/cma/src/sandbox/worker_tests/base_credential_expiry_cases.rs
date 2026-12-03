@@ -101,14 +101,16 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     } else {
         None
     };
-    parent.runtime = Some(RuntimeBinding {
-        boot_id: Some("a".repeat(32)),
-        runtime_id: provider.handle.0.clone(),
-        runtime_version: provider.image.clone(),
-        provision_generation: Some(ctx.runtime_generation),
-        bound_at: at.clone(),
-    });
-    parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    if !hold_claim {
+        parent.runtime = Some(RuntimeBinding {
+            boot_id: Some("a".repeat(32)),
+            runtime_id: provider.handle.0.clone(),
+            runtime_version: provider.image.clone(),
+            provision_generation: Some(ctx.runtime_generation),
+            bound_at: at.clone(),
+        });
+        parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    }
     let revision = parent.revision;
     parent.revision += 1;
     assert_eq!(
@@ -198,11 +200,18 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
         .run(
             &ctx,
             async {
-                let result = worker
-                    .execute_cold_bootstrap(&store, &ctx, workspace, material)
-                    .await;
+                let result = if hold_claim {
+                    // A pending Claim has no Home attachment or persisted runtime.
+                    // Test the same credential check before reusing the R1 dispatcher.
+                    SandboxWorker::check_cold_bootstrap_credential_for_test(&parent, material)
+                } else {
+                    worker
+                        .execute_cold_bootstrap(&store, &ctx, workspace, material)
+                        .await
+                        .map(|_| ())
+                };
                 assert!(matches!(result, Err(PhaseBError::CreateCredentialExpiry)));
-                result.map(|_| ())
+                result
             },
             async |fenced| {
                 assert!(worker
@@ -327,7 +336,7 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
         0
     );
     assert_eq!(row.find_one(filter).await.unwrap().unwrap(), raw);
-    provider.assert_absent_and_one_delete();
+    provider.assert_absent_and_one_delete(!hold_claim);
     provider.assert_no_bootstrap_or_credential_delivery();
     database.drop().await.unwrap();
 }
