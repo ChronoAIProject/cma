@@ -26,6 +26,7 @@ use self::support::{
 mod execution;
 mod failure_settlement;
 mod observations;
+mod owner;
 mod prepared;
 #[cfg(test)]
 mod profile;
@@ -67,6 +68,7 @@ pub(crate) struct WorkspaceWorker {
     #[cfg(test)]
     due_after: tokio::sync::Mutex<Option<WorkspaceDueKey>>,
     scoped_due_after: tokio::sync::Mutex<Option<ScopedCursor<WorkspaceDueKey>>>,
+    sandbox_receiver: std::sync::OnceLock<owner::WorkspaceSandboxReceiver>,
 }
 
 #[cfg(test)]
@@ -86,6 +88,7 @@ impl WorkspaceWorker {
             #[cfg(test)]
             due_after: tokio::sync::Mutex::new(None),
             scoped_due_after: tokio::sync::Mutex::new(None),
+            sandbox_receiver: std::sync::OnceLock::new(),
         })
     }
 

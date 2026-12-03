@@ -5,17 +5,19 @@ use super::{
     support::{credential_rotation_at, credential_valid_for_delivery, material_matches},
     SandboxWorker,
 };
+use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
+use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
 use layer3_adapter::wire::v4::{
     CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
-    RuntimeIdentity,
+    RotateCredentialResponse, RuntimeIdentity,
 };
 use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{RuntimeCredential, RuntimeHandle};
+use layer3_adapter::{RuntimeCredential, RuntimeHandle, SandboxAdapter};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -28,6 +30,9 @@ pub(crate) const HISTORICAL_CREDENTIAL_WIRE_FENCE: u64 = 1;
 pub(crate) struct CredentialReceiverProof {
     pub(crate) runtime: RuntimeIdentity,
     pub(crate) owner_epoch: u64,
+    /// The acknowledged Sandbox owner the rotation presents. The runtime admits
+    /// a Sandbox-owned rotation only from the owner it acknowledged.
+    pub(crate) receiver: Option<ConfirmedSandboxReceiver>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -171,7 +176,11 @@ impl SandboxWorker {
         let write_fence = sandbox
             .operation_lease()
             .map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence);
-        let runtime = confirmed.runtime;
+        let CredentialReceiverProof {
+            runtime,
+            owner_epoch,
+            receiver,
+        } = confirmed;
         if runtime.sandbox_id != sandbox.id.as_str()
             || binding.provision_generation != Some(runtime.generation)
             || binding.boot_id.as_deref() != Some(runtime.boot_id.as_str())
@@ -211,7 +220,7 @@ impl SandboxWorker {
         let grant = CredentialMaintenanceGrant {
             member: member.to_owned(),
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
-            owner_epoch: i64::try_from(confirmed.owner_epoch).map_err(unavailable)?,
+            owner_epoch: i64::try_from(owner_epoch).map_err(unavailable)?,
             boot_id: runtime.boot_id.clone(),
             write_fence: i64::try_from(write_fence).map_err(unavailable)?,
             lease_until_ms: now_ms.saturating_add(15_000),
@@ -311,12 +320,17 @@ impl SandboxWorker {
                     github_route: material.github_route,
                 },
             )?;
-            let receipt = self
-                .dependencies
-                .adapter
-                .rotate_credential(&RuntimeHandle::new(&binding.runtime_id), &request)
-                .await
-                .map_err(unavailable)?;
+            let Some(receipt) = rotate_as_sandbox_owner(
+                self.dependencies.adapter.as_ref(),
+                &RuntimeHandle::new(&binding.runtime_id),
+                &request,
+                receiver.as_ref(),
+            )
+            .await
+            else {
+                return Ok(false);
+            };
+            let receipt = receipt.map_err(unavailable)?;
             if receipt.authority_fence != request.authority_fence
                 || receipt.receipt.rt_op_id != request.request.rt_op_id
                 || !receipt.receipt.installed
@@ -340,6 +354,27 @@ impl SandboxWorker {
             Ok(result) => result,
             Err(_) => Ok(false),
         }
+    }
+}
+
+/// Send an active rotation as the Sandbox owner the runtime acknowledged. An
+/// expired acknowledgement, or one for another receiver, sends nothing; the
+/// delivery is retried under fresh custody.
+pub(crate) async fn rotate_as_sandbox_owner(
+    adapter: &dyn SandboxAdapter,
+    handle: &RuntimeHandle,
+    request: &RotateCredentialRequest,
+    receiver: Option<&ConfirmedSandboxReceiver>,
+) -> Option<layer3_adapter::Result<RotateCredentialResponse>> {
+    let rotation = adapter.rotate_credential(handle, request);
+    match receiver {
+        None => Some(rotation.await),
+        Some(receiver)
+            if receiver.handle == *handle && tokio::time::Instant::now() < receiver.valid_until =>
+        {
+            Some(with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, rotation).await)
+        }
+        Some(_) => None,
     }
 }
 
@@ -378,7 +413,7 @@ pub(crate) fn active_rotation_request(
 
 #[cfg(test)]
 #[path = "credential_rotation_tests.rs"]
-mod tests;
+pub(in crate::sandbox) mod tests;
 
 fn system_time(ms: i64) -> Result<SystemTime, SandboxStoreError> {
     SystemTime::UNIX_EPOCH

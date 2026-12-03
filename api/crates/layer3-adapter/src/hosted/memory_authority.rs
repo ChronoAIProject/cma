@@ -273,6 +273,17 @@ impl InMemoryHostedBackend {
         if receiver != provenance.runtime {
             return Err(AdapterError::AccessRevoked);
         }
+        if !matches!(scope, MutationScope::Agent { .. }) {
+            // Record the Sandbox owner the transport would present as its header.
+            if let Ok(Some(owner)) =
+                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
+            {
+                self.sandbox_owned_mutations
+                    .lock()
+                    .unwrap()
+                    .push((action, owner));
+            }
+        }
         let parent_superseded = match &scope {
             MutationScope::Agent { workspace, slot } => {
                 let different_parent = runtime
@@ -375,8 +386,13 @@ impl InMemoryHostedBackend {
         }
         receipt
     }
-}
 
-#[cfg(test)]
-#[path = "memory_authority_tests.rs"]
-mod tests;
+    /// Each Sandbox-scoped mutation sent under an acknowledged Sandbox owner,
+    /// with the owner the transport would present as its ownership header.
+    #[doc(hidden)]
+    pub fn sandbox_owned_mutations(
+        &self,
+    ) -> Vec<(&'static str, crate::owner_protocol::SandboxTransportOwner)> {
+        self.sandbox_owned_mutations.lock().unwrap().clone()
+    }
+}

@@ -340,9 +340,13 @@ impl WorkspaceWorker {
         };
         let reply = tokio::time::timeout(
             budget,
-            self.dependencies
-                .adapter
-                .remove_workspace(&runtime, &request),
+            self.as_sandbox_owner(
+                &observed,
+                &runtime,
+                self.dependencies
+                    .adapter
+                    .remove_workspace(&runtime, &request),
+            ),
         )
         .await;
         let reply = match reply {

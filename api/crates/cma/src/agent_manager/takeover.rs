@@ -3,12 +3,13 @@ use crate::sandbox::worker::{
     fenced_timeout::{OperationContext, QuiescenceTarget},
     SandboxReceiverCustody,
 };
+use crate::store::ActiveReceiverPurpose;
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
     sandbox::{
         lifecycle::{MajorOpKind, OpExecPhase},
         store::SandboxStoreError,
-        Sandbox,
+        Sandbox, SandboxStatus,
     },
     sandbox_shard_id, SandboxId,
 };
@@ -38,6 +39,7 @@ pub(crate) enum CustodyRequest<'a> {
     Active {
         sandbox: &'a Sandbox,
         observed_epoch: u64,
+        purpose: ActiveReceiverPurpose,
     },
 }
 
@@ -99,6 +101,7 @@ impl CustodyRequest<'_> {
             Self::Active {
                 sandbox,
                 observed_epoch,
+                ..
             } => {
                 grant.write_fence > 0
                     && grant.target.epoch >= *observed_epoch
@@ -131,6 +134,19 @@ pub(crate) trait ReceiverGrantStore: Send + Sync {
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<Instant>, SandboxStoreError>;
+
+    /// The Sandbox's committed receiver epoch, zero before one was established.
+    async fn active_receiver_epoch(&self, _sandbox: &Sandbox) -> Result<u64, SandboxStoreError> {
+        Ok(0)
+    }
+
+    /// The Sandbox's admitted, executing major operation, read with majority.
+    async fn admitted_operation(
+        &self,
+        _sandbox: &Sandbox,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(None)
+    }
 
     /// Use a fresh durable read of the exact grant, lease, parent binding and
     /// member. Return the conservative local deadline of that observation.
@@ -332,13 +348,64 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
                 CustodyRequest::Active {
                     sandbox,
                     observed_epoch,
+                    purpose: ActiveReceiverPurpose::CredentialDelivery,
                 },
                 Instant::now() + CONFIRMATION_BUDGET,
             )
             .await?
             .map(|confirmed| CredentialReceiverProof {
-                runtime: confirmed.acknowledgement.owner.runtime,
+                runtime: confirmed.acknowledgement.owner.runtime.clone(),
                 owner_epoch: confirmed.acknowledgement.owner.epoch,
+                // The rotation must present this exact acknowledged owner.
+                receiver: Some(confirmed),
             }))
+    }
+
+    async fn confirm_workspace_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        let deadline = Instant::now() + CONFIRMATION_BUDGET;
+        match sandbox.status {
+            SandboxStatus::Active => {
+                let observed_epoch =
+                    tokio::time::timeout_at(deadline, self.store.active_receiver_epoch(sandbox))
+                        .await
+                        .map_err(|_| custody_timeout())??;
+                self.confirm(
+                    scope,
+                    CustodyRequest::Active {
+                        sandbox,
+                        observed_epoch,
+                        purpose: ActiveReceiverPurpose::Workspace,
+                    },
+                    deadline,
+                )
+                .await
+            }
+            // A profile Workspace bootstraps while its Create operation still
+            // owns the runtime; that operation's receiver is the acknowledged
+            // Sandbox owner.
+            SandboxStatus::Provisioning => {
+                let Some(ctx) =
+                    tokio::time::timeout_at(deadline, self.store.admitted_operation(sandbox))
+                        .await
+                        .map_err(|_| custody_timeout())??
+                        .filter(|ctx| ctx.sandbox_id == sandbox.id)
+                else {
+                    return Ok(None);
+                };
+                Ok(
+                    match DurableSandboxReceiverCustody::confirm_operation(self, scope, &ctx)
+                        .await?
+                    {
+                        Some(SandboxOperationAuthority::Receiver(confirmed)) => Some(confirmed),
+                        Some(SandboxOperationAuthority::UndispatchedCreate { .. }) | None => None,
+                    },
+                )
+            }
+            _ => Ok(None),
+        }
     }
 }

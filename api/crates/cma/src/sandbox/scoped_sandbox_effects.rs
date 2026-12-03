@@ -31,7 +31,7 @@ use super::{
         SandboxReceiverCustody, SandboxWorker,
     },
 };
-use crate::agent_manager::takeover::SandboxOperationAuthority;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 pub(in crate::sandbox) fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
@@ -74,6 +74,14 @@ impl SandboxReceiverCustody for SandboxReceiver {
         self.0
             .confirm_active_credential_receiver(scope, sandbox, owner_epoch)
             .await
+    }
+
+    async fn confirm_workspace_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        self.0.confirm_workspace_receiver(scope, sandbox).await
     }
 }
 

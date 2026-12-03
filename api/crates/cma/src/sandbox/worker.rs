@@ -18,7 +18,7 @@ use layer2_core::SandboxId;
 use layer3_adapter::RuntimeHandle;
 use layer3_adapter::SandboxAdapter;
 
-use crate::agent_manager::takeover::SandboxOperationAuthority;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
@@ -120,6 +120,18 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         _sandbox: &Sandbox,
         _owner_epoch: u64,
     ) -> Result<Option<credential_rotation::CredentialReceiverProof>, SandboxStoreError> {
+        Ok(None)
+    }
+
+    /// Confirm the Sandbox receiver immediately before one Workspace mutation:
+    /// an Active Sandbox's independent receiver, or the receiver of the Create
+    /// operation that bootstraps a Provisioning Sandbox. A runtime admits
+    /// Workspace mutations only from the Sandbox owner it acknowledged.
+    async fn confirm_workspace_receiver(
+        &self,
+        _scope: &WorkScope<'_>,
+        _sandbox: &Sandbox,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
         Ok(None)
     }
 }

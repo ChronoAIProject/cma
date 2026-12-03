@@ -48,6 +48,7 @@ impl SandboxReceiverCustody for ActiveCredentialReceiver {
                 home_identity: "fixture-home".into(),
             },
             owner_epoch: 2,
+            receiver: None,
         }))
     }
 }

@@ -175,9 +175,13 @@ impl WorkspaceWorker {
         let Ok((reply, observation)) = tokio::time::timeout(
             budget,
             self.observe_prepare_rpc(
-                self.dependencies
-                    .adapter
-                    .initialize_workspace(&runtime, &request),
+                self.as_sandbox_owner(
+                    &parent,
+                    &runtime,
+                    self.dependencies
+                        .adapter
+                        .initialize_workspace(&runtime, &request),
+                ),
             ),
         )
         .await

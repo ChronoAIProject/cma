@@ -13,6 +13,15 @@ use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 
 const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
 
+/// The Sandbox-owned effect an Active receiver grant authorizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveReceiverPurpose {
+    /// Credential delivery; reservable only while a delivery is due.
+    CredentialDelivery,
+    /// A Workspace mutation on the Active runtime.
+    Workspace,
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct ActiveCredentialReceiverGrant {
     pub(crate) owner_epoch: u64,
@@ -214,14 +223,16 @@ impl MongoSandboxStore {
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
         observed_epoch: u64,
+        purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox)?
+        let Some((mut filter, generation, fence)) =
+            active_receiver_snapshot(scope, sandbox, purpose)?
         else {
             return Ok(None);
         };
         if observed_epoch > 0 {
             if let Some(grant) = self
-                .read_active_credential_receiver(scope, sandbox, observed_epoch)
+                .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
                 .await?
             {
                 return Ok(Some(grant));
@@ -270,7 +281,7 @@ impl MongoSandboxStore {
         } }]).await;
 
         match self
-            .read_active_credential_receiver(scope, sandbox, epoch)
+            .read_active_credential_receiver(scope, sandbox, epoch, purpose)
             .await?
         {
             Some(grant) => Ok(Some(grant)),
@@ -285,8 +296,10 @@ impl MongoSandboxStore {
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
         epoch: u64,
+        purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox)?
+        let Some((mut filter, generation, fence)) =
+            active_receiver_snapshot(scope, sandbox, purpose)?
         else {
             return Ok(None);
         };
@@ -336,11 +349,33 @@ impl MongoSandboxStore {
             .await
             .map_err(discovery_unavailable)
     }
+
+    /// The Sandbox's committed receiver epoch, zero before one was established.
+    /// An Active receiver reservation must observe this exact value.
+    pub(crate) async fn active_receiver_epoch(
+        &self,
+        sandbox: &SandboxId,
+    ) -> Result<u64, SandboxStoreError> {
+        let row = self
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.as_str() })
+            .projection(doc! { "_id": 0, "owner_epoch": 1 })
+            .await
+            .map_err(discovery_unavailable)?;
+        let epoch = match row.as_ref().and_then(|row| row.get("owner_epoch")) {
+            None | Some(Bson::Null) => 0,
+            Some(Bson::Int64(epoch)) => *epoch,
+            Some(Bson::Int32(epoch)) => i64::from(*epoch),
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        u64::try_from(epoch).map_err(|_| SandboxStoreError::Conflict)
+    }
 }
 
 fn active_receiver_snapshot(
     scope: &WorkScope<'_>,
     sandbox: &Sandbox,
+    purpose: ActiveReceiverPurpose,
 ) -> Result<Option<(Document, i64, i64)>, SandboxStoreError> {
     let shard = sandbox_shard_id(sandbox.id.as_str());
     if sandbox.status != SandboxStatus::Active
@@ -392,7 +427,10 @@ fn active_receiver_snapshot(
             { "$eq": [{ "$ifNull": ["$runtime_generation", generation] }, generation] },
             { "$eq": ["$record.runtime", { "$literal": runtime }] },
             { "$eq": ["$record.credential", { "$literal": credential }] },
-            credential_delivery_due()?,
+            match purpose {
+                ActiveReceiverPurpose::CredentialDelivery => credential_delivery_due()?,
+                ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
+            },
         ] },
     });
     Ok(Some((filter, generation, fence)))

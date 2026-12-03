@@ -160,3 +160,153 @@ async fn consecutive_active_rotations_do_not_fence_runtime_operations() {
         Err(SandboxStoreError::Conflict)
     ));
 }
+
+/// A provisioned and bootstrapped in-memory runtime of one Active Sandbox.
+pub(in crate::sandbox) struct BootstrappedRuntime {
+    pub(in crate::sandbox) adapter: CodexAdapter,
+    pub(in crate::sandbox) backend: layer3_adapter::hosted::InMemoryHostedBackend,
+    pub(in crate::sandbox) handle: RuntimeHandle,
+    pub(in crate::sandbox) runtime: RuntimeIdentity,
+}
+
+pub(in crate::sandbox) async fn bootstrapped_runtime() -> BootstrappedRuntime {
+    let id = SandboxId::generate();
+    let home = bound_home(&id);
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let adapter = adapter.with_home_volumes(Arc::new(BoundHome(home.clone())));
+    let handle = adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(
+            1,
+            SandboxSpec {
+                sandbox_id: id.as_str().into(),
+                home_volume: Some(Box::new(home)),
+                ..SandboxSpec::default()
+            },
+        ))
+        .await
+        .unwrap();
+    let status = adapter.runtime_status(&handle).await.unwrap();
+    let runtime = RuntimeIdentity {
+        sandbox_id: status.sandbox_id,
+        generation: status.generation,
+        home_identity: status.home_identity,
+        boot_id: status.boot_id,
+    };
+    let bootstrap = BootstrapRuntimeRequest::new_v4(
+        1,
+        BootstrapRuntimePayload {
+            rt_op_id: DeterministicKeyTree::new(id.as_str(), "fixture-bootstrap", 1)
+                .supervisor_operation_key("bootstrap_runtime")
+                .to_string(),
+            credential: credential(1),
+            install: CommandPlan {
+                commands: Vec::new(),
+                timeout_seconds: 10,
+                total_timeout_seconds: 10,
+                output_limit_bytes: 1024,
+            },
+            default_workspace: WorkspacePlan {
+                workspace_id: "owner-header-workspace".into(),
+                name: "main".into(),
+                source: WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+        },
+        MutationProvenance {
+            originating_fence: 1,
+            runtime: runtime.clone(),
+            workspace_id: None,
+        },
+    );
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    BootstrappedRuntime {
+        adapter,
+        backend,
+        handle,
+        runtime,
+    }
+}
+
+/// The receiver an Active custody confirmation returns for `fixture`.
+pub(in crate::sandbox) fn acknowledged_receiver(
+    fixture: &BootstrappedRuntime,
+    valid_for: Duration,
+) -> ConfirmedSandboxReceiver {
+    use layer3_adapter::owner_protocol::{
+        SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    ConfirmedSandboxReceiver {
+        handle: fixture.handle.clone(),
+        acknowledgement: SandboxOwnerAcknowledgement {
+            owner: SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                runtime: fixture.runtime.clone(),
+                instance_id: "fixture-member".into(),
+                epoch: 3,
+            },
+        },
+        valid_until: tokio::time::Instant::now() + valid_for,
+    }
+}
+
+#[tokio::test]
+async fn active_rotation_presents_the_acknowledged_sandbox_owner() {
+    let fixture = bootstrapped_runtime().await;
+    let request = active_rotation_request(
+        &fixture.runtime.sandbox_id,
+        2,
+        fixture.runtime.clone(),
+        credential(2),
+    )
+    .unwrap();
+    let receiver = acknowledged_receiver(&fixture, Duration::from_secs(5));
+    let receipt =
+        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&receiver))
+            .await
+            .expect("a live acknowledgement sends the rotation")
+            .unwrap();
+    assert!(receipt.receipt.installed);
+    // The transport presents exactly this owner as the Sandbox owner header.
+    assert_eq!(
+        fixture.backend.sandbox_owned_mutations(),
+        vec![("rotate_credential", receiver.acknowledgement.owner.clone())]
+    );
+}
+
+#[tokio::test]
+async fn active_rotation_without_live_custody_of_its_receiver_sends_no_owner() {
+    let fixture = bootstrapped_runtime().await;
+    let request = active_rotation_request(
+        &fixture.runtime.sandbox_id,
+        2,
+        fixture.runtime.clone(),
+        credential(2),
+    )
+    .unwrap();
+    let expired = acknowledged_receiver(&fixture, Duration::ZERO);
+    assert!(
+        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&expired))
+            .await
+            .is_none()
+    );
+    let mut foreign = acknowledged_receiver(&fixture, Duration::from_secs(5));
+    foreign.handle = RuntimeHandle::new("another-runtime");
+    assert!(
+        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&foreign))
+            .await
+            .is_none()
+    );
+    assert!(fixture.backend.sandbox_owned_mutations().is_empty());
+
+    // A receiver without the ownership protocol keeps its unowned delivery.
+    let receipt = rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(receipt.receipt.installed);
+    assert!(fixture.backend.sandbox_owned_mutations().is_empty());
+}

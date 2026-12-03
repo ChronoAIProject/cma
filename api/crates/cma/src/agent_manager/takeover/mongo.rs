@@ -4,7 +4,7 @@ use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
-use crate::store::{ImageUpdateEffect, MongoSandboxStore};
+use crate::store::{ActiveReceiverPurpose, ImageUpdateEffect, MongoSandboxStore};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -276,6 +276,7 @@ impl MongoOperationGrant {
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
         observed_epoch: u64,
+        purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
         let shard = sandbox_shard_id(sandbox.id.as_str());
         if ReceiverTarget::active(sandbox, scope.member_instance_id, observed_epoch).is_none()
@@ -286,7 +287,7 @@ impl MongoOperationGrant {
         let started = Instant::now();
         let Some(committed) = self
             .store
-            .reserve_active_credential_receiver(scope, sandbox, observed_epoch)
+            .reserve_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
             .await?
         else {
             return Ok(None);
@@ -349,8 +350,25 @@ impl ReceiverGrantStore for MongoOperationGrant {
             CustodyRequest::Active {
                 sandbox,
                 observed_epoch,
-            } => self.reserve_active(scope, sandbox, observed_epoch).await,
+                purpose,
+            } => {
+                self.reserve_active(scope, sandbox, observed_epoch, purpose)
+                    .await
+            }
         }
+    }
+
+    async fn active_receiver_epoch(&self, sandbox: &Sandbox) -> Result<u64, SandboxStoreError> {
+        self.store.active_receiver_epoch(&sandbox.id).await
+    }
+
+    async fn admitted_operation(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        self.store
+            .read_admitted_sandbox_operation(&sandbox.id, sandbox_shard_id(sandbox.id.as_str()))
+            .await
     }
 
     async fn undispatched_create(
@@ -400,7 +418,9 @@ impl ReceiverGrantStore for MongoOperationGrant {
                     current.target == grant.target && current.write_fence == grant.write_fence
                 })
                 .map(|current| current.until)),
-            CustodyRequest::Active { sandbox, .. } => {
+            CustodyRequest::Active {
+                sandbox, purpose, ..
+            } => {
                 let shard = sandbox_shard_id(sandbox.id.as_str());
                 if self.placement_deadline(scope, shard).is_none() {
                     return Ok(None);
@@ -408,7 +428,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                 let started = Instant::now();
                 let Some(current) = self
                     .store
-                    .read_active_credential_receiver(scope, sandbox, grant.target.epoch)
+                    .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
                     .await?
                 else {
                     return Ok(None);

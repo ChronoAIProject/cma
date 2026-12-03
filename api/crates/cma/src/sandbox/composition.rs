@@ -249,6 +249,16 @@ impl SandboxLifecycleComposition {
                 .with_replicas(config.renewable_work)
                 .with_prepare_observations(config.workspace_prepare_observations),
         );
+        if config.renewable_work {
+            // Multi-replica runtimes admit Workspace mutations only from their
+            // acknowledged Sandbox owner.
+            workspace_worker
+                .install_sandbox_receiver(
+                    Arc::clone(&dependencies.sandbox_receiver),
+                    dependencies.routing.clone(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
         let ownership_acquired = Arc::new(tokio::sync::Notify::new());
         if let Some(ownership) = &config.ownership {
             let registry_for_wake = Arc::clone(&dependencies.registry);

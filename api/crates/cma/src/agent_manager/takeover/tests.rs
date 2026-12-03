@@ -24,6 +24,7 @@ struct Fixture {
     replacement_boot: Option<&'static str>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
+    admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
 }
@@ -62,6 +63,17 @@ impl ReceiverGrantStore for Fixture {
         assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
         assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
         Ok(self.undispatched_until)
+    }
+
+    async fn admitted_operation(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        self.calls.lock().unwrap().push("admitted");
+        Ok(self
+            .admitted
+            .clone()
+            .filter(|ctx| ctx.sandbox_id == sandbox.id))
     }
 
     async fn confirm_grant(
@@ -413,4 +425,61 @@ fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
 
     parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
     assert!(replacement_target(&rollback, &parent, replacement).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
+    let (ctx, parent) = prepared();
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        admitted: Some(ctx.clone()),
+        ..Fixture::default()
+    });
+    let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
+        .confirm_workspace_receiver(&scope, &parent)
+        .await
+        .unwrap()
+        .expect("the Create operation's acknowledged receiver");
+    // The profile Workspace presents the owner `bootstrap` confirmed.
+    assert_eq!(confirmed.handle.as_str(), "prepared-runtime");
+    assert_eq!(confirmed.acknowledgement.owner.epoch, ctx.owner_epoch);
+    assert_eq!(
+        confirmed.acknowledgement.owner.instance_id,
+        ctx.lease.owner_member
+    );
+    assert_eq!(
+        (confirmed.handle, confirmed.acknowledgement),
+        port.acknowledged.lock().unwrap().take().unwrap()
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "admitted",
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+
+    // Without an admitted Create operation there is no receiver to present.
+    let unadmitted = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        ..Fixture::default()
+    });
+    assert!(
+        DurableSandboxReceiverCustody::new(unadmitted.clone(), unadmitted.clone())
+            .confirm_workspace_receiver(&scope, &parent)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(*unadmitted.calls.lock().unwrap(), ["admitted"]);
 }

@@ -108,6 +108,7 @@ pub(super) fn hydrate_sandbox_operation(
 }
 
 mod numbered_phase;
+pub(crate) use admitted::ActiveReceiverPurpose;
 pub(super) use numbered_phase::{exact_integer, sandbox_phase_filter};
 
 pub(super) mod admitted;

@@ -356,7 +356,12 @@ impl SandboxReceiverCustody for Receiver {
         } else {
             let Some(grant) = self
                 .store
-                .reserve_active_credential_receiver(scope, sandbox, owner_epoch)
+                .reserve_active_credential_receiver(
+                    scope,
+                    sandbox,
+                    owner_epoch,
+                    crate::store::ActiveReceiverPurpose::CredentialDelivery,
+                )
                 .await?
             else {
                 return Ok(None);
@@ -386,6 +391,7 @@ impl SandboxReceiverCustody for Receiver {
                 boot_id: boot_id.clone(),
             },
             owner_epoch,
+            receiver: None,
         }))
     }
 }
