@@ -61,6 +61,55 @@ impl StreamOwner {
 }
 
 impl AgentSandboxClient {
+    pub(crate) async fn observe_replacement_receiver(
+        &self,
+        runtime: &RuntimeHandle,
+        predecessor: &PodBinding,
+        sandbox_id: &str,
+        generation: u64,
+    ) -> Result<PodBinding> {
+        let unresolved = || unavailable("Replacement predecessor receiver absence is unconfirmed");
+        let (name, uid) = super::parse_handle(runtime)?;
+        if name != predecessor.sandbox_name
+            || uid != predecessor.sandbox_uid
+            || predecessor.pod_uid.is_empty()
+            || predecessor
+                .runtime_generation
+                .is_none_or(|source| source == 0 || source >= generation)
+        {
+            return Err(rejected(
+                "Replacement predecessor differs from the captured receiver",
+            ));
+        }
+        let member = self.get(runtime).await?.ok_or_else(unresolved)?;
+        if member.name_any() != name
+            || member.metadata.deletion_timestamp.is_some()
+            || !super::model::ready(&member)
+            || member.annotations().get("cma/sandbox").map(String::as_str) != Some(sandbox_id)
+            || member.annotations().get("cma/runtime-generation") != Some(&generation.to_string())
+            || member
+                .data
+                .pointer("/spec/operatingMode")
+                .and_then(|mode| mode.as_str())
+                != Some("Running")
+        {
+            return Err(unresolved());
+        }
+        let pod = self
+            .pools
+            .member_successor_pod(uid, &predecessor.pod_uid)
+            .await?;
+        if !super::model::owned_pod(&pod, &self.config, name, uid) {
+            return Err(unresolved());
+        }
+        let binding = super::model::pod_binding(&member, &pod)?;
+        let after = self.get(runtime).await?.ok_or_else(unresolved)?;
+        if after != member {
+            return Err(unresolved());
+        }
+        Ok(binding)
+    }
+
     pub(crate) async fn verify_paused_receiver_absent(
         &self,
         runtime: &RuntimeHandle,
