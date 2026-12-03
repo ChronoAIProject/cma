@@ -1,7 +1,8 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AgentMascot } from '../brand/AgentMascot';
+import { AgentMascot, useBrandTheme } from '../brand/AgentMascot';
+import { pixelBrand } from '../assets/brand/pixel/identity';
 import { Button } from '../ui/Button';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
@@ -21,17 +22,22 @@ const SERVICES = [
   },
 ] as const;
 
+const LANDING_PLAYBACK = { scope: {}, enabled: true, maxDurationMs: 4000 };
+
 const STEPS = [
   {
     title: 'Start with an idea',
+    action: 'idea',
     body: 'Open an Agent in a ready-to-use cloud environment. Add a GitHub repository if you have one.',
   },
   {
     title: 'Describe the work',
+    action: 'working',
     body: 'Ask a question, share files, or describe what you want to build. Your Agent gets to work.',
   },
   {
     title: 'Steer, approve, come back',
+    action: 'ready',
     body: 'Guide the work as it happens. Your files and conversation stay together when you return.',
   },
 ] as const;
@@ -74,6 +80,7 @@ export function SignInLanding({
     return () => clearTimeout(timer);
   }, [entering]);
   const busy = entering !== undefined;
+  const theme = useBrandTheme();
   return (
     <Root
       className={`auth-gate sign-in-landing${busy ? ' sign-in-landing--entering' : ''}`}
@@ -82,6 +89,13 @@ export function SignInLanding({
       <div className="sign-in-landing__layout">
         <section className="sign-in-landing__hero" aria-labelledby="sign-in-landing-title">
           <div className="sign-in-landing__copy">
+            <img
+              className="sign-in-landing__wordmark"
+              src={pixelBrand.lockup[theme]}
+              width={pixelBrand.lockup.width * 2}
+              height={pixelBrand.lockup.height * 2}
+              alt="CMA"
+            />
             <h1 id="sign-in-landing-title" className="sign-in-landing__eyebrow">
               ChronoAI Managed Agent
             </h1>
@@ -94,7 +108,12 @@ export function SignInLanding({
               environment, with your files, tools and conversation in one place. Nothing to install.
             </p>
             <div className="sign-in-landing__actions">
-              <Button variant="primary" onClick={() => activate()} disabled={busy}>
+              <Button
+                variant="primary"
+                placement="sign-in-landing__start"
+                onClick={() => activate()}
+                disabled={busy}
+              >
                 Get Started
               </Button>
               <a className="button button--outline button--md" href="#sign-in-landing-how">
@@ -119,7 +138,12 @@ export function SignInLanding({
             </Presence>
           </div>
           <div className="sign-in-landing__brand">
-            <AgentMascot visual={{ action: 'ready', label: 'Ready' }} size={96} decorative />
+            <AgentMascot
+              visual={{ action: 'ready', label: 'Ready' }}
+              size={192}
+              decorative
+              playback={LANDING_PLAYBACK}
+            />
           </div>
         </section>
 
@@ -129,11 +153,16 @@ export function SignInLanding({
             From a first thought to work in motion
           </h2>
           <ol className="sign-in-landing__grid">
-            {STEPS.map((step, index) => (
+            {STEPS.map((step) => (
               <li key={step.title} className="sign-in-landing__card">
-                <span className="sign-in-landing__step" aria-hidden="true">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
+                <div className="sign-in-landing__step-art">
+                  <AgentMascot
+                    visual={{ action: step.action, label: step.title }}
+                    size={96}
+                    decorative
+                    playback={LANDING_PLAYBACK}
+                  />
+                </div>
                 <h3>{step.title}</h3>
                 <p>{step.body}</p>
               </li>
@@ -147,7 +176,7 @@ export function SignInLanding({
         >
           <p className="sign-in-landing__kicker">Services</p>
           <h2 id="sign-in-landing-services-title">Your work, connected.</h2>
-          <div className="sign-in-landing__grid">
+          <div className="sign-in-landing__grid sign-in-landing__grid--services">
             {SERVICES.map((service) => (
               <article key={service.name} className="sign-in-landing__card">
                 <h3>{service.name}</h3>

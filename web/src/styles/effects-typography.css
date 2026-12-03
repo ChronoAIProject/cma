@@ -11,6 +11,9 @@ body {
   --dsw-shadow-lv2: 0 2px 4px rgba(9, 9, 11, 0.06), 0 8px 20px -8px rgba(9, 9, 11, 0.12);
   --dsw-shadow-lv3: 0 18px 44px -14px rgba(9, 9, 11, 0.18);
   --dsw-shadow-accent-hover: var(--dsw-shadow-lv2);
+  --dsw-shadow-pixel-control: 4px 4px 0 var(--dsw-alias-label-primary);
+  --dsw-shadow-pixel-frame: 8px 8px 0 var(--dsw-alias-brand-primary);
+  --dsw-shadow-pixel-frame-compact: 4px 4px 0 var(--dsw-alias-brand-primary);
   --dsw-glow-accent: none;
   --dsw-ring-accent-soft: 0 0 0 3px rgba(77, 124, 15, 0.08);
   --dsw-mask-blur: blur(2px);

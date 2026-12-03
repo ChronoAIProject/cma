@@ -11,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+function fixture(maxDurationMs?: number) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', () => media);
@@ -28,14 +28,15 @@ function fixture() {
   );
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const scope = {};
-  const element = (action: AgentVisualAction, playback = { scope, enabled: true }) => (
-    <AgentMascot visual={{ action, label: action }} size={16} playback={playback} />
-  );
+  const element = (
+    action: AgentVisualAction,
+    playback = { scope, enabled: true, maxDurationMs },
+  ) => <AgentMascot visual={{ action, label: action }} size={16} playback={playback} />;
   const view = render(element('working'));
   return {
     scope,
     show: (action: AgentVisualAction, current = scope, enabled = true) =>
-      view.rerender(element(action, { scope: current, enabled })),
+      view.rerender(element(action, { scope: current, enabled, maxDurationMs })),
     intersect: (...values: boolean[]) =>
       act(() => visibility(values.map((isIntersecting) => ({ isIntersecting })))),
     motion: (matches: boolean) =>
@@ -189,4 +190,24 @@ it.each(['same scope', 'scope round trip'])('ignores repeat completion in %s', (
   player.show('love');
   advance(0);
   expect(player.sprite()).toBeNull();
+});
+
+it('bounds decorative playback across viewport pauses and settles on a static poster', () => {
+  const player = fixture(4000);
+  player.intersect(true);
+  advance(3000);
+  expect(player.sprite()).not.toBeNull();
+  player.intersect(false);
+  advance(5000);
+  expect(player.sprite()).toBeNull();
+  player.intersect(true);
+  advance(999);
+  expect(player.sprite()).not.toBeNull();
+  advance(1);
+  expect(player.sprite()).toBeNull();
+  player.intersect(false);
+  player.intersect(true);
+  advance(5000);
+  expect(player.sprite()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
 });

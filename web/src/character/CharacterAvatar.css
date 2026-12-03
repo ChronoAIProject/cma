@@ -19,6 +19,7 @@
 }
 .character-avatar__canvas,
 .character-avatar__fallback {
+  image-rendering: pixelated;
   position: absolute;
   inset: 0;
   display: block;
