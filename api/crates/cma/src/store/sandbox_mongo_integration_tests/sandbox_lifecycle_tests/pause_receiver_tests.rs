@@ -50,6 +50,13 @@ async fn ordinary_retire_preserves_only_the_committed_pause_predecessor() {
             next_check_at: key.issued_at.clone(),
             state: IssuanceState::Accepted,
         };
+        let mut issuance_session = client.start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut issuance_session)
+            .await
+            .unwrap();
+        crate::store::work_schema::floor::retain(&store, &mut issuance_session)
+            .await
+            .unwrap();
         database
             .collection::<Document>("sandbox_credential_issuance")
             .insert_one(doc! {
@@ -57,6 +64,7 @@ async fn ordinary_retire_preserves_only_the_committed_pause_predecessor() {
                 "document_schema_version": 1_i64,
                 "record": mongodb::bson::serialize_to_document(&issuance).unwrap(),
             })
+            .session(&mut issuance_session)
             .await
             .unwrap();
         store
@@ -65,8 +73,13 @@ async fn ordinary_retire_preserves_only_the_committed_pause_predecessor() {
                 doc! { "_id": active.id.as_str() },
                 doc! { "$set": { "credential_issuance_fence": 1_i64 } },
             )
+            .session(&mut issuance_session)
             .await
             .unwrap();
+        assert!(matches!(
+            commit_transaction(&mut issuance_session).await,
+            CommitOutcome::Committed
+        ));
         custody
             .seed_managed_material_fixture(&CredentialMaterial {
                 source: active.credential.source.clone(),
