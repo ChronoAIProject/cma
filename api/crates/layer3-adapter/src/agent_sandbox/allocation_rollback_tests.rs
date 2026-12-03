@@ -34,6 +34,7 @@ impl AllocationDispatchJournal for Journal {
         *record = Some(RecordedAllocationPost {
             post: post.clone(),
             object: None,
+            claim_cleanup: None,
         });
         Ok(AllocationSend::Send)
     }
@@ -231,6 +232,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
         write_fence: 2,
         action_key: "fence-fixture".into(),
         original_runtime: None,
+        native_claim: None,
     };
 
     assert!(client
@@ -299,7 +301,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
         .unwrap();
     assert!(finality.matches(&rollback));
     assert!(!finality.matches(&stale));
-    assert_eq!(finality.controller().uid, "original-controller");
+    assert_eq!(finality.controller().unwrap().uid, "original-controller");
     assert_eq!(finality.inventory_versions(), ("11", "12"));
     let calls = provider.calls.lock().unwrap();
     assert_eq!(

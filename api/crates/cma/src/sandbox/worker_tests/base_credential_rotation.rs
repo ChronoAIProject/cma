@@ -413,6 +413,7 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
         write_fence: ctx.lease.op_fence,
         action_key: ctx.quiescence_key().to_string(),
         original_runtime: None,
+        native_claim: None,
     };
     let pending = successor
         .fenced_post(&rollback, AllocationResource::Sandbox)

@@ -162,6 +162,11 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup_compute(original).await?;
+        self.cleanup_owned_volumes(original).await
+    }
+
+    pub(super) async fn cleanup_compute(&self, original: &NativePoolCleanup) -> Result<()> {
         if self.plan_cleanup(original).await? != *original {
             return Err(unavailable(
                 "native cleanup identities must be persisted first",
@@ -220,8 +225,7 @@ impl AgentSandboxPools {
                 return Err(unavailable("native member deletion remains pending"));
             }
         }
-        self.cleanup_pods_absent(original).await?;
-        self.cleanup_owned_volumes(original).await
+        self.cleanup_pods_absent(original).await
     }
 
     async fn cleanup_owned_volumes(&self, original: &NativePoolCleanup) -> Result<()> {

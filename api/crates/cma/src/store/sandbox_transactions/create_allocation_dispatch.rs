@@ -7,7 +7,7 @@ use layer3_adapter::create_allocation::{
     AllocationRollbackJournal, AllocationSend, CreateAllocation, CreateAllocationRollback,
     RecordedAllocationPost,
 };
-use layer3_adapter::{AdapterError, Result};
+use layer3_adapter::{agent_sandbox::NativePoolCleanup, AdapterError, Result};
 use mongodb::bson::{self, doc, Document};
 use mongodb::options::{Acknowledgment, ReadConcern, WriteConcern};
 use serde::Deserialize;
@@ -29,6 +29,7 @@ struct MongoAllocationDispatch {
 struct RecordedPost {
     post: AllocationPost,
     object: Option<AllocationObject>,
+    claim_cleanup: Option<NativePoolCleanup>,
 }
 
 impl MongoSandboxStore {
@@ -224,7 +225,63 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
             .map(|record| RecordedAllocationPost {
                 post: record.post,
                 object: record.object,
+                claim_cleanup: record.claim_cleanup,
             }))
+    }
+    async fn checkpoint_claim_cleanup(
+        &self,
+        rollback: &CreateAllocationRollback,
+        post: &RecordedAllocationPost,
+        cleanup: &NativePoolCleanup,
+    ) -> Result<bool> {
+        cleanup.validate()?;
+        if self
+            .fenced_post(rollback, AllocationResource::Claim)
+            .await?
+            .as_ref()
+            != Some(post)
+        {
+            return Ok(false);
+        }
+        let Some(object) = &post.object else {
+            return Err(invalid());
+        };
+        if cleanup
+            .claim
+            .as_ref()
+            .is_none_or(|claim| claim.uid != object.uid)
+        {
+            return Err(invalid());
+        }
+        let cleanup_field = "op_create_provider_posts.claim.claim_cleanup";
+        let mut authority = self.authority()?;
+        authority.insert(
+            "$expr",
+            doc! {"$and": [
+                {"$eq": ["$op_create_provider_posts.claim.post", {"$literal":
+                    bson::serialize_to_document(&post.post).map_err(|_| invalid())?,
+                }]},
+                {"$eq": ["$op_create_provider_posts.claim.object", {"$literal":
+                    bson::serialize_to_document(object).map_err(|_| invalid())?,
+                }]},
+                {"$eq": [{"$ifNull": [format!("${cleanup_field}"), null]}, {"$literal":
+                    bson::serialize_to_bson(&post.claim_cleanup).map_err(|_| invalid())?,
+                }]},
+            ]},
+        );
+        let result = self
+            .store
+            .sandboxes
+            .update_one(
+                authority,
+                doc! {"$set": {cleanup_field:
+                    bson::serialize_to_document(cleanup).map_err(|_| invalid())?,
+                }},
+            )
+            .write_concern(majority())
+            .await
+            .map_err(unavailable)?;
+        Ok(result.matched_count == 1)
     }
 }
 

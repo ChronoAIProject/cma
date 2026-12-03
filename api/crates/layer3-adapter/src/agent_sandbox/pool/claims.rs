@@ -74,10 +74,37 @@ impl AgentSandboxPools {
             generation: request.runtime_generation,
             config_sha256: &request.pool.config_sha256,
         };
+        use super::super::allocation_dispatch;
+        use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
+        let journal = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone).ok();
+        let post = if allocation_key.is_some() && journal.is_some() {
+            let scope = request
+                .home
+                .scope
+                .as_ref()
+                .ok_or_else(|| rejected("numbered Claim requires a provider scope"))?;
+            allocation_dispatch::recorded_post(
+                &request.home.sandbox_id,
+                request.runtime_generation,
+                scope,
+                AllocationResource::Claim,
+                &desired,
+            )?
+        } else {
+            None
+        };
         let mut permit = None;
         let mut outcome = self.dispatch_outcome(None);
+        let mut attempted_post = false;
         let actual = match observed.map_err(api_error)? {
-            Some(actual) => actual,
+            Some(actual) => {
+                if let Some((post, journal)) = post.as_ref().zip(journal.as_ref()) {
+                    verify_claim(&actual, &desired)?;
+                    let object = allocation_dispatch::observe(post, &actual)?;
+                    journal.journal.observe_post(post, &object).await?;
+                }
+                actual
+            }
             None => {
                 request.pool.spec.validate()?;
                 if let Some(policy) = policy {
@@ -95,7 +122,22 @@ impl AgentSandboxPools {
                     (None, _) => self.reserve_allocation(&allocation).await?,
                 };
                 outcome = self.dispatch_outcome(permit.as_deref());
-                let created = create_observed(&self.claims, &desired, &mut outcome).await;
+                let created = if let Some(post) = post {
+                    allocation_dispatch::create(
+                        &self.claims,
+                        &desired,
+                        post,
+                        async |desired| {
+                            attempted_post = true;
+                            create_observed(&self.claims, desired, &mut outcome).await
+                        },
+                        verify_claim,
+                    )
+                    .await
+                } else {
+                    attempted_post = true;
+                    create_observed(&self.claims, &desired, &mut outcome).await
+                };
                 outcome.seal_audit().await?;
                 created?
             }
@@ -103,7 +145,7 @@ impl AgentSandboxPools {
         verify_claim(&actual, &desired)?;
         let receipt = receipt(request, &actual)?;
         if let Some(admission) = &self.admission {
-            let confirmed = if outcome.uncertain {
+            let confirmed = if outcome.uncertain || !attempted_post {
                 None
             } else {
                 permit.as_deref()

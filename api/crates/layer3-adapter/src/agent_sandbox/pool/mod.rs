@@ -8,6 +8,7 @@ mod cleanup;
 mod cleanup_inventory;
 mod cold_retirement;
 mod control;
+mod create_rollback;
 mod discovery;
 mod dispatch_audit;
 mod drain;

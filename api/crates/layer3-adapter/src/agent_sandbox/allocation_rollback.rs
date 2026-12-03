@@ -17,6 +17,12 @@ impl AgentSandboxClient {
         rollback: &CreateAllocationRollback,
         journal: &dyn AllocationRollbackJournal,
     ) -> Result<Option<CreateAllocationFinality>> {
+        if let Some(claim) = rollback.native_claim.as_deref() {
+            return self
+                .pools
+                .finalize_create_claim(rollback, claim, journal, &self.native_home_scope)
+                .await;
+        }
         let Some(record) = journal
             .fenced_post(rollback, AllocationResource::Sandbox)
             .await?
@@ -102,7 +108,9 @@ impl AgentSandboxClient {
         }
         Ok(Some(CreateAllocationFinality {
             rollback: rollback.clone(),
-            controller: controller.clone(),
+            controller: Some(controller.clone()),
+            claim: None,
+            claim_list_version: None,
             controller_list_version,
             pod_list_version,
         }))
