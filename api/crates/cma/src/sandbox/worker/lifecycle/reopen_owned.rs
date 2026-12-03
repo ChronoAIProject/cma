@@ -2,7 +2,7 @@
 
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{
     CredentialPlan, MutationProvenance, ReopenAgent, RestoreAndReopenBatchPayload,
@@ -22,14 +22,6 @@ pub(crate) enum ReopenAttempt {
 }
 
 impl ReopenAttempt {
-    fn action(self) -> &'static str {
-        match self {
-            Self::Revive => "revive.restore_reopen_batch",
-            Self::UpdateTarget => "update.target.restore_reopen_batch",
-            Self::UpdateRollback { .. } => "update.rollback.restore_reopen_batch",
-        }
-    }
-
     fn operation(self) -> MajorOpKind {
         match self {
             Self::Revive => MajorOpKind::ReviveSandbox,
@@ -50,6 +42,38 @@ impl ReopenAttempt {
             Self::UpdateRollback { .. } => OpExecPhase::FencingRollback,
         }
     }
+}
+
+fn reopen_action(kind: MajorOpKind, phase: OpExecPhase) -> Option<&'static str> {
+    match (kind, phase) {
+        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing) => Some("revive.restore_reopen_batch"),
+        (MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing) => {
+            Some("update.target.restore_reopen_batch")
+        }
+        (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback) => {
+            Some("update.rollback.restore_reopen_batch")
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn belongs_to_sandbox_reopen(
+    sandbox: &Sandbox,
+    runtime_operation: &str,
+    fence: u64,
+) -> bool {
+    sandbox
+        .operation_lease()
+        .filter(|lease| lease.op_fence == fence)
+        .is_some_and(|lease| {
+            reopen_action(lease.op_kind, lease.phase).is_some_and(|action| {
+                lease
+                    .effect_keys(sandbox.id.as_str())
+                    .supervisor_operation_key(action)
+                    .as_str()
+                    == runtime_operation
+            })
+        })
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -128,13 +152,14 @@ impl RetainedReopenBatch {
                 "retained reopen requires live operation and runtime authority".into(),
             ));
         }
+        let action = reopen_action(lease.op_kind, lease.phase).expect("qualified reopen operation");
         let op_key = lease
             .effect_keys(&runtime.sandbox_id)
-            .supervisor_operation_key(attempt.action());
+            .supervisor_operation_key(action);
         if originating_fence == 0
             || op_key
                 != DeterministicKeyTree::new(&runtime.sandbox_id, &lease.op_id, originating_fence)
-                    .supervisor_operation_key(attempt.action())
+                    .supervisor_operation_key(action)
         {
             return Err(AdapterError::Rejected(
                 "retained reopen has a different originating fence".into(),
