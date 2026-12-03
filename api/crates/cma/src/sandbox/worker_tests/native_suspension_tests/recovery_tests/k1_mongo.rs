@@ -4,6 +4,11 @@ use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::SandboxStore;
 use mongodb::bson::{doc, Document};
 
+#[path = "k1_mongo/process_loss.rs"]
+mod process_loss;
+#[path = "k1_mongo/recovery_audit.rs"]
+mod recovery_audit;
+
 async fn active_native() -> (FencedNativeFixture, Sandbox) {
     let fixture = FencedNativeFixture::new().await;
     let created = fixture.create().await;
@@ -110,7 +115,14 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
+    process_loss::retains_object_home_and_conversations_across_every_worker_restart().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn missing_original_home_or_provider_object_never_creates_an_empty_replacement() {
+    use super::super::reopen_retirement_tests::k1_mongo::reopen_worker;
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::agent_manager::takeover::SandboxOperationAuthority;
     use crate::sandbox::worker::{fenced_timeout::OperationContext, SandboxReceiverCustody};
@@ -225,45 +237,4 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
         }
         database.drop().await.unwrap();
     }
-}
-
-async fn reopen_worker(
-    database: &mongodb::Database,
-    store: &Arc<crate::store::MongoSandboxStore>,
-    member: &str,
-    adapter: Arc<dyn SandboxAdapter>,
-) -> (
-    Arc<SandboxWorker>,
-    crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects,
-) {
-    use crate::sandbox::{
-        funding::NoopFundingAdapter, native_image_update::NativeImageUpdate,
-        scoped_sandbox_effects::RetainedSandboxEffects, worker::SandboxWorkerConfig,
-    };
-    use crate::store::MongoSandboxStore;
-
-    let custody = Arc::new(
-        MongoSandboxStore::retained_revive_fixture_custody(database.client(), database.name())
-            .await,
-    );
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let worker = SandboxWorker::new(
-        harness.worker_dependencies(store.clone(), adapter.clone(), harness.credentials.clone()),
-        SandboxWorkerConfig::new(member, "test", runtime_image(), harness.policy),
-    );
-    let effects = RetainedSandboxEffects {
-        worker: Arc::downgrade(&worker),
-        store: store.clone(),
-        managed_credentials: None,
-        credential_store: custody.clone(),
-        image_update: NativeImageUpdate::new(
-            store.clone(),
-            adapter,
-            Arc::new(NoopFundingAdapter),
-            harness.credentials,
-            custody,
-            "test".into(),
-        ),
-    };
-    (worker, effects)
 }
