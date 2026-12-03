@@ -29,7 +29,9 @@ export default defineConfig({
     'documents-unsaved.check.ts',
     'migration/*.check.ts',
   ],
-  workers: 1,
+  // Balance the larger spec matrices across two browsers sharing one preview.
+  workers: 2,
+  fullyParallel: true,
   retries: 0,
   forbidOnly: true,
   timeout: 30_000,
