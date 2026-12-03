@@ -1,7 +1,8 @@
 use super::super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
-use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
+use crate::sandbox::credential::tests::RoutedCredentialProvider;
+use crate::sandbox::credential::SandboxCredentialCustody;
 use crate::sandbox::funding::{NoopFundingAdapter, SandboxFundingAdapter};
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
@@ -11,10 +12,11 @@ use crate::store::{
     DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
 };
 use layer2_core::profiles::ThinkingEffort;
-use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
-use layer2_core::sandbox::SandboxCredentialSource;
 use mongodb::bson::{doc, Document};
+
+#[path = "fenced_native/credentials.rs"]
+mod credentials;
 
 #[path = "fenced_native/receiver.rs"]
 mod receiver;
@@ -27,6 +29,7 @@ pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
     funding: Arc<dyn SandboxFundingAdapter>,
+    managed: Option<RoutedCredentialProvider>,
 }
 
 impl FencedNativeFixture {
@@ -101,6 +104,7 @@ impl FencedNativeFixture {
             store,
             custody,
             funding: Arc::new(NoopFundingAdapter),
+            managed: None,
         }
     }
 
@@ -145,14 +149,7 @@ impl FencedNativeFixture {
         &self,
         mut sandbox: Sandbox,
     ) -> Sandbox {
-        let key =
-            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
-        sandbox.credential.source = SandboxCredentialSource::Provided {
-            key_sha256: key.sha256(),
-        };
-        let material =
-            ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], &key)
-                .unwrap();
+        let material = self.provided_material_for_create(&mut sandbox);
         let id = sandbox.id.clone();
         let name = sandbox.name.clone();
         self.store
@@ -167,7 +164,9 @@ impl FencedNativeFixture {
             )
             .await
             .unwrap();
-        self.custody.insert(material).await.unwrap();
+        if let Some(material) = material {
+            self.custody.insert(material).await.unwrap();
+        }
         self.stored(&id).await
     }
 
@@ -201,7 +200,14 @@ impl FencedNativeFixture {
         holder: &str,
     ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
-        let credentials = harness.credentials.clone();
+        let managed = self
+            .managed
+            .as_ref()
+            .map(|provider| provider.controller.clone());
+        let credentials: Arc<dyn SandboxCredentialController> = match &managed {
+            Some(controller) => controller.clone(),
+            None => harness.credentials.clone(),
+        };
         let adapter = self.adapter(image);
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
             .with_home_policy(Some(self.provider.home_policy()));
@@ -225,7 +231,7 @@ impl FencedNativeFixture {
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&worker),
                     store: self.store.clone(),
-                    managed_credentials: None,
+                    managed_credentials: managed,
                     credential_store: self.custody.clone(),
                     image_update: NativeImageUpdate::new(
                         self.store.clone(),

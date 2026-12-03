@@ -1,9 +1,9 @@
 use super::*;
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
-use crate::store::{MongoProfileStore, MongoSandboxCredentialStore};
+use crate::store::{MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::doc;
@@ -135,6 +135,44 @@ impl ColdFixture {
             .unwrap()
     }
 
+    pub(in crate::sandbox::worker_tests) async fn accept_managed_key(&self) {
+        self.credentials
+            .controller
+            .issue_for_create(
+                &self.custody,
+                &self.read().await,
+                &self.context,
+                SystemTime::now(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(self.credentials.mint_requests().len(), 1);
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn read_scheduled_context(
+        &self,
+    ) -> OperationContext {
+        let row = self
+            .mongo
+            .rows
+            .find_one(doc! {"_id": self.context.resource_id()})
+            .await
+            .unwrap()
+            .unwrap();
+        let mut context = self.context.clone();
+        context.lease =
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        context.owner_epoch = u64::try_from(row.get_i64("owner_epoch").unwrap()).unwrap();
+        context.runtime_generation =
+            u64::try_from(row.get_i64("runtime_generation").unwrap()).unwrap();
+        context.attempt = u32::try_from(row.get_i64("op_attempt").unwrap()).unwrap();
+        context.quiescence_target =
+            mongodb::bson::deserialize_from_bson(row.get("op_quiescence_target").unwrap().clone())
+                .unwrap();
+        context
+    }
+
     pub(in crate::sandbox::worker_tests) async fn execute(
         &self,
         worker: &SandboxWorker,
@@ -147,5 +185,43 @@ impl ColdFixture {
                 &self.context,
             )
             .await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn execute_b2(
+        &self,
+        worker: &SandboxWorker,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
+        let mut lease = ctx.clone();
+        let mut execution = std::pin::pin!(worker.execute_cold_create_in_fixture_scope(
+            store,
+            Some(&self.credentials.controller),
+            &self.custody,
+            ctx,
+        ));
+        let phases = store.sandbox_phases("provisioning");
+        let mut renewed_at = std::time::Instant::now();
+        loop {
+            tokio::select! {
+                result = &mut execution => return result,
+                () = tokio::time::sleep(Duration::from_secs(2)) => {
+                    // Mongo's lease clock keeps real time even when a test advances Tokio time.
+                    if renewed_at.elapsed() < Duration::from_secs(2) {
+                        continue;
+                    }
+                    let now = phases.server_time_ms().await.unwrap();
+                    assert!(now < lease.lease.lease_until_ms, "cold Create fixture lease expired");
+                    if lease.lease.renew(now).is_none() {
+                        continue;
+                    }
+                    match phases.renew_operation_lease(&lease, now).await.unwrap() {
+                        Confirmed::Applied(renewed) | Confirmed::Replayed(renewed) => lease.lease = renewed,
+                        result => panic!("cold Create fixture lost its lease: {result:?}"),
+                    }
+                    renewed_at = std::time::Instant::now();
+                }
+            }
+        }
     }
 }
