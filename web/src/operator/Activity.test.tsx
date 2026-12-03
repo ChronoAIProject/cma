@@ -253,7 +253,7 @@ describe('Activity summary pages', () => {
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
     ).toHaveTextContent('Refreshing records');
-    expect(screen.getByRole('button', { name: 'Refresh records' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Refreshing records…' })).toHaveAttribute(
       'aria-disabled',
       'true',
     );

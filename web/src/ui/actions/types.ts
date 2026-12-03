@@ -41,4 +41,5 @@ export type ActionButtonProps = Omit<
 > & {
   readonly action: AsyncActionHandle;
   readonly operation?: 'execute' | 'reconcile';
+  readonly showPendingLabel?: boolean;
 };

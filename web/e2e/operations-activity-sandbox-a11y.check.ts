@@ -247,8 +247,9 @@ test('LOCAL Operations Activity explains retention and keeps focus during a perm
   blockRefresh = true;
   const refresh = activity.getByRole('button', { name: 'Refresh records' });
   await refresh.press('Enter');
-  await expect(refresh).toBeFocused();
-  await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  const pending = activity.getByRole('button', { name: 'Refreshing records…' });
+  await expect(pending).toBeFocused();
+  await expect(pending).toHaveAttribute('aria-disabled', 'true');
   await expect.poll(() => refuse !== undefined).toBe(true);
   const detail = activity.locator('summary').filter({ hasText: 'Event time (SGT)' });
   await detail.focus();

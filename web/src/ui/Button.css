@@ -33,6 +33,11 @@
   cursor: not-allowed;
 }
 
+/* A visible pending label and the focus ring still need their full contrast. */
+.button[data-visible-pending] {
+  opacity: 1;
+}
+
 .button--md {
   height: 40px;
 }

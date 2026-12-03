@@ -35,14 +35,22 @@ for (const state of ['pending', 'failed'] as const) {
       await activity.getByRole('button', { name: 'Apply filters' }).focus();
       await page.keyboard.press('Tab');
       await expect(refresh).toBeFocused();
+      const focusRing = await refresh.evaluate((button) => getComputedStyle(button).boxShadow);
       await page.keyboard.press('Enter');
       if (state === 'pending') {
+        const pending = activity.getByRole('button', { name: 'Refreshing records…', exact: true });
         const status = activity
           .getByRole('region', { name: 'Activity', exact: true })
           .getByRole('status');
         await expect(status).toHaveText('Refreshing records');
         await expect(initialRow).toBeVisible();
-        await expect(refresh).toBeFocused();
+        await expect(pending).toHaveText('Refreshing records…');
+        await expect(pending).toBeInViewport();
+        await expect(pending).toBeFocused();
+        await expect(pending).toBeDisabled();
+        expect(focusRing).not.toBe('none');
+        await expect(pending).toHaveCSS('box-shadow', focusRing);
+        await expect(pending).toHaveCSS('opacity', '1');
         await capture('operations-activity-refresh-pending');
       } else {
         release();
