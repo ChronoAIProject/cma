@@ -3,8 +3,8 @@ use crate::agent_manager::AgentManager;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker_tests::native_suspension_tests::{
     backend::RetirementProbePause, nonexecuting_recovery_tests::fenced_native::FencedNativeFixture,
+    runtime_image,
 };
-use crate::sandbox::worker_tests::runtime_image;
 use crate::sandbox::LiveAgentRegistry;
 use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
@@ -18,7 +18,7 @@ use tokio::time::{sleep, timeout, timeout_at, Instant};
 pub(super) async fn reopen_with_renewal(peer: bool) {
     let mut fixture = FencedNativeFixture::new().await;
     let image = runtime_image();
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
         .await;
@@ -166,6 +166,10 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert!(
+        phases.server_time_ms().await.unwrap() < original_expiry,
+        "the typed reopen proof must already be held before the original lease expires"
+    );
     assert_eq!(opened.receiver.sandbox_id, reviving.id.as_str());
     assert_eq!(opened.receiver.generation, placed.runtime_generation);
     assert_eq!(
