@@ -159,9 +159,14 @@ async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
     let (client, name) = database("work_snapshot_transaction").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
-    let parent = seed_ordinary_provisioning_sandbox(&first, Kind::Sandbox.id()).await;
+    seed(&first).await;
     let mut sandbox = first
-        .claim_sandbox_work(&parent.id, "original", at(0), at(5))
+        .claim_sandbox_work(
+            &SandboxId(Kind::Sandbox.id().into()),
+            "original",
+            at(0),
+            at(5),
+        )
         .await
         .unwrap()
         .unwrap();

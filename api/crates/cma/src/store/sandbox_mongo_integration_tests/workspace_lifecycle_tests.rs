@@ -8,22 +8,6 @@ mod paused_removal_tests;
 mod ready_publication_tests;
 mod turn_timeout_purge_tests;
 
-async fn seed_ordinary_provisioning_sandbox(store: &MongoSandboxStore, id: &str) -> Sandbox {
-    let sandbox = provisioning_sandbox(id);
-    store.create_sandbox(sandbox.clone()).await.unwrap();
-    // Model a retained ordinary queue entry that has yet to be claimed.
-    let queued = store
-        .sandboxes
-        .update_one(
-            doc! {"_id": sandbox.id.as_str(), "work_pending": false},
-            doc! {"$set": {"work_pending": true}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(queued.modified_count, 1);
-    sandbox
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_admission_and_terminal_event_failures_roll_back_the_aggregate() {
@@ -214,7 +198,18 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
 async fn claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence() {
     let (client, name) = database("claims").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let sandbox = seed_ordinary_provisioning_sandbox(&store, "sbx_claims").await;
+    let sandbox = provisioning_sandbox("sbx_claims");
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    // Model a retained ordinary queue entry that has yet to be claimed.
+    let queued = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str(), "work_pending": false},
+            doc! {"$set": {"work_pending": true}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(queued.modified_count, 1);
 
     let first =
         store.claim_sandbox_work(&sandbox.id, "worker-a", NOW.into(), work_lease_deadline());
