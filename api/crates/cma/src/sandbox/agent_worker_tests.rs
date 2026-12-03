@@ -79,6 +79,7 @@ mod skill_publication_contention_tests;
 mod staged_connection_tests;
 mod startup_failure_tests;
 mod startup_hold_tests;
+mod startup_inspection_epoch_tests;
 mod startup_publication_tests;
 mod startup_scheduling_tests;
 mod warm_handoff_tests;

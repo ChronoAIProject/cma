@@ -232,6 +232,10 @@ impl MongoSandboxStore {
                 }
             };
             fields.insert(CLAIM_PROOF, proof);
+            // Confirmation matches the proof to this claim's owner epoch, as for control claims.
+            // The receiver fence above proved that owner, so this cannot refuse.
+            self.agent_work_owner_fields(&agent.id, &mut fields)
+                .map_err(invalid)?;
         }
         if unclaimed {
             fields.insert("op_lease.owner_member", &lease.owner_member);
