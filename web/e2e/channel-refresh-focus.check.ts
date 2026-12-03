@@ -67,6 +67,9 @@ for (const width of [390, 1600]) {
       const sidebar = page.getByRole('region', { name: 'Channels', exact: true });
       const name = 'Refresh channels';
       const refresh = sidebar.getByRole('button', { name, exact: true });
+      const errorAlert = sidebar
+        .getByRole('alert')
+        .filter({ hasText: /^Channel list unavailable$/ });
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await expect(sidebar.getByRole('treeitem')).toHaveCount(2);
       await refresh.focus();
@@ -114,15 +117,17 @@ for (const width of [390, 1600]) {
           await expectFocusRing(refresh, name);
         } else if (outcome === 'failure') {
           await expect(sidebar.getByText('Channel list unavailable')).toBeVisible();
+          await expect(errorAlert).toHaveCount(1);
           await expect(
             page
               .locator('[data-live-announcer] [aria-live="assertive"]')
               .getByText('Channel list unavailable', { exact: true }),
-          ).toHaveCount(1);
+          ).toHaveCount(0);
           await expect(sidebar.getByRole('treeitem')).toHaveCount(1);
         } else {
           await expect(sidebar.getByText('No channels yet.')).toBeVisible();
           await expect(sidebar.getByText('Channel list unavailable')).toHaveCount(0);
+          await expect(errorAlert).toHaveCount(0);
           await expect(
             page
               .locator('[data-live-announcer] [aria-live="polite"]')
