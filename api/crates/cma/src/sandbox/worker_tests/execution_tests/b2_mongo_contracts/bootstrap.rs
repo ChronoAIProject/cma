@@ -169,7 +169,7 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
     let adapter = make_adapter();
     let worker = |member: &str, adapter, execution| {
         if !verify_policy {
-            return harness.worker_with_adapter(member, adapter);
+            return harness.worker_with_runtime_image(member, adapter, NATIVE_POOL_FIXTURE_IMAGE);
         }
         SandboxWorker::new(
             harness.worker_dependencies(
