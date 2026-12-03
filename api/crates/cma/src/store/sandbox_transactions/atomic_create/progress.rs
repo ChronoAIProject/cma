@@ -1,6 +1,7 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
 
+#[path = "progress/save.rs"]
 mod save;
 #[cfg(test)]
 impl MongoSandboxStore {
