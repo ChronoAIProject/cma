@@ -194,6 +194,19 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         tokio::time::sleep(wait + Duration::from_millis(10)).await;
     }
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    fixture.step(&active.id, SystemTime::now(), &newer).await;
+    assert!(!fixture.backend().lose_resume.load(Ordering::SeqCst));
+    let awaiting_reply = fixture.stored(&active.id).await;
+    assert_eq!(awaiting_reply.status, SandboxStatus::Reviving);
+    assert_eq!(awaiting_reply.lifecycle.home, active.lifecycle.home);
+    assert_eq!(
+        awaiting_reply.lifecycle.interruption,
+        recovering.lifecycle.interruption
+    );
+    assert_eq!(
+        awaiting_reply.in_flight_operation().unwrap().op_id,
+        original_claim.lease.op_id
+    );
     let resumed = fixture
         .drive(&active.id, SandboxStatus::Active, &newer)
         .await;
@@ -208,10 +221,7 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         original_claim.lease.op_id
     );
     assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
-    assert_eq!(
-        resumed.lifecycle.interruption,
-        recovering.lifecycle.interruption
-    );
+    assert!(resumed.lifecycle.interruption.is_none());
     assert!(resumed.lifecycle.suspended_runtime.is_none());
     let restored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(restored.status, AgentStatus::Ready);
@@ -247,7 +257,6 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         .any(|call| call == "verify-suspended" || call == "inspect-retained-predecessor"));
     assert!(calls.contains(&"resume-replay".into()));
     assert!(!calls.contains(&"delete-retained".into()));
-    assert!(!fixture.backend().lose_resume.load(Ordering::SeqCst));
     fixture.finish().await;
 }
 

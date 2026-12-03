@@ -130,6 +130,7 @@ pub(super) async fn fenced_refused_reopen_then_retire(inactivity: bool) {
     let failure = SandboxReviveFailureClass::RestoreFailed
         .typed_failure("fixture retained conversation rejected");
     failed.lifecycle.paused_notice = None;
+    failed.lifecycle.home_recovery = None;
     failed.work.settle(at.clone());
     failed
         .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
