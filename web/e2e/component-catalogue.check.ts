@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectReadableText } from './themeContrast';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
@@ -21,6 +22,48 @@ for (const theme of ['light', 'dark'] as const) {
     expect(widths.document).toBeLessThanOrEqual(widths.screen);
     expect(widths.catalogue).toBeLessThanOrEqual(widths.screen);
     expect(widths.grid).toBeGreaterThan(widths.scrollport);
+  });
+
+  test(`empty table fits the catalogue at 390px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Table`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const region = page.getByRole('region', { name: 'Empty sample list', exact: true });
+    const empty = region.getByRole('cell', { name: 'No items yet' });
+    await expect(empty).toBeVisible();
+    const geometry = await empty.evaluate((cell) => {
+      const scrollport = cell.closest('[role="region"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const text = range.getBoundingClientRect();
+      const left = scrollport.getBoundingClientRect().left + scrollport.clientLeft;
+      return {
+        scrollWidth: scrollport.scrollWidth,
+        clientWidth: scrollport.clientWidth,
+        textLeft: text.left - left,
+        textRight: text.right - left,
+      };
+    });
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
+    expect(geometry.textLeft).toBeGreaterThanOrEqual(0);
+    expect(geometry.textRight).toBeLessThanOrEqual(geometry.clientWidth);
+    await expect(region.getByRole('columnheader')).toHaveCount(1);
+  });
+
+  test(`toolbar button has readable enabled text in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Button`);
+    const button = page.locator('#Button').getByRole('button', { name: 'toolbar', exact: true });
+    await expect(button).toBeEnabled();
+    await expectReadableText(button);
+    const restingFill = await button.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await button.hover();
+    await expect(button).not.toHaveCSS('background-color', restingFill);
+    await expectReadableText(button);
   });
 }
 

@@ -92,9 +92,9 @@
   text-align: center;
 }
 
-/* Phones keep readable columns and scroll the box instead of crushing them. */
+/* Phones keep multiple columns readable and let single-column tables fit. */
 @media (max-width: 48rem) {
-  .table__grid {
+  .table__grid:has(> thead > tr > th:nth-child(2)) {
     min-width: 40rem;
   }
 }

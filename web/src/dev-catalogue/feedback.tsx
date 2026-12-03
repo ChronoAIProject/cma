@@ -90,7 +90,7 @@ function TableExample() {
         />
       </Sample>
       <Sample state="Empty">
-        <Table label="Empty sample list" columns={columns} empty="No items yet" />
+        <Table label="Empty sample list" columns={[{ header: 'Item' }]} empty="No items yet" />
       </Sample>
     </>
   );
