@@ -91,10 +91,17 @@ class Workspace:
                 if dep.get("kind") != "dev":
                     self.production[p["name"]].add(target)
                 self.reverse[target].add(p["name"])
+        eg_roots = EG | {name for name in self.names - SHARED if name.startswith("cmaeg-")}
         am_roots = AM | SHARED | (AM_OPTIONAL & self.names)
+        # Do not traverse through EG (e.g., via cma's dev-dependency on cmaeg) when
+        # computing AM package ownership; EG-only subcrates belong to the eg track.
+        am_dependencies = {
+            name: deps - eg_roots for name, deps in self.dependencies.items()
+            if name not in eg_roots
+        }
         self.owned = {
-            "am": closure(am_roots, self.dependencies) - EG,
-            "eg": closure(EG, self.dependencies) | {"cmaeg-core", "cma-service-auth", "cma-allocator-qualification"},
+            "am": closure(am_roots, am_dependencies),
+            "eg": closure(eg_roots, self.dependencies) | {"cmaeg-core", "cma-service-auth", "cma-allocator-qualification"},
         }
         if self.owned["am"] | self.owned["eg"] != self.names:
             raise ValueError("workspace package has no product owner")
