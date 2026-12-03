@@ -193,12 +193,11 @@ fn verify_fallback_absence(
         {
             continue;
         }
-        // A Kubernetes exec control relay enters this PID namespace from
-        // outside, so it has no parent here. Only that exact relay is exempt.
-        // Anything it spawned, any other parentless process and any relay
-        // started inside the namespace still prevent the proof, and so does
-        // a failure to inspect the process.
-        if record.parent != 0 || !is_relay(*pid)? {
+        // The fixed non-writing control relay that carries each Kubernetes
+        // exec RPC is exempt, as in `require_no_other_processes`. Any other
+        // unattributed process, including a non-relay child of the relay,
+        // still prevents the proof, and so does a failure to inspect it.
+        if !is_relay(*pid)? {
             return Err("unattributed live processes prevent process-zero proof by session".into());
         }
     }

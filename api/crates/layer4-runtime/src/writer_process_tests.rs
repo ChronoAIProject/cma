@@ -134,7 +134,7 @@ fn with_exec_relay() -> (BTreeMap<i32, ProcessRecord>, [(i32, u64); 1]) {
 }
 
 #[test]
-fn session_fallback_exempts_a_parentless_nonwriting_relay() {
+fn session_fallback_exempts_a_verified_nonwriting_relay() {
     let (live, siblings) = with_exec_relay();
     let mut inspected = Vec::new();
     let relay = |pid: i32| -> Result<bool, String> {
@@ -149,31 +149,33 @@ fn session_fallback_exempts_a_parentless_nonwriting_relay() {
 }
 
 #[test]
-fn session_fallback_refuses_other_parentless_processes() {
+fn session_fallback_refuses_unattributed_writers_beside_the_relay() {
     let (mut live, siblings) = with_exec_relay();
     let relay = |pid: i32| -> Result<bool, String> { Ok(pid == RELAY) };
-    live.insert(31, live_record(31, 0, 31, 201));
-    assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
-    live.remove(&31);
+    // A parentless process and one with a visible parent.
+    for (writer, parent) in [(31, 0), (32, 1)] {
+        live.insert(writer, live_record(writer, parent, writer, 201));
+        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
+        live.remove(&writer);
+    }
     assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
 }
 
 #[test]
-fn session_fallback_refuses_processes_a_relay_spawned_or_shaped() {
+fn session_fallback_exempts_a_parented_relay_but_not_a_relay_child() {
     let (mut live, siblings) = with_exec_relay();
-    // Rejected on ancestry alone, even if a process carries the relay's
-    // exact command line and interpreter.
-    let predicates: [fn(i32) -> Result<bool, String>; 2] = [|pid| Ok(pid == RELAY), |_| Ok(true)];
-    for relay in predicates {
-        live.insert(31, live_record(31, RELAY, RELAY, 201));
-        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
-        live.remove(&31);
-        // A relay started inside the namespace is not the exec transport.
-        live.insert(32, live_record(32, 1, 32, 202));
-        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
-        live.remove(&32);
-        assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+    let relays = |pid: i32| -> Result<bool, String> { Ok(matches!(pid, RELAY | 32)) };
+    // As in `require_no_other_processes`, a verified relay is exempt even
+    // when its parent is visible.
+    live.insert(32, live_record(32, 1, 32, 202));
+    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relays), Ok(()));
+    // A non-relay process spawned by either relay is still a writer.
+    for (child, parent) in [(31, RELAY), (33, 32)] {
+        live.insert(child, live_record(child, parent, parent, 203));
+        assert!(verify_fallback_absence(&live, 1, &siblings, relays).is_err());
+        live.remove(&child);
     }
+    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relays), Ok(()));
 }
 
 #[test]
