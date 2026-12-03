@@ -42,7 +42,7 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
         .unwrap()
         .unwrap();
     let debt = layer2_core::sandbox::worktree_add_cleanup_debt(&workspace, &original_worktree);
-    assert_eq!(failed.work.cleanup_debt, [debt.clone()]);
+    assert_eq!(failed.work.cleanup_debt, std::slice::from_ref(&debt));
     let old_logs = harness.store.agent_log(&failed.id, 0, 100).await.unwrap();
     let owner = Caller::new(
         failed.owner.clone(),
