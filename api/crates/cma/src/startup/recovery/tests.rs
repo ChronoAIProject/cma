@@ -9,6 +9,7 @@ pub(super) mod mongo {
     mod inventory_stub;
 
     use super::fixture::historical_sandbox;
+    use super::fixture::startup_binding_checkpoint::StartupBindingCheckpoint;
     pub(in crate::startup::recovery) use super::fixture::Fixture;
     use super::*;
     use cma_service_migrations::atomic_lifecycle;
@@ -85,6 +86,8 @@ pub(super) mod mongo {
     }
 
     async fn readyz_while_reconciliation_is_held(count: u32) {
+        // The fresh fixture's sole registered member establishes placement revision 1.
+        const INITIAL_PLACEMENT_REVISION: u64 = 1;
         authority_log_overlap::check().await;
         let fixture = Fixture::start(count, false).await;
         fixture.seed_migrated_runtime_routes(count).await;
@@ -150,6 +153,9 @@ pub(super) mod mongo {
             "reading readiness cannot advance any resource fence",
         );
         authority_log.check_control(&fixture.db, &fixture.uri).await;
+        let checkpoint =
+            StartupBindingCheckpoint::capture(&fixture.db, &origin, INITIAL_PLACEMENT_REVISION)
+                .await;
         profile::mark_inventory(&fixture.db, false).await.unwrap();
         let releasing = Instant::now();
         release.send_replace(true);
@@ -164,6 +170,21 @@ pub(super) mod mongo {
         let elapsed = authority
             .expect("reconciliation reads authority after inventory is released")
             .expect("reconciliation authority ordering");
+        timeout_at(
+            Clock::from_std(releasing) + Duration::from_secs(30),
+            async {
+                while !checkpoint.has_advanced().await {
+                    assert!(
+                        process.try_wait().unwrap().is_none(),
+                        "production cma exited before committing the startup binding checkpoint"
+                    );
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            },
+        )
+        .await
+        .expect("reconciliation commits the startup binding checkpoint after release");
+        println!("readyz_startup_binding_checkpoint_advanced");
         let authority_read = profile::clock(&fixture.db).await;
         profile::assert_no_startup_ddl(&fixture.db, launched, authority_read).await;
         println!("readyz_ddl_absent_through_authority_read");
@@ -183,6 +204,16 @@ pub(super) mod mongo {
         );
         println!("readyz_production_child_alive_before_shutdown");
         process.kill().await.unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt as _;
+
+            assert_eq!(
+                process.wait().await.unwrap().signal(),
+                Some(libc::SIGKILL),
+                "production cma must exit from the fixture's kill"
+            );
+        }
         surface.abort();
         assert!(surface.await.unwrap_err().is_cancelled());
         fixture.cleanup().await;
