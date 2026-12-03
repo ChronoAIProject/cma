@@ -3,6 +3,7 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::com
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::Agent;
 
 #[path = "runtime_update_reopen_refusal_tests.rs"]
 mod reopen_refusal;

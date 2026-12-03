@@ -184,35 +184,56 @@ struct ProviderState {
     revoked: Mutex<Vec<String>>,
     mint_requests: Mutex<Vec<serde_json::Value>>,
     rebound: AtomicBool,
+    seed_services: Option<Vec<ServiceId>>,
 }
 
-async fn services() -> Json<serde_json::Value> {
-    Json(serde_json::json!([{
-        "id": "provider-service-id",
-        "slug": "service-a",
-        "name": "Service A",
-        "is_active": true
-    }, {
-        "id": "provider-github-id",
-        "slug": "api-github",
-        "name": "GitHub",
-        "is_active": true
-    }, {
-        "id": "provider-baseline-model-id",
-        "slug": "baseline-model",
-        "name": "Baseline Model",
-        "is_active": true
-    }, {
-        "id": "provider-chrono-model-id",
-        "slug": "chrono-llm-public",
-        "name": "Public Model",
-        "is_active": true
-    }, {
-        "id": "provider-profile-service-id",
-        "slug": "profile-service",
-        "name": "Profile Service",
-        "is_active": true
-    }]))
+async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::Value> {
+    let mut services = vec![
+        serde_json::json!({
+            "id": "provider-service-id",
+            "slug": "service-a",
+            "name": "Service A",
+            "is_active": true
+        }),
+        serde_json::json!({
+            "id": "provider-github-id",
+            "slug": "api-github",
+            "name": "GitHub",
+            "is_active": true
+        }),
+    ];
+    if let Some(seed_services) = &state.seed_services {
+        services.extend(seed_services.iter().map(|service| {
+            serde_json::json!({
+                "id": format!("fixture-provider-{}", service.as_str()),
+                "slug": service.as_str(),
+                "name": service.as_str(),
+                "is_active": true,
+            })
+        }));
+    } else {
+        services.extend([
+            serde_json::json!({
+                "id": "provider-baseline-model-id",
+                "slug": "baseline-model",
+                "name": "Baseline Model",
+                "is_active": true
+            }),
+            serde_json::json!({
+                "id": "provider-chrono-model-id",
+                "slug": "chrono-llm-public",
+                "name": "Public Model",
+                "is_active": true
+            }),
+            serde_json::json!({
+                "id": "provider-profile-service-id",
+                "slug": "profile-service",
+                "name": "Profile Service",
+                "is_active": true
+            }),
+        ]);
+    }
+    Json(serde_json::Value::Array(services))
 }
 
 async fn mint(
@@ -249,7 +270,16 @@ async fn revoke(State(state): State<Arc<ProviderState>>, Path(id): Path<String>)
 }
 
 async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    let state = Arc::new(ProviderState::default());
+    provider_with_seed_services(None).await
+}
+
+async fn provider_with_seed_services(
+    seed_services: Option<Vec<ServiceId>>,
+) -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
+    let state = Arc::new(ProviderState {
+        seed_services,
+        ..Default::default()
+    });
     let app = Router::new()
         .route("/api/v1/user-services", get(services))
         .route("/api/v1/api-keys/scope-plan", post(node_access_tests::plan))
@@ -282,7 +312,21 @@ impl RoutedCredentialProvider {
     pub(in crate::sandbox) async fn new(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
     ) -> Self {
-        let (base_url, effects, server) = provider().await;
+        Self::with_seed_services(custody, None).await
+    }
+
+    pub(in crate::sandbox) async fn with_services(
+        custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        services: Vec<ServiceId>,
+    ) -> Self {
+        Self::with_seed_services(custody, Some(services)).await
+    }
+
+    async fn with_seed_services(
+        custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        seed_services: Option<Vec<ServiceId>>,
+    ) -> Self {
+        let (base_url, effects, server) = provider_with_seed_services(seed_services).await;
         let controller = ManagedSandboxCredentials::new(
             Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
             Arc::new(Tokens::default()),
