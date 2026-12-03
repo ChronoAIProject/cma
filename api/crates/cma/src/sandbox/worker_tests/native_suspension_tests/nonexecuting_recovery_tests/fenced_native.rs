@@ -23,6 +23,8 @@ mod receiver;
 
 #[path = "fenced_native/steps.rs"]
 mod steps;
+#[path = "fenced_native/workers.rs"]
+mod workers;
 use receiver::Receiver;
 
 #[path = "fenced_native/empty_bootstrap.rs"]
@@ -215,60 +217,6 @@ impl FencedNativeFixture {
             self.adapter(image),
             self.provider.home_policy(),
         )
-    }
-
-    pub(in crate::sandbox::worker_tests) fn worker_with_adapter(
-        &self,
-        image: &str,
-        holder: &str,
-        adapter: Arc<dyn SandboxAdapter>,
-        home_policy: layer3_adapter::HomeVolumePolicy,
-    ) -> Arc<SandboxWorker> {
-        let harness = &self.provider.harness;
-        let managed = self
-            .managed
-            .as_ref()
-            .map(|provider| provider.controller.clone());
-        let credentials: Arc<dyn SandboxCredentialController> = match &managed {
-            Some(controller) => controller.clone(),
-            None => harness.credentials.clone(),
-        };
-        let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
-            .with_home_policy(Some(home_policy));
-        config.retry_delay = self.provider.retry_delay;
-        let worker = SandboxWorker::new_with_funding(
-            harness.worker_dependencies(self.store.clone(), adapter.clone(), credentials.clone()),
-            config,
-            self.funding.clone(),
-        );
-        let receiver = DurableSandboxReceiverCustody::new(
-            Arc::new(MongoOperationGrant {
-                store: self.store.clone(),
-                routing: DispatchRouting::fixture(),
-            }),
-            Arc::new(Receiver::new(adapter.clone(), self.store.clone())),
-        );
-        worker
-            .install_scoped_operations(
-                self.store.clone(),
-                receiver,
-                RetainedSandboxEffects {
-                    worker: Arc::downgrade(&worker),
-                    store: self.store.clone(),
-                    managed_credentials: managed,
-                    credential_store: self.custody.clone(),
-                    image_update: NativeImageUpdate::new(
-                        self.store.clone(),
-                        adapter,
-                        self.funding.clone(),
-                        credentials,
-                        self.custody.clone(),
-                        "test".into(),
-                    ),
-                },
-            )
-            .unwrap();
-        worker
     }
 
     pub(in super::super) async fn context(&self, id: &SandboxId) -> OperationContext {

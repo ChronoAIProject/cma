@@ -158,96 +158,6 @@ async fn issue_1164_idle_pause_failed_revive_and_public_retire() {
 }
 
 #[tokio::test]
-async fn issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines() {
-    let attempt = async |remote| {
-        let (fixture, reopening, agent, _) = retained_reopen_tests::restored_reopen().await;
-        let (reopening, now) = ready_on_wall_clock(&fixture, reopening).await;
-        let (ownership, replicas) = cluster(2).await;
-        let (owner, _authority) = acquire(&ownership, &replicas, &agent.id).await;
-        let workers = workers_with_renewal(&fixture.harness, &replicas, true);
-        let caller = workers[if remote {
-            (owner + 1) % replicas.len()
-        } else {
-            owner
-        }]
-        .0
-        .clone();
-        fixture.backend.hold_reopen.store(true, Ordering::SeqCst);
-        let id = reopening.id.clone();
-        let started = std::time::Instant::now();
-        let mut running = tokio::spawn(async move { caller.run_one(&id, now).await });
-        let verifying = async {
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                fixture.backend.reopen_entered.notified(),
-            )
-            .await
-            .unwrap();
-            let first = fixture
-                .harness
-                .stored(&reopening.id)
-                .await
-                .work
-                .lease
-                .unwrap();
-            let early = tokio::time::timeout(Duration::from_secs(62), &mut running).await;
-            fixture.backend.reopen_release.notify_one();
-            assert!(
-                early.is_err(),
-                "remote={remote} reopen ended after {}ms: {early:?}",
-                started.elapsed().as_millis()
-            );
-            let renewed = fixture
-                .harness
-                .stored(&reopening.id)
-                .await
-                .work
-                .lease
-                .unwrap();
-            assert_eq!(renewed.holder, first.holder);
-            assert_eq!(renewed.fence, first.fence);
-            assert!(renewed.expires_at > first.expires_at);
-            assert!(tokio::time::timeout(Duration::from_secs(5), running)
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap());
-        };
-        tokio::select! {
-            _ = verifying => (),
-            _ = maintain_ownership(&replicas) => unreachable!(),
-        }
-        let resumed = fixture
-            .harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap();
-        let current = fixture.harness.stored(&reopening.id).await;
-        assert_eq!(resumed.status, AgentStatus::Ready);
-        assert_eq!(resumed.worktree_id, agent.worktree_id);
-        assert_eq!(
-            resumed.conversation.conversation_id,
-            agent.conversation.conversation_id
-        );
-        assert_eq!(current.lifecycle.home, reopening.lifecycle.home);
-        let mut finish = SystemTime::now().max(stamp_time(&current.work.ready_at));
-        let active = fixture
-            .drive(
-                &reopening.id,
-                &mut finish,
-                SandboxStatus::Active,
-                &runtime_image(),
-            )
-            .await;
-        assert_eq!(active.lifecycle.home, reopening.lifecycle.home);
-        eprintln!("remote={remote} ConversationReopen -> Active, same Agent, conversation and home, wall={}ms", started.elapsed().as_millis());
-    };
-    tokio::join!(attempt(true), attempt(false));
-}
-
-#[tokio::test]
 async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
     let (fixture, reopening, agent, retirement_clock) =
         retained_reopen_tests::restored_reopen().await;
@@ -301,6 +211,31 @@ async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
     // The peer claim uses wall time. Resume the fixture clock for retirement
     // so Stop cannot publish before the durable Open receipt.
     retire_and_prove(&fixture, &reopening, &agent, retirement_clock.max(now)).await;
+}
+
+mod k1_mongo {
+    mod renewal;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn issue_1164_idle_pause_failed_revive_and_public_retire() {
+        for _ in 0..2 {
+            fenced_refused_reopen_then_retire(true).await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
+        fenced_delete_during_reopen(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines() {
+        renewal::reopen_with_renewal(false).await;
+        renewal::reopen_with_renewal(true).await;
+    }
 }
 
 mod b5_reopen_mongo {
