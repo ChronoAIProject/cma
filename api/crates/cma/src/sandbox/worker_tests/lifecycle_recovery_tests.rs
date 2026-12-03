@@ -17,112 +17,118 @@ use layer3_adapter::{
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
 
+use super::native_suspension_tests::{runtime_image as fenced_runtime_image, FencedNativeFixture};
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversations_and_worktrees()
 {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let mut active = harness.drive_active(&created.id, now).await;
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().runtime_version = image();
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    let first = prepare_agent(&harness, &active, now, 1).await;
-    let second = prepare_agent(&harness, &active, now, 2).await;
-    let original = harness
-        .backend
-        .snapshot(&RuntimeHandle(
-            active.runtime.as_ref().unwrap().runtime_id.clone(),
-        ))
-        .await
-        .unwrap();
-    let pause_at = now + Duration::from_secs(1);
-    harness
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image())
+        .await;
+    let now = SystemTime::now();
+    let first = fixture.prepare_agent(&active, now, 1).await;
+    let second = fixture.prepare_agent(&active, now, 2).await;
+    let original = fixture.backend().snapshot().await;
+    assert_eq!(original.agents.len(), 2);
+
+    fixture
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
             active.id.clone(),
             active.owner.clone(),
-            rfc3339_at(pause_at),
+            rfc3339_at(now),
             None,
         ))
         .await
         .unwrap();
-    for _ in 0..4 {
-        restarted_worker(&harness, pause_at)
-            .await
-            .run_one(&active.id, pause_at)
-            .await
-            .unwrap();
-    }
-    let paused = harness.stored(&active.id).await;
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    assert_eq!(
-        paused
-            .lifecycle
-            .checkpoints
-            .latest
-            .as_ref()
-            .unwrap()
-            .conversations
-            .len(),
-        2
-    );
-    assert_eq!(
-        harness
-            .store
-            .get_agent(&first.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
-    assert_eq!(
-        harness
-            .store
-            .get_agent(&second.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
+    let admission = fixture.stored(&active.id).await;
+    assert_eq!(admission.status, SandboxStatus::Pausing);
+    let pause_lease = admission.in_flight_operation().unwrap();
+    assert_eq!(pause_lease.op_kind, MajorOpKind::PauseSandbox);
 
-    let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(revive_at),
-            SandboxReviveCause::ExplicitRequest,
-        ))
+    fixture.backend().lose_suspend.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .worker(&image())
+        .run_one(&active.id, SystemTime::now())
         .await
-        .unwrap();
-    for _ in 0..8 {
-        restarted_worker(&harness, revive_at)
-            .await
-            .run_one(&active.id, revive_at)
+        .unwrap());
+    let interrupted = fixture.stored(&active.id).await;
+    assert_eq!(interrupted.status, SandboxStatus::Pausing);
+    assert_eq!(
+        interrupted.in_flight_operation().unwrap().op_id,
+        pause_lease.op_id
+    );
+    assert_eq!(interrupted.lifecycle.home, active.lifecycle.home);
+
+    let paused = fixture
+        .drive(&active.id, SandboxStatus::Paused, &image())
+        .await;
+    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    assert_eq!(
+        paused.lifecycle.suspended_runtime.as_deref(),
+        active.runtime.as_ref()
+    );
+    for before in [&first, &second] {
+        let logs = fixture
+            .store
+            .agent_log(&before.id, before.conversation.last_seq, 100)
             .await
             .unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(
+                    entry.kind,
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Ready,
+                        to: AgentStatus::Paused
+                    }
+                ))
+                .count(),
+            1
+        );
+        let after = fixture.store.get_agent(&before.id).await.unwrap().unwrap();
+        assert_eq!(after.status, AgentStatus::Paused);
+        assert_eq!(after.worktree_id, before.worktree_id);
+        assert_eq!(
+            after.conversation.conversation_id,
+            before.conversation.conversation_id
+        );
     }
-    let revived = harness.stored(&active.id).await;
-    assert_eq!(revived.status, SandboxStatus::Active);
-    let restored = harness
-        .backend
-        .snapshot(&RuntimeHandle(revived.runtime.unwrap().runtime_id))
+
+    admit_retained_revive(&fixture, &paused).await;
+    let admission = fixture.stored(&active.id).await;
+    assert_eq!(admission.status, SandboxStatus::Reviving);
+    let revive_lease = admission.in_flight_operation().unwrap();
+    assert_eq!(revive_lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert!(revive_lease.op_fence > pause_lease.op_fence);
+
+    fixture.backend().lose_resume.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .worker(&image())
+        .run_one(&active.id, SystemTime::now())
         .await
-        .unwrap();
+        .unwrap());
+    let interrupted = fixture.stored(&active.id).await;
+    assert_eq!(interrupted.status, SandboxStatus::Reviving);
+    assert_eq!(
+        interrupted.in_flight_operation().unwrap().op_id,
+        revive_lease.op_id
+    );
+    assert_eq!(interrupted.lifecycle.home, active.lifecycle.home);
+
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &image())
+        .await;
+    assert_eq!(revived.lifecycle.home, active.lifecycle.home);
+    let restored = fixture.backend().snapshot().await;
     assert_eq!(restored.worktrees, original.worktrees);
     assert_eq!(restored.homes, original.homes);
     assert_eq!(restored.agents.len(), 2);
     for before in [first, second] {
-        let after = harness.store.get_agent(&before.id).await.unwrap().unwrap();
+        let after = fixture.store.get_agent(&before.id).await.unwrap().unwrap();
         assert_eq!(after.status, AgentStatus::Ready);
         assert_eq!(after.worktree_id, before.worktree_id);
         assert_eq!(
@@ -131,67 +137,60 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         );
         assert!(after.conversation.runtime_generation > before.conversation.runtime_generation);
     }
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening_current_live_agents(
 ) {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let live = prepare_agent(&harness, &active, now, 1).await;
-    let stopped = prepare_agent(&harness, &active, now, 2).await;
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    let mut stopped = harness.store.get_agent(&stopped.id).await.unwrap().unwrap();
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image())
+        .await;
+    let now = SystemTime::now();
+    let live = fixture.prepare_agent(&active, now, 1).await;
+    let stopped = fixture.prepare_agent(&active, now, 2).await;
+    let paused = fixture.pause(&active).await;
+    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
+
+    let mut stopped = fixture.store.get_agent(&stopped.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Paused);
     let revision = stopped.revision;
+    let at = layer2_core::now_rfc3339();
     stopped
         .transition(
             AgentStatus::Stopped,
-            rfc3339_at(pause_at),
+            at.clone(),
             Some(layer2_core::sandbox::AgentStopReason::Owner),
         )
         .unwrap();
-    harness.store.save_agent(revision, stopped).await.unwrap();
-    let mut live = harness.store.get_agent(&live.id).await.unwrap().unwrap();
+    fixture
+        .store
+        .save_agent(revision, stopped.clone())
+        .await
+        .unwrap();
+
+    let mut live = fixture.store.get_agent(&live.id).await.unwrap().unwrap();
+    assert_eq!(live.status, AgentStatus::Paused);
     let revision = live.revision;
-    live.conversation.first_message = Some(
-        FirstMessageRecord::new("unattempted-first", "First input", rfc3339_at(pause_at)).unwrap(),
-    );
+    live.conversation.first_message =
+        Some(FirstMessageRecord::new("unattempted-first", "First input", at).unwrap());
     live.revision += 1;
-    harness
+    fixture
         .store
         .save_agent(revision, live.clone())
         .await
         .unwrap();
-    let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(revive_at),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..6 {
-        harness.run(&active.id, revive_at).await;
-    }
-    let reopened = harness.store.get_agent(&live.id).await.unwrap().unwrap();
+
+    admit_retained_revive(&fixture, &paused).await;
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &image())
+        .await;
+    assert_eq!(revived.lifecycle.home, active.lifecycle.home);
+    let reopened = fixture.store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(reopened.status, AgentStatus::Ready);
     assert!(
         reopened.conversation.first_message.as_ref().is_some_and(
@@ -207,10 +206,29 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
         reopened.conversation.conversation_id,
         live.conversation.conversation_id
     );
+    assert_eq!(
+        fixture.store.get_agent(&stopped.id).await.unwrap(),
+        Some(stopped)
+    );
+    assert_eq!(fixture.backend().snapshot().await.agents.len(), 1);
+    fixture.finish().await;
+}
+
+async fn admit_retained_revive(fixture: &FencedNativeFixture, paused: &Sandbox) {
+    fixture
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id.clone(),
+            paused.owner.clone(),
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
 }
 
 fn image() -> String {
-    CodexSandboxSpec::default().deployment.image.uri
+    fenced_runtime_image()
 }
 
 mod connection_recovery_tests;
@@ -246,7 +264,12 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
             }),
             registry: registry.clone(),
         },
-        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone()),
+        SandboxWorkerConfig::new(
+            "restarted-worker",
+            "test",
+            CodexSandboxSpec::default().deployment.image.uri,
+            harness.policy.clone(),
+        ),
     )
 }
 

@@ -44,6 +44,7 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub(super) reopen_output: Arc<reopen_fixture::StartupOutput>,
     reopened_conversations: Arc<Mutex<BTreeSet<ReopenedConversation>>>,
     reopen_reply_pause: Arc<Mutex<Option<typed_mutations::ReopenReplyPause>>>,
+    pub(super) resume_dispatch_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub(super) adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub hold_reopen: Arc<AtomicBool>,
     pub reopen_entered: Arc<Notify>,

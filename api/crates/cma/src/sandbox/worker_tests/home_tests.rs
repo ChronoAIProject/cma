@@ -1,8 +1,14 @@
 use super::*;
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::store::SandboxStore;
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
     HomeVolumeStore,
 };
+
+mod cold_create;
+
+use cold_create::ColdHomeFixture;
 
 pub(super) fn home_policy() -> HomeVolumePolicy {
     HomeVolumePolicy {
@@ -15,7 +21,7 @@ pub(super) fn home_policy() -> HomeVolumePolicy {
 }
 
 pub(super) struct Homes {
-    authority: Arc<InMemorySandboxStore>,
+    authority: Arc<dyn SandboxStore>,
     backend: InMemoryHostedBackend,
     scope: layer3_adapter::HomeVolumeScope,
     disks: Mutex<BTreeMap<String, HomeVolumeAttachment>>,
@@ -34,14 +40,30 @@ impl Homes {
         Self::for_cluster(harness, "local")
     }
     fn for_cluster(harness: &Harness, cluster: &str) -> Arc<Self> {
+        Self::with_authority(harness, cluster, harness.store.clone())
+    }
+
+    fn with_authority(
+        harness: &Harness,
+        cluster: &str,
+        authority: Arc<dyn SandboxStore>,
+    ) -> Arc<Self> {
+        Self::for_authority(authority, harness.backend.clone(), cluster)
+    }
+
+    fn for_authority(
+        authority: Arc<dyn SandboxStore>,
+        backend: InMemoryHostedBackend,
+        cluster: &str,
+    ) -> Arc<Self> {
         Arc::new(Self {
             scope: layer3_adapter::HomeVolumeScope::from_authority(
                 "kubernetes-pvc-v1",
                 &[cluster, "runtime", "deployment"],
             )
             .unwrap(),
-            authority: harness.store.clone(),
-            backend: harness.backend.clone(),
+            authority,
+            backend,
             disks: Mutex::new(BTreeMap::new()),
             prepare_calls: AtomicUsize::new(0),
             lose_response: AtomicBool::new(false),
@@ -308,112 +330,148 @@ async fn deletion_wins_a_delayed_allocation_and_reconciliation_releases_its_late
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn process_identity_is_recorded_before_install_and_changed_process_cannot_receive_credentials(
 ) {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let homes = Homes::new(&harness);
-    let worker = worker(&harness, homes.clone(), "boot-worker");
-    let mut stored = harness.stored(&created.id).await;
-    for _ in 0..5 {
-        if stored.runtime.is_some() {
-            break;
-        }
-        worker.run_one(&created.id, now).await.unwrap();
-        stored = harness.stored(&created.id).await;
-    }
-    let binding = stored.runtime.as_ref().unwrap();
-    assert!(binding.boot_id.is_some());
-    assert_eq!(stored.status, SandboxStatus::Provisioning);
-    assert_eq!(
-        stored.in_flight_operation().unwrap().op_kind,
-        MajorOpKind::ProvisionSandbox
-    );
-    assert!(!stored.credential.delivered);
-    assert!(harness.actions.snapshot().is_empty());
-    let handle = RuntimeHandle::new(&binding.runtime_id);
-    let adopter = adapter(&harness, homes.clone());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(adopter.as_ref(), &stored, "test")
+    let fixture = ColdHomeFixture::new(Vec::new()).await;
+    let (_, workspace, _) = fixture
+        .store
+        .read_cold_create_workspace(&fixture.claim)
         .await
+        .unwrap()
         .unwrap();
-    let before = adopter.runtime_status(&handle).await.unwrap();
+    fixture.harness.backend.record_credential_requests();
+    fixture
+        .harness
+        .backend
+        .refuse_next_workspace_initialization(workspace.as_str(), "repository_ref_not_found");
+    assert!(fixture.create(&fixture.claim).await.is_err());
+    let stored = fixture.parent().await;
+    let binding = stored.runtime.as_ref().unwrap();
+    assert_eq!(
+        binding.provision_generation,
+        Some(fixture.claim.runtime_generation)
+    );
+    assert!(binding.valid_boot_id());
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
+    assert_eq!(stored.in_flight_operation(), Some(&fixture.claim.lease));
+    assert_eq!(fixture.claim.lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert!(!stored.credential.delivered);
+    let handle = RuntimeHandle::new(&binding.runtime_id);
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(
+        fixture.adapter.as_ref(),
+        &stored,
+        "test",
+    )
+    .await
+    .unwrap();
+    let before = fixture.adapter.runtime_status(&handle).await.unwrap();
     assert_eq!(binding.boot_id.as_deref(), Some(before.boot_id.as_str()));
+    assert_eq!(before.generation, fixture.claim.runtime_generation);
     assert!(!before.installation_ready);
-    harness
+    assert!(!before.credential_ready);
+    let initial_calls = fixture.harness.backend.bootstrap_requests();
+    let [(original_runtime, original)] = initial_calls.as_slice() else {
+        panic!("expected one Bootstrap on the recorded boot");
+    };
+    assert_eq!(original_runtime, &handle);
+    assert_eq!(
+        original.provenance.as_ref().unwrap().runtime.boot_id,
+        before.boot_id
+    );
+    assert_eq!(
+        original.provenance.as_ref().unwrap().runtime.generation,
+        before.generation
+    );
+    fixture
+        .harness
         .backend
         .restart_persistent_process(&handle)
         .await
         .unwrap();
-    assert!(adopter.runtime_inventory().await.unwrap()[0]
+    assert!(fixture.adapter.runtime_inventory().await.unwrap()[0]
         .lifecycle
         .is_running());
+    let changed = fixture.adapter.runtime_status(&handle).await.unwrap();
+    assert_ne!(changed.boot_id, before.boot_id);
     assert!(matches!(
-        crate::sandbox::runtime_attachment::adopt_bound_runtime(adopter.as_ref(), &stored, "test")
-            .await,
+        crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            fixture.adapter.as_ref(),
+            &stored,
+            "test"
+        )
+        .await,
         Err(AdapterError::Unavailable(_))
     ));
-    worker.run_one(&created.id, now).await.unwrap();
-    let waiting = harness.stored(&created.id).await;
-    assert_eq!(waiting.runtime, stored.runtime);
-    assert_eq!(waiting.status, SandboxStatus::Provisioning);
-    assert_eq!(
-        waiting.in_flight_operation().unwrap().op_kind,
-        MajorOpKind::ProvisionSandbox
-    );
-    assert!(!waiting.credential.delivered);
-    assert!(harness.actions.snapshot().is_empty());
+    let mints = fixture.provider.mint_requests();
+    assert!(fixture.create(&fixture.claim).await.is_err());
+    assert_eq!(fixture.parent().await, stored);
+    assert_eq!(fixture.harness.backend.bootstrap_requests(), initial_calls);
+    assert_eq!(fixture.provider.mint_requests(), mints);
     assert!(
-        !harness
+        !fixture
+            .harness
             .backend
             .snapshot(&handle)
             .await
             .unwrap()
             .credential_delivered
     );
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn control_plane_restart_adopts_exact_persistent_process_and_status_failure_preserves_authority(
 ) {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let homes = Homes::new(&harness);
-    let worker = worker(&harness, homes.clone(), "original-worker");
-    for _ in 0..8 {
-        if harness.stored(&created.id).await.status == SandboxStatus::Active {
-            break;
-        }
-        worker.run_one(&created.id, now).await.unwrap();
-    }
-    let mut active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().runtime_version = runtime_image();
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    let replacement = adapter(&harness, homes);
+    let fixture = ColdHomeFixture::new(Vec::new()).await;
+    let receipt = fixture.create(&fixture.claim).await.unwrap();
+    let active = fixture.publish(&fixture.claim, receipt).await;
+    let replacement_store = Arc::new(
+        MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
+            .await
+            .unwrap(),
+    );
+    let replacement = cold_create::cold_home_adapter(&fixture.harness, fixture.homes.clone());
     let reconciler = crate::sandbox::reconciliation::SandboxReconciler::new(
-        harness.store.clone(),
-        replacement,
-        Arc::new(harness.policy.clone()),
+        replacement_store.clone(),
+        replacement.clone(),
+        Arc::new(fixture.harness.policy.clone()),
         "test".into(),
     );
+    let now = SystemTime::now();
     reconciler.initialize(now).await.unwrap();
-    assert_eq!(harness.stored(&created.id).await, active);
-    harness.backend.fail_next(
+    assert_eq!(
+        replacement_store.get_sandbox(&active.id).await.unwrap(),
+        Some(active.clone())
+    );
+    let binding = active.runtime.as_ref().unwrap();
+    let handle = RuntimeHandle::new(&binding.runtime_id);
+    let adopted = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+        replacement.as_ref(),
+        &active,
+        "test",
+    )
+    .await
+    .unwrap();
+    assert_eq!(adopted, handle);
+    let observed = replacement.runtime_status(&handle).await.unwrap();
+    assert_eq!(Some(observed.generation), binding.provision_generation);
+    assert_eq!(Some(observed.boot_id), binding.boot_id);
+    fixture.harness.backend.fail_next(
         WireOperation::RuntimeStatus,
         "observation_failed",
         "status could not be read",
     );
     assert!(reconciler.initialize(now).await.is_err());
-    assert_eq!(harness.stored(&created.id).await, active);
-    assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
+    assert_eq!(
+        replacement_store.get_sandbox(&active.id).await.unwrap(),
+        Some(active)
+    );
+    let inventory = replacement.runtime_inventory().await.unwrap();
+    assert_eq!(inventory.len(), 1);
+    assert_eq!(inventory[0].handle, handle);
+    fixture.database.drop().await.unwrap();
 }
 
 #[path = "home_routing_tests.rs"]

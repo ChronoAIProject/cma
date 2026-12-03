@@ -56,6 +56,11 @@ impl HostedBackend for NativeBackend {
         {
             return Err(absent());
         }
+        let pause = self.resume_dispatch_pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+        }
         self.resume(handle, previous, next).await
     }
     fn retained_startup_policy(
