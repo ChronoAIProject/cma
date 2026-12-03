@@ -8,11 +8,14 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from switch_registry.build_input_tests import check_reviewed_generator
 from switch_registry.iteration_tests import check_loop_key_source
 from switch_registry.legacy_scope_tests import LegacyScopeTests
 from switch_registry.schema import CATALOG
+from switch_registry.governance_tests import GovernanceTests
+from switch_registry.test_fixtures import row
 from switch_registry_scan import main
 
 SCHEMA = Path(__file__).resolve().parents[2] / CATALOG / "schema.json"
@@ -29,37 +32,6 @@ mod fixture {
     fn old() { let _ = std::env::var("CMA_OLD_ENABLED"); }
 }
 """
-
-
-def row(key, path, symbol, **updates):
-    service = updates.get("service", "agent_manager")
-    site = {"path": path, "symbol": symbol}
-    value = {
-        "id": f"{service}:{key}",
-        "key": key,
-        "service": service,
-        "kind": "bool",
-        "default": {"literal": False},
-        "definition": site,
-        "read_sites": [site],
-        "owner_role": "application",
-        "lifecycle": "startup",
-        "supported_environments": ["development"],
-        "restart": "service_rollout",
-        "allowed_values": [False, True],
-        "dependencies": [],
-        "rollback_class": "restore_input",
-        "issues": [1],
-        "expiry_policy": "not_supported",
-        "exposure": "safe",
-        "read_contract": {
-            "origin": "rust",
-            "default_sources": ["rust"],
-            "boundary": "read",
-        },
-        "status": "active",
-    }
-    return value | updates
 
 
 class SwitchRegistryTests(LegacyScopeTests, unittest.TestCase):
@@ -488,3 +460,11 @@ fn parser() -> Result<bool, ()> {
             [read.default for read in read_defaults(REPLICA, parse(changed, RUST))],
             [True],
         )
+
+
+class SwitchGovernanceTests(GovernanceTests, unittest.TestCase):
+    pass
+
+
+if __name__ == "__main__":
+    unittest.main()

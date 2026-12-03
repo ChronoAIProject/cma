@@ -1,6 +1,7 @@
 """Join catalog claims with independently observed source evidence."""
 
 from collections import defaultdict
+from datetime import datetime, timezone
 
 from ci_tracks.syntax import RUST, descendants, parse
 from effective_config_scope import attributes
@@ -10,6 +11,174 @@ from .dispatch import authority
 from .dispatch_sources import source_families
 from .model import SWITCH, Site
 from .schema import load
+
+
+# Ratchet this ceiling down toward 12 as C1-C3 retire switches. Never raise it
+# to admit a new flag; retire an existing boolean in the same change instead.
+MAX_ACTIVE_EG_BOOLS = 83
+
+# Frozen C4 migration exceptions, independent of the current catalog. Remove
+# keys as they are categorized or retired; new keys must never join this set.
+LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
+    "CMAEG_ACCEPTED_ANSWER_RECEIPTS_ENABLED",
+    "CMAEG_ACTIVITY_HISTORY_CAPTURE",
+    "CMAEG_ACTIVITY_HISTORY_ENABLED",
+    "CMAEG_ADVERTISE_PUBLIC_API_URL",
+    "CMAEG_BINDING_PREPARATION_ENABLED",
+    "CMAEG_CHANNEL_CANCEL_CREATE_ENABLED",
+    "CMAEG_CHANNEL_CREATE_FENCE_REQUIRED",
+    "CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED",
+    "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
+    "CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED",
+    "CMAEG_CONSOLE_ENABLED",
+    "CMAEG_CONSOLE_SHARED_SESSIONS",
+    "CMAEG_CONSUMER_INTERACTIONS_ENABLED",
+    "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+    "CMAEG_CONTEXT_RETRY_ENABLED",
+    "CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED",
+    "CMAEG_EVENT_SIDE_MESSAGES_ENABLED",
+    "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+    "CMAEG_LARK_CARDS_ENABLED",
+    "CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED",
+    "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
+    "CMAEG_MEDIA_CONTINUATIONS_ENABLED",
+    "CMAEG_MEDIA_ENABLED",
+    "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED",
+    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
+    "CMAEG_NATIVE_DISCORD_ENABLED",
+    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
+    "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
+    "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
+    "CMAEG_NATIVE_LARK_THREAD_START_ENABLED",
+    "CMAEG_NATIVE_LARK_WRITES_ENABLED",
+    "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
+    "CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED",
+    "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_MEMBER_JOINS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED",
+    "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
+    "CMAEG_NATIVE_TYPING_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
+    "CMAEG_NYXID_COMMONMARK_LARK_FEISHU_DISCORD_ENABLED",
+    "CMAEG_NYXID_COMMONMARK_RELAY_ENABLED",
+    "CMAEG_NYXID_COMPLETE_REPLIES",
+    "CMAEG_NYXID_NATIVE_MEDIA_ENABLED",
+    "CMAEG_NYXID_TURN_TRACE_ENABLED",
+    "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+    "CMAEG_OWNER_KEYS_ENABLED",
+    "CMAEG_PROVIDER_EXECUTION_ATTRIBUTION_ENABLED",
+    "CMAEG_PROVIDER_START_MEASUREMENT_ENABLED",
+    "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
+    "CMAEG_RELAY_TELEGRAM_MEMBER_JOINS_ENABLED",
+    "CMAEG_RELAY_TEXT_EDITS_ENABLED",
+    "CMAEG_REPLICAS_ENABLED",
+    "CMAEG_REQUEST_AUDIT_ENABLED",
+    "CMAEG_ROUTED_ADMISSION_ENABLED",
+    "CMAEG_ROUTED_PREPARATION_ACKNOWLEDGEMENT_ENABLED",
+    "CMAEG_ROUTED_RECOVERY_ENABLED",
+    "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
+    "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED",
+    "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
+    "CMAEG_WHATSAPP_INTERACTIONS_ENABLED",
+    "CMAEG_WHATSAPP_TEMPLATES_ENABLED",
+    "CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED",
+})
+
+# Only these existing dependency defaults survive the migration. Pin their
+# dependency sets as well so an old key cannot authorize a new cascade.
+LEGACY_EG_DEPENDENCY_DEFAULTS = {
+    "CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED": frozenset({
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED": frozenset({
+        "CMAEG_NATIVE_DISCORD_ENABLED",
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_NATIVE_DISCORD_ENABLED": frozenset({
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED": frozenset({
+        "CMAEG_NATIVE_DISCORD_ENABLED",
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED": frozenset({
+        "CMAEG_NATIVE_DISCORD_ENABLED",
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED": frozenset({
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+    "CMAEG_ROUTED_ADMISSION_ENABLED": frozenset({
+        "CMAEG_ROUTED_RECOVERY_ENABLED",
+    }),
+}
+
+
+def active_eg_boolean_count(entries):
+    return sum(
+        row["service"] == "event_gateway"
+        and row["status"] == "active"
+        and row["kind"] == "bool"
+        for row in entries
+    )
+
+
+def governance_errors(registry, *, today=None):
+    today = today if today is not None else datetime.now(timezone.utc).date()
+    count = active_eg_boolean_count(registry.entries.values())
+    if count > MAX_ACTIVE_EG_BOOLS:
+        yield (
+            f"event_gateway: {count} active booleans exceed ceiling {MAX_ACTIVE_EG_BOOLS}; "
+            "retire an existing boolean before adding one (target ceiling: 12)"
+        )
+    for key, row in registry.entries.items():
+        if row["status"] == "retired":
+            continue
+        if "expires_at" in row and row["expires_at"] < today.isoformat():
+            yield f"{key}: switch expired; retire it or review its retirement deadline"
+        if row["service"] != "event_gateway":
+            continue
+        if (
+            row["status"] == "active"
+            and row["kind"] == "bool"
+            and "category" not in row
+            and key not in LEGACY_UNCATEGORIZED_EG_BOOLS
+        ):
+            yield (
+                f"{key}: new active Event Gateway boolean requires category; "
+                "rollout/experiment requires removal_issue and expires_at"
+            )
+        if (
+            row["default"].get("dependent_rule")
+            == "enabled_when_dependencies_enabled"
+            and (
+                key not in LEGACY_EG_DEPENDENCY_DEFAULTS
+                or set(row["dependencies"]) != LEGACY_EG_DEPENDENCY_DEFAULTS[key]
+                or row["default"].get("fallback") is not True
+            )
+        ):
+            yield f"{key}: new enabled_when_dependencies_enabled pattern is forbidden"
 
 
 def at(read, reason):
@@ -247,6 +416,7 @@ def default_fixture_errors(root, registry):
 
 def run(root):
     registry = load(root)
-    diagnostics = compare(registry, evidence(root, registry))
+    diagnostics = list(governance_errors(registry))
+    diagnostics.extend(compare(registry, evidence(root, registry)))
     diagnostics.extend(default_fixture_errors(root, registry))
     return registry, sorted(set(diagnostics))
