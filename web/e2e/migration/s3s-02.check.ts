@@ -24,8 +24,9 @@ for (const width of [390, 1600]) {
       );
 
       async function openNavigation() {
+        // Wait for the Agent to finish loading before sending keys to the sidebar.
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable();
         if (width === 390) {
-          await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable();
           await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
         }
         return page.getByRole('complementary', { name: 'Application navigation' });
@@ -62,8 +63,17 @@ for (const width of [390, 1600]) {
 
       await page.reload();
       sidebar = await openNavigation();
-      await sidebar.getByRole('button', { name: 'Filter', exact: true }).press('Enter');
-      await expect(sidebar.getByRole('button', { name: 'Agent status filter' })).toContainText(
+      await expect(sidebar.getByRole('button', { name: 'Tasks', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      const filter = sidebar.getByRole('button', { name: 'Filter', exact: true });
+      await expect(filter).toHaveAccessibleDescription('Working');
+      await expect(filter).toHaveAttribute('aria-expanded', 'false');
+      await filter.press('Enter');
+      await expect(filter).toHaveAttribute('aria-expanded', 'true');
+      const filters = sidebar.getByRole('group', { name: 'Navigation filters', exact: true });
+      await expect(filters.getByRole('button', { name: 'Agent status filter' })).toHaveText(
         'Working',
       );
       await environments.press('Enter');
