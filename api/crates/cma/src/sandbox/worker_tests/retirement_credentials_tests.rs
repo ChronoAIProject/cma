@@ -2,8 +2,8 @@ use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::auth::persistence::SecretValue;
 use crate::outbox::credential::{
-    CredentialFailure, CredentialRetirement, ExactKeyDisposition, ExactKeyReceipt,
-    ExactKeyRetirement,
+    CredentialFailure, CredentialRetirement, CredentialSettlement, ExactKeyDisposition,
+    ExactKeyReceipt, ExactKeyRetirement,
 };
 use crate::sandbox::credential::{
     ManagedSandboxCredentials, OwnerTokenSource, RetirementAuthorityObservation,
@@ -406,6 +406,7 @@ impl MongoCredFixture {
             issuer: &self.issuer,
             grants,
             exact_keys: Some(&exact),
+            settlement: CredentialSettlement::Receipts,
         };
         let mut outcome = Ok(Vec::new());
         for target in targets {

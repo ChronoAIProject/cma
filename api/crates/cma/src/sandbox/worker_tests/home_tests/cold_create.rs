@@ -7,8 +7,6 @@ use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxCredential
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxHome;
-use layer3_adapter::hosted::HostedBackend;
-use mongodb::bson::doc;
 
 pub(super) fn cold_home_adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter> {
     let mut spec = CodexSandboxSpec::default();

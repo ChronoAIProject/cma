@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::WorkspaceProfileStore;
 
 impl FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) async fn create_with_empty_bootstrap_roster(
