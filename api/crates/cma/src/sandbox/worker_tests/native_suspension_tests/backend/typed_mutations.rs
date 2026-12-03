@@ -5,6 +5,8 @@ use tokio::sync::oneshot;
 pub(in crate::sandbox::worker_tests) struct OpenedProcess {
     pub pod: RuntimeHandle,
     pub receiver: RuntimeIdentity,
+    pub operation_id: String,
+    pub prior_agents: usize,
 }
 
 pub(super) struct ReopenReplyPause {
@@ -82,6 +84,16 @@ impl NativeBackend {
             self.credential_delivery_fault()?;
         }
         let pod = self.pod(handle).await?;
+        let reopen_pause = if matches!(request, HostedMutation::RestoreAndReopen(_)) {
+            self.reopen_reply_pause.lock().unwrap().take()
+        } else {
+            None
+        };
+        let prior_agents = if reopen_pause.is_some() {
+            self.inner.snapshot(&pod).await?.agents.len()
+        } else {
+            0
+        };
         let response = self.inner.exchange_mutation(&pod, request).await?;
         if let HostedMutationReceipt::RestoreAndReopen(batch) = &response {
             self.reopened_conversations.lock().unwrap().extend(
@@ -98,8 +110,7 @@ impl NativeBackend {
                         AgentReopenOutcome::AgentFault(_) => None,
                     }),
             );
-            let pause = self.reopen_reply_pause.lock().unwrap().take();
-            if let Some(pause) = pause {
+            if let Some(pause) = reopen_pause {
                 let HostedMutation::RestoreAndReopen(request) = request else {
                     unreachable!("reopen receipt came from a different mutation");
                 };
@@ -109,6 +120,8 @@ impl NativeBackend {
                     .send(OpenedProcess {
                         pod: pod.clone(),
                         receiver: receiver.clone(),
+                        operation_id: batch.receipt.rt_op_id.clone(),
+                        prior_agents,
                     })
                     .map_err(|_| absent())?;
                 pause.release.await.map_err(|_| absent())?;
@@ -156,9 +169,10 @@ impl NativeBackend {
         if reopened {
             self.before_reopen(conversation_id, &updates).await?;
         }
-        let mut channel = self
-            .inner
-            .attach_agent(
+        let mut channel = InMemoryHostedBackend::with_routed_attachment(
+            handle,
+            &pod,
+            self.inner.attach_agent(
                 &pod,
                 slot,
                 authority_fence,
@@ -166,8 +180,9 @@ impl NativeBackend {
                 worktree_path,
                 settings,
                 updates,
-            )
-            .await?;
+            ),
+        )
+        .await?;
         if reopened {
             self.reopened_conversations
                 .lock()

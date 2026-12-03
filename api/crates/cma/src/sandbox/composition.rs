@@ -383,7 +383,7 @@ impl SandboxLifecycleComposition {
             inline_lifecycle: None,
             warmup,
             updates,
-            reconciliation,
+            reconciliation: reconciliation.with_revive_recovery_worker(sandbox_worker.clone()),
             sandbox: SandboxScheduler::new(sandbox_worker, dependencies.routing.clone())
                 .with_admission_wake(sandbox_admitted),
             retirement_wakes: None,

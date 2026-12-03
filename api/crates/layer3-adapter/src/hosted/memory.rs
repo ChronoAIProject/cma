@@ -89,6 +89,7 @@ struct MemoryRuntime {
 }
 
 type WorkspaceRecoveryRequests = StdMutex<Vec<(RuntimeHandle, HostedMutation)>>;
+type AppliedReopens = StdMutex<Vec<(String, lifecycle::RuntimeIdentity)>>;
 
 /// Deterministic hosted backend with no filesystem or network effects.
 #[derive(Clone, Default)]
@@ -100,6 +101,7 @@ pub struct InMemoryHostedBackend {
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
     workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
+    applied_reopens: Arc<OnceLock<AppliedReopens>>,
     observations: Arc<OnceLock<MemoryObservations>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,

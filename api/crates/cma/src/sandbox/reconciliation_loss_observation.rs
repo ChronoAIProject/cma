@@ -287,6 +287,17 @@ mod retained_fixture_entry {
     const BINDING_CONCURRENCY: usize = 8;
 
     impl SandboxReconciler {
+        pub(crate) async fn run_startup_binding_fixture(&self) -> Result<bool, SandboxStoreError> {
+            let view = self
+                .current_placement()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let (_signal, shutdown) = tokio::sync::watch::channel(false);
+            Ok(matches!(
+                self.scoped_binding_page(&view, None, &shutdown).await?,
+                super::super::startup::StartupPage::Settled { next: None }
+            ))
+        }
+
         /// General/reused callers without exclusive ownership keep the old serial path.
         #[cfg(test)]
         pub(crate) async fn initialize(&self, now: SystemTime) -> Result<(), SandboxStoreError> {
