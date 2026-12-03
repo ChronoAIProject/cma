@@ -127,7 +127,12 @@ async fn seed_retired_hierarchy(
         .await
         .unwrap();
     let ws = workspace(&parent, &format!("wks_{sandbox_id}"), sandbox_id);
-    store.create_workspace(ws.clone()).await.unwrap();
+    // This hierarchy represents children retained after the parent retired.
+    store
+        .workspaces
+        .insert_one(crate::store::workspaces::workspace_document(&ws).unwrap())
+        .await
+        .unwrap();
     store
         .checkpoints
         .insert_one(doc! { "_id": format!("chk_{sandbox_id}"), "sandbox_id": parent.id.as_str() })

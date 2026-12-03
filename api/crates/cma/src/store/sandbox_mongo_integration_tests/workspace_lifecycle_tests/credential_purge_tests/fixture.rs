@@ -24,8 +24,11 @@ impl Fixture {
             .append_sandbox_event(&parent.id, NOW.into(), SandboxEventKind::Created)
             .await
             .unwrap();
+        // Seed a Workspace retained from before retirement.
+        let retained = workspace(&parent, "wks_retained", "retained");
         store
-            .create_workspace(workspace(&parent, "wks_retained", "retained"))
+            .workspaces
+            .insert_one(crate::store::workspaces::workspace_document(&retained).unwrap())
             .await
             .unwrap();
         Self {

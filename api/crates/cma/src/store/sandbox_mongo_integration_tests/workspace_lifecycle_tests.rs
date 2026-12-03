@@ -158,8 +158,11 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
     store.create_sandbox(parent.clone()).await.unwrap();
     let candidate = workspace(&parent, "wks_atomic", "removal-project");
     store.create_workspace(candidate.clone()).await.unwrap();
-    let (_, mut agent) = worktree_and_agent(&parent.id);
+    let (mut worktree, mut agent) = worktree_and_agent(&parent.id);
+    worktree.workspace_id = candidate.id.clone();
+    worktree.path = format!("{}/.worktrees/{}", candidate.path, worktree.name);
     agent.workspace_id = candidate.id.clone();
+    store.create_worktree(worktree).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
 
     let removing = store
