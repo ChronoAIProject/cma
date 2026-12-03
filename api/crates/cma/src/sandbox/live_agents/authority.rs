@@ -20,6 +20,7 @@ impl AuthorityWatermark {
 }
 
 struct IncomingConnection {
+    reuse_existing: bool,
     capabilities: RuntimeCapabilities,
     input: ConversationInputSender,
     updates: mpsc::Receiver<ConversationUpdate>,
@@ -129,6 +130,7 @@ impl LiveAgentRegistry {
             authority_fence,
             manager_authority,
             IncomingConnection {
+                reuse_existing: true,
                 capabilities,
                 input,
                 updates,
@@ -174,12 +176,17 @@ impl LiveAgentRegistry {
             fence,
             Some(manager_authority),
             IncomingConnection {
+                // A fresh transport Attach replaces the previous receiver.
+                reuse_existing: false,
                 capabilities: witness.agent.capabilities.clone(),
                 input,
                 updates,
                 recorder,
             },
         )?;
+        if let Some(replaced) = state.entries.remove(&attachment.agent_id) {
+            replaced.task.abort();
+        }
         Self::publish_locked(&mut state, &attachment)?;
         if recovering {
             let watermark = state
@@ -221,7 +228,7 @@ impl LiveAgentRegistry {
             match (&existing.manager_authority, &manager_authority) {
                 (Some(old), Some(new)) if new.is_current() => {
                     let same_owner = Arc::ptr_eq(old, new);
-                    if same_owner && !existing.task.is_finished() {
+                    if connection.reuse_existing && same_owner && !existing.task.is_finished() {
                         return Ok(attachment(&agent_id, existing, false));
                     }
                     if !same_owner && (old.is_current() || old.token == new.token) {
@@ -229,7 +236,9 @@ impl LiveAgentRegistry {
                     }
                 }
                 (None, Some(new)) if new.is_current() => {}
-                (None, None) => return Ok(attachment(&agent_id, existing, false)),
+                (None, None) if connection.reuse_existing => {
+                    return Ok(attachment(&agent_id, existing, false));
+                }
                 _ => return Err(LiveAgentRegistryError::StaleGeneration),
             }
         }
