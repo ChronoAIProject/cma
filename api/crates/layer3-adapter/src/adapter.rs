@@ -6,6 +6,7 @@ use crate::owner_protocol::{
 };
 use crate::stale_turn::StaleTurnProducer;
 use tokio::sync::mpsc;
+mod refusals;
 mod runtime_inspection;
 mod runtime_provision;
 mod validation;
@@ -191,9 +192,15 @@ pub trait SandboxAdapter: Send + Sync {
         _request: &RuntimeProvisionRequest,
         _operation_id: &str,
     ) -> Result<crate::RuntimeProvisionReceipt> {
-        Err(unsupported(
-            "original provider incarnation receipts are unavailable",
-        ))
+        Err(refusals::provision_receipts())
+    }
+    /// Close an already-dispatched Create only after exact provider finality.
+    async fn finalize_create_allocation(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Ok(None)
     }
     /// Delete only the original incarnation and return actual provider effect receipts.
     async fn finalize_runtime(
@@ -248,8 +255,7 @@ pub trait SandboxAdapter: Send + Sync {
         request: &RuntimeAdoptionRequest,
         admission: &crate::InspectionAdmission,
     ) -> Result<Option<crate::RuntimeInspection>> {
-        admission.wait().await?;
-        self.inspect_runtime(request).await
+        runtime_inspection::inspect_after(self, request, admission).await
     }
     /// Reclaim one exact provider observation without trusting a reused handle.
     async fn reclaim_runtime(&self, _observation: &RuntimeObservation) -> Result<()> {
@@ -262,9 +268,7 @@ pub trait SandboxAdapter: Send + Sync {
         _request: &crate::AgentAttachmentRequest,
         _content: Vec<u8>,
     ) -> Result<crate::AgentAttachmentReceipt> {
-        Err(unsupported(
-            "agent attachments are unavailable on this runtime",
-        ))
+        Err(refusals::agent_attachments())
     }
     /// List one directory in the retained runtime home. Paths are relative to
     /// that home and are validated by the runtime supervisor.
@@ -342,9 +346,7 @@ pub trait SandboxAdapter: Send + Sync {
         _handle: &RuntimeHandle,
         _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
     ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
-        Err(crate::AdapterError::Unsupported(
-            "pre-Ready Open notices are unavailable".into(),
-        ))
+        Err(refusals::open_agent_notices())
     }
 
     async fn open_agent_complete(
@@ -430,9 +432,7 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> crate::agent_capacity_recovery::CapacityRecoveryResult<
         crate::agent_capacity_recovery::CapacityRecoveryConnection,
     > {
-        request.validate()?;
-        let _ = updates;
-        Err(crate::agent_capacity_recovery::CapacityRecoveryError::Unsupported)
+        refusals::capacity_recovery(request, updates)
     }
 
     /// Attach to the recorded conversation after its fenced open or reopen.

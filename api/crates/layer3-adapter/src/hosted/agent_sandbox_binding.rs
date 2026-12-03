@@ -115,6 +115,31 @@ impl AgentSandboxBackend {
         self.startup_breaker.reset(handle);
     }
 
+    /// Adopts a runtime that has no persisted native home attachment.
+    pub(super) async fn adopt_unattached(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<RuntimeObservation>> {
+        let Some(object) = timed(
+            Stage::NativeIdentity,
+            self.client.validate_request(handle, request),
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        self.bind_adopted(handle, request, &object, None).await?;
+        // The first object authorized binding, but readiness and assignment can
+        // change while that operation waits. Revalidate the exact provider
+        // object before exposing a current Running observation.
+        timed(
+            Stage::NativeIdentity,
+            self.refreshed_adoption_observation(handle, request, None),
+        )
+        .await
+    }
+
     /// Adopts a native VCT runtime from its persisted home attachment rather
     /// than rediscovering that home through Kubernetes reads.
     pub(super) async fn adopt_persisted_home(

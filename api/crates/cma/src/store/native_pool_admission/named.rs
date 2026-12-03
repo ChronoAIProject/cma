@@ -28,6 +28,9 @@ impl MongoNativePoolAdmission {
         let identity =
             crate::store::sandbox_admission::atomic_create::cold_allocation_dispatch(ctx)
                 .map_err(|error| invalid(&error))?;
+        let markers =
+            crate::store::sandbox_admission::atomic_create::cold_allocation_dispatch_forms(ctx)
+                .map_err(|error| invalid(&error))?;
         let phase = crate::store::work_schema::sandbox_phase_filter(
             "provisioning",
             ctx,
@@ -45,7 +48,7 @@ impl MongoNativePoolAdmission {
             ctx.lease.op_fence,
             "provisioning",
             doc! {"$and": [phase, binding, {"$expr": {"$and": [
-                {"$eq": ["$op_create_allocation_dispatch", {"$literal": &identity}]},
+                {"$in": ["$op_create_allocation_dispatch", {"$literal": markers}]},
                 {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
             ]}}]},
             doc! {"$inc": {"op_create_native_permit_sequence": 1_i64}},

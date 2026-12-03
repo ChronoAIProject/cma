@@ -286,6 +286,16 @@ super::super::adapter::routing_hosted_backend! {
             .provision_receipted(request, op, digest)
             .await
     }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        let Some(backend) = &self.agent_sandbox else {
+            return Ok(None);
+        };
+        backend.finalize_create_allocation(rollback, journal).await
+    }
     async fn finalize_runtime(
         &self,
         original: &RuntimeProvisionReceipt,

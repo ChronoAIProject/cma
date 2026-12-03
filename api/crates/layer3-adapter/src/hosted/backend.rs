@@ -274,6 +274,13 @@ hosted_backend! {
             "original hosted provider receipts are unavailable".into(),
         ))
     }
+    async fn finalize_create_allocation(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Ok(None)
+    }
     async fn finalize_runtime(
         &self,
         _original: &crate::RuntimeProvisionReceipt,

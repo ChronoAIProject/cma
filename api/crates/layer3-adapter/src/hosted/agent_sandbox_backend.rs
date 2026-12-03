@@ -280,6 +280,18 @@ super::adapter::native_hosted_backend! {
         self.bind(receipt.handle(), &request).await?;
         Ok(receipt)
     }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        let result = self.client.finalize_create_allocation(rollback, journal).await?;
+        if let (Some(handle), Some(_)) = (&rollback.original_runtime, result.as_ref()) {
+            self.forget_assignment(handle);
+            self.transport.retire(handle).await?;
+        }
+        Ok(result)
+    }
     async fn finalize_runtime(
         &self,
         original: &RuntimeProvisionReceipt,
@@ -317,23 +329,7 @@ super::adapter::native_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<Option<RuntimeObservation>> {
-        let Some(object) = timed(
-            Stage::NativeIdentity,
-            self.client.validate_request(handle, request),
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        self.bind_adopted(handle, request, &object, None).await?;
-        // The first object authorized binding, but readiness and assignment can
-        // change while that operation waits. Revalidate the exact provider
-        // object before exposing a current Running observation.
-        timed(
-            Stage::NativeIdentity,
-            self.refreshed_adoption_observation(handle, request, None),
-        )
-        .await
+        self.adopt_unattached(handle, request).await
     }
     async fn adopt_with_home(
         &self,

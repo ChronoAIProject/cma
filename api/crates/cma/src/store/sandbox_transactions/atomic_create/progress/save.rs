@@ -35,7 +35,7 @@ impl MongoSandboxStore {
         next: &Sandbox,
         release: Option<&layer3_adapter::ReleasedRuntime>,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let marker = cold_allocation_dispatch(ctx)?;
+        let markers = cold_allocation_dispatch_forms(ctx)?;
         if ctx.lease.phase != OpExecPhase::Executing
             || next.id != ctx.sandbox_id
             || next.status != SandboxStatus::Provisioning
@@ -59,7 +59,7 @@ impl MongoSandboxStore {
             doc! {"$expr": {"$and": [
                 {"$eq": ["$revision", revision]},
                 {"$eq": ["$owner", {"$literal": next.owner.as_str()}]},
-                {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]},
+                {"$in": ["$op_create_allocation_dispatch", {"$literal": markers}]},
                 {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
                 {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
             ]}},

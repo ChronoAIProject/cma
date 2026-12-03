@@ -128,6 +128,21 @@ impl MongoSandboxStore {
         .await
     }
 
+    /// Start the first dispatch with the one-send provider protocol.
+    /// Older executing writers require the exact unversioned marker.
+    pub(crate) async fn begin_journaled_cold_create_allocation(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        self.record_cold_dispatch(
+            ctx,
+            ALLOCATION_DISPATCH,
+            journaled_cold_allocation_dispatch(ctx)?,
+            doc! {},
+        )
+        .await
+    }
+
     pub(crate) async fn begin_cold_home_dispatch(
         &self,
         ctx: &OperationContext,
@@ -243,6 +258,23 @@ pub(in crate::store) fn cold_allocation_dispatch(
         "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
             .map_err(SandboxStoreError::Corrupt)?,
     })
+}
+
+pub(in crate::store) fn journaled_cold_allocation_dispatch(
+    ctx: &OperationContext,
+) -> Result<Document, SandboxStoreError> {
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("provider_post_version", 1_i32);
+    Ok(marker)
+}
+
+pub(in crate::store) fn cold_allocation_dispatch_forms(
+    ctx: &OperationContext,
+) -> Result<[Document; 2], SandboxStoreError> {
+    Ok([
+        cold_allocation_dispatch(ctx)?,
+        journaled_cold_allocation_dispatch(ctx)?,
+    ])
 }
 
 /// Recover the actual timestamp of the committed result so B1 can compare

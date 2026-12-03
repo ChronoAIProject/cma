@@ -156,6 +156,7 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         LimitReached { .. } => "LimitReached",
         GlobalCapacityReached => "GlobalCapacityReached",
         SandboxNotReady => "SandboxNotReady",
+        RetainedRuntimeUnverified => "RetainedRuntimeUnverified",
         WorkspaceRemovalSandboxPaused => "WorkspaceRemovalSandboxPaused",
         WorkspaceNameConflict => "WorkspaceNameConflict",
         WorkspaceLimitReached { .. } => "WorkspaceLimitReached",
