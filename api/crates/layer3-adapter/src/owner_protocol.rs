@@ -62,7 +62,7 @@ pub trait ReceiverPauseLookup: Send + Sync {
         sandbox_id: &str,
         runtime: &crate::RuntimeHandle,
         predecessor_generation: u64,
-    ) -> Result<Option<u64>, ReceiverSettlementFailure>;
+    ) -> Result<Option<crate::wire::v4::RuntimeIdentity>, ReceiverSettlementFailure>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

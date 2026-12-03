@@ -61,13 +61,13 @@ impl StreamOwner {
 }
 
 impl AgentSandboxClient {
-    pub(crate) async fn verify_revived_receiver_absent(
+    pub(crate) async fn observe_revived_receiver(
         &self,
         runtime: &RuntimeHandle,
         predecessor: &PodBinding,
         sandbox_id: &str,
         generation: u64,
-    ) -> Result<()> {
+    ) -> Result<PodBinding> {
         let unresolved = || unavailable("Revive predecessor receiver absence is unconfirmed");
         let (name, uid) = super::parse_handle(runtime)?;
         if name != predecessor.sandbox_name
@@ -102,12 +102,12 @@ impl AgentSandboxClient {
         if !super::model::owned_pod(&pod, &self.config, name, uid) {
             return Err(unresolved());
         }
-        super::model::pod_binding(&member, &pod)?;
+        let binding = super::model::pod_binding(&member, &pod)?;
         let after = self.get(runtime).await?.ok_or_else(unresolved)?;
         if after != member {
             return Err(unresolved());
         }
-        Ok(())
+        Ok(binding)
     }
 
     pub(crate) async fn verify_paused_receiver_absent(

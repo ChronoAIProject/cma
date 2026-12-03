@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::{ReceiverPauseLookup, ReceiverSettlementFailure};
+use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
@@ -68,7 +69,7 @@ impl ReceiverPauseLookup for MongoSandboxStore {
         sandbox_id: &str,
         runtime: &RuntimeHandle,
         predecessor_generation: u64,
-    ) -> Result<Option<u64>, ReceiverSettlementFailure> {
+    ) -> Result<Option<RuntimeIdentity>, ReceiverSettlementFailure> {
         let row = self
             .sandboxes
             .find_one(doc! {
@@ -97,7 +98,7 @@ fn committed_revive_generation(
     sandbox: &Sandbox,
     runtime: &RuntimeHandle,
     predecessor_generation: u64,
-) -> Option<u64> {
+) -> Option<RuntimeIdentity> {
     let lease = sandbox.operation_lease()?;
     let predecessor = row.get_document("op_revive_receiver_predecessor").ok()?;
     let terminal = row.get_document("op_terminal_result").ok()?;
@@ -126,7 +127,8 @@ fn committed_revive_generation(
         .boot_id
         .as_deref()
         .filter(|boot| !boot.is_empty())?;
-    (original.runtime_id == runtime.as_str()
+    let home_identity = dispatch.get_str("home_identity").ok()?;
+    let valid = original.runtime_id == runtime.as_str()
         && original.provision_generation == Some(predecessor_generation)
         && predecessor_generation > 0
         && successor.runtime_id == original.runtime_id
@@ -136,8 +138,13 @@ fn committed_revive_generation(
         && successor_generation == sandbox.lifecycle.runtime_generation_high_water
         && dispatch.get_str("runtime_id").ok()? == successor.runtime_id
         && dispatch.get_str("boot_id").ok()? == successor_boot
-        && valid_digest(dispatch.get_str("payload_sha256").ok()?))
-    .then_some(successor_generation)
+        && valid_digest(dispatch.get_str("payload_sha256").ok()?);
+    valid.then(|| RuntimeIdentity {
+        sandbox_id: sandbox.id.as_str().to_owned(),
+        generation: successor_generation,
+        home_identity: home_identity.to_owned(),
+        boot_id: successor_boot.to_owned(),
+    })
 }
 
 fn valid_digest(value: &str) -> bool {

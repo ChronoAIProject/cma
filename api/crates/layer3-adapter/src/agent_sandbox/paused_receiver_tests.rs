@@ -49,7 +49,7 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
         .await;
         assert!(fixture
             .client
-            .verify_revived_receiver_absent(&handle, &captured, "logical-sandbox", 3)
+            .observe_revived_receiver(&handle, &captured, "logical-sandbox", 3)
             .await
             .is_err());
         let calls = fixture.calls.lock().unwrap();
@@ -68,15 +68,16 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
     .await;
     assert!(fixture
         .client
-        .verify_revived_receiver_absent(&handle, &captured, "logical-sandbox", 2)
+        .observe_revived_receiver(&handle, &captured, "logical-sandbox", 2)
         .await
         .is_err());
     assert!(fixture.calls.lock().unwrap().is_empty());
-    fixture
+    let observed = fixture
         .client
-        .verify_revived_receiver_absent(&handle, &captured, "logical-sandbox", 3)
+        .observe_revived_receiver(&handle, &captured, "logical-sandbox", 3)
         .await
         .unwrap();
+    assert_eq!(observed.pod_uid, "successor-pod-uid");
 }
 
 #[tokio::test]
