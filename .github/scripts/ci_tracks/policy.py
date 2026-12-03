@@ -91,8 +91,13 @@ class Workspace:
                     self.production[p["name"]].add(target)
                 self.reverse[target].add(p["name"])
         am_roots = AM | SHARED | (AM_OPTIONAL & self.names)
+        # Do not traverse through EG (e.g., via cma's dev-dependency on cmaeg) when
+        # computing AM package ownership; EG-only subcrates belong to the eg track.
+        am_dependencies = {
+            name: deps - EG for name, deps in self.dependencies.items()
+        }
         self.owned = {
-            "am": closure(am_roots, self.dependencies) - EG,
+            "am": closure(am_roots, am_dependencies),
             "eg": closure(EG, self.dependencies) | {"cmaeg-core", "cma-service-auth", "cma-allocator-qualification"},
         }
         if self.owned["am"] | self.owned["eg"] != self.names:

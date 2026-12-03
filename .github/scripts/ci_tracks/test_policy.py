@@ -38,6 +38,48 @@ class PolicyTests(unittest.TestCase):
         result = select(['api/crates/cmaeg/src/lib.rs'], self.graph)
         self.assertTrue(result['am'] and result['eg'])
 
+    def test_eg_subcrates_do_not_leak_into_am_ownership(self):
+        data = metadata(self.root)
+        for name in ('cmaeg-subcrate', 'cmaeg-test-helper', 'cma-shared-util'):
+            directory = self.root / 'api/crates' / name
+            data['packages'].append({
+                'id': name, 'name': name,
+                'manifest_path': str(directory / 'Cargo.toml'), 'dependencies': [],
+            })
+            data['workspace_members'].append(name)
+        edges = {
+            'cma': [('cma-shared-util', None)],
+            'cmaeg': [('cmaeg-subcrate', None), ('cmaeg-test-helper', 'dev'),
+                      ('cma-shared-util', None)],
+            'cmaeg-subcrate': [('cmaeg-core', None)],
+        }
+        for package in data['packages']:
+            package['dependencies'].extend(
+                {'name': target, 'path': str(self.root / 'api/crates' / target), 'kind': kind}
+                for target, kind in edges.get(package['name'], [])
+            )
+        ws = Workspace(data, self.root)
+
+        for name in ('cmaeg-subcrate', 'cmaeg-test-helper'):
+            with self.subTest(package=name):
+                self.assertNotIn(name, ws.owned['am'])
+                self.assertIn(name, ws.owned['eg'])
+        self.assertIn('cma-shared-util', ws.owned['am'])
+        self.assertIn('cma-shared-util', ws.owned['eg'])
+        self.assertEqual(ws.owned['am'] | ws.owned['eg'], ws.names)
+
+        result = select(['api/crates/cma/src/lib.rs'], ws)
+        self.assertIs(result['am'], True)
+        self.assertIs(result['eg'], False)
+        self.assertNotIn('cmaeg-subcrate', result['am_packages'])
+        self.assertNotIn('cmaeg-test-helper', result['am_packages'])
+
+        result = select(['api/crates/cmaeg-subcrate/src/lib.rs'], ws)
+        self.assertIs(result['eg'], True)
+        self.assertIn('cmaeg-subcrate', result['eg_packages'])
+        self.assertIs(result['am'], True)
+        self.assertNotIn('cmaeg-subcrate', result['am_packages'])
+
     def test_web_sdk_changes_run_the_am_mongo_contract(self):
         for path in ('web/src/api-client/responses-v2/recovery.ts',
                      'web/src/api-client/responses-v2.ts', 'web/src/api-client/streaming.ts',
