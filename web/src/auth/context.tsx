@@ -17,13 +17,11 @@ import { parseRoute, routePath } from '../routing/routes';
 import { retainDocumentShareToken } from '../documents/shareToken';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainTaskViewer } from '../create/taskIdentity';
-import { retainAgentDraftOwner } from '../agent/draftIdentity';
-import { clearAgentTransport } from '../agent/transport/journal';
-import { tabStorage } from '../state/persisted';
-import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
+import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { botSetupGeneration } from '../state/botRecovery';
+import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -66,20 +64,6 @@ function serverRetryFloor(state: AuthState): number {
     delay <= MAX_RETRY_DELAY_MS
     ? delay
     : 0;
-}
-
-function clearSignedOutTab() {
-  releaseNavigationGuard();
-  clearPersistedOnSignOut();
-  retainTaskViewer();
-  retainAgentDraftOwner();
-  retainPreparationDraftOwner();
-  clearNewChannelDraft();
-  try {
-    clearAgentTransport(tabStorage());
-  } catch {
-    // A storage failure must not keep the protected view mounted.
-  }
 }
 
 function hasNewSignOut(previous: string | null): boolean {
@@ -214,9 +198,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             retryNotBefore = performance.now() + serverRetryFloor(next);
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
             if (next.status === 'authenticated') {
-              retainAgentDraftOwner(next.user.id);
-              retainPersistedOwner(next.user.id);
-              retainPreparationDraftOwner(next.user.id);
+              retainVerifiedTabOwner(next.user.id);
             } else if (next.status === 'anonymous') {
               releaseNavigationGuard();
               // A lapsed session hides the composer until the owner is verified again.
@@ -363,6 +345,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     };
   }, [provider, allowSessionReads]);
 
+  const setupGeneration = botSetupGeneration();
   const signIn = useCallback(
     async (returnTo?: string, options?: SignInOptions) => {
       const resume = suspendRecoveryRef.current();
@@ -379,6 +362,10 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           retainDocumentShareToken(current.documentId, true);
           returnTo = routePath(current);
         }
+        if (state.status === 'anonymous' && current.kind === 'bot_new') {
+          retainFatherDraftForSignIn(setupGeneration);
+          returnTo = routePath(current);
+        }
         await provider.signIn(returnTo, options);
         if (version !== currentRead.current || hasNewSignOut(signOutNotice.current)) return;
         next = await provider.current();
@@ -387,9 +374,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           signedOut.current = false;
           setExplicitlySignedOut(false);
           retainTaskViewer(next.user.id);
-          retainAgentDraftOwner(next.user.id);
-          retainPersistedOwner(next.user.id);
-          retainPreparationDraftOwner(next.user.id);
+          retainVerifiedTabOwner(next.user.id);
         } else if (next.status === 'anonymous') {
           retainPreparationDraftOwner();
         }
@@ -406,7 +391,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (version === currentRead.current) resume(next);
       }
     },
-    [provider, allowSessionReads],
+    [provider, allowSessionReads, setupGeneration, state.status],
   );
 
   const signOut = useCallback(

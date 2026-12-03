@@ -1,4 +1,10 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SIGN_OUT_NOTICE_KEY } from '../state/authRecovery';
+import {
+  botSetupGeneration,
+  invalidateBotSetupDraft,
+  retainBotSetupOwner,
+} from '../state/botRecovery';
 import {
   clearFatherDraft,
   parseFatherDraft,
@@ -9,7 +15,12 @@ import {
 
 const draft = { v: 1, name: '研究助手', instructions: 'Explain papers.\n请用中文回答。' };
 const search = (value: unknown) => `?setup=${encodeURIComponent(JSON.stringify(value))}`;
-afterEach(() => window.history.replaceState(null, '', '/'));
+const owner = 'fixture-owner';
+beforeEach(invalidateBotSetupDraft);
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+});
 
 it('accepts only a bounded plain-text suggestion and never interprets markup', () => {
   expect(parseFatherDraft(search(draft))).toEqual(draft);
@@ -44,17 +55,20 @@ it('rejects ambiguous and oversized links', () => {
 it('preserves only the reviewed suggestion through a clean sign-in return path', () => {
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
   expect(sessionStorage.length).toBe(0);
-  retainFatherDraftForSignIn();
+  retainFatherDraftForSignIn(botSetupGeneration());
   window.history.replaceState(null, '', '/bots/new');
-  expect(readFatherDraft()).toEqual(draft);
-  clearFatherDraft();
-  expect(readFatherDraft()).toBeUndefined();
+  expect(readFatherDraft(owner)).toBeUndefined();
+  retainBotSetupOwner(owner);
+  expect(readFatherDraft(owner)).toEqual(draft);
+  expect(readFatherDraft('another-owner')).toBeUndefined();
+  clearFatherDraft(botSetupGeneration());
+  expect(readFatherDraft(owner)).toBeUndefined();
   expect(sessionStorage.length).toBe(0);
 });
 
 it('does not capture setup data on unrelated routes or erase unrelated URL parameters', () => {
   window.history.replaceState(null, '', `/profiles${search(draft)}`);
-  retainFatherDraftForSignIn();
+  retainFatherDraftForSignIn(botSetupGeneration());
   expect(sessionStorage.length).toBe(0);
   const state = {
     cmaNavigation: { session: 'prepared-document', index: 2, documentBoundary: true },
@@ -62,8 +76,75 @@ it('does not capture setup data on unrelated routes or erase unrelated URL param
     unrelated: { retained: true },
   };
   window.history.replaceState(state, '', `/bots/new${search(draft)}&from=telegram#review`);
-  clearFatherDraft();
+  clearFatherDraft(botSetupGeneration());
   expect(window.location.search).toBe('?from=telegram');
   expect(window.location.hash).toBe('#review');
   expect(window.history.state).toEqual(state);
+});
+
+it.each(['expired', 'signed out elsewhere'] as const)(
+  'discards an anonymous handoff that has %s',
+  (boundary) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    window.history.replaceState(null, '', `/bots/new${search(draft)}`);
+    retainFatherDraftForSignIn(botSetupGeneration());
+    window.history.replaceState(null, '', '/bots/new');
+    if (boundary === 'expired') clock.mockReturnValue(now + 30 * 60 * 1000);
+    else window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
+    retainBotSetupOwner(owner);
+    expect(readFatherDraft(owner)).toBeUndefined();
+  },
+);
+
+it('fences a stale sign-in writer after a verified owner replaces the previous owner', () => {
+  retainBotSetupOwner(owner);
+  const previous = botSetupGeneration();
+  retainBotSetupOwner('another-owner');
+  window.history.replaceState(null, '', `/bots/new${search(draft)}`);
+  retainFatherDraftForSignIn(previous);
+  window.history.replaceState(null, '', '/bots/new');
+  expect(readFatherDraft('another-owner')).toBeUndefined();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('requires a durable claim before allowing recovery and ignores legacy drafts', () => {
+  const legacyKey = 'cma:bot-father-draft:v1';
+  sessionStorage.setItem(legacyKey, JSON.stringify(draft));
+  retainBotSetupOwner(owner);
+  expect(readFatherDraft(owner)).toBeUndefined();
+  expect(sessionStorage.getItem(legacyKey)).toBeNull();
+
+  invalidateBotSetupDraft();
+  window.history.replaceState(null, '', `/bots/new${search(draft)}`);
+  retainFatherDraftForSignIn(botSetupGeneration());
+  window.history.replaceState(null, '', '/bots/new');
+  vi.spyOn(Object.getPrototypeOf(sessionStorage), 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage write refused', 'SecurityError');
+  });
+  retainBotSetupOwner(owner);
+  expect(readFatherDraft(owner)).toBeUndefined();
+  expect(sessionStorage.getItem('cma:bot-father-draft:v2')).toBeNull();
+});
+
+it('keeps a signed-out handoff revoked when both removal and replacement are refused', () => {
+  window.history.replaceState(null, '', `/bots/new${search(draft)}`);
+  retainFatherDraftForSignIn(botSetupGeneration());
+  window.history.replaceState(null, '', '/bots/new');
+  retainBotSetupOwner(owner);
+  expect(readFatherDraft(owner)).toEqual(draft);
+  const storage = Object.getPrototypeOf(sessionStorage);
+  for (const method of ['removeItem', 'setItem'] as const) {
+    vi.spyOn(storage, method).mockImplementation(() => {
+      throw new DOMException('Storage mutation refused', 'SecurityError');
+    });
+  }
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  invalidateBotSetupDraft();
+  vi.mocked(storage.removeItem).mockRestore();
+  vi.mocked(storage.setItem).mockRestore();
+
+  retainBotSetupOwner(owner);
+  expect(readFatherDraft(owner)).toBeUndefined();
+  expect(warning).toHaveBeenCalledWith('Could not invalidate saved Bot setup in tab storage.');
 });

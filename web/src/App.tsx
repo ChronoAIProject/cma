@@ -27,7 +27,6 @@ import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
 import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
 import type { CreationRequest } from './create/CreationFlow';
 import { ReferenceProvider } from './profiles/ReferenceLink';
-import { retainFatherDraftForSignIn } from './bots/fatherDraft';
 import { forgetIntent, readIntent } from './public/intent';
 
 const UsageDialog = lazyRoute(() =>
@@ -300,10 +299,7 @@ function HomeLanding({ router }: { readonly router: AppRouter }) {
       legalTerms={legalTermsOf(state)}
       onSignIn={async (returnTo = '/agent-manager') => {
         if (state.status === 'authenticated') router.navigate(parseRoute(returnTo));
-        else {
-          retainFatherDraftForSignIn();
-          await signIn(returnTo);
-        }
+        else await signIn(returnTo);
       }}
     />
   );
@@ -375,7 +371,6 @@ function AgentApp({
         <SignInLanding
           legalTerms={state.legalTerms}
           onSignIn={async (returnTo) => {
-            retainFatherDraftForSignIn();
             await signIn(
               returnTo ??
                 (router.route.kind === 'home' ? '/agent-manager' : window.location.pathname),
