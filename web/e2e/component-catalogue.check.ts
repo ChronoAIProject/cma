@@ -169,12 +169,19 @@ for (const width of [390, 1600]) {
         };
 
         // Record the actual neighbours of this trigger in the catalogue's tab order.
-        for (const key of ['Tab', 'Shift+Tab']) {
+        for (const key of ['Tab', 'Shift+Tab'] as const) {
           await trigger.focus();
           await page.keyboard.press(key);
           const neighbour = await page.locator(':focus').elementHandle();
           expect(neighbour).toBeTruthy();
           await open();
+          await page.keyboard.press(key);
+          await expect(list).toBeHidden();
+          expect(await neighbour?.evaluate((node) => node === document.activeElement)).toBe(true);
+
+          await open();
+          await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('Escape');
           await page.keyboard.press(key);
           await expect(list).toBeHidden();
           expect(await neighbour?.evaluate((node) => node === document.activeElement)).toBe(true);
