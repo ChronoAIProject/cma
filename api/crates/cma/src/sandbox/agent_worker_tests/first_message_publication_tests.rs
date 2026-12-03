@@ -381,7 +381,7 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
     let authority = fixture.authority(&agent).await;
     fixture.harness.registry.detach_owner(&authority.token);
     let (entered, before_write) = tokio::sync::oneshot::channel();
-    let (mut cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (mut cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
     let gate = Arc::new(Mutex::new(Some((entered, cancelled))));
     let input = ConversationInputSender::spawn(1, move |input| {
         let gate = gate.lock().unwrap().take();
