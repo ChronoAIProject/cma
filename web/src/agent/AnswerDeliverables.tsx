@@ -3,7 +3,8 @@ import type { AnswerDeliverable, DeliverableResource, TaskAcceptance } from '@cm
 import { ApiError, DeliverableUnavailable } from '@cma/client';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useCommand } from '../data/command';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
 import { Button } from '../ui/Button';
@@ -228,6 +229,7 @@ export function AnswerDeliverables({
   readonly onTaskDeliveryConfirmed?: () => void;
 }) {
   const access = useContext(AnswerDeliveryContext);
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const read = useTransientRead();
   const invalidate = useContext(DeliverablePreviewContext)?.invalidate;
   useEffect(
@@ -263,6 +265,8 @@ export function AnswerDeliverables({
   useEffect(() => {
     if (
       !visible ||
+      !sessionReady ||
+      sessionSignal?.aborted ||
       !access ||
       !references ||
       (loaded?.access === access && loaded.answerId === answerId && loaded.attempt === attempt)
@@ -274,7 +278,7 @@ export function AnswerDeliverables({
     let current = true;
     void request.result.then(
       (result) => {
-        if (!current) return;
+        if (!current || sessionSignal?.aborted) return;
         restorePosition.current = preserveFollowingMessage(container.current);
         setLoaded({
           access,
@@ -284,15 +288,15 @@ export function AnswerDeliverables({
           turnSequence: result.turn_sequence,
         });
       },
-      () => {
-        if (current) setFailed(access);
+      (cause: unknown) => {
+        if (current && !isTransientReadCancellation(cause, sessionSignal)) setFailed(access);
       },
     );
     return () => {
       current = false;
       request.cancel();
     };
-  }, [visible, access, answerId, references, attempt, loaded, read]);
+  }, [visible, access, answerId, references, attempt, loaded, read, sessionReady, sessionSignal]);
   if (!access || !references) return null;
   const items =
     loaded?.access === access && loaded.answerId === answerId ? loaded.items : undefined;

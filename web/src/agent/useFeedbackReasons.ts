@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
 import { useConcurrentCommands } from '../data/command';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { FeedbackDetails } from '../api/feedbackTypes';
 import { FeedbackReasonsError } from '../api/rest/feedbackReasons';
 import {
@@ -38,8 +39,11 @@ export function useFeedbackReasons(
   agent: string,
   viewer: string | undefined,
   enabled: boolean,
+  accessReady: boolean,
 ): FeedbackReasonControls | undefined {
   const client = useCmaClient();
+  const { ready: sessionReady, signal: sessionSignal, epoch } = useQuerySession();
+  const readReady = accessReady && sessionReady;
   const read = useTransientRead();
   const write = useConcurrentCommands();
   const supported =
@@ -47,11 +51,12 @@ export function useFeedbackReasons(
     viewer !== undefined &&
     Boolean(client.readFeedbackDetails && client.setFeedbackReasons);
   const scope = useMemo(
-    () => ({ agent, viewer, supported, client }),
-    [agent, viewer, supported, client],
+    () => ({ agent, viewer, supported, client, epoch }),
+    [agent, viewer, supported, client, epoch],
   );
   const active = useRef<object | undefined>(scope);
   const requests = useRef(new Map<string, Request>());
+  const pendingReads = useRef(new Set<string>());
   const [state, setState] = useState<{
     scope: object;
     rows: Record<string, ReasonRow>;
@@ -61,15 +66,17 @@ export function useFeedbackReasons(
     active.current = scope;
     feedbackAuthority(viewer, enabled);
     const pending = requests.current;
+    const reads = pendingReads.current;
     return () => {
       active.current = undefined;
       for (const request of pending.values()) request.cancel();
       pending.clear();
+      reads.clear();
     };
   }, [scope, viewer, enabled]);
 
-  return useMemo(() => {
-    if (!supported) return undefined;
+  const [controls, resumeReads] = useMemo(() => {
+    if (!supported) return [];
     const current: Pick<FeedbackReasonControls, 'rows' | 'denied'> =
       state.scope === scope ? state : { rows: {}, denied: false };
     function update(message: string, change: (row: ReasonRow) => ReasonRow) {
@@ -108,6 +115,7 @@ export function useFeedbackReasons(
       if (cause instanceof FeedbackReasonsError && [401, 403, 404].includes(cause.status)) {
         feedbackAuthority(viewer, false);
         for (const messageId of requests.current.keys()) cancel(messageId);
+        pendingReads.current.clear();
         setState({ scope, rows: {}, denied: true });
         return;
       }
@@ -130,10 +138,7 @@ export function useFeedbackReasons(
         return;
       }
       cancel(message);
-      const request = read(viewer, (signal) =>
-        client.readFeedbackDetails!(agent, message, { signal }),
-      );
-      requests.current.set(message, request);
+      pendingReads.current.add(message);
       update(message, (row) => ({
         ...row,
         open: reveal || row.open,
@@ -141,10 +146,18 @@ export function useFeedbackReasons(
         error: undefined,
         saved: false,
       }));
-      void request.result
+    }
+    function readDetails(message: string) {
+      const operation = read(viewer, (signal) =>
+        client.readFeedbackDetails!(agent, message, { signal }),
+      );
+      const request = { cancel: operation.cancel, signal: sessionSignal };
+      requests.current.set(message, request);
+      void operation.result
         .then((details) => {
           if (!valid(message, request)) return;
           if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
+          pendingReads.current.delete(message);
           const retained = reasonDraft(agent, viewer!, message);
           const confirmed =
             retained?.pending &&
@@ -172,12 +185,16 @@ export function useFeedbackReasons(
               : undefined,
           }));
         })
-        .catch((cause) => fail(message, request, cause))
+        .catch((cause: unknown) => {
+          if (!valid(message, request) || isTransientReadCancellation(cause, sessionSignal)) return;
+          pendingReads.current.delete(message);
+          fail(message, request, cause);
+        })
         .finally(() => {
           if (requests.current.get(message) === request) requests.current.delete(message);
         });
     }
-    return {
+    const controls: FeedbackReasonControls = {
       ...current,
       open,
       close: (message) => update(message, (row) => ({ ...row, open: false })),
@@ -193,6 +210,7 @@ export function useFeedbackReasons(
           return;
         }
         cancel(message);
+        pendingReads.current.delete(message);
         retainReasonDraft(agent, viewer!, message, undefined);
         update(message, () => ({ open: false, draft: emptyDraft }));
       },
@@ -200,6 +218,8 @@ export function useFeedbackReasons(
         const row = current.rows[message];
         if (
           active.current !== scope ||
+          !readReady ||
+          sessionSignal?.aborted ||
           current.denied ||
           !row?.details ||
           row.details.vote !== 'down' ||
@@ -241,11 +261,32 @@ export function useFeedbackReasons(
               saved: true,
             }));
           })
-          .catch((cause) => fail(message, request, cause))
+          .catch((cause: unknown) => {
+            if (request.signal.aborted && requests.current.get(message) === request) {
+              // Confirm a canceled save through its retained request before offering a retry.
+              open(message, true, false);
+              return;
+            }
+            fail(message, request, cause);
+          })
           .finally(() => {
             if (requests.current.get(message) === request) requests.current.delete(message);
           });
       },
     };
-  }, [agent, viewer, client, supported, state, scope, read, write]);
+    return [
+      controls,
+      () => {
+        if (!readReady || sessionSignal?.aborted || active.current !== scope || current.denied)
+          return;
+        for (const message of pendingReads.current) {
+          const request = requests.current.get(message);
+          if (!request || request.signal?.aborted) readDetails(message);
+        }
+      },
+    ] as const;
+  }, [agent, viewer, client, supported, state, scope, read, write, readReady, sessionSignal]);
+
+  useEffect(() => resumeReads?.(), [resumeReads]);
+  return controls;
 }

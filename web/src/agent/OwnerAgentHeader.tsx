@@ -133,15 +133,6 @@ export function OwnerAgentHeader({
               onClose={() => setDialog(undefined)}
             />
           ) : null}
-          {client.resourceViews ? (
-            <AgentShareLinksDialog
-              client={client.resourceViews}
-              ownerId={header.viewerId}
-              agentId={detail.id}
-              open={dialog === 'share'}
-              onClose={() => setDialog(undefined)}
-            />
-          ) : null}
           <Modal
             open={dialog === 'skills'}
             title="Choose skills"
@@ -161,6 +152,16 @@ export function OwnerAgentHeader({
           </Modal>
         </>
       )}
+      {client.resourceViews && (!readOnly || header.detailsUnavailable) ? (
+        <AgentShareLinksDialog
+          client={client.resourceViews}
+          ownerId={header.viewerId}
+          agentId={detail.id}
+          open={dialog === 'share'}
+          paused={readOnly}
+          onClose={() => setDialog(undefined)}
+        />
+      ) : null}
     </>
   );
 }
