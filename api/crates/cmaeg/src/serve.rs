@@ -10,21 +10,36 @@ use crate::{
     tools, turns, Config, REQUEST_BODY_LIMIT_BYTES,
 };
 
+pub(crate) struct ServeFeatureFlags {
+    pub(crate) commonmark_relay: crate::config::CommonmarkRelay,
+    pub(crate) complete_replies: bool,
+    pub(crate) native_media: bool,
+    pub(crate) relay_text_edits: bool,
+    pub(crate) lark_cards: bool,
+    pub(crate) consumer_interactions: bool,
+    pub(crate) whatsapp_interactions: bool,
+    pub(crate) whatsapp_templates: bool,
+    pub(crate) telegram_effects: bool,
+    pub(crate) telegram_media_effects: bool,
+}
+
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve(
     mut config: Config,
-    complete_replies: bool,
-    commonmark_relay: crate::config::CommonmarkRelay,
-    native_media: bool,
-    relay_text_edits: bool,
-    lark_cards: bool,
-    whatsapp_templates: bool,
-    whatsapp_interactions: bool,
-    consumer_interactions: bool,
-    telegram_effects: bool,
-    telegram_media_effects: bool,
+    features: ServeFeatureFlags,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let ServeFeatureFlags {
+        commonmark_relay,
+        complete_replies,
+        native_media,
+        relay_text_edits,
+        lark_cards,
+        consumer_interactions,
+        whatsapp_interactions,
+        whatsapp_templates,
+        telegram_effects,
+        telegram_media_effects,
+    } = features;
     let replicas = crate::replicas::config::Config::from_env()?;
     let kubernetes_service_host =
         crate::effective_config::native(&registry::KUBERNETES_SERVICE_HOST);
