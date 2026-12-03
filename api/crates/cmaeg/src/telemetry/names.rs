@@ -19,6 +19,7 @@ pub const CHANNELS_CACHED: &str = "cmaeg_channels_cached";
 pub const RELAY_ENVELOPE_REPAIRS: &str = "cmaeg_relay_envelope_repairs_total";
 pub const CALLBACK_INVALID: &str = "cmaeg_callback_invalid_total";
 pub use cmaeg_execution::delivery::engine::DELIVERY_WORKER_RESTARTS;
+pub const DELIVERY_TERMINAL_DROPPED: &str = "cmaeg_delivery_terminal_dropped_total";
 pub const MEDIA_ACTIVITY_DEGRADED: &str = "cmaeg_media_activity_degraded_total";
 pub const MEDIA_FACTS_REPAIRED: &str = "cmaeg_media_facts_repaired_total";
 pub const MEDIA_ITEMS: &str = "cmaeg_media_items_total";
@@ -60,6 +61,7 @@ pub const PROVIDER: &str = "provider";
 pub const PLATFORM: &str = "platform";
 pub const TOOL: &str = "tool";
 pub const REASON: &str = "reason";
+pub const CAUSE: &str = "cause";
 pub const KIND: &str = "kind";
 pub const FIELD: &str = "field";
 pub const DETAIL: &str = "detail";
@@ -77,13 +79,14 @@ pub const HISTOGRAMS: [&str; 7] = [
     DELIVERY_DURATION,
     TOOL_DURATION,
 ];
-pub const COUNTERS: [&str; 10] = [
+pub const COUNTERS: [&str; 11] = [
     EVENTS,
     REFUSALS,
     PROVIDER_ERRORS,
     RELAY_ENVELOPE_REPAIRS,
     CALLBACK_INVALID,
     DELIVERY_WORKER_RESTARTS,
+    DELIVERY_TERMINAL_DROPPED,
     MEDIA_ACTIVITY_DEGRADED,
     MEDIA_FACTS_REPAIRED,
     MEDIA_ITEMS,
