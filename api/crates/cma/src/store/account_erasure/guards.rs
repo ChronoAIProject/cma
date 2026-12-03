@@ -371,10 +371,7 @@ async fn erase_debt_page_in_session(
         return Ok(None);
     }
     let ids: Vec<_> = ids.into_iter().collect();
-    let watch_closed_predicate = doc! {"$or": [
-        {"late_mint_watch": {"$exists": false}},
-        {"late_mint_watch.status": {"$in": ["revoked", "exhausted"]}},
-    ]};
+    let watch_closed_predicate = OutboxDebtStore::watch_closed_delete_predicate();
     let deleted = rows
         .delete_many(doc! {"$and": [&scope, &watch_closed_predicate, &doc! {"_id": {"$in": &ids}}]})
         .session(session)

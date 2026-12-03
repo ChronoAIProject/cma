@@ -160,20 +160,16 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
     // Empty DirectRevocation Mint settlement atomically hands off an active
     // late_mint_watch. Mark that watch exhausted here because this fixture
     // exercises post-horizon supplemental Key recovery for a renamed late key.
-    assert_eq!(
-        settled_mint
-            .get_document("late_mint_watch")
-            .unwrap()
-            .get_str("status")
-            .unwrap(),
-        "active"
-    );
+    let watch_doc = settled_mint.get_document("late_mint_watch").unwrap();
+    assert_eq!(watch_doc.get_str("status").unwrap(), "active");
+    let expires_at_ms = watch_doc.get_i64("expires_at_ms").unwrap();
     database
         .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
         .update_one(
             doc! {"_id": &mint_debt.debt_key},
             doc! {"$set": {
                 "late_mint_watch.status": "exhausted",
+                "late_mint_watch.exhausted_at_ms": expires_at_ms,
                 "late_mint_watch.targets.0.status": "exhausted",
             }},
         )

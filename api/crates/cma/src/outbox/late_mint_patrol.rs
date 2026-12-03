@@ -98,6 +98,12 @@ impl From<CredentialFailure> for WatchStepError {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PatrolTuning {
+    pub backoff_override_ms: Option<i64>,
+    pub effect_timeout: Duration,
+}
+
 pub(crate) async fn attempt_watch(
     store: &OutboxDebtStore,
     effects: &CredentialEffects,
@@ -106,6 +112,30 @@ pub(crate) async fn attempt_watch(
     is_current: &(dyn Fn() -> bool + Send + Sync),
     clock: impl Fn() -> i64 + Send + Sync,
     backoff_override_ms: Option<i64>,
+) -> Result<Option<WriteDisposition>, WriterError> {
+    attempt_watch_with_tuning(
+        store,
+        effects,
+        watch,
+        member,
+        is_current,
+        clock,
+        PatrolTuning {
+            backoff_override_ms,
+            effect_timeout: PATROL_EFFECT_TIMEOUT,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn attempt_watch_with_tuning(
+    store: &OutboxDebtStore,
+    effects: &CredentialEffects,
+    watch: &LateMintWatchCandidate,
+    member: &str,
+    is_current: &(dyn Fn() -> bool + Send + Sync),
+    clock: impl Fn() -> i64 + Send + Sync,
+    tuning: PatrolTuning,
 ) -> Result<Option<WriteDisposition>, WriterError> {
     if !is_current() {
         return Ok(None);
@@ -124,7 +154,7 @@ pub(crate) async fn attempt_watch(
     let claim_current = || is_current() && clock() < claim.lease_until_ms;
     let remaining_ms =
         u64::try_from(claim.lease_until_ms.saturating_sub(clock()).max(0)).unwrap_or(0);
-    let budget = Duration::from_millis(remaining_ms).min(PATROL_EFFECT_TIMEOUT);
+    let budget = Duration::from_millis(remaining_ms).min(tuning.effect_timeout);
     let step = time::timeout(
         budget,
         patrol_targets(store, effects, watch, &claim, &claim_current, &clock),
@@ -135,13 +165,17 @@ pub(crate) async fn attempt_watch(
         return Ok(None);
     }
     let finished = clock();
-    let delay_ms = backoff_override_ms.unwrap_or_else(|| patrol_backoff_ms(watch.attempts));
-    let (outcome, metric_label) = match step {
+    let delay_ms = tuning
+        .backoff_override_ms
+        .unwrap_or_else(|| patrol_backoff_ms(watch.attempts));
+    let (outcome, metric_label, finish_at) = match step {
         Ok(PatrolStep {
             targets,
+            pre_read_ms,
             error: None,
         }) if targets.iter().all(LateMintWatchTargetState::is_closed) => {
             let revoked_keys = collect_revoked_keys(&targets);
+            let closed_at = finished.max(pre_read_ms);
             if revoked_keys.is_empty() {
                 tracing::info!(
                     debt_key = %watch.debt_key,
@@ -149,7 +183,11 @@ pub(crate) async fn attempt_watch(
                     attempts = watch.attempts + 1,
                     "Late-mint patrol horizon reached with confirming empty inventory"
                 );
-                (LateMintWatchOutcome::Exhausted { targets }, "exhausted")
+                (
+                    LateMintWatchOutcome::Exhausted { targets },
+                    "exhausted",
+                    closed_at,
+                )
             } else {
                 tracing::warn!(
                     debt_key = %watch.debt_key,
@@ -163,12 +201,14 @@ pub(crate) async fn attempt_watch(
                         revoked_keys,
                     },
                     "revoked",
+                    closed_at,
                 )
             }
         }
         Ok(PatrolStep {
             targets,
             error: None,
+            ..
         }) => {
             let next_patrol_at_ms = finished
                 .saturating_add(delay_ms)
@@ -176,26 +216,23 @@ pub(crate) async fn attempt_watch(
                 .max(finished.saturating_add(1));
             (
                 LateMintWatchOutcome::Reschedule {
-                    targets,
+                    targets: Some(targets),
                     next_patrol_at_ms,
                     last_error: None,
                 },
                 "empty_rescheduled",
+                finished,
             )
         }
         Ok(PatrolStep {
             targets,
-            error: Some(WatchStepError::GrantUnavailable),
-        }) => reschedule_grant_unavailable(watch, targets, finished, delay_ms),
-        Err(WatchStepError::GrantUnavailable) => {
-            reschedule_grant_unavailable(watch, watch.targets.clone(), finished, delay_ms)
-        }
-        Ok(PatrolStep {
-            targets,
-            error: Some(WatchStepError::Transient(error)),
-        }) => reschedule_transient(watch, targets, error, finished, delay_ms),
-        Err(WatchStepError::Transient(error)) => {
-            reschedule_transient(watch, watch.targets.clone(), error, finished, delay_ms)
+            error: Some(err @ (WatchStepError::GrantUnavailable | WatchStepError::Transient(_))),
+            ..
+        }) => reschedule_error(watch, Some(targets), err, finished, delay_ms),
+        Err(err @ (WatchStepError::GrantUnavailable | WatchStepError::Transient(_))) => {
+            // On outer timeout or pre-step failure, update scheduling + error
+            // WITHOUT overwriting any observed key IDs already checkpointed in MongoDB.
+            reschedule_error(watch, None, err, finished, delay_ms)
         }
         Ok(PatrolStep {
             error: Some(WatchStepError::CustodyLost),
@@ -204,7 +241,7 @@ pub(crate) async fn attempt_watch(
         | Err(WatchStepError::CustodyLost) => return Ok(None),
     };
     let committed = store
-        .finish_late_mint_watch(&claim, outcome, finished)
+        .finish_late_mint_watch(&claim, outcome, finish_at)
         .await?;
     if matches!(committed, WriteDisposition::Applied(_)) {
         metrics::late_mint_watch_completed(metric_label);
@@ -212,43 +249,32 @@ pub(crate) async fn attempt_watch(
     Ok(Some(committed))
 }
 
-fn reschedule_grant_unavailable(
+fn reschedule_error(
     watch: &LateMintWatchCandidate,
-    targets: Vec<LateMintWatchTargetState>,
+    targets: Option<Vec<LateMintWatchTargetState>>,
+    step_error: WatchStepError,
     finished: i64,
     delay_ms: i64,
-) -> (LateMintWatchOutcome, &'static str) {
-    tracing::warn!(
-        debt_key = %watch.debt_key,
-        sandbox_id = %watch.sandbox_id,
-        attempts = watch.attempts + 1,
-        "Late-mint patrol retained watch because owner grant is unavailable"
-    );
-    (
-        LateMintWatchOutcome::Reschedule {
-            targets,
-            next_patrol_at_ms: finished
-                .saturating_add(delay_ms)
-                .max(finished.saturating_add(1)),
-            last_error: Some(AttemptError::ReauthorizationRequired),
-        },
-        "grant_unavailable",
-    )
-}
-
-fn reschedule_transient(
-    watch: &LateMintWatchCandidate,
-    targets: Vec<LateMintWatchTargetState>,
-    error: AttemptError,
-    finished: i64,
-    delay_ms: i64,
-) -> (LateMintWatchOutcome, &'static str) {
+) -> (LateMintWatchOutcome, &'static str, i64) {
+    let (error, label, message) = match step_error {
+        WatchStepError::GrantUnavailable => (
+            AttemptError::ReauthorizationRequired,
+            "grant_unavailable",
+            "Late-mint patrol retained watch because owner grant is unavailable",
+        ),
+        WatchStepError::Transient(error) => (
+            error,
+            "provider_error",
+            "Late-mint patrol retained watch after provider or store failure",
+        ),
+        WatchStepError::CustodyLost => unreachable!("custody loss returns early"),
+    };
     tracing::warn!(
         debt_key = %watch.debt_key,
         sandbox_id = %watch.sandbox_id,
         attempts = watch.attempts + 1,
         error = ?error,
-        "Late-mint patrol retained watch after provider or store failure"
+        "{message}"
     );
     (
         LateMintWatchOutcome::Reschedule {
@@ -258,7 +284,8 @@ fn reschedule_transient(
                 .max(finished.saturating_add(1)),
             last_error: Some(error),
         },
-        "provider_error",
+        label,
+        finished,
     )
 }
 
@@ -274,6 +301,7 @@ fn collect_revoked_keys(targets: &[LateMintWatchTargetState]) -> Vec<String> {
 
 struct PatrolStep {
     targets: Vec<LateMintWatchTargetState>,
+    pre_read_ms: i64,
     error: Option<WatchStepError>,
 }
 
@@ -431,6 +459,7 @@ async fn patrol_targets(
     }
     Ok(PatrolStep {
         targets,
+        pre_read_ms,
         error: first_error,
     })
 }

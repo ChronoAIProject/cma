@@ -16,7 +16,7 @@ use super::*;
 
 mod codec;
 pub(super) use codec::settled_with_watch_fields;
-use codec::{decode_watch_candidate, decode_watch_targets, encode_targets};
+use codec::{decode_watch_candidate, encode_targets, validate_closed_watch};
 pub(crate) use codec::{
     LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim, LateMintWatchHandoff,
     LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState,
@@ -80,23 +80,48 @@ fn linked_carrier_keys(row: &Document) -> Vec<String> {
 impl OutboxDebtStore {
     /// Fail closed for account erasure: a row without `late_mint_watch` is
     /// closed; a row carrying `late_mint_watch` is closed ONLY when the watch
-    /// parses cleanly as `revoked` or `exhausted`, has no active claim, and
-    /// every target is closed with zero remaining observed key IDs.
+    /// parses cleanly as `revoked` or `exhausted`, has no active claim, every
+    /// target is closed with zero remaining observed key IDs, and required
+    /// terminal closure evidence (`expires_at_ms > created_at_ms`,
+    /// `exhausted_at_ms >= expires_at_ms`, or valid `revoked_at_ms` +
+    /// matching non-empty `revoked_keys`) is present and ordered.
     pub(in crate::store) fn watch_is_closed(row: &Document) -> bool {
         let Some(raw) = row.get(LATE_MINT_WATCH_FIELD) else {
             return true;
         };
-        let Some(watch) = raw.as_document() else {
-            return false;
-        };
-        let Ok(status) = string(watch, "status") else {
-            return false;
-        };
-        if !matches!(status, "revoked" | "exhausted") || watch.contains_key("claim") {
-            return false;
-        }
-        decode_watch_targets(watch)
-            .is_ok_and(|targets| targets.iter().all(LateMintWatchTargetState::is_closed))
+        raw.as_document().is_some_and(validate_closed_watch)
+    }
+
+    /// Defense-in-depth MongoDB predicate for physical erasure `delete_many`:
+    /// mirrors `watch_is_closed` terminal evidence and ordering invariants.
+    pub(in crate::store) fn watch_closed_delete_predicate() -> Document {
+        doc! {"$or": [
+            {LATE_MINT_WATCH_FIELD: {"$exists": false}},
+            {
+                "late_mint_watch.status": "revoked",
+                "late_mint_watch.claim": {"$exists": false},
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$late_mint_watch.created_at_ms"}, ["int", "long"]]},
+                    {"$in": [{"$type": "$late_mint_watch.expires_at_ms"}, ["int", "long"]]},
+                    {"$in": [{"$type": "$late_mint_watch.revoked_at_ms"}, ["int", "long"]]},
+                    {"$gt": ["$late_mint_watch.expires_at_ms", "$late_mint_watch.created_at_ms"]},
+                    {"$gte": ["$late_mint_watch.revoked_at_ms", "$late_mint_watch.created_at_ms"]},
+                    {"$isArray": "$late_mint_watch.revoked_keys"},
+                    {"$gt": [{"$size": "$late_mint_watch.revoked_keys"}, 0]},
+                ]},
+            },
+            {
+                "late_mint_watch.status": "exhausted",
+                "late_mint_watch.claim": {"$exists": false},
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$late_mint_watch.created_at_ms"}, ["int", "long"]]},
+                    {"$in": [{"$type": "$late_mint_watch.expires_at_ms"}, ["int", "long"]]},
+                    {"$in": [{"$type": "$late_mint_watch.exhausted_at_ms"}, ["int", "long"]]},
+                    {"$gt": ["$late_mint_watch.expires_at_ms", "$late_mint_watch.created_at_ms"]},
+                    {"$gte": ["$late_mint_watch.exhausted_at_ms", "$late_mint_watch.expires_at_ms"]},
+                ]},
+            },
+        ]}
     }
 
     /// Erasure-specific owner gate: blocks physical account erasure whenever
@@ -267,7 +292,7 @@ impl OutboxDebtStore {
         if claim.lease_until_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
         }
-        let filter = claim_guard_filter(claim)?;
+        let mut filter = claim_guard_filter(claim)?;
         let mut set = Document::new();
         let mut unset = doc! {"late_mint_watch.claim": ""};
         let applied_status = match outcome {
@@ -275,8 +300,23 @@ impl OutboxDebtStore {
                 targets,
                 revoked_keys,
             } => {
-                if !targets.iter().all(LateMintWatchTargetState::is_closed) {
+                if revoked_keys.is_empty()
+                    || !targets.iter().all(LateMintWatchTargetState::is_closed)
+                {
                     return Err(WriterError::Invalid("unclosed target in revoked watch"));
+                }
+                if targets
+                    .iter()
+                    .any(|t| t.status == LateMintTargetStatus::Exhausted)
+                {
+                    filter.insert(
+                        "$expr",
+                        doc! {"$and": [
+                            {"$gt": ["$late_mint_watch.claim.lease_until_ms", {"$toLong": "$$NOW"}]},
+                            {"$in": [{"$type": "$late_mint_watch.expires_at_ms"}, ["int", "long"]]},
+                            {"$lte": ["$late_mint_watch.expires_at_ms", now_ms]},
+                        ]},
+                    );
                 }
                 set.insert("late_mint_watch.targets", encode_targets(&targets)?);
                 set.insert("late_mint_watch.status", "revoked");
@@ -293,7 +333,9 @@ impl OutboxDebtStore {
                 if next_patrol_at_ms <= now_ms {
                     return Err(WriterError::Invalid("watch retry due time"));
                 }
-                set.insert("late_mint_watch.targets", encode_targets(&targets)?);
+                if let Some(targets) = targets {
+                    set.insert("late_mint_watch.targets", encode_targets(&targets)?);
+                }
                 set.insert("late_mint_watch.next_patrol_at_ms", next_patrol_at_ms);
                 match last_error {
                     Some(error) => {
@@ -307,10 +349,20 @@ impl OutboxDebtStore {
             }
             LateMintWatchOutcome::Exhausted { targets } => {
                 if !targets.iter().all(|t| {
-                    t.status == LateMintTargetStatus::Exhausted && t.observed_key_ids.is_empty()
+                    t.status == LateMintTargetStatus::Exhausted
+                        && t.observed_key_ids.is_empty()
+                        && t.revoked_key_ids.is_empty()
                 }) {
                     return Err(WriterError::Invalid("unclosed target in exhausted watch"));
                 }
+                filter.insert(
+                    "$expr",
+                    doc! {"$and": [
+                        {"$gt": ["$late_mint_watch.claim.lease_until_ms", {"$toLong": "$$NOW"}]},
+                        {"$in": [{"$type": "$late_mint_watch.expires_at_ms"}, ["int", "long"]]},
+                        {"$lte": ["$late_mint_watch.expires_at_ms", now_ms]},
+                    ]},
+                );
                 set.insert("late_mint_watch.targets", encode_targets(&targets)?);
                 set.insert("late_mint_watch.status", "exhausted");
                 set.insert("late_mint_watch.exhausted_at_ms", now_ms);

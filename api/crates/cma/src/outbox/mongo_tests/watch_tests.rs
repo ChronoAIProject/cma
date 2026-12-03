@@ -23,7 +23,7 @@ use crate::{
     dependency_test_support::Peer,
     outbox::{
         credential::{deliver_with_schedule, CredentialSettlement, QuiescenceSchedule},
-        late_mint_patrol::attempt_watch,
+        late_mint_patrol::{attempt_watch, attempt_watch_with_tuning, PatrolTuning},
         worker::{CredentialEffects, Failure},
     },
     sandbox::OwnerTokenSource,
@@ -545,7 +545,7 @@ async fn d4_direct_mint_watch_lease_race_expiry_takeover_and_stale_completion_re
                 }],
                 "created_at_ms": now - 5_000,
                 "next_patrol_at_ms": now - 100,
-                "expires_at_ms": now + 60_000,
+                "expires_at_ms": now - 50,
                 "attempts": 0_i64,
             },
         })
@@ -663,6 +663,200 @@ async fn d4_direct_mint_watch_lease_race_expiry_takeover_and_stale_completion_re
             .get_str("status")
             .unwrap(),
         "exhausted"
+    );
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn d4_direct_mint_watch_outer_timeout_preserves_checkpointed_key_id_and_revokes_renamed_key_on_retry(
+) {
+    let fixture = Fixture::open().await;
+    let mut peer = Peer::start().await;
+    let issuer = Arc::new(KeyIssuer::new(
+        reqwest::Client::new(),
+        &peer.origin,
+        "fixture",
+    ));
+    let sandbox = "fixture-timeout-checkpoint-watch";
+    let owner = "fixture-owner";
+    let op_id = "fixture-retire-timeout-checkpoint";
+    let mint_op = "mint_00000000-0000-4000-8000-000000000401";
+    let late_key = "late-timeout-1";
+    let unrelated = "other-surviving-1";
+    let digest = "5".repeat(64);
+    let debt_key = DeterministicKeyTree::new(sandbox, op_id, 2)
+        .compensation_debt_key(CompensationDebtKind::CredentialRevoke);
+    let now = fixture.store.server_time_ms().await.unwrap();
+    let target = CredentialTarget::Mint {
+        mint_op_id: mint_op.into(),
+        provider_identity: issuer.provider_identity(),
+        request_digest: digest.clone(),
+    };
+    let target_doc = mongodb::bson::serialize_to_document(&target).unwrap();
+    fixture
+        .db
+        .collection::<Document>(OUTBOX_DEBTS)
+        .insert_one(doc! {
+            "_id": &debt_key, "debt_key": &debt_key,
+            "kind": CompensationDebtKind::CredentialRevoke.as_str(),
+            "resource_kind": "sandbox", "resource_id": sandbox,
+            "sandbox_id": sandbox, "owner_id": owner,
+            "op_id": op_id, "op_fence": 2_i64,
+            "shard_id": i32::from(sandbox_shard_id(sandbox)),
+            "status": "settled", "created_at_ms": now - 30_000,
+            "pending_activated_at_ms": now - 30_000,
+            "next_attempt_at_ms": now - 30_000, "attempts": 1_i64,
+            "payload": {"targets": [&target_doc]},
+            "settlement": {"at_ms": now - 5_000, "evidence_id": "fixture-empty-settle"},
+            "late_mint_watch": {
+                "status": "active",
+                "targets": [{
+                    "mint_op_id": mint_op,
+                    "provider_identity": issuer.provider_identity(),
+                    "request_digest": &digest,
+                    "status": "active",
+                    "observed_key_ids": [],
+                    "revoked_key_ids": [],
+                }],
+                "created_at_ms": now - 5_000,
+                "next_patrol_at_ms": now - 100,
+                "expires_at_ms": now + 60_000,
+                "attempts": 0_i64,
+            },
+        })
+        .await
+        .unwrap();
+
+    let buckets = [sandbox_shard_id(sandbox)];
+    let watch1 = wait_due_watch(&fixture.store, &buckets, now - 100).await;
+    assert!(watch1.targets[0].observed_key_ids.is_empty());
+
+    // Run patrol with a short outer timeout (350ms) inside the 30s claim lease
+    // so the outer timeout fires AFTER Mongo records the observed key ID checkpoint
+    // and BEFORE the 30s lease expires, driving finish_late_mint_watch(Reschedule).
+    let effects1 = direct_effects(&issuer);
+    let store1 = fixture.store.clone();
+    let p1 = tokio::spawn(async move {
+        attempt_watch_with_tuning(
+            &store1,
+            &effects1,
+            &watch1,
+            "fixture-timeout-worker-1",
+            &|| true,
+            now_ms,
+            PatrolTuning {
+                backoff_override_ms: Some(500),
+                effect_timeout: Duration::from_millis(350),
+            },
+        )
+        .await
+    });
+    let unrelated_json = json!({
+        "id": unrelated, "name": "cma:fixture:unrelated-timeout", "is_active": true,
+    });
+    let discovery_get = peer.next().await;
+    assert_eq!(discovery_get.method, Method::GET);
+    discovery_get.json(json!({
+        "keys": [
+            { "id": late_key, "name": format!("cma:fixture:{mint_op}"), "is_active": true },
+            &unrelated_json,
+        ]
+    }));
+
+    // Wait for DELETE to arrive, confirm MongoDB ALREADY persisted observed_key_ids,
+    // then hold the DELETE open without responding so the outer timeout fires!
+    let hung_del = peer.next().await;
+    assert_eq!(hung_del.method, Method::DELETE);
+    assert_eq!(hung_del.uri.path(), format!("/api/v1/api-keys/{late_key}"));
+    let checkpointed = fixture.row(&debt_key).await;
+    let t_before_timeout = checkpointed
+        .get_document("late_mint_watch")
+        .unwrap()
+        .get_array("targets")
+        .unwrap()[0]
+        .as_document()
+        .unwrap();
+    assert_eq!(
+        t_before_timeout.get_array("observed_key_ids").unwrap(),
+        &[Bson::String(late_key.into())]
+    );
+
+    // Outer timeout fires while 30s lease is still live -> finish_late_mint_watch
+    // applies Reschedule with targets: None, preserving the checkpointed ID!
+    assert_eq!(
+        p1.await.unwrap().unwrap(),
+        Some(WriteDisposition::Applied(OutboxStatus::Pending))
+    );
+    drop(hung_del);
+
+    let after_timeout = fixture.row(&debt_key).await;
+    let w_timeout = after_timeout.get_document("late_mint_watch").unwrap();
+    assert_eq!(w_timeout.get_str("status").unwrap(), "active");
+    assert_eq!(w_timeout.get_i64("attempts").unwrap(), 1);
+    assert_eq!(w_timeout.get_str("last_error").unwrap(), "unavailable");
+    assert!(!w_timeout.contains_key("claim"));
+    let t_after_timeout = w_timeout.get_array("targets").unwrap()[0]
+        .as_document()
+        .unwrap();
+    assert_eq!(
+        t_after_timeout.get_array("observed_key_ids").unwrap(),
+        &[Bson::String(late_key.into())],
+        "outer patrol timeout must NOT overwrite checkpointed observed_key_ids with stale discovery vector"
+    );
+    let retry_due = w_timeout.get_i64("next_patrol_at_ms").unwrap();
+
+    // Reopen fresh MongoDB client on the scheduled retry; the key is now RENAMED
+    // so name-based discovery returns nothing, yet the preserved exact ID drives cleanup!
+    let (_client2, store2) = reopen_store(fixture.db.name()).await;
+    let watch2 = wait_due_watch(&store2, &buckets, retry_due).await;
+    assert_eq!(
+        watch2.targets[0].observed_key_ids,
+        vec![late_key.to_owned()]
+    );
+    let effects2 = direct_effects(&issuer);
+    let store2_run = store2.clone();
+    let p2 = tokio::spawn(async move {
+        attempt_watch(
+            &store2_run,
+            &effects2,
+            &watch2,
+            "fixture-timeout-worker-2",
+            &|| true,
+            now_ms,
+            Some(500),
+        )
+        .await
+    });
+    let renamed_late_json = json!({
+        "id": late_key, "name": "renamed-after-outer-timeout", "is_active": true,
+    });
+    let retry_get = peer.next().await;
+    assert_eq!(retry_get.method, Method::GET);
+    retry_get.json(json!({ "keys": [&renamed_late_json, &unrelated_json] }));
+    let retry_del = peer.next().await;
+    assert_eq!(retry_del.method, Method::DELETE);
+    assert_eq!(retry_del.uri.path(), format!("/api/v1/api-keys/{late_key}"));
+    retry_del.respond(204, "");
+    for _ in 0..2 {
+        let confirm = peer.next().await;
+        assert_eq!(confirm.method, Method::GET);
+        confirm.json(json!({ "keys": [&unrelated_json] }));
+    }
+    assert_eq!(
+        p2.await.unwrap().unwrap(),
+        Some(WriteDisposition::Applied(OutboxStatus::Settled))
+    );
+    let closed = fixture.row(&debt_key).await;
+    let w_closed = closed.get_document("late_mint_watch").unwrap();
+    assert_eq!(w_closed.get_str("status").unwrap(), "revoked");
+    assert_eq!(
+        w_closed.get_array("revoked_keys").unwrap(),
+        &[Bson::String(late_key.into())]
+    );
+    assert_eq!(
+        peer.count_route("DELETE", &format!("/api/v1/api-keys/{unrelated}")),
+        0
     );
     fixture.db.drop().await.unwrap();
 }

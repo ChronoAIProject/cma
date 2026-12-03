@@ -76,14 +76,24 @@ impl LateMintWatchTargetState {
         if self.status != LateMintTargetStatus::Active && !self.observed_key_ids.is_empty() {
             return Err(WriterError::Invalid("closed target retains observed keys"));
         }
+        if self.status == LateMintTargetStatus::Revoked && self.revoked_key_ids.is_empty() {
+            return Err(WriterError::Invalid("revoked target missing key ids"));
+        }
+        if self.status == LateMintTargetStatus::Exhausted && !self.revoked_key_ids.is_empty() {
+            return Err(WriterError::Invalid(
+                "exhausted target retains revoked keys",
+            ));
+        }
         Ok(())
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        matches!(
-            self.status,
-            LateMintTargetStatus::Revoked | LateMintTargetStatus::Exhausted
-        ) && self.observed_key_ids.is_empty()
+        self.observed_key_ids.is_empty()
+            && match self.status {
+                LateMintTargetStatus::Active => false,
+                LateMintTargetStatus::Revoked => !self.revoked_key_ids.is_empty(),
+                LateMintTargetStatus::Exhausted => self.revoked_key_ids.is_empty(),
+            }
     }
 }
 
@@ -124,7 +134,10 @@ pub(crate) enum LateMintWatchOutcome {
         revoked_keys: Vec<String>,
     },
     Reschedule {
-        targets: Vec<LateMintWatchTargetState>,
+        /// `Some(targets)` replaces stored targets with the updated in-memory
+        /// state; `None` preserves any checkpointed targets already persisted
+        /// under the active claim (e.g. when the outer patrol timeout fires).
+        targets: Option<Vec<LateMintWatchTargetState>>,
         next_patrol_at_ms: i64,
         last_error: Option<AttemptError>,
     },
@@ -196,6 +209,86 @@ pub(super) fn decode_watch_targets(
         target.validate()?;
     }
     Ok(targets)
+}
+
+/// Fail-closed closure validator for physical account erasure: requires valid
+/// terminal status, absence of an active claim, closed targets, valid watch
+/// lifecycle timestamps (`expires_at_ms > created_at_ms`), and valid terminal
+/// evidence (`exhausted_at_ms >= expires_at_ms` for exhaustion; `revoked_at_ms`
+/// and matching non-empty `revoked_keys` for revocation, plus
+/// `revoked_at_ms >= expires_at_ms` if any sibling target closed exhausted).
+pub(super) fn validate_closed_watch(watch: &Document) -> bool {
+    if watch.contains_key("claim") {
+        return false;
+    }
+    let Ok(status) = string(watch, "status") else {
+        return false;
+    };
+    let (Ok(created_at_ms), Ok(expires_at_ms)) = (
+        integer(watch, "created_at_ms"),
+        integer(watch, "expires_at_ms"),
+    ) else {
+        return false;
+    };
+    if expires_at_ms <= created_at_ms {
+        return false;
+    }
+    let Ok(targets) = decode_watch_targets(watch) else {
+        return false;
+    };
+    if !targets.iter().all(LateMintWatchTargetState::is_closed) {
+        return false;
+    }
+    match status {
+        "exhausted" => {
+            if !targets
+                .iter()
+                .all(|t| t.status == LateMintTargetStatus::Exhausted)
+            {
+                return false;
+            }
+            integer(watch, "exhausted_at_ms")
+                .is_ok_and(|exhausted_at_ms| exhausted_at_ms >= expires_at_ms)
+        }
+        "revoked" => {
+            let Ok(revoked_at_ms) = integer(watch, "revoked_at_ms") else {
+                return false;
+            };
+            if revoked_at_ms < created_at_ms {
+                return false;
+            }
+            if targets
+                .iter()
+                .any(|t| t.status == LateMintTargetStatus::Exhausted)
+                && revoked_at_ms < expires_at_ms
+            {
+                return false;
+            }
+            let Ok(raw_keys) = watch.get_array("revoked_keys") else {
+                return false;
+            };
+            let mut stored_keys = Vec::with_capacity(raw_keys.len());
+            for item in raw_keys {
+                let Some(key) = item.as_str() else {
+                    return false;
+                };
+                if key.trim().is_empty() {
+                    return false;
+                }
+                stored_keys.push(key.to_owned());
+            }
+            stored_keys.sort();
+            stored_keys.dedup();
+            let mut expected_keys: Vec<String> = targets
+                .iter()
+                .flat_map(|t| t.revoked_key_ids.iter().cloned())
+                .collect();
+            expected_keys.sort();
+            expected_keys.dedup();
+            !expected_keys.is_empty() && stored_keys == expected_keys
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn encode_targets(targets: &[LateMintWatchTargetState]) -> Result<Bson, WriterError> {
