@@ -62,7 +62,15 @@ pub(super) async fn assert_uncovered_runtime_refuses_retirement(segmented: bool,
     let (adapter, _) = CodexAdapter::in_memory(deployment);
     let adapter = adapter.with_home_volumes(Arc::new(NonNativeHomes));
     let mut parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
+    // The retained binding selects the image before the deployment default.
+    parent
+        .runtime
+        .as_mut()
+        .unwrap()
+        .runtime_version
+        .clone_from(&image);
     let spec = crate::sandbox::sandbox_spec(&parent, "test").unwrap();
+    assert_eq!(spec.runtime_image.as_deref(), Some(image.as_str()));
     let original = adapter
         .provision_runtime(&RuntimeProvisionRequest::new(1, spec.clone()))
         .await
