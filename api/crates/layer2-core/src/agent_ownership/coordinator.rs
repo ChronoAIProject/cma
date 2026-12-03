@@ -265,18 +265,9 @@ impl OwnershipCoordinator {
         self.maintain_legacy().await
     }
 
-    async fn maintain_legacy(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        let _maintenance = self.maintenance.lock().await;
-        let result = self.maintain_inner().await;
-        if result.is_err() {
-            self.fail().await;
-        }
-        result
-    }
-
-    async fn maintain_inner(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
+    async fn maintain_inner(&self) -> Result<Option<Vec<Arc<Authority>>>, OwnershipError> {
         let Some(heartbeat) = self.refresh_membership().await? else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let heartbeat::RenewalHeartbeat {
             started,
@@ -337,7 +328,7 @@ impl OwnershipCoordinator {
                 OwnershipError::Stale,
             ));
         }
-        Ok(handoffs)
+        Ok(Some(handoffs))
     }
 
     pub(super) fn handoff_preferred_elsewhere(

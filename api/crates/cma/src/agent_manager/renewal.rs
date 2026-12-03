@@ -140,13 +140,21 @@ where
             if coordinator.is_draining() {
                 return Ok(());
             }
-            let candidates = coordinator
-                .maintain()
-                .await
-                .map_err(|error| RenewalFailure {
-                    phase: "ownership_maintenance",
-                    error,
-                })?;
+            let started = Instant::now();
+            let candidates =
+                match coordinator
+                    .maintain_legacy_confirmed()
+                    .await
+                    .map_err(|error| RenewalFailure {
+                        phase: "ownership_maintenance",
+                        error,
+                    })? {
+                    Some(candidates) => {
+                        confirmed(started);
+                        candidates
+                    }
+                    None => Vec::new(),
+                };
             latest.send_replace(candidates);
         }
     };

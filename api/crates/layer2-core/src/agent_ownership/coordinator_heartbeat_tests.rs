@@ -334,3 +334,91 @@ async fn non_transient_heartbeat_failures_do_not_report_a_transient_fatal_decisi
         assert!(output.decisions().is_empty());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
+    use crate::agent_ownership::MembershipUpdate;
+
+    async fn durable_member_expiry(fixture: &Fixture) -> i64 {
+        fixture
+            .store
+            .membership()
+            .await
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|member| member.instance_id == "renewal-member")
+            .unwrap()
+            .expires_at_ms
+    }
+
+    fn confirmed_view(updates: &tokio::sync::watch::Receiver<MembershipUpdate>) -> (u64, Instant) {
+        let MembershipUpdate::Confirmed(view) = updates.borrow().clone() else {
+            panic!("expected confirmed membership view");
+        };
+        (view.sequence, view.valid_until)
+    }
+
+    for mode in [7, 6, 1] {
+        let fixture = renewing_fixture().await;
+        assert!(!fixture.manager.contains_failures());
+        let t0 = Instant::now();
+        let original = fixture.leases().await;
+        assert_eq!(original.len(), 2);
+        let durable_expiry_t0 = durable_member_expiry(&fixture).await;
+        let local_deadline_t0 = *fixture.manager.member_deadline.lock().unwrap();
+        let mut updates = fixture.manager.subscribe_membership();
+        let (seq_t0, valid_until_t0) = confirmed_view(&updates);
+        updates.borrow_and_update();
+
+        tokio::time::sleep_until(t0 + TICK).await;
+        fixture.store.heartbeat_mode.store(mode, Ordering::SeqCst);
+        let outcome = if mode == 1 {
+            let mut pending = Box::pin(fixture.manager.maintain_legacy_confirmed());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(1_999), &mut pending)
+                    .await
+                    .is_err(),
+                "mode 1 must stay pending at t=4,999"
+            );
+            assert_eq!(Instant::now() - t0, Duration::from_millis(4_999));
+            tokio::time::advance(Duration::from_millis(1)).await;
+            let result = pending.await.unwrap();
+            assert_eq!(Instant::now() - t0, Duration::from_millis(5_000));
+            result
+        } else {
+            fixture.manager.maintain_legacy_confirmed().await.unwrap()
+        };
+        assert!(outcome.is_none());
+        assert!(!updates.has_changed().unwrap());
+        assert_eq!(confirmed_view(&updates), (seq_t0, valid_until_t0));
+        assert_eq!(
+            *fixture.manager.member_deadline.lock().unwrap(),
+            local_deadline_t0
+        );
+        assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fixture.leases().await, original);
+        assert_serving(&fixture);
+        let durable_expiry_after_skip = durable_member_expiry(&fixture).await;
+        if mode == 7 {
+            assert_eq!(durable_expiry_after_skip, durable_expiry_t0);
+        } else {
+            assert!(durable_expiry_after_skip > durable_expiry_t0);
+        }
+
+        tokio::time::sleep_until(t0 + Duration::from_millis(6_000)).await;
+        fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+        let confirmed = fixture.manager.maintain_legacy_confirmed().await.unwrap();
+        assert!(confirmed.is_some());
+        assert!(updates.has_changed().unwrap());
+        let (seq_after, valid_until_after) = confirmed_view(&updates);
+        assert!(seq_after > seq_t0);
+        assert!(valid_until_after > valid_until_t0);
+        assert!(*fixture.manager.member_deadline.lock().unwrap() > local_deadline_t0);
+        assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 2);
+        for (before, after) in original.iter().zip(fixture.leases().await) {
+            assert_eq!(after.token, before.token);
+            assert!(after.expires_at_ms > before.expires_at_ms);
+        }
+    }
+}

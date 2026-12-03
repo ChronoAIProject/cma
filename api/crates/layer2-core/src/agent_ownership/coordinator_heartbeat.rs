@@ -10,6 +10,25 @@ pub(super) struct RenewalHeartbeat {
 }
 
 impl OwnershipCoordinator {
+    /// Run one legacy maintenance tick, distinguishing a confirmed renewal
+    /// (`Ok(Some(hints))`) from a skipped heartbeat tick (`Ok(None)`).
+    pub async fn maintain_legacy_confirmed(
+        &self,
+    ) -> Result<Option<Vec<Arc<Authority>>>, OwnershipError> {
+        let _maintenance = self.maintenance.lock().await;
+        let result = self.maintain_inner().await;
+        if result.is_err() {
+            self.fail().await;
+        }
+        result
+    }
+
+    pub(super) async fn maintain_legacy(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
+        self.maintain_legacy_confirmed()
+            .await
+            .map(Option::unwrap_or_default)
+    }
+
     pub(super) async fn refresh_membership(
         &self,
     ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {

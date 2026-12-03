@@ -177,6 +177,41 @@ impl Dependency {
         let state = self.0.observation.lock().unwrap();
         state.startup_io_failure && !*self.0.fatal.borrow()
     }
+
+    #[cfg(test)]
+    pub(crate) fn track_for_test(&self, manager: &Arc<crate::agent_manager::AgentManager>) {
+        self.track(manager);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn available_for_test(&self) -> bool {
+        self.available()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lost_since_for_test(&self) -> Option<Instant> {
+        self.lost_since()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_scope_for_test<R>(&self, f: impl FnOnce() -> R) -> R {
+        OBSERVE.sync_scope(self.clone(), f)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_generation_for_test(
+        &self,
+        app: axum::Router,
+        manager: Arc<crate::agent_manager::AgentManager>,
+    ) -> axum::Router {
+        let gate = super::gate::Gate::new();
+        let generation = super::gate::Generation::new(app, Some(manager), None, Some(self.clone()));
+        assert!(
+            gate.publish(generation),
+            "generation must be available at publication"
+        );
+        gate.router()
+    }
 }
 
 pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String> {
