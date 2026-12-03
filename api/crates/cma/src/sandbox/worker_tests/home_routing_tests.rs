@@ -28,38 +28,18 @@ impl RuntimeRoutingStore for Routes {
 struct Routed {
     local: Arc<Homes>,
     remote: Arc<Homes>,
-    routes: Arc<Routes>,
     native: InMemoryHostedBackend,
     native_deletes: Arc<AtomicUsize>,
 }
 impl Routed {
-    fn new(harness: &Harness) -> Self {
-        Self::with_authority(harness, harness.store.clone())
-    }
-
     fn with_authority(harness: &Harness, authority: Arc<dyn SandboxStore>) -> Self {
         Self {
             local: Homes::for_authority(authority.clone(), harness.backend.clone(), "local"),
             remote: Homes::for_authority(authority, harness.backend.clone(), "remote"),
-            routes: Default::default(),
             native: Default::default(),
             native_deletes: Default::default(),
         }
     }
-    fn worker(&self, harness: &Harness, native_default: bool, seed: &str) -> Arc<SandboxWorker> {
-        worker_with_adapter(
-            harness,
-            self.adapter(
-                harness,
-                native_default,
-                seed,
-                self.routes.clone(),
-                CodexSandboxSpec::default(),
-            ),
-            "routed-worker",
-        )
-    }
-
     fn adapter(
         &self,
         harness: &Harness,

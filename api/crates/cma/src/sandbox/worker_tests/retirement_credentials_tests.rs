@@ -1294,29 +1294,3 @@ async fn missing_owner_credential_without_issuance_scope_stays_parked_for_operat
     assert!(f.revoke_calls().is_empty());
     f.finish().await;
 }
-
-async fn park_for_owner_reauthorization(h: &Harness, issued_scope_known: bool) -> Sandbox {
-    let created = h.create().await;
-    let now = start_time(&created);
-    let active = h.drive_active(&created.id, now).await;
-    *h.credentials.retirement_issued_authority.lock().unwrap() =
-        issued_scope_known.then_some(RetirementAuthorityVersion {
-            grant: [1; 16],
-            scope: [3; 32],
-            granted_at_ms: 1,
-            token_generation: None,
-        });
-    h.credentials
-        .require_retirement_authority
-        .store(true, Ordering::SeqCst);
-    h.service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
-    h.run(&active.id, now).await;
-    for _ in 0..=layer2_core::sandbox::work_retry::WORK_RETRY_EXTERNAL_BUDGET {
-        let row = h.stored(&active.id).await;
-        h.run(&active.id, stamp_time(&row.work.ready_at)).await;
-    }
-    h.stored(&active.id).await
-}
