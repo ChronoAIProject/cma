@@ -24,22 +24,6 @@ fn fresh_adapter(harness: &Harness, image: Option<&str>) -> Arc<dyn SandboxAdapt
     Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec))
 }
 
-pub(super) async fn active_with_exact_image(harness: &Harness) -> (Sandbox, SystemTime) {
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let mut active = harness.drive_active(&created.id, now).await;
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().runtime_version =
-        CodexSandboxSpec::default().deployment.image.uri;
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    (active, now)
-}
-
 struct PendingCreate {
     ctx: crate::sandbox::worker::fenced_timeout::OperationContext,
     sandbox: Sandbox,

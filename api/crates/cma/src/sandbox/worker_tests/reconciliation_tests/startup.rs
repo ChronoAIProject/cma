@@ -84,8 +84,6 @@ mod fixture {
     }
 }
 
-use fixture::fixture;
-
 async fn wait_for_count<T>(
     startup: &mut std::pin::Pin<&mut impl std::future::Future<Output = T>>,
     counter: &AtomicUsize,

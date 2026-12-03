@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_manager::relay::tests::{acquire, cluster, Instance};
+use crate::agent_manager::relay::tests::{acquire, cluster};
 use crate::sandbox::worker_tests::owned_reopen_tests::workers_with_renewal;
 use layer2_core::sandbox::store::SandboxStore;
 
@@ -90,15 +90,6 @@ async fn ready_on_wall_clock(fixture: &Fixture, mut reopening: Sandbox) -> (Sand
         .await
         .unwrap();
     (reopening, now)
-}
-
-async fn maintain_ownership(instances: &[Instance]) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        for instance in instances {
-            instance.coordinator.maintain().await.unwrap();
-        }
-    }
 }
 
 #[tokio::test]

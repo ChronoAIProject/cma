@@ -145,20 +145,6 @@ impl Harness {
         }
     }
 
-    pub(super) fn worker_with(
-        &self,
-        holder: &str,
-        credentials: Arc<dyn SandboxCredentialController>,
-        lease_duration: Duration,
-    ) -> Arc<SandboxWorker> {
-        self.worker_with_policy_source(
-            holder,
-            credentials,
-            lease_duration,
-            Arc::new(self.policy.clone()),
-        )
-    }
-
     pub(super) fn worker_with_policy_source(
         &self,
         holder: &str,

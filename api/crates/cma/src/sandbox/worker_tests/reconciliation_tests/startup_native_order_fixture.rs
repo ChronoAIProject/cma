@@ -6,38 +6,6 @@ struct NativeStartup<S = store::Store> {
     original: Sandbox,
     now: SystemTime,
 }
-impl NativeStartup {
-    async fn with_fs_group_policy(
-        record_boot: bool,
-        refuse_status: bool,
-        policy: Option<NativeFsGroupChangePolicy>,
-    ) -> Self {
-        Self::with_default_image(record_boot, refuse_status, policy, None).await
-    }
-
-    async fn with_default_image(
-        record_boot: bool,
-        refuse_status: bool,
-        policy: Option<NativeFsGroupChangePolicy>,
-        released_image: Option<String>,
-    ) -> Self {
-        let (original, active, now) = active_fixture().await;
-        Self::prepare(
-            (active, now, original.harness.policy),
-            record_boot,
-            refuse_status,
-            policy,
-            released_image,
-            async |native, control| store::Store {
-                inner: InMemorySandboxStore::default(),
-                control,
-                native,
-            },
-        )
-        .await
-    }
-}
-
 impl<S: SandboxStore + ReconciliationStore + 'static> NativeStartup<S> {
     async fn prepare(
         seed: (Sandbox, SystemTime, SandboxPolicy),
