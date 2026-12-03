@@ -91,6 +91,7 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
       : route.fulfill({ json: { items: [], next_cursor: null } });
   });
   await page.setViewportSize({ width: 1600, height: 900 });
+  await page.clock.install();
   await page.goto('/event-gateway');
   const announcer = page.locator('[data-live-announcer]');
   const polite = announcer.locator('[aria-live="polite"]');
@@ -99,19 +100,46 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
   const failure = page.getByRole('alert').getByText(message, { exact: true });
   const empty = polite.getByText('No channels yet.', { exact: true });
   await expect(failure).toHaveCount(1);
-  async function retryWith(outcome: boolean, result: typeof failure) {
+  await expect(empty).toHaveCount(0);
+  // React Aria expires announcements independently of the request. Observe additions
+  // for this document so an expired message cannot mask or mimic a new announcement.
+  const emptyAnnouncements = await page.evaluateHandle(() => {
+    const observed = { count: 0 };
+    new MutationObserver((mutations) => {
+      for (const { target, addedNodes } of mutations) {
+        if (
+          target instanceof Element &&
+          target.matches('[data-live-announcer] [aria-live="polite"]')
+        ) {
+          for (const node of addedNodes) {
+            if (node.textContent === 'No channels yet.') observed.count++;
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    return observed;
+  });
+  const emptyCount = () => emptyAnnouncements.evaluate(({ count }) => count);
+  async function retryWith(outcome: 'error' | 'empty') {
     let release!: () => void;
     pending = new Promise<void>((resolve) => {
       release = resolve;
     });
-    failed = outcome;
-    const previous = await result.count();
-    const priorError = outcome ? await result.elementHandle() : null;
+    failed = outcome === 'error';
+    const priorError = failed ? await failure.elementHandle() : null;
     const before = reads;
-    await refresh.press('Enter');
     try {
+      await refresh.press('Enter');
       await expect.poll(() => reads).toBe(before + 1);
-      await expect(result).toHaveCount(previous);
+      await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+      if (outcome === 'empty') {
+        // The previous polite announcement can expire while this request is still held.
+        await page.clock.fastForward(7_500);
+        await expect(empty).toHaveCount(0);
+        expect(await emptyCount()).toBe(1);
+      } else {
+        await expect(failure).toHaveCount(1);
+      }
       await expect(refresh).toBeFocused();
     } finally {
       release();
@@ -120,19 +148,21 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
     await expect(refresh).toBeFocused();
     if (priorError) {
       await expect.poll(() => priorError.evaluate((node) => node.isConnected)).toBe(false);
-      await expect(result).toHaveCount(1);
+      await expect(failure).toHaveCount(1);
       await priorError.dispose();
     } else {
-      await expect(result).toHaveCount(previous + 1);
+      await expect(empty).toHaveCount(1);
+      expect(await emptyCount()).toBe(2);
     }
   }
-  await retryWith(true, failure);
+  await retryWith('error');
   failed = false;
   await refresh.press('Enter');
   await expect(empty).toHaveCount(1);
+  expect(await emptyCount()).toBe(1);
   await expect(failure).toHaveCount(0);
   await expect(announcer.getByText(message, { exact: true })).toHaveCount(0);
-  await retryWith(false, empty);
+  await retryWith('empty');
   await expect(channels.getByText(message, { exact: true })).toHaveCount(0);
   await page.addScriptTag({ content: axe.source });
   const violations = await page.evaluate(async () => {
