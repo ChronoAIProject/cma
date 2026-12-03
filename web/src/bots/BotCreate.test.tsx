@@ -1,12 +1,11 @@
 import { renderWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { creationClient } from '../test/creation';
-import { chooseOption } from '../test/select';
 import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
 import { bot, botClient } from './fixtures.test-support';
@@ -31,6 +30,23 @@ function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavi
 }
 
 type BotCreateNavigate = ComponentProps<typeof BotCreate>['onNavigate'];
+
+function creationForm(container: HTMLElement) {
+  const form = container.querySelector('form');
+  if (form === null) throw new Error('Consumer creation form is missing');
+  return within(form);
+}
+
+async function chooseOption(
+  user: UserEvent,
+  form: ReturnType<typeof within>,
+  label: string,
+  option: string,
+) {
+  await user.click(form.getByRole('button', { name: label }));
+  const list = within(await screen.findByRole('listbox', { name: label }));
+  await user.click(list.getByRole('option', { name: option }));
+}
 
 function reloadWarns() {
   const event = new Event('beforeunload', { cancelable: true });
@@ -63,18 +79,19 @@ it('announces a manual connection refresh and settles on the first result', asyn
     .mockResolvedValueOnce(ready)
     .mockImplementationOnce(() => failed.promise)
     .mockImplementationOnce(() => recovered.promise);
-  const user = userEvent.setup();
-  render(<Form client={botClient({ connections })} navigate={vi.fn()} />, {
+  const user = userEvent.setup({ delay: null });
+  const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />, {
     queryClient: createQueryClient(),
   });
-  await user.type(screen.getByLabelText('Consumer name'), 'Research bot');
-  await chooseOption(user, 'Event Gateway connection', 'Research channel');
-  const refresh = screen.getByRole('button', { name: 'Refresh Event Gateway connections' });
-  const next = screen.getByRole('button', { name: 'Continue' });
+  const form = creationForm(view.container);
+  await user.type(form.getByLabelText('Consumer name'), 'Research bot');
+  await chooseOption(user, form, 'Event Gateway connection', 'Research channel');
+  const refresh = form.getByRole('button', { name: 'Refresh Event Gateway connections' });
+  const next = form.getByRole('button', { name: 'Continue' });
   expect(next).toBeEnabled();
 
   await user.click(refresh);
-  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(await form.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
   expect(next).toBeDisabled();
   expect(refresh).toHaveFocus();
   await user.keyboard('{Enter}');
@@ -82,18 +99,18 @@ it('announces a manual connection refresh and settles on the first result', asyn
   await act(async () =>
     failed.reject(new ApiError(503, 'Connection list unavailable. Try again.')),
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent(
+  expect(await form.findByRole('alert')).toHaveTextContent(
     'Connection list unavailable. Try again.',
   );
   expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
   expect(next).toBeDisabled();
 
   await user.keyboard('{Enter}');
-  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(await form.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await act(async () => recovered.resolve(ready));
-  expect(await screen.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(
+  expect(await form.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
+  expect(form.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(
     'Research channel',
   );
   expect(next).toBeEnabled();
@@ -101,49 +118,52 @@ it('announces a manual connection refresh and settles on the first result', asyn
   expect(connections).toHaveBeenCalledTimes(3);
 });
 
-async function fill() {
-  const user = userEvent.setup();
-  await screen.findByRole('button', { name: 'Event Gateway connection' });
-  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-  await user.type(screen.getByLabelText('Consumer name'), 'Research bot');
-  await chooseOption(user, 'Event Gateway connection', 'Research channel');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await screen.findByRole('heading', { name: 'Configure the Agent inline' });
+async function fill(form: ReturnType<typeof within>) {
+  const user = userEvent.setup({ delay: null });
+  await form.findByRole('button', { name: 'Event Gateway connection' });
+  expect(form.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await user.type(form.getByLabelText('Consumer name'), 'Research bot');
+  await chooseOption(user, form, 'Event Gateway connection', 'Research channel');
+  await user.click(form.getByRole('button', { name: 'Continue' }));
+  await form.findByRole('heading', { name: 'Configure the Agent inline' });
   await user.type(
-    screen.getByLabelText('GitHub repository workspace (optional)'),
+    form.getByLabelText('GitHub repository workspace (optional)'),
     'https://github.com/example/project',
   );
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await chooseOption(user, 'Admission policy', 'Selected senders in private chats');
-  await user.type(screen.getByLabelText('Sender IDs'), '111,111');
-  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-  await user.clear(screen.getByLabelText('Sender IDs'));
-  await user.type(screen.getByLabelText('Sender IDs'), '111,222');
-  await user.clear(screen.getByLabelText('Acknowledgement delay (seconds)'));
-  await user.type(screen.getByLabelText('Acknowledgement delay (seconds)'), '1.001');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(form.getByRole('button', { name: 'Continue' }));
+  await chooseOption(user, form, 'Admission policy', 'Selected senders in private chats');
+  const senders = form.getByLabelText('Sender IDs');
+  await user.type(senders, '111,111');
+  expect(form.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await user.clear(senders);
+  await user.type(senders, '111,222');
+  const acknowledgementDelay = form.getByLabelText('Acknowledgement delay (seconds)');
+  await user.clear(acknowledgementDelay);
+  await user.type(acknowledgementDelay, '1.001');
+  await user.click(form.getByRole('button', { name: 'Continue' }));
   return user;
 }
 
 it('guards dirty Consumer edits when navigating or reloading without persisting the draft', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const create = vi.fn();
   const navigate = vi.fn();
-  render(
+  const view = render(
     <Form
       client={botClient({ create })}
       navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
     />,
   );
+  const form = creationForm(view.container);
   expect(reloadWarns()).toBe(false);
 
-  await user.type(screen.getByLabelText('Consumer name'), 'Unsaved name');
+  await user.type(form.getByLabelText('Consumer name'), 'Unsaved name');
   expect(reloadWarns()).toBe(true);
   await user.click(screen.getByRole('link', { name: 'Consumers' }));
   expect(navigate).not.toHaveBeenCalled();
   const prompt = () => within(screen.getByRole('dialog', { name: 'Leave without saving?' }));
   await user.click(prompt().getByRole('button', { name: 'Stay' }));
-  expect(screen.getByLabelText('Consumer name')).toHaveValue('Unsaved name');
+  expect(form.getByLabelText('Consumer name')).toHaveValue('Unsaved name');
 
   await user.click(screen.getByRole('link', { name: 'Consumers' }));
   await user.click(prompt().getByRole('button', { name: 'Leave without saving' }));
@@ -162,28 +182,30 @@ it('requires all choices and preserves the exact inline create request after an 
   const navigateFromForm: BotCreateNavigate = (route) =>
     requestNavigation({ url: routePath(route), state: null }, () => navigate(route));
   const view = render(<Form client={client} navigate={navigateFromForm} />);
-  const user = await fill();
-  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
-  await screen.findByRole('button', { name: 'Recover creation' });
+  let form = creationForm(view.container);
+  const user = await fill(form);
+  await user.click(form.getByRole('button', { name: 'Create consumer' }));
+  await form.findByRole('button', { name: 'Recover creation' });
   expect(reloadWarns()).toBe(true);
   await user.click(screen.getByRole('link', { name: 'Consumers' }));
   const prompt = () =>
     within(screen.getByRole('dialog', { name: 'Leave with creation unconfirmed?' }));
   expect(navigate).not.toHaveBeenCalled();
   await user.click(prompt().getByRole('button', { name: 'Stay' }));
-  expect(screen.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
+  expect(form.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
   await user.click(screen.getByRole('link', { name: 'Consumers' }));
   await user.click(prompt().getByRole('button', { name: 'Leave' }));
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'bots' });
 
   view.unmount();
-  render(<Form client={client} navigate={navigateFromForm} />);
+  const recoveredView = render(<Form client={client} navigate={navigateFromForm} />);
+  form = creationForm(recoveredView.container);
   expect(reloadWarns()).toBe(true);
   expect(create).toHaveBeenCalledTimes(1);
   expect(
-    screen.getByText('https://github.com/example/project', { selector: 'dd' }),
+    form.getByText('https://github.com/example/project', { selector: 'dd' }),
   ).toBeInTheDocument();
-  await user.click(await screen.findByRole('button', { name: 'Recover creation' }));
+  await user.click(await form.findByRole('button', { name: 'Recover creation' }));
   expect(create).toHaveBeenCalledTimes(2);
   expect(create.mock.calls[0]?.[0]).toEqual(create.mock.calls[1]?.[0]);
   expect(create.mock.calls[0]?.[0].connection_ref).toBe('connection-fixture');
@@ -210,7 +232,7 @@ it('requires all choices and preserves the exact inline create request after an 
 });
 
 it('shows the public problem detail and permits correction after an explicit refusal', async () => {
-  render(
+  const view = render(
     <Form
       client={botClient({
         create: vi
@@ -222,25 +244,27 @@ it('shows the public problem detail and permits correction after an explicit ref
       navigate={vi.fn()}
     />,
   );
-  const user = await fill();
-  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
-  await screen.findByText('This Event Gateway connection already has a route.');
-  expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+  const form = creationForm(view.container);
+  const user = await fill(form);
+  await user.click(form.getByRole('button', { name: 'Create consumer' }));
+  await form.findByText('This Event Gateway connection already has a route.');
+  expect(form.getByRole('button', { name: 'Back' })).toBeEnabled();
 });
 
 it('uses the UTF-8 name limit and accepts Enter once the current connection is valid', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const create = vi.fn();
   const client = botClient({ create });
-  render(<Form client={client} navigate={vi.fn()} />);
-  const name = screen.getByLabelText('Consumer name');
+  const view = render(<Form client={client} navigate={vi.fn()} />);
+  const form = creationForm(view.container);
+  const name = form.getByLabelText('Consumer name');
   await user.type(name, '猫'.repeat(27));
-  await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  await chooseOption(user, form, 'Event Gateway connection', 'Research channel');
   expect(name).toHaveAccessibleDescription(/80 bytes/);
-  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  expect(form.getByRole('button', { name: 'Continue' })).toBeDisabled();
   await user.clear(name);
   await user.type(name, `${'猫'.repeat(26)}AB{Enter}`);
-  await screen.findByRole('heading', { name: 'Configure the Agent inline' });
+  await form.findByRole('heading', { name: 'Configure the Agent inline' });
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -249,15 +273,16 @@ it('creates a default-image consumer without contacting the catalog', async () =
   vi.stubGlobal('fetch', fetcher);
   const create = vi.fn().mockResolvedValue(bot);
   const navigate = vi.fn();
-  render(
+  const view = render(
     <Form
       client={botClient({ create })}
       navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
     />,
   );
-  const user = await fill();
+  const form = creationForm(view.container);
+  const user = await fill(form);
   expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
+  await user.click(form.getByRole('button', { name: 'Create consumer' }));
   expect(create.mock.calls[0]?.[0]).not.toHaveProperty('image');
   expect(fetcher).not.toHaveBeenCalled();
   expect(navigate).toHaveBeenCalledOnce();
@@ -267,29 +292,30 @@ it('creates a default-image consumer without contacting the catalog', async () =
 it('submits image-free inline Agent setup without any profile authoring choice', async () => {
   const create = vi.fn().mockResolvedValue(bot);
   const client = botClient({ create });
-  const user = userEvent.setup();
-  render(<Form client={client} navigate={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Event Gateway connection' });
-  await user.type(screen.getByLabelText('Consumer name'), 'Inline worker');
-  await chooseOption(user, 'Event Gateway connection', 'Research channel');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await user.type(screen.getByLabelText('Model'), 'gpt-5');
-  await chooseOptionValue(user, screen.getByRole('button', { name: 'Reasoning effort' }), 'high');
+  const user = userEvent.setup({ delay: null });
+  const view = render(<Form client={client} navigate={vi.fn()} />);
+  const form = creationForm(view.container);
+  await form.findByRole('button', { name: 'Event Gateway connection' });
+  await user.type(form.getByLabelText('Consumer name'), 'Inline worker');
+  await chooseOption(user, form, 'Event Gateway connection', 'Research channel');
+  await user.click(form.getByRole('button', { name: 'Continue' }));
+  await user.type(form.getByLabelText('Model'), 'gpt-5');
+  await chooseOptionValue(user, form.getByRole('button', { name: 'Reasoning effort' }), 'high');
   await chooseOptionValue(
     user,
-    screen.getByRole('button', { name: 'Permission level' }),
+    form.getByRole('button', { name: 'Permission level' }),
     'autonomous',
   );
-  await user.type(screen.getByLabelText('System prompt'), 'Respond with concise updates.');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await chooseOption(user, 'Admission policy', 'Private chats only');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(screen.getByText('Agent setup', { selector: 'dt' })).toBeInTheDocument();
-  expect(screen.getByText('Sandbox', { selector: 'dt' })).toBeInTheDocument();
-  expect(screen.getByText('Workspace', { selector: 'dt' })).toBeInTheDocument();
+  await user.type(form.getByLabelText('System prompt'), 'Respond with concise updates.');
+  await user.click(form.getByRole('button', { name: 'Continue' }));
+  await chooseOption(user, form, 'Admission policy', 'Private chats only');
+  await user.click(form.getByRole('button', { name: 'Continue' }));
+  expect(form.getByText('Agent setup', { selector: 'dt' })).toBeInTheDocument();
+  expect(form.getByText('Sandbox', { selector: 'dt' })).toBeInTheDocument();
+  expect(form.getByText('Workspace', { selector: 'dt' })).toBeInTheDocument();
   expect(screen.queryByText(/profile/i, { selector: 'dt' })).not.toBeInTheDocument();
   expect(screen.queryByText(/materialize|private runtime revisions/i)).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
+  await user.click(form.getByRole('button', { name: 'Create consumer' }));
   expect(create.mock.calls[0]?.[0]).toMatchObject({
     connection_ref: 'connection-fixture',
     agent: {
@@ -325,7 +351,7 @@ it.each([false, true])(
       },
     };
     const create = vi.fn().mockResolvedValue(bot);
-    render(
+    const view = render(
       <BotCreate
         viewer="owner"
         client={botClient({ create })}
@@ -335,20 +361,21 @@ it.each([false, true])(
         onNavigate={vi.fn()}
       />,
     );
+    const form = creationForm(view.container);
     expect(
-      screen.getByText(
-        eventWorker ? 'Historical Event Worker Profile' : 'Historical Agent Profile',
-      ),
+      form.getByText(eventWorker ? 'Historical Event Worker Profile' : 'Historical Agent Profile'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(eventWorker ? 'Legacy worker · Version 5' : 'Legacy Agent · Version 2'),
+      form.getByText(eventWorker ? 'Legacy worker · Version 5' : 'Legacy Agent · Version 2'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Historical Sandbox Profile')).toBeInTheDocument();
-    expect(screen.getByText('Legacy Sandbox · Version 3')).toBeInTheDocument();
-    expect(screen.getByText('Historical Workspace Profile')).toBeInTheDocument();
-    expect(screen.getByText('Legacy Workspace · Version 4')).toBeInTheDocument();
+    expect(form.getByText('Historical Sandbox Profile')).toBeInTheDocument();
+    expect(form.getByText('Legacy Sandbox · Version 3')).toBeInTheDocument();
+    expect(form.getByText('Historical Workspace Profile')).toBeInTheDocument();
+    expect(form.getByText('Legacy Workspace · Version 4')).toBeInTheDocument();
     expect(screen.queryByText('Created from inline Agent setup')).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Recover creation' }));
+    await userEvent
+      .setup({ delay: null })
+      .click(form.getByRole('button', { name: 'Recover creation' }));
     expect(create).toHaveBeenCalledWith(
       intent.body,
       expect.objectContaining({ idempotencyKey: intent.key }),
