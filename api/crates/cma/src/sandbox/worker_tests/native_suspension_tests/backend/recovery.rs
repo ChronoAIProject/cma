@@ -1,10 +1,21 @@
 use super::*;
 impl NativeBackend {
     pub async fn lose_process(&self) {
+        self.remove_process(false).await;
+    }
+
+    pub async fn lose_process_and_report_suspended(&self) {
+        self.remove_process(true).await;
+    }
+
+    async fn remove_process(&self, report_suspended: bool) {
         let mut rows = self.row.lock().await;
         let row = rows.as_mut().unwrap();
         let pod = row.pod.take().expect("original process must exist");
         self.inner.teardown(&pod).await.unwrap();
+        if report_suspended {
+            row.observation.lifecycle.state = "suspended".into();
+        }
     }
 
     pub async fn lose_object(&self) {

@@ -13,6 +13,7 @@ pub(super) struct StatusTransport {
     state: Arc<Mutex<api::ApiState>>,
     pub entered: tokio::sync::Notify,
     stall: AtomicBool,
+    suspend_detach: AtomicBool,
     pub fired: AtomicBool,
     pub responses: AtomicUsize,
     pub fault: Mutex<Option<Fault>>,
@@ -24,11 +25,16 @@ impl StatusTransport {
             state,
             entered: Default::default(),
             stall: AtomicBool::new(true),
+            suspend_detach: AtomicBool::new(false),
             fired: AtomicBool::new(false),
             responses: AtomicUsize::new(0),
             fault: Mutex::new(None),
         }
     }
+    pub(super) fn allow_suspend_detach(&self) {
+        self.suspend_detach.store(true, Ordering::SeqCst);
+    }
+
     fn boundary(&self, after: bool) {
         let fault = self.fault.lock().unwrap();
         if let Some((point, path, pointer, value)) = fault.as_ref() {
@@ -97,7 +103,19 @@ impl HostedControlTransport for StatusTransport {
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
         panic!("reconciliation must not issue runtime mutations")
     }
-    async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        panic!("native retirement must use recorded allocation cleanup")
+    async fn retire(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        assert!(
+            self.suspend_detach.swap(false, Ordering::SeqCst),
+            "native retirement must use recorded allocation cleanup"
+        );
+        let state = self.state.lock().unwrap();
+        let member = &state.rows[api::MEMBER];
+        let uid = member["metadata"]["uid"].as_str().unwrap();
+        let name = member["metadata"]["name"].as_str().unwrap();
+        assert_eq!(handle.0, format!("agent-sandbox:{name}:{uid}"));
+        assert_eq!(member["spec"]["operatingMode"], "Suspended");
+        assert!(!state.rows.contains_key(api::POD));
+        assert!(state.rows.contains_key(api::VOLUME));
+        Ok(())
     }
 }
