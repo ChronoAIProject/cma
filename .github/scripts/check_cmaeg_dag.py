@@ -41,11 +41,16 @@ ALLOW["cmaeg"] = set(ALLOW) | {  # T5: composition and shared technical librarie
     "cma-effective-config", "cma-runtime-policy", "cma-allocator-qualification",
 }
 FORBIDDEN = {
+    "cmaeg-core": {"axum", "mongodb", "reqwest"},
     "cmaeg-engine": {"axum", "mongodb", "reqwest", "tokio-tungstenite", "seccompiler"},
-    "cmaeg-storage": {"axum"},
+    "cmaeg-storage": {"axum", "reqwest"},
     "cmaeg-github": {"axum"},
     "cmaeg-execution": {"axum"},
     "cmaeg-console": {"utoipa", "meteroid-utoipa", "utoipa-axum", "meteroid-utoipa-axum"},
+}
+FORBIDDEN_PREFIXES = {
+    "cmaeg-core": ("utoipa", "meteroid-utoipa-"),
+    "cmaeg-storage": ("utoipa", "meteroid-utoipa"),
 }
 # Cargo also accepts these legacy spellings; they must not bypass the gate.
 DEPENDENCY_SECTIONS = (
@@ -213,7 +218,8 @@ def check_repository(root):
             internal = dependency in members or local is not None or is_cmaeg(dependency)
             if internal and dependency not in ALLOW.get(name, set()):
                 errors.append(f"{context}: dependency is not allowed by the tier rule")
-            if canonical_name(dependency) in FORBIDDEN.get(name, set()):
+            if (dependency in FORBIDDEN.get(name, set())
+                    or dependency.startswith(FORBIDDEN_PREFIXES.get(name, ()))):
                 errors.append(f"{context}: forbidden third-party dependency")
     errors.extend(find_cycles(graph, gateway))
     return sorted(gateway), errors

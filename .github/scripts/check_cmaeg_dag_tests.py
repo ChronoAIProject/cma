@@ -18,6 +18,8 @@ SECTIONS = (
     'target.\'cfg(target_os = "linux")\'.build-dependencies',
     "target.wasm32-unknown-unknown.dev-dependencies",
     "build_dependencies", "dev_dependencies",
+    'target.\'cfg(target_os = "linux")\'.build_dependencies',
+    "target.wasm32-unknown-unknown.dev_dependencies",
 )
 
 
@@ -175,20 +177,42 @@ class DagTests(unittest.TestCase):
 
     def test_third_party_bans_in_every_section(self):
         for source, targets in {
+            "cmaeg-core": ["axum", "mongodb", "reqwest", "utoipa", "utoipa-swagger-ui",
+                           "utoipa-axum", "utoipa-rapidoc", "utoipa-future-addon", "utoipagen"],
             "cmaeg-engine": ["mongodb", "axum", "reqwest", "tokio-tungstenite", "seccompiler"],
-            "cmaeg-storage": ["axum"],
+            "cmaeg-storage": ["axum", "reqwest", "utoipa", "utoipa-swagger-ui",
+                              "utoipa-axum", "utoipa-redoc", "utoipa-future-addon", "utoipagen"],
             "cmaeg-github": ["axum"],
             "cmaeg-execution": ["axum"],
             "cmaeg-console": ["utoipa", "meteroid-utoipa", "utoipa-axum", "meteroid-utoipa-axum"],
         }.items():
             for target in targets:
                 for section in SECTIONS:
-                    with self.subTest(source=source, target=target, section=section):
-                        self.crate(source, f'[{section}]\n{target} = "1"')
-                        self.check(f"{source} -> {target}: forbidden third-party dependency")
+                    for alias in (target, "renamed"):
+                        spec = '"1"' if alias == target else f'{{ package = "{target}", version = "1" }}'
+                        for inherited in (False, True):
+                            with self.subTest(source=source, target=target, section=section,
+                                              alias=alias, inherited=inherited):
+                                self.members.clear()
+                                if inherited:
+                                    body = f'[{section}]\n{alias}.workspace = true'
+                                    extra = f'[workspace.dependencies]\n{alias} = {spec}'
+                                else:
+                                    body = f'[{section}]\n{alias} = {spec}'
+                                    extra = ""
+                                self.crate(source, body)
+                                self.workspace(extra)
+                                _, errors = dag.check_repository(self.root)
+                                normalized_section = section.replace("'", "")
+                                context = f"crates/{source}/Cargo.toml [{normalized_section}] {source} -> {target}"
+                                if alias != target:
+                                    context += f" (alias {alias})"
+                                self.assertEqual(errors, [f"{context}: forbidden third-party dependency"])
 
     def test_third_party_bans_normalize_names(self):
         for source, targets in {
+            "cmaeg-core": ["AXUM", "MONGODB", "REQWEST", "UTOIPA", "UTOIPA_SWAGGER_UI"],
+            "cmaeg-storage": ["AXUM", "REQWEST", "UTOIPA", "UTOIPA_AXUM"],
             "cmaeg-engine": ["tokio_tungstenite", "TOKIO_TUNGSTENITE", "AXUM"],
             "cmaeg-console": ["meteroid_utoipa", "METEROID_UTOIPA", "UTOIPA_AXUM",
                               "METEROID_UTOIPA_AXUM"],
@@ -196,6 +220,7 @@ class DagTests(unittest.TestCase):
             for target in targets:
                 for spec in ('"1"', f'{{ package = "{target}", version = "1" }}'):
                     with self.subTest(source=source, target=target, spec=spec):
+                        self.members.clear()
                         alias = target if spec == '"1"' else "renamed"
                         self.crate(source, f'[dependencies]\n{alias} = {spec}')
                         errors = self.check("forbidden third-party dependency")
@@ -217,6 +242,11 @@ class DagTests(unittest.TestCase):
 
     def test_inherited_dependency_names_are_normalized(self):
         for source, alias, inherited_alias, spec in (
+            ("CMAEG_Core", "WEB", "web", '{ package = "AXUM", version = "1" }'),
+            ("CMAEG_Core", "DATABASE", "database", '{ package = "MONGODB", version = "1" }'),
+            ("CMAEG_Core", "SCHEMA_UI", "schema-ui", '{ package = "UTOIPA_SWAGGER_UI", version = "1" }'),
+            ("CMAEG_Storage", "CLIENT", "client", '{ package = "REQWEST", version = "1" }'),
+            ("CMAEG_Storage", "SCHEMA", "schema", '{ package = "UTOIPA_AXUM", version = "1" }'),
             ("CMAEG_Engine", "TOKIO_TUNGSTENITE", "tokio-tungstenite", '"1"'),
             ("CMAEG_Console", "METEROID_UTOIPA", "meteroid-utoipa", '"1"'),
             ("CMAEG_Console", "UTOIPA_AXUM", "utoipa-axum",
@@ -224,7 +254,6 @@ class DagTests(unittest.TestCase):
         ):
             with self.subTest(source=source, alias=alias):
                 self.members.clear()
-                self.crate("cmaeg-core")
                 self.crate(source, f'[dependencies]\n{alias} = {{ workspace = true }}')
                 self.workspace(f'[workspace.dependencies]\n{inherited_alias} = {spec}')
                 _, errors = dag.check_repository(self.root)
@@ -235,6 +264,111 @@ class DagTests(unittest.TestCase):
                                  ("cmaeg-console", "axum"), ("cmaeg-http", "axum")):
             self.crate(name, f'[dependencies]\n{dependency} = "1"')
         self.check()
+
+    def test_core_and_storage_allowed_dependencies_in_every_section(self):
+        for source, targets in {
+            "cmaeg-core": ("serde", "serde_json", "mockall", "not-utoipa", "axum-extra", "reqwest-middleware"),
+            "cmaeg-storage": ("mongodb", "serde", "mockall", "not-utoipa", "axum-extra", "reqwest-middleware"),
+        }.items():
+            for target in targets:
+                for section in SECTIONS:
+                    for inherited in (False, True):
+                        with self.subTest(source=source, target=target, section=section, inherited=inherited):
+                            self.members.clear()
+                            spec = f'{{ package = "{target}", version = "1" }}'
+                            if inherited:
+                                self.crate(source, f'[{section}]\nhelper = {{ workspace = true }}')
+                                self.workspace(f'[workspace.dependencies]\nhelper = {spec}')
+                            else:
+                                self.crate(source, f'[{section}]\nhelper = {spec}')
+                                self.workspace()
+                            self.assertEqual(dag.check_repository(self.root)[1], [])
+
+    def test_third_party_bans_use_package_name_not_alias(self):
+        for source in ("cmaeg-core", "cmaeg-storage"):
+            for alias in ("axum", "mongodb", "reqwest", "utoipa", "utoipa-swagger-ui"):
+                for inherited in (False, True):
+                    with self.subTest(source=source, alias=alias, inherited=inherited):
+                        self.members.clear()
+                        spec = '{ package = "serde", version = "1" }'
+                        if inherited:
+                            self.crate(source, f'[dependencies]\n{alias} = {{ workspace = true }}')
+                            self.workspace(f'[workspace.dependencies]\n{alias} = {spec}')
+                        else:
+                            self.crate(source, f'[dependencies]\n{alias} = {spec}')
+                            self.workspace()
+                        self.assertEqual(dag.check_repository(self.root)[1], [])
+
+    def test_existing_schema_workspace_package_remains_allowed(self):
+        for source in ("cmaeg-core", "cmaeg-engine"):
+            self.crate(source, '[dependencies]\nutoipa = { workspace = true }')
+        self.workspace('[workspace.dependencies]\nutoipa = { package = "meteroid-utoipa", version = "5" }')
+        self.assertEqual(dag.check_repository(self.root)[1], [])
+
+    def test_core_and_storage_reject_workspace_meteroid_utoipa_packages(self):
+        for source, alias in (
+            ("cmaeg-core", "utoipa-axum"),
+            ("cmaeg-storage", "utoipa"),
+            ("cmaeg-storage", "utoipa-axum"),
+        ):
+            with self.subTest(source=source, alias=alias):
+                self.members.clear()
+                self.crate(source, f'[dependencies]\n{alias} = {{ workspace = true }}')
+                self.workspace(
+                    '[workspace.dependencies]\n'
+                    'utoipa = { package = "meteroid-utoipa", version = "5.6", features = ["axum_extras"] }\n'
+                    'utoipa-axum = { package = "meteroid-utoipa-axum", version = "0.2" }'
+                )
+                _, errors = dag.check_repository(self.root)
+                self.assertIn(
+                    f"{source} -> meteroid-{alias} (alias {alias}): forbidden third-party dependency",
+                    "\n".join(errors),
+                )
+
+    def test_engine_utoipa_policy_is_unchanged(self):
+        for dependency in ("utoipa", "utoipa-axum", "utoipa-swagger-ui"):
+            with self.subTest(dependency=dependency):
+                self.crate("cmaeg-engine", f'[dependencies]\n{dependency} = "1"')
+                self.check()
+
+    def test_unused_workspace_forbidden_dependencies_are_allowed(self):
+        self.crate("cmaeg-core")
+        self.crate("cmaeg-storage")
+        self.workspace('[workspace.dependencies]\naxum = "1"\nmongodb = "1"\nreqwest = "1"\n'
+                       'schema = { package = "utoipa-swagger-ui", version = "1" }')
+        self.assertEqual(dag.check_repository(self.root)[1], [])
+
+    def test_core_and_storage_renamed_dependency_subtables_rejected(self):
+        for source, targets in {
+            "cmaeg-core": ("axum", "mongodb", "reqwest", "utoipa", "utoipa-swagger-ui"),
+            "cmaeg-storage": ("axum", "reqwest", "utoipa", "utoipa-axum"),
+        }.items():
+            for target in targets:
+                for section in SECTIONS:
+                    with self.subTest(source=source, target=target, section=section):
+                        self.members.clear()
+                        self.crate(source, f'[{section}.renamed]\npackage = "{target}"\nversion = "1"')
+                        self.check(f"{source} -> {target} (alias renamed): forbidden third-party dependency")
+
+    def test_core_and_storage_optional_forbidden_dependencies_rejected(self):
+        for source, targets in {
+            "cmaeg-core": ("axum", "mongodb", "reqwest", "utoipa", "utoipa-swagger-ui"),
+            "cmaeg-storage": ("axum", "reqwest", "utoipa", "utoipa-axum"),
+        }.items():
+            for target in targets:
+                for inherited in (False, True):
+                    with self.subTest(source=source, target=target, inherited=inherited):
+                        self.members.clear()
+                        spec = f'{{ package = "{target}", version = "1" }}'
+                        if inherited:
+                            self.crate(source, '[dependencies]\nrenamed = { workspace = true, optional = true }')
+                            self.workspace(f'[workspace.dependencies]\nrenamed = {spec}')
+                        else:
+                            self.crate(source, f'[dependencies.renamed]\npackage = "{target}"\nversion = "1"\noptional = true')
+                            self.workspace()
+                        _, errors = dag.check_repository(self.root)
+                        self.assertIn(f"{source} -> {target} (alias renamed): forbidden third-party dependency",
+                                      "\n".join(errors))
 
     def test_renamed_optional_forbidden_dependency(self):
         self.crate("cmaeg-engine", '[dependencies]\ntransport = { package = "axum", version = "1", optional = true }')
