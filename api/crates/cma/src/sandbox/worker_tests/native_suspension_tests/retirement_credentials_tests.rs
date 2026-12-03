@@ -24,7 +24,7 @@ async fn exercise_credential_refusal(last_error: AttemptError) {
     seed_accepted_mint(
         &fixture.database,
         &fixture.parent,
-        "fixture-original-managed-mint",
+        "mint_00000000-0000-4000-8000-000000000038",
     )
     .await;
     let receipt = fixture.seal().await;
