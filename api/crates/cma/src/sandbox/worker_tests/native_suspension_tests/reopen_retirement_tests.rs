@@ -361,3 +361,5 @@ async fn owner_delete_fences_a_silent_inflight_reopen_and_competing_worker() {
 }
 
 mod local_lifecycle_tests;
+
+pub(super) mod k1_mongo;

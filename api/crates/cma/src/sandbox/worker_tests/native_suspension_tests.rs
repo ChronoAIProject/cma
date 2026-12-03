@@ -8,6 +8,7 @@ mod api;
 mod backend;
 mod binding_retirement_tests;
 mod custom_runtime_tests;
+mod fenced_retained_retirement;
 #[path = "native_suspension_tests/binding_authority_fixture.rs"]
 mod fixture;
 mod nonexecuting_recovery_tests;
