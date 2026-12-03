@@ -269,20 +269,21 @@ impl SandboxWorker {
         }
         // Restore provenance, credential issuance and the boot can outlast
         // the expiry read with the inputs while renewal keeps custody live.
-        // Authorize the batch with the same custody read after them and a
-        // clock sampled after that. Only a lease that really expired loses
-        // custody.
+        // Sample the clock first, then re-read the same custody behind the
+        // server's `$$NOW` guard: custody found live after the sample was
+        // live at it, even if renewal extended it in between. Only a lease
+        // that really expired loses custody.
+        let now_ms = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .map_err(|_| retry())?;
         let lease = store
             .read_retained_revive_lease(ctx)
             .await
             .map_err(|_| retry())?
             .filter(|lease| lease.renews(&inputs.lease))
             .ok_or(PhaseBError::CustodyLost)?;
-        let now_ms = store
-            .sandbox_phases("reviving")
-            .server_time_ms()
-            .await
-            .map_err(|_| retry())?;
         if now_ms >= lease.lease_until_ms {
             return Err(PhaseBError::CustodyLost);
         }

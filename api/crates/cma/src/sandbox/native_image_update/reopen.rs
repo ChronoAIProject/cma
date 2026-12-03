@@ -193,9 +193,11 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
-        // `ctx` keeps the expiry admitted before the boot, which a slow boot
-        // can outlast while renewal keeps custody live. Authorize the batch
-        // with the majority-read custody and a clock sampled after it. Only a
+        // `ctx` keeps the expiry admitted before the boot, and `inputs`
+        // keeps the one in the snapshot the participants were collected
+        // from. Renewal can extend custody after either. Sample the clock
+        // first, then re-read the live custody behind the server's `$$NOW`
+        // guard: custody found live after the sample was live at it. Only a
         // lease that really expired loses custody.
         let now_ms = self
             .store
@@ -203,7 +205,13 @@ impl NativeImageUpdate {
             .server_time_ms()
             .await
             .map_err(store_error)?;
-        let lease = inputs.lease;
+        let lease = self
+            .store
+            .read_image_update_live_lease(ctx)
+            .await
+            .map_err(store_error)?
+            .filter(|lease| lease.renews(&inputs.lease))
+            .ok_or(PhaseBError::CustodyLost)?;
         if now_ms >= lease.lease_until_ms {
             return Err(PhaseBError::CustodyLost);
         }

@@ -195,6 +195,28 @@ impl MongoSandboxStore {
         Ok(Some((sandbox, target, rollback)))
     }
 
+    /// Majority-read the live Op 8 custody behind the server's own `$$NOW`
+    /// lease guard. Renewal may have extended it after any earlier snapshot.
+    pub(crate) async fn read_image_update_live_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+            return Ok(None);
+        }
+        let predicate = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(predicate)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        Ok(read_sandbox(&row)?.operation_lease().cloned())
+    }
+
     pub(crate) async fn read_image_update_participants(
         &self,
         ctx: &OperationContext,
