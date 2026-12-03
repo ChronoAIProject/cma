@@ -148,6 +148,15 @@ impl SandboxAdapter for HostedAdapter {
         self.provision_receipted_exact(request, operation_id).await
     }
 
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        self.backend
+            .finalize_create_allocation(rollback, journal)
+            .await
+    }
     async fn finalize_runtime(
         &self,
         original: &crate::RuntimeProvisionReceipt,

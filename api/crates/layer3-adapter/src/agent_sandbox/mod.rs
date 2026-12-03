@@ -1,6 +1,8 @@
 //! Direct, ownership-confined integration with the infra-owned agent-sandbox API.
 //! The controller creates Pods; CMA submits and observes only its own resources.
 
+mod allocation_dispatch;
+mod allocation_rollback;
 mod assignment;
 mod connection;
 pub(crate) mod funding;
