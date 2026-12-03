@@ -62,10 +62,10 @@ impl SandboxWorker {
             operation.runtime_generation,
             paused.lifecycle.runtime_generation_high_water + 1
         );
-        let parent = fixture
-            .database()
-            .collection::<Document>("sandboxes")
-            .find_one(doc! {"_id": active.id.as_str()})
+        let parents = fixture.database().collection::<Document>("sandboxes");
+        let parent_filter = doc! {"_id": active.id.as_str()};
+        let parent = parents
+            .find_one(parent_filter.clone())
             .await
             .unwrap()
             .unwrap();
@@ -73,11 +73,12 @@ impl SandboxWorker {
             parent.get_str("runtime_image").unwrap(),
             retained.runtime_version
         );
+        let predecessor = bson::serialize_to_document(pause_lease).unwrap();
         assert_eq!(
             parent
                 .get_document("op_revive_predecessor_operation")
                 .unwrap(),
-            &bson::serialize_to_document(pause_lease).unwrap(),
+            &predecessor,
         );
         assert_eq!(
             store.get_command(command_id).await.unwrap(),
@@ -104,6 +105,13 @@ impl SandboxWorker {
         }
         let claim = fixture.context(&active.id).await;
         check_claim(&operation, &claim);
+        let claimed_parent = parents.find_one(parent_filter).await.unwrap().unwrap();
+        assert_eq!(
+            claimed_parent
+                .get_document("op_revive_predecessor_operation")
+                .unwrap(),
+            &predecessor
+        );
         assert!(store
             .read_revive_resume_replay(&claim)
             .await
