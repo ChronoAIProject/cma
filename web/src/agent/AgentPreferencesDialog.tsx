@@ -1,6 +1,8 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentPreferencesView, UpdateAgentPreferences } from '../api/client';
+import { useAgentPreferencesRead } from '../data/agentAuxiliary/promptAvailability';
 import { Modal } from '../ui/Modal';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
@@ -9,6 +11,7 @@ import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEdit
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parsePreferencesIntentBody } from './settingsIntent';
 import { agentTransportJournal } from './transport/journal';
+import { tabStorage } from '../state/persisted';
 import './AgentPreferencesDialog.css';
 
 interface AgentPreferencesProps {
@@ -38,12 +41,12 @@ function PreferencesForm({
   onClose,
 }: AgentPreferencesProps) {
   const client = useCmaClient();
+  const readPreferences = useAgentPreferencesRead(client, agentId, viewerId);
   const [initialTitle] = useState(currentTitle);
   const adapter = useMemo<
     SettingsEditorAdapter<AgentPreferencesView, string, UpdateAgentPreferences>
   >(
     () => ({
-      read: (signal) => client.readAgentPreferences!(agentId, { signal }),
       update: (body, options) => client.updateAgentPreferences!(agentId, body, options),
       proposal: (view) => (mode === 'rename' ? (view.title ?? initialTitle) : view.system_prompt),
       body: (view, proposal) => ({
@@ -55,7 +58,7 @@ function PreferencesForm({
       retention: viewerId
         ? {
             journal: () => {
-              const journal = agentTransportJournal(sessionStorage, viewerId, agentId);
+              const journal = agentTransportJournal(tabStorage(), viewerId, agentId);
               return mode === 'prompt'
                 ? journal.promptSettingsIntent()
                 : journal.settingsIntent('rename', (value) =>
@@ -69,7 +72,7 @@ function PreferencesForm({
     }),
     [client, agentId, mode, initialTitle, viewerId],
   );
-  const editor = useSettingsEditor(adapter, !!client.readAgentPreferences);
+  const editor = useSettingsEditor(adapter, readPreferences, !!client.readAgentPreferences);
   const { snapshot: preferences, intent } = editor;
   const showIntent = intent && (mode !== 'prompt' || preferences || !viewerId);
   const value = editor.proposal ?? '';
@@ -123,7 +126,11 @@ function PreferencesForm({
       }
     >
       <div className="agent-preferences">
-        {!preferences && !editor.failure ? <p role="status">Loading preferences…</p> : null}
+        {!preferences && !editor.failure ? (
+          <AsyncStatus as="p" live="polite">
+            Loading preferences…
+          </AsyncStatus>
+        ) : null}
         {preferences ? (
           <label>
             <span>{mode === 'rename' ? 'Agent name' : 'System prompt'}</span>
@@ -164,20 +171,28 @@ function PreferencesForm({
                   : 'Your updated instructions apply to subsequent turns in this Agent.'}
           </p>
         ) : null}
-        {editor.confirmed ? <p role="status">The changes are applied to this Agent.</p> : null}
+        {editor.confirmed ? (
+          <AsyncStatus as="p" live="polite">
+            The changes are applied to this Agent.
+          </AsyncStatus>
+        ) : null}
         {showIntent ? (
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {intent?.phase === 'reenter'
               ? 'Re-enter the exact original system prompt to check the pending change.'
               : unconfirmedSettingsWarning(viewerId)}
-          </p>
+          </AsyncStatus>
         ) : null}
         {confirmClose ? (
           <p role="alert">
             Discard the local edits and retry details? This does not cancel a server update.
           </p>
         ) : null}
-        {editor.waiting ? <p role="status">Waiting before another request is allowed.</p> : null}
+        {editor.waiting ? (
+          <AsyncStatus as="p" live="polite">
+            Waiting before another request is allowed.
+          </AsyncStatus>
+        ) : null}
         {editor.failure ? (
           <Alert
             tone="error"

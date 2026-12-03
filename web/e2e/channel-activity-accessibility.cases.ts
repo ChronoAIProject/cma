@@ -104,7 +104,11 @@ export function registerChannelActivityAccessibilityCases() {
         baseURL,
       }, info) => {
         await page.setViewportSize({ width, height: 900 });
-        const { state, view, boundary, browserErrors } = await setupActivity(page, baseURL!, theme);
+        const { state, view, boundary, browserErrors, setPhase } = await setupActivity(
+          page,
+          baseURL!,
+          theme,
+        );
         const history = view.getByRole('status', { name: 'Activity history boundary' });
         const refresh = view.getByRole('button', { name: 'Refresh activity' });
         const end = 'End of available activity. Activity is retained for up to 7 days.';
@@ -133,7 +137,7 @@ export function registerChannelActivityAccessibilityCases() {
           await details.focus();
           resume();
           state.hold = undefined;
-          await expect(history).toHaveText('Earlier activity is unavailable in this view.');
+          await expect(history).toHaveText('The recent activity list is limited.');
           await expect(details).toBeFocused();
           await page.keyboard.press('Enter');
           await expect(details.locator('..')).toHaveAttribute('open', '');
@@ -141,12 +145,21 @@ export function registerChannelActivityAccessibilityCases() {
           resume();
         }
 
+        await setPhase('refreshing to empty history');
         state.snapshot = { ...activityPage(), items: [] };
         await refresh.click();
         await expect(history).toHaveText('No events recorded in the last 7 days.');
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            }),
+        );
+        expect(browserErrors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+        expect(boundary.errors).toEqual([]);
         expect(state.writes).toEqual([]);
         expect(boundary.writes).toEqual([]);
-        expect(browserErrors).toEqual([]);
       });
     }
   }

@@ -17,12 +17,7 @@ for (const theme of ['light', 'dark']) {
     }, info) => {
       const { boundary, metrics } = await setupUsageRedesign(page, baseURL!, { theme });
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-      await page.goto('/agents/agt_contract');
-      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-      if (width === 390)
-        await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
-      await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
-      await page.getByRole('menuitem', { name: 'Usage', exact: true }).press('Enter');
+      await page.goto('/usage');
 
       const dialog = page.getByRole('dialog', { name: 'Your usage' });
       const form = dialog.getByRole('form', { name: 'Usage filters' });
@@ -33,7 +28,7 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await form.getByRole('button', { name: 'Usage time range' }).press('Enter');
       await page
-        .getByRole('menuitemradio', { name: 'Custom (up to 30 days)', exact: true })
+        .getByRole('option', { name: 'Custom (up to 30 days)', exact: true })
         .press('Enter');
 
       const from = form.getByLabel('Usage range from');

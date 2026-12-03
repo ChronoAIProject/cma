@@ -1,3 +1,5 @@
+import { ApiError } from '@cma/client';
+import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AgentFilesClient } from '../api/agentFiles';
@@ -43,7 +45,20 @@ it('loads sandbox images with the authorized file client and releases their obje
   expect(create.mock.calls[0]?.[0]).toHaveProperty('type', 'image/png');
   view.unmount();
   expect(revoke).toHaveBeenCalledWith('blob:preview');
+  expect(revoke).toHaveBeenCalledOnce();
+});
+
+it('cancels a pending media query on unmount and discards a late download', async () => {
+  let complete!: (blob: Blob) => void;
+  const download = vi.fn<AgentFilesClient['download']>(
+    () => new Promise<Blob>((resolve) => (complete = resolve)),
+  );
+  const view = render(draw('![Result](sandbox:/home/cma/project/chart.png)', files(download)));
+  await waitFor(() => expect(download).toHaveBeenCalledOnce());
+  view.unmount();
   expect(download.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+  await act(async () => complete(new Blob(['late image'])));
+  expect(create).not.toHaveBeenCalled();
 });
 
 it('renders remote images and audio/video links with native controls and no autoplay', () => {
@@ -104,6 +119,19 @@ it('does not expose local previews without file access and cancels late reads on
   expect(download.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
 });
 
+it('withdraws the previous preview immediately when the file client changes', async () => {
+  const content = '![Private chart](/home/cma/project/chart.png)';
+  const first = files(vi.fn().mockResolvedValue(new Blob(['first'])));
+  const next = files(vi.fn().mockImplementation(() => new Promise(() => {})));
+  const view = render(draw(content, first));
+  await screen.findByRole('img', { name: 'Private chart' });
+
+  view.rerender(draw(content, next));
+  expect(screen.queryByRole('img', { name: 'Private chart' })).not.toBeInTheDocument();
+  expect(revoke).toHaveBeenCalledWith('blob:preview');
+  await waitFor(() => expect(next.download).toHaveBeenCalledOnce());
+});
+
 it('waits until local media enters the viewport before reading files', async () => {
   let notify!: IntersectionObserverCallback;
   const disconnect = vi.fn();
@@ -151,4 +179,36 @@ it('never turns hostile raw HTML or an executable URL into a preview', () => {
   );
   expect(container.querySelector('video,iframe,script,img,[onerror]')).toBeNull();
   expect(download).not.toHaveBeenCalled();
+});
+
+it('revokes a displayed media URL across account epochs and rejects a denied reload', async () => {
+  let respond!: (value: Blob) => void;
+  const download = vi
+    .fn<AgentFilesClient['download']>()
+    .mockResolvedValueOnce(new Blob(['fixture']))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new ApiError(403, 'Fixture forbidden'));
+  const client = files(download);
+  const drawEpoch = (epoch: number) => (
+    <QueryIdentityProvider epoch={epoch}>
+      {draw('![Result](sandbox:/home/cma/project/chart.png)', client)}
+    </QueryIdentityProvider>
+  );
+
+  const view = render(drawEpoch(0));
+  expect(await screen.findByRole('img', { name: 'Result' })).toHaveAttribute('src', 'blob:preview');
+  view.rerender(drawEpoch(1));
+  expect(screen.queryByRole('img', { name: 'Result' })).toBeNull();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:preview');
+  await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+  view.rerender(drawEpoch(2));
+  expect(await screen.findByText(/preview unavailable/)).toBeVisible();
+  expect(download.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
+  await act(async () => respond(new Blob(['late fixture'])));
+  expect(create).toHaveBeenCalledTimes(1);
 });

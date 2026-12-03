@@ -1,5 +1,7 @@
 import { ApiError, ProtocolError } from '@cma/client';
 import { useEffect, useState } from 'react';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { SkillCatalogClient, SkillCatalogEntry } from '../profiles/client';
 import { rateLimitDelay } from './transport/readRetry';
 
@@ -38,7 +40,14 @@ const initial = (
 });
 
 /** Catalog reads have no access to installation commands or their retained intent. */
-export function useSkillCatalog(source: SkillCatalogClient | undefined, active: boolean) {
+export function useSkillCatalog(
+  source: SkillCatalogClient | undefined,
+  active: boolean,
+  agentId = '',
+  viewer?: string,
+) {
+  const read = useTransientRead();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const [state, setState] = useState(() => initial(source, active));
   if (state.source !== source || state.active !== active)
     setState(
@@ -50,24 +59,27 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
       ),
     );
   const { query, cursor, revision, notBefore } = state;
+  // A failed catalog request requires an explicit retry, even after session renewal.
+  const failed = state.phase === 'failed';
   useEffect(() => {
-    if (!active || !source) return;
-    const request = new AbortController();
+    if (!active || !source || !sessionReady || failed) return;
+    let cancelled = false;
+    let cancelRead: (() => void) | undefined;
     const isCurrent = (previous: CatalogState) =>
-      !request.signal.aborted &&
+      !cancelled &&
+      !sessionSignal?.aborted &&
       previous.source === source &&
       previous.active &&
       previous.query === query &&
       previous.revision === revision;
     const timer = setTimeout(
       () => {
-        void Promise.resolve()
-          .then(() => {
-            request.signal.throwIfAborted();
-            return source.searchSkills(query, { cursor, signal: request.signal });
-          })
+        if (sessionSignal?.aborted) return;
+        const request = read(viewer, (signal) => source.searchSkills(query, { cursor, signal }));
+        cancelRead = request.cancel;
+        void request.result
           .then((page) => {
-            if (request.signal.aborted) return;
+            if (cancelled || sessionSignal?.aborted) return;
             setState((previous) => {
               if (!isCurrent(previous)) return previous;
               if (
@@ -98,7 +110,7 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
             });
           })
           .catch((failure: unknown) => {
-            if (request.signal.aborted) return;
+            if (cancelled || isTransientReadCancellation(failure, sessionSignal)) return;
             const delay = rateLimitDelay(
               failure,
               failure instanceof ApiError && failure.status === 429 ? 1000 : 0,
@@ -118,10 +130,24 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
       Math.max(200, notBefore - Date.now()),
     );
     return () => {
-      request.abort();
+      cancelled = true;
+      cancelRead?.();
       clearTimeout(timer);
     };
-  }, [source, active, query, cursor, revision, notBefore]);
+  }, [
+    source,
+    active,
+    agentId,
+    viewer,
+    query,
+    cursor,
+    revision,
+    notBefore,
+    failed,
+    read,
+    sessionReady,
+    sessionSignal,
+  ]);
   useEffect(() => {
     if (!state.retryAt) return;
     const timer = setTimeout(

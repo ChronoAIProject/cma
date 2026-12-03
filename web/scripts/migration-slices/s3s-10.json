@@ -1,0 +1,4 @@
+[
+  { "source": "src/auth/nyxid.ts", "rules": ["state"] },
+  { "source": "src/routing/historyDocument.ts", "rules": ["state"] }
+]

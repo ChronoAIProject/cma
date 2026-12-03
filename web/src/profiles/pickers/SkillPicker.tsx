@@ -1,18 +1,14 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useKnownChoices, usePickerSkills } from '../../data/profiles/pickers';
 import { Presence } from '../../ui/Presence';
-import { useEffect, useState } from 'react';
-import type { ResourcePage } from '../../api/types';
+import { useState } from 'react';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { IconPlusOutline16, IconSearchOutline16, IconTrashOutline16 } from '../../ui/icons';
-import type { SkillCatalogClient, SkillCatalogEntry, SkillReference } from '../client';
+import type { SkillCatalogClient, SkillReference } from '../client';
 import { isSkillVersion } from '../validation';
 import { ReferenceLink } from '../ReferenceLink';
-
-interface SearchState extends ResourcePage<SkillCatalogEntry> {
-  readonly loading: boolean;
-  readonly error?: string;
-}
 
 export function SkillPicker({
   catalog,
@@ -28,52 +24,8 @@ export function SkillPicker({
   readonly error?: string;
 }) {
   const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState<string>();
-  const [reload, setReload] = useState(0);
-  const [known, setKnown] = useState<readonly SkillCatalogEntry[]>([]);
-  const [state, setState] = useState<SearchState>({ items: [], loading: catalog !== undefined });
-  useEffect(() => {
-    if (catalog === undefined) return;
-    const abort = new AbortController();
-    const timer = setTimeout(() => {
-      void catalog
-        .searchSkills(query, { cursor, signal: abort.signal })
-        .then((page) => {
-          if (abort.signal.aborted) return;
-          if (page.next !== undefined && page.next === cursor)
-            throw new Error('Nonadvancing skill page');
-          setKnown((previous) => [
-            ...previous.filter((entry) => !page.items.some((item) => item.id === entry.id)),
-            ...page.items,
-          ]);
-          setState((previous) => ({
-            items:
-              cursor === undefined
-                ? page.items
-                : [
-                    ...previous.items,
-                    ...page.items.filter(
-                      (item) => !previous.items.some((entry) => entry.id === item.id),
-                    ),
-                  ],
-            next: page.next,
-            loading: false,
-          }));
-        })
-        .catch(() => {
-          if (!abort.signal.aborted)
-            setState((previous) => ({
-              ...previous,
-              loading: false,
-              error: 'Skills could not be loaded.',
-            }));
-        });
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [catalog, query, cursor, reload]);
+  const state = usePickerSkills(catalog, query);
+  const known = useKnownChoices(state.items, catalog);
   return (
     <div className="skill-picker">
       <label className="sr-only" htmlFor="profile-skill-search">
@@ -90,22 +42,24 @@ export function SkillPicker({
         disabled={disabled || catalog === undefined}
         onChange={(event) => {
           setQuery(event.target.value);
-          setCursor(undefined);
-          setState({ items: [], loading: true });
         }}
       />
       <p id="profile-skill-search-help" className="profile-field__help">
         Search Ornn, then choose the skills and versions this agent should use.
       </p>
       <Presence>
-        {catalog === undefined ? <p role="status">The skill catalogue is unavailable.</p> : null}
+        {catalog === undefined ? (
+          <AsyncStatus as="p" live="polite">
+            The skill catalogue is unavailable.
+          </AsyncStatus>
+        ) : null}
       </Presence>
       {value.length === 0 ? (
         <p className="profile-field__help">No skills selected.</p>
       ) : (
         <ul className="skill-picker__selected">
           {value.map((skill, index) => {
-            const entry = known.find((entry) => entry.id === skill.id);
+            const entry = known?.get(skill.id);
             const versions = entry?.versions.filter(isSkillVersion) ?? [];
             return (
               <li key={`${skill.id}:${String(index)}`}>
@@ -204,39 +158,26 @@ export function SkillPicker({
           );
         })}
       </ul>
-      {state.loading ? <p role="status">Loading skills</p> : null}
+      {state.loading ? <AsyncStatus kind="loading" message="Loading skills" /> : null}
       <>
-        {state.error !== undefined ? null : catalog !== undefined &&
+        {state.error !== null ? null : catalog !== undefined &&
           !state.loading &&
           state.items.length === 0 ? (
           <p>No matching skills</p>
         ) : null}
         <Presence>
-          {state.error !== undefined ? (
+          {state.error !== null ? (
             <div role="alert">
-              <p>{state.error}</p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                  setReload((version) => version + 1);
-                }}
-              >
+              <p>Skills could not be loaded.</p>
+              <Button size="sm" onClick={state.retry}>
                 Try again
               </Button>
             </div>
           ) : null}
         </Presence>
       </>
-      {state.next === undefined ? null : (
-        <Button
-          size="sm"
-          disabled={state.loading}
-          onClick={() => {
-            setCursor(state.next);
-            setState((previous) => ({ ...previous, loading: true }));
-          }}
-        >
+      {!state.next ? null : (
+        <Button size="sm" disabled={state.loading} onClick={state.more}>
           More skills
         </Button>
       )}

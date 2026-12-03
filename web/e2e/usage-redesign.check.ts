@@ -213,7 +213,7 @@ for (const admin of [false, true]) {
       history.getByText(/Missing intervals are excluded.*does not mean zero/),
     ).toBeVisible();
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Last 7 days', exact: true }).click();
+    await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory(
       'Coverage unverified',
@@ -225,10 +225,15 @@ for (const admin of [false, true]) {
     await surface
       .getByRole('button', { name: admin ? 'Sandbox: All Sandboxes' : 'Sandbox: All my Sandboxes' })
       .click();
-    if (!admin) await surface.getByRole('button', { name: 'Choose sandbox' }).click();
-    await page
-      .getByRole('menuitemradio', { name: admin ? 'Research 00000' : /^Research Sandbox \(/ })
-      .click();
+    if (admin) {
+      await page.getByRole('menuitemradio', { name: 'Research 00000', exact: true }).click();
+    } else {
+      await surface.getByRole('button', { name: 'Choose sandbox' }).click();
+      await page
+        .getByRole('listbox', { name: 'Choose sandbox', exact: true })
+        .getByRole('option', { name: /^Research Sandbox \(/ })
+        .click();
+    }
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory('Coverage verified', 'How this is calculated', 'None', 'None');
     expect(metrics.creates.at(-1)!.input.filters?.sandbox_id).toBe(

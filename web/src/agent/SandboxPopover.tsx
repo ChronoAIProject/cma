@@ -39,18 +39,17 @@ export function SandboxPopover({
           clearTimeout(timer.current);
           setMode(undefined);
         }}
-        anchor={
+        anchor={(trigger) => (
           <Button
+            {...trigger}
             size="sm"
             variant="ghost"
             icon={<IconFollowsystemOutline16 />}
             aria-label="Sandbox machine"
             title="Sandbox machine"
-            aria-haspopup="dialog"
-            aria-expanded={mode !== undefined}
             onClick={() => setMode((current) => (current === 'explicit' ? undefined : 'explicit'))}
           />
-        }
+        )}
       >
         <div className="agent-toolbar__machine-content">
           <div>

@@ -1,8 +1,10 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@cma/client';
 import { Button } from '../ui/Button';
 import { useAuth } from './context';
+import { useLocalActionMutation } from '../data/localActionMutation';
 import './SandboxCredentialSetup.css';
 
 export function SandboxCredentialSetup({
@@ -22,7 +24,8 @@ export function SandboxCredentialSetup({
   const [auth] = useState(() => createClient().auth);
   const [opened, setOpened] = useState(false);
   const [blocked, setBlocked] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const checkMutation = useLocalActionMutation();
+  const busy = checkMutation.isPending;
   const [error, setError] = useState<string>();
   const popup = useRef<Window | null>(null);
   const request = useRef<AbortController | undefined>(undefined);
@@ -35,6 +38,7 @@ export function SandboxCredentialSetup({
     };
   }, [exiting]);
   const open = () => {
+    if (request.current !== undefined) return;
     popup.current?.close();
     popup.current = window.open('about:blank', '_blank', 'popup,width=520,height=720');
     setError(undefined);
@@ -45,27 +49,29 @@ export function SandboxCredentialSetup({
       setOpened(true);
     }
   };
-  const check = async () => {
+  const check = () => {
     if (request.current !== undefined || !opened) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     request.current = controller;
-    setBusy(true);
     setError(undefined);
-    try {
-      const session = await auth.readSession({ signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (!session.authenticated || owner === undefined || session.subject !== owner) {
-        setError('Sign in with the same CMA account that made this request.');
-        return;
+    checkMutation.run(async () => {
+      try {
+        controller.signal.throwIfAborted();
+        const session = await auth.readSession({ signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!session.authenticated || owner === undefined || session.subject !== owner) {
+          setError('Sign in with the same CMA account that made this request.');
+          return;
+        }
+        // Identity matches; only the subsequent command can prove credential readiness.
+        onChecked(owner);
+      } catch {
+        if (!controller.signal.aborted)
+          setError('Your CMA account could not be checked. Try again.');
+      } finally {
+        request.current = undefined;
       }
-      // Identity matches; only the subsequent command can prove credential readiness.
-      onChecked(owner);
-    } catch {
-      if (!controller.signal.aborted) setError('Your CMA account could not be checked. Try again.');
-    } finally {
-      request.current = undefined;
-      if (!controller.signal.aborted) setBusy(false);
-    }
+    });
   };
   return (
     <section className="sandbox-credential-setup" aria-label="CMA sign-in required">
@@ -81,7 +87,7 @@ export function SandboxCredentialSetup({
         </>
       ) : null}
       {opened ? (
-        <Button onClick={() => void check()} disabled={busy}>
+        <Button onClick={check} disabled={busy}>
           {busy ? 'Checking account' : 'Check signed-in account'}
         </Button>
       ) : null}

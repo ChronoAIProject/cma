@@ -22,8 +22,6 @@ import './AgentHeader.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 
-export const AGENT_DETAILS = 'agent-details';
-
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
   title,

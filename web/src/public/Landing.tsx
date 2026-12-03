@@ -1,3 +1,5 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type TriggerPreview } from '@cma/client';
 import { readSignupOptions, type SignupOptions } from '../auth/signup';
@@ -27,6 +29,7 @@ export function Landing({
   readonly onStart: () => void;
   readonly onRegister: () => void;
 }) {
+  const read = useBootstrapRead();
   const [signup, setSignup] = useState<SignupOptions | 'unavailable'>();
   const [throttle, setThrottle] = useState<{ message: string; retryAt?: number }>();
   const [attempt, retry] = useState(0);
@@ -45,21 +48,21 @@ export function Landing({
   }, [checking]);
   useEffect(() => {
     if (!anonymous) return;
-    const controller = new AbortController();
+    const request = read(readSignupOptions);
     const finish = (keepRecheck: boolean) => {
       restoreFocus.current = !keepRecheck && recheckButton.current === document.activeElement;
       setChecking(false);
     };
-    void readSignupOptions(controller.signal).then(
+    void request.result.then(
       (value) => {
-        if (!controller.signal.aborted) {
+        if (!request.cancelled) {
           finish(false);
           setThrottle(undefined);
           setSignup(value);
         }
       },
       (error: unknown) => {
-        if (controller.signal.aborted) return;
+        if (request.cancelled) return;
         const retryAt = error instanceof ApiError ? retryDeadline(error.retryAfterMs) : undefined;
         const message = error instanceof ApiError ? limitMessage(error, retryAt) : undefined;
         finish(message !== undefined);
@@ -67,8 +70,8 @@ export function Landing({
         setSignup('unavailable');
       },
     );
-    return () => controller.abort();
-  }, [anonymous, attempt]);
+    return request.cancel;
+  }, [anonymous, attempt, read]);
   return (
     <>
       <header className="public-heading">
@@ -77,7 +80,9 @@ export function Landing({
         <p>{preview.description}</p>
       </header>
       {preview.availability !== 'published' ? (
-        <p role="status">{publicCopy.unavailable}</p>
+        <AsyncStatus as="p" live="polite">
+          {publicCopy.unavailable}
+        </AsyncStatus>
       ) : (
         <>
           <WhatHappensNext sentences={preview.what_happens} />
@@ -106,7 +111,9 @@ export function Landing({
                   >
                     Check account options
                   </Button>
-                  <p role="status">{checking ? 'Checking account options…' : null}</p>
+                  <AsyncStatus as="p" live="polite">
+                    {checking ? 'Checking account options…' : null}
+                  </AsyncStatus>
                 </>
               ) : (
                 <p ref={signupMessage} tabIndex={-1}>

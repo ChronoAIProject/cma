@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSelection, displayQuantity, metricQuery, metricValue } from './model';
-import { readUsageSelection, usageSearch } from './selection';
+import { readUsageSelection, usageSearch } from '../../state/usageSelection';
 
 const now = Date.parse('2026-11-05T05:15:27Z');
 describe('measured usage selection', () => {

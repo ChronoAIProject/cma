@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -133,13 +134,16 @@ describe('platform settings collection editor recovery (#4950)', () => {
     expect(retentionInput).toHaveValue(45);
     await user.click(saveButton());
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...initial.settings,
-        retention: { agent_log_days: 45 },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...initial.settings,
+          retention: { agent_log_days: 45 },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('clears collection validation errors and restores persisted rows without touching sibling collection drafts', async () => {
@@ -186,20 +190,23 @@ describe('platform settings collection editor recovery (#4950)', () => {
 
     await user.click(saveButton());
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...initial.settings,
-        model_budget: {
-          ...initial.settings.model_budget,
-          owners: [persistedOwner],
-          request_models: [
-            { model: 'persisted-model', input_overhead_tokens: 12 },
-            { model: 'draft-model', input_overhead_tokens: 24 },
-          ],
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...initial.settings,
+          model_budget: {
+            ...initial.settings.model_budget,
+            owners: [persistedOwner],
+            request_models: [
+              { model: 'persisted-model', input_overhead_tokens: 12 },
+              { model: 'draft-model', input_overhead_tokens: 24 },
+            ],
+          },
         },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('clears dirty state after cancelling Request models when persisted list was omitted', async () => {
@@ -347,13 +354,16 @@ describe('platform settings scalar editor recovery (#4953)', () => {
     // Save persists ONLY Automatic pause while Idle threshold (900) and omitted usage_reporting stay clean.
     await user.click(saveButton());
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...initial.settings,
-        inactivity: { auto_pause_enabled: false, pause_after_seconds: 900 },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...initial.settings,
+          inactivity: { auto_pause_enabled: false, pause_after_seconds: 900 },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
     expect(client.admin.replaceSettings.mock.calls[0]![0].settings).not.toHaveProperty(
       'usage_reporting',
     );

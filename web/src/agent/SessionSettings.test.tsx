@@ -74,7 +74,7 @@ it('loads actual settings and retains the same update body and key after an unce
   );
   await expandSettings();
   expect(
-    await screen.findByRole('button', { name: /^Model and reasoning effort/ }),
+    await screen.findByRole('button', { name: 'Model and reasoning effort: GPT-6, High' }),
   ).toHaveTextContent('GPT-6 High');
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Autonomous');
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();

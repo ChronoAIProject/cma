@@ -1,9 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { ApiError, type EffectiveConfigService, type EffectiveConfigSnapshot } from '@cma/client';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
+import { useEffectiveConfig } from '../data/operator';
 import './EffectiveConfig.css';
 
 const services = [
@@ -13,13 +15,12 @@ const services = [
 
 type Result =
   | { readonly kind: 'ready'; readonly snapshot: EffectiveConfigSnapshot }
-  | { readonly kind: 'denied' | 'unavailable' | 'failed' };
+  | { readonly kind: 'denied' | 'unsupported' | 'unavailable' | 'failed' };
 
 function failure(error: unknown): Result {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.status === 403) return { kind: 'denied' };
-    if (error.status === 404 || error.code === 'effective_config_unavailable')
-      return { kind: 'unavailable' };
+    if (error.code === 'effective_config_unavailable') return { kind: 'unavailable' };
   }
   return { kind: 'failed' };
 }
@@ -30,6 +31,8 @@ function snapshotStatus(result: Result | undefined, serviceLabel: string): strin
       return `Reading ${serviceLabel} startup configuration…`;
     case 'denied':
       return 'This account does not have permission to read this startup snapshot.';
+    case 'unsupported':
+      return `${serviceLabel} startup snapshot is not available on this server.`;
     case 'unavailable':
       return `${serviceLabel} startup snapshot is unavailable. The service may still be rolling out.`;
     case 'failed':
@@ -47,32 +50,17 @@ type EffectiveConfigClient = {
 
 export function EffectiveConfig({ client }: { readonly client: EffectiveConfigClient }) {
   const [service, setService] = useState<EffectiveConfigService>('agent-manager');
-  const [attempt, refresh] = useState(0);
-  const [read, setRead] = useState<{
-    client: EffectiveConfigClient;
-    service: EffectiveConfigService;
-    attempt: number;
-    result: Result;
-  }>();
+  const query = useEffectiveConfig(client, service);
   const serviceLabel = services.find(({ value }) => value === service)!.label;
   const statusId = useId();
-  const result =
-    read?.client === client && read.service === service && read.attempt === attempt
-      ? read.result
-      : undefined;
-  const unavailable = result === undefined || result.kind === 'denied';
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const settle = (result: Result) => {
-      if (!controller.signal.aborted) setRead({ client, service, attempt, result });
-    };
-    void client.admin.readEffectiveConfig(service, { signal: controller.signal }).then(
-      (snapshot) => settle({ kind: 'ready', snapshot }),
-      (error: unknown) => settle(failure(error)),
-    );
-    return () => controller.abort();
-  }, [client, service, attempt]);
+  let result: Result | undefined;
+  if (!query.isFetching) {
+    if (query.error !== null) result = failure(query.error);
+    else if (query.data === null) result = { kind: 'unsupported' };
+    else if (query.data !== undefined) result = { kind: 'ready', snapshot: query.data };
+  }
+  const unavailable =
+    result === undefined || result.kind === 'denied' || result.kind === 'unsupported';
 
   return (
     <section className="operator-settings" aria-label="Effective configuration">
@@ -86,11 +74,7 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
           label="Configuration service"
           value={service}
           options={services}
-          onChange={(next) => {
-            if (next === service) return;
-            setService(next);
-            refresh((value) => value + 1);
-          }}
+          onChange={setService}
         />
         <Button
           variant="outline"
@@ -98,15 +82,21 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
           aria-disabled={unavailable || undefined}
           tabIndex={unavailable ? -1 : undefined}
           onClick={() => {
-            if (!unavailable) refresh((value) => value + 1);
+            if (!unavailable) void query.refetch();
           }}
         >
           Refresh snapshot
         </Button>
       </div>
-      <p id={statusId} role="status" aria-atomic="true" className="operator-notice">
+      <AsyncStatus
+        as="p"
+        id={statusId}
+        live="polite"
+        aria-atomic="true"
+        className="operator-notice"
+      >
         {snapshotStatus(result, serviceLabel)}
-      </p>
+      </AsyncStatus>
       {result?.kind === 'ready' ? (
         <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />
       ) : null}

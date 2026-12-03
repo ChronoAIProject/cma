@@ -1,8 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { RouteBoundary } from '../routing/RouteBoundary';
+import { RouteNavigation } from '../routing/RouteNavigation';
 import { TaskDocs } from './TaskDocs';
 import { DocsPage } from './DocsPage';
 import type { HelpTopic } from '../routing/docsRoutes';
+import type { AppRoute } from '../routing/routes';
 
 it('puts the four everyday tasks before the separate integration reference', () => {
   render(<TaskDocs onNavigate={vi.fn()} />);
@@ -50,6 +54,56 @@ it.each<{ view: HelpTopic; title: string }>([
     expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'docs' });
   },
 );
+
+it('focuses the lazy standalone guide when its heading commits', async () => {
+  const atCommit = vi.fn();
+  function FocusProbe({ children }: { readonly children: ReactNode }) {
+    useLayoutEffect(() => {
+      atCommit(document.activeElement);
+    }, []);
+    return children;
+  }
+
+  render(
+    <Suspense fallback={null}>
+      <FocusProbe>
+        <DocsPage view="start-a-task" onNavigate={vi.fn()} />
+      </FocusProbe>
+    </Suspense>,
+  );
+  const heading = await screen.findByRole('heading', { level: 1, name: 'Start a task' });
+  expect(atCommit).toHaveBeenCalledExactlyOnceWith(heading);
+});
+
+it('lets the route boundary focus the guide once after opening it from the index', async () => {
+  function Documentation() {
+    const [route, setRoute] = useState<Extract<AppRoute, { kind: 'docs' }>>({ kind: 'docs' });
+    return (
+      <RouteNavigation route={route}>
+        <main>
+          <RouteBoundary route={route}>
+            <DocsPage
+              view={route.view}
+              onNavigate={(destination) => {
+                if (destination.kind === 'docs') setRoute(destination);
+              }}
+            />
+          </RouteBoundary>
+        </main>
+      </RouteNavigation>
+    );
+  }
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  try {
+    render(<Documentation />);
+    fireEvent.click(await screen.findByRole('link', { name: /^Start a task/ }));
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Start a task' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(focus.mock.contexts.filter((target) => target === heading)).toHaveLength(1);
+  } finally {
+    focus.mockRestore();
+  }
+});
 
 it('opens the Event Gateway documentation from the Docs index using application navigation', () => {
   const navigate = vi.fn();

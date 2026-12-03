@@ -457,6 +457,124 @@
       "status": "planned",
       "checks": ["collection"],
       "browser": []
+    },
+    {
+      "id": "consumer-query",
+      "issue": 5367,
+      "source": "src/bots/BotsList.tsx",
+      "primitive": "data",
+      "status": "planned",
+      "checks": ["data"],
+      "browser": []
+    },
+    {
+      "id": "consumer-draft",
+      "issue": 5367,
+      "source": "src/bots/fatherDraft.ts",
+      "primitive": "state",
+      "status": "planned",
+      "checks": ["state"],
+      "browser": []
+    },
+    {
+      "id": "consumer-creation-form",
+      "issue": 5367,
+      "source": "src/bots/BotCreate.tsx",
+      "primitive": "form",
+      "status": "planned",
+      "checks": ["form"],
+      "browser": []
+    },
+    {
+      "id": "operations-activity-query",
+      "issue": 5364,
+      "source": "src/operator/ActivityRecords.tsx",
+      "primitive": "useOperatorRecords",
+      "status": "migrated",
+      "checks": ["data"],
+      "browser": [
+        {
+          "config": "e2e/usage.config.ts",
+          "spec": "e2e/operations-activity-refresh.check.ts",
+          "title": "Operations Activity keeps keyboard focus through a failed refresh and retry",
+          "cases": "usage-viewport-color-motion"
+        }
+      ]
+    },
+    {
+      "id": "usage-sandbox-query",
+      "issue": 5364,
+      "source": "src/usage/metrics/MetricTable.tsx",
+      "primitive": "useUsageSandboxPage",
+      "status": "migrated",
+      "checks": ["data"],
+      "browser": [
+        {
+          "config": "e2e/usage.config.ts",
+          "spec": "e2e/operations-usage.check.ts",
+          "title": "LOCAL Operations dashboard in light",
+          "cases": [
+            {
+              "project": "chromium",
+              "suffix": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "agents-inventory-query",
+      "issue": 5363,
+      "source": "src/resources/AgentInventory.tsx",
+      "primitive": "data",
+      "status": "migrated",
+      "checks": ["data"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/agents-inventory-accessibility.check.ts",
+          "title": "LOCAL Agents announces filter results",
+          "cases": "viewport-in-color"
+        }
+      ]
+    },
+    {
+      "id": "session-sign-in-history-5434",
+      "issue": 5434,
+      "source": "src/auth/nyxid.ts",
+      "primitive": "state",
+      "status": "migrated",
+      "checks": ["state"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/account-session-continuity.check.ts",
+          "title": "LOCAL renewed browser session followed by revocation",
+          "cases": "viewport-in-color"
+        },
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/account-session-continuity.check.ts",
+          "title": "LOCAL renewed browser session followed by logout race",
+          "cases": "viewport-in-color"
+        }
+      ]
+    },
+    {
+      "id": "document-history-handoff-5434",
+      "issue": 5434,
+      "source": "src/routing/historyDocument.ts",
+      "primitive": "state",
+      "status": "migrated",
+      "checks": ["state"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/documents-unsaved.check.ts",
+          "title": "LOCAL unsaved Back restores an older entry without the app history marker",
+          "cases": "viewport-in-color"
+        }
+      ]
     }
   ],
   "exceptions": [
@@ -468,27 +586,12 @@
       "issue": 4950,
       "reason": "Explicit Add moves focus into the new editor.",
       "removeWhen": "Remove when the editable list owns Add focus.",
-      "sites": [{ "symbol": "focus", "count": 1 }]
-    },
-    {
-      "id": "settings-validation-focus",
-      "source": "src/operator/PlatformSettings.tsx",
-      "entry": "SettingsEditor",
-      "rule": "no-local-focus-recovery",
-      "issue": 5182,
-      "reason": "An explicit validation request focuses the invalid field.",
-      "removeWhen": "Remove when FormField owns submit-time field focus.",
-      "sites": [{ "symbol": "focus", "count": 1 }]
-    },
-    {
-      "id": "navigation-view-focus",
-      "source": "src/shell/ManagerNavigation.tsx",
-      "entry": "ViewerNavigation",
-      "rule": "no-local-focus-recovery",
-      "issue": 5028,
-      "reason": "Changing views explicitly returns focus to the selected task or view button.",
-      "removeWhen": "Remove when the navigation adapter owns view-switch focus.",
-      "sites": [{ "symbol": "focus", "count": 1 }]
+      "sites": [
+        {
+          "symbol": "focus",
+          "count": 1
+        }
+      ]
     }
   ]
 }

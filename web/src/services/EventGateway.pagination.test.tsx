@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import { channelIsWritable, channelResponseMatches, mergeChannelEvidence } from './channelEvidence';
@@ -89,7 +90,10 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
     await act(async () => fireEvent.click(refresh));
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue('Uncertain second-page draft');
-    expect(settings.getByText('Retry same request', { selector: 'button' })).toBeDisabled();
+    expect(
+      settings.getByText('Retry same request', { selector: 'button' }),
+      `refresh response ${nextStatus}`,
+    ).toBeDisabled();
     expect(settings.getByText('Delete channel', { selector: 'button' })).toBeDisabled();
     await act(async () => fireEvent.submit(input.closest('form')!));
     expect(writes).toHaveLength(1);

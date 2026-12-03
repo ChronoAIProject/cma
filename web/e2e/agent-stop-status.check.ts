@@ -104,7 +104,6 @@ for (const viewportWidth of [390, 1600]) {
         await page.addInitScript((scheme) => localStorage.setItem('cma:appearance', scheme), theme);
         const now = Date.now();
         await page.clock.install({ time: now - 60_000 });
-        await page.clock.pauseAt(now);
         await fixture.route(page, baseURL!);
         await page.route('**/responses/resp_followup/controls/lookup', async (route) => {
           await heldLookup;
@@ -116,6 +115,8 @@ for (const viewportWidth of [390, 1600]) {
         });
         await page.goto(agentUrl);
         await expect(stopButton(page)).toBeEnabled();
+        // Pause only after the lazy Agent route has finished mounting.
+        await page.clock.pauseAt(now);
         await stopButton(page).click();
         const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
@@ -228,7 +229,9 @@ for (const viewportWidth of [390, 1600]) {
         fixture.append({ type: 'turn_completed', turn_sequence: 1 });
         await expect(pendingStop).toHaveCount(0);
         await expect(waitingNotice(page)).toHaveCount(0);
-        await expect(page.getByText(/^Response interrupted/)).toHaveCount(0);
+        const conversation = page.locator('[data-active-conversation]');
+        await expect(conversation).toBeVisible();
+        await expect(conversation.getByText(/^Response interrupted/)).toHaveCount(0);
         expect(fixture.writes).toHaveLength(1);
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);

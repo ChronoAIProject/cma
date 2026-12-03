@@ -1,5 +1,10 @@
+import { createRequestCancellation } from '../api-client/cancellation';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
+import { tabRecoveryGeneration } from '../state/persisted';
 import {
   type CreatedServiceConnection,
   type ServiceConnectionMetadata,
@@ -43,13 +48,13 @@ export function ConnectAssistant({
   readonly onSatisfied: (service: string) => void;
   readonly onRecheck: () => void;
 }) {
+  const [generation] = useState(tabRecoveryGeneration);
   const [handoff, setHandoff] = useState<
     (Omit<CreatedServiceConnection, 'hosted_url'> & { readonly hosted_url?: string }) | undefined
   >(() => readConnectionReturn(requestId, service.service));
   const [state, setState] = useState<ServiceConnectionState | undefined>(
     handoff === undefined ? undefined : 'pending',
   );
-  const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string>();
   const [verifying, setVerifying] = useState(false);
@@ -59,7 +64,6 @@ export function ConnectAssistant({
   const pollController = useRef<AbortController | undefined>(undefined);
   const popup = useRef<Window | null>(null);
   const command = useRef<{ key: string; intent: string } | undefined>(undefined);
-  const active = useRef(false);
   const live = useRef(true);
   const satisfied = useRef(onSatisfied);
   useEffect(() => {
@@ -75,7 +79,7 @@ export function ConnectAssistant({
 
   useEffect(() => {
     if (handoff === undefined) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     pollController.current = controller;
     const immediate = verifyRequested.current;
     verifyRequested.current = false;
@@ -157,8 +161,8 @@ export function ConnectAssistant({
     };
   }, [client, handoff, requestId, service.service, pollRevision]);
 
-  const connect = () => {
-    if (active.current) return;
+  const connect = async (): Promise<ActionOutcome> => {
+    // Open the window during the click so the browser preserves user activation.
     popup.current?.close();
     popup.current = window.open('about:blank', '_blank', 'popup,width=520,height=720');
     if (popup.current !== null) popup.current.opener = null;
@@ -171,48 +175,54 @@ export function ConnectAssistant({
       Date.parse(handoff.expires_at) > Date.now()
     ) {
       if (popup.current !== null) popup.current.location.href = handoff.hosted_url;
-      return;
+      return { kind: 'succeeded', message: connectionStates.pending };
     }
     pollController.current?.abort();
     if (handoff !== undefined && Date.parse(handoff.expires_at) <= Date.now())
       command.current = undefined;
     command.current ??= { key: crypto.randomUUID(), intent: crypto.randomUUID() };
     const selected = command.current;
-    active.current = true;
-    setBusy(true);
-    setError(undefined);
-    void client.requests
-      .createConnection(
+    let result: CreatedServiceConnection;
+    try {
+      result = await client.requests.createConnection(
         { service_id: service.service, launch_id: requestId, intent_id: selected.intent },
         { idempotencyKey: selected.key },
-      )
-      .then(
-        (result) => {
-          if (!live.current) return;
-          const url = secureSetupUrl(result.hosted_url);
-          if (url === undefined) {
-            popup.current?.close();
-            setError(connectionCopy.invalidUrl);
-            return;
-          }
-          setHandoff({ ...result, hosted_url: url });
-          rememberConnectionReturn(requestId, service.service, result);
-          setState('pending');
-          if (popup.current !== null && !popup.current.closed) popup.current.location.href = url;
-          else setBlocked(true);
-        },
-        (cause: unknown) => {
-          popup.current?.close();
-          if (!live.current) return;
-          if (!isUnsettledCommand(cause)) command.current = undefined;
-          setError(refusalSentence(cause));
-        },
-      )
-      .finally(() => {
-        active.current = false;
-        if (live.current) setBusy(false);
-      });
+      );
+    } catch (cause) {
+      popup.current?.close();
+      const unknown = isUnsettledCommand(cause);
+      const message = refusalSentence(cause);
+      if (live.current) {
+        if (!unknown) command.current = undefined;
+        setError(message);
+      }
+      return { kind: unknown ? 'unknown' : 'rejected', message };
+    }
+    if (live.current) {
+      const url = secureSetupUrl(result.hosted_url);
+      if (url === undefined) {
+        popup.current?.close();
+        setError(connectionCopy.invalidUrl);
+        return { kind: 'rejected', message: connectionCopy.invalidUrl };
+      }
+      setHandoff({ ...result, hosted_url: url });
+      rememberConnectionReturn(requestId, service.service, result, generation);
+      setState('pending');
+      if (popup.current !== null && !popup.current.closed) popup.current.location.href = url;
+      else setBlocked(true);
+    }
+    return { kind: 'succeeded', message: connectionStates.pending };
   };
+  const connectionAction = useAsyncAction({
+    availability: { allowed: true },
+    execute: connect,
+    reconcile: connect,
+    pendingLabel: connectionCopy.connect,
+    unknownMessage: connectionCopy.metadataUnavailable,
+    reportUnexpectedError: (cause) => {
+      if (live.current) setError(refusalSentence(cause));
+    },
+  });
   const verify = () => {
     if (handoff === undefined || state !== 'pending') {
       onRecheck();
@@ -252,7 +262,11 @@ export function ConnectAssistant({
       ) : (
         <>
           <Presence>
-            {state === undefined ? null : <p role="status">{connectionStates[state]}</p>}
+            {state === undefined ? null : (
+              <AsyncStatus as="p" live="polite">
+                {connectionStates[state]}
+              </AsyncStatus>
+            )}
           </Presence>
           {pending ? (
             <>
@@ -271,14 +285,25 @@ export function ConnectAssistant({
             </>
           ) : null}
           <Presence>
-            {notConnected ? <p role="status">{connectionCopy.notConnected}</p> : null}
+            {notConnected ? (
+              <AsyncStatus as="p" live="polite">
+                {connectionCopy.notConnected}
+              </AsyncStatus>
+            ) : null}
           </Presence>
           {state === 'satisfied' ? null : (
             <div className="public-actions">
-              <Button disabled={disabled || busy || verifying} onClick={connect}>
+              <Button
+                disabled={disabled || connectionAction.busy || verifying}
+                onClick={() =>
+                  void (connectionAction.canReconcile
+                    ? connectionAction.reconcile()
+                    : connectionAction.run())
+                }
+              >
                 {connectionCopy.connect}
               </Button>
-              <Button disabled={disabled || busy || verifying} onClick={verify}>
+              <Button disabled={disabled || connectionAction.busy || verifying} onClick={verify}>
                 {verifying ? connectionCopy.verifying : connectionCopy.verify}
               </Button>
             </div>

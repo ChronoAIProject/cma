@@ -61,7 +61,7 @@ for (const width of [390, 1600]) {
       await expectFieldErrorCleared(wait);
       expect(writes).toHaveLength(0);
       await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
-      await page.getByRole('menuitemradio', { name: 'Custom event', exact: true }).click();
+      await page.getByRole('option', { name: 'Custom event', exact: true }).click();
       const provider = page.getByLabel('Provider', { exact: true });
       for (const invalid of ['', '   ', 'Invalid.Provider']) {
         await provider.fill(invalid);
@@ -114,13 +114,11 @@ for (const width of [390, 1440]) {
           .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
           .check();
         await page.getByRole('button', { name: 'Saved Telegram connection', exact: true }).click();
-        await page.getByRole('menuitemradio', { name: 'Owned Telegram bot', exact: true }).click();
+        await page.getByRole('option', { name: 'Owned Telegram bot', exact: true }).click();
       } else if (second) {
         await page.getByRole('button', { name: 'Add producer', exact: true }).click();
         await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-        await page
-          .getByRole('menuitemradio', { name: 'NyxID messaging connection', exact: true })
-          .click();
+        await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
         const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
         await producer
           .getByLabel('NyxID issuer', { exact: true })
@@ -135,7 +133,7 @@ for (const width of [390, 1440]) {
       if (!managed) {
         await policy.getByRole('button', { name: 'Admission policy', exact: true }).click();
         await page
-          .getByRole('menuitemradio', {
+          .getByRole('option', {
             name: second ? 'Sender, chat and group rules' : 'Allowed senders',
             exact: true,
           })
@@ -143,7 +141,7 @@ for (const width of [390, 1440]) {
       }
       if (second) {
         await policy.getByRole('button', { name: 'Senders policy', exact: true }).click();
-        await page.getByRole('menuitemradio', { name: 'allowlist', exact: true }).click();
+        await page.getByRole('option', { name: 'allowlist', exact: true }).click();
       }
       const label = second ? 'Senders IDs' : 'Allowed sender IDs';
       for (const index of [1, 2]) {
@@ -205,9 +203,7 @@ test('LOCAL a rejected second producer reveals only its own connection fields', 
   await completeRequiredFields(page);
   await page.getByRole('button', { name: 'Add producer', exact: true }).click();
   await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-  await page
-    .getByRole('menuitemradio', { name: 'NyxID messaging connection', exact: true })
-    .click();
+  await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
   const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
   await producer.getByLabel('NyxID issuer', { exact: true }).fill('https://second.example.test');
   await producer.getByLabel('Signing key ID', { exact: true }).fill('second-signing');

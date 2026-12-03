@@ -334,7 +334,10 @@ for (const width of [1440, 390]) {
       const progress = page.getByRole('dialog', { name: `Deleting ${kind}`, exact: true });
       await expect(progress).toBeVisible();
       await expect(progress).toContainText('Delete request accepted');
-      await expect(page.locator('.modal').filter({ has: progress })).toHaveCSS('opacity', '1');
+      await expect(page.locator('.react-aria-ModalOverlay').filter({ has: progress })).toHaveCSS(
+        'opacity',
+        '1',
+      );
       for (const dark of [false, true]) {
         await page.evaluate(
           (value) => document.body.toggleAttribute('data-ds-dark-theme', value),

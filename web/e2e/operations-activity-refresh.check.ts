@@ -41,6 +41,7 @@ test(
     const initialRow = activity.getByRole('cell', { name: 'req-a11y-1' });
     await expect(initialRow).toBeVisible();
     const refresh = activity.getByRole('button', { name: 'Refresh records' });
+    const pending = activity.getByRole('button', { name: 'Refreshing records…' });
     const alert = activity.getByRole('alert');
 
     await activity.getByRole('button', { name: 'Apply filters' }).focus();
@@ -53,10 +54,10 @@ test(
     await expect(tableStatus).toBeVisible();
     await expect(tableStatus).toHaveText('Refreshing records');
     await expect(initialRow).toBeVisible();
-    await expect(refresh).toBeFocused();
-    await expect(refresh).toBeInViewport();
-    await expect(refresh).toBeDisabled();
-    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(pending).toBeFocused();
+    await expect(pending).toBeInViewport();
+    await expect(pending).toBeDisabled();
+    await expect(pending).toHaveAttribute('aria-busy', 'true');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     interrupted.release();
@@ -71,8 +72,8 @@ test(
     await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
 
     await page.keyboard.press('Enter');
-    await expect(refresh).toBeDisabled();
-    await expect(refresh).toBeFocused();
+    await expect(pending).toBeDisabled();
+    await expect(pending).toBeFocused();
     retried.release();
     await expect(activity.getByRole('cell', { name: 'req-a11y-3' })).toBeVisible();
     await expect(alert).toHaveCount(0);

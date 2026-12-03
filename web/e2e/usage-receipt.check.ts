@@ -76,6 +76,32 @@ async function openReceipt(
   return { boundary, receipt, view, previous, requests, heldReads };
 }
 
+test('LOCAL editing the receipt time without submitting preserves the current download', async ({
+  page,
+  baseURL,
+}) => {
+  const { boundary, receipt, view, requests, heldReads } = await openReceipt(
+    page,
+    baseURL!,
+    'light',
+    1600,
+    '2',
+  );
+  const button = receipt.getByRole('button', { name: 'Download usage receipt JSON' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => heldReads.length).toBe(1);
+  await receipt.getByLabel('Time within period (local time)').fill('2026-09-05T12:34:56');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  const saved = page.waitForEvent('download');
+  await heldReads[0]!.fulfill({ json: view });
+  expect(JSON.parse(await readFile(await (await saved).path(), 'utf8'))).toEqual(view);
+  await expect(receipt.getByRole('alert')).toHaveCount(0);
+  expect(requests).toEqual([null, '2']);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600]) {
     test(`LOCAL keyboard download retains focus through failure and retry in ${theme} at ${width}px`, async ({

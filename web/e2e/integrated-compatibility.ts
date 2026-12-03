@@ -63,7 +63,9 @@ export async function retainedAssets(page: Page, directory: string, agentId: str
   await expect(page.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
   await page.getByRole('tab', { name: /^(Operation output|Terminal|Operations)$/ }).click();
   expect(await stored()).toEqual(original);
-  await expect(page.locator('#computer-page-activity').getByRole('article').first()).toBeVisible();
+  await expect(
+    page.locator('[data-tab-panel="activity"]').getByRole('article').first(),
+  ).toBeVisible();
   const after = await (await page.request.get(`/api/v1/agents/${agentId}/transcript`)).json();
   expect(after).toEqual(before);
   await writeFile(

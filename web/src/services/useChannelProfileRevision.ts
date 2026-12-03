@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Cmaeg } from '../api-client/cmaeg';
-import type { ChannelConfigurationView, RevisionReceipt } from '../api-client/cmaeg/types';
+import type { RevisionReceipt } from '../api-client/cmaeg/types';
 import { ApiError, ValidationError } from '../api-client/errors';
-import { channelResponseMatches } from './channelEvidence';
+import {
+  reportRevisionDenial,
+  useProfileRevisionCommand,
+  useProfileRevisionRead,
+} from '../data/services/profileRevisions';
 import {
   matchesRevisionReceipt,
   revisionProfile,
@@ -11,30 +14,10 @@ import {
 } from './channelProfileRevision';
 import { eventWorkerProfileDigest } from './eventWorkerProfileDigest';
 import type { Channel } from './channelTypes';
-import { segment, serviceRequest, ServiceError, type Denied } from './client';
+import { ServiceError, type Denied } from './client';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { useRelayCapabilities } from './RelayCapabilities';
 
-export const gateway = new Cmaeg({
-  baseUrl: '/api/event-gateway',
-  requestTimeoutMs: 15_000,
-  fetch: async (input, init) => {
-    const response = await fetch(input, init);
-    // Older proxies can return permission errors or missing routes before the gateway formats a problem.
-    if ([401, 403, 404].includes(response.status)) {
-      await response.body?.cancel();
-      return Response.json(
-        { status: response.status, title: 'Channel request unavailable' },
-        { status: response.status },
-      );
-    }
-    return response;
-  },
-});
-
-type Availability =
-  | { kind: 'observed'; view: ChannelConfigurationView }
-  | { kind: 'loading' | 'verified_address' | 'unknown' | 'conflict' | 'unavailable' };
 type Operation =
   | { kind: 'idle' }
   | { kind: 'sending' }
@@ -42,13 +25,6 @@ type Operation =
   | { kind: 'conflict'; version: number }
   | { kind: 'refused' }
   | { kind: 'confirmed'; action: RevisionAction['kind']; receipt: RevisionReceipt };
-
-function refusal(error: unknown, denied: Denied) {
-  if (!(error instanceof ApiError || error instanceof ServiceError)) return false;
-  if (error.status !== 401 && error.status !== 403) return false;
-  denied(error.status);
-  return true;
-}
 
 export function useChannelProfileRevision(
   channel: Channel,
@@ -59,26 +35,32 @@ export function useChannelProfileRevision(
 ) {
   const capabilities = useRelayCapabilities();
   const [sequence, setSequence] = useState(0);
-  const readKey = JSON.stringify([
-    channel.channel_id,
-    channel.record_id,
-    channel.version,
-    channel.definition.profile_digest,
-    writable,
-    sequence,
-  ]);
-  const [observation, setObservation] = useState<{ key: string; result: Availability }>();
-  const result: Availability =
-    observation?.key === readKey ? observation.result : { kind: 'loading' };
+  const observedRead = useProfileRevisionRead(channel, subject, writable, sequence);
+  const error = observedRead.error;
+  const status =
+    error instanceof ApiError || error instanceof ServiceError ? error.status : undefined;
+  const failure =
+    status === 401 || status === 403 || status === 404
+      ? 'unavailable'
+      : status === 409
+        ? 'conflict'
+        : 'unknown';
+  const result = observedRead.data ?? {
+    kind: error ? failure : observedRead.enabled ? ('loading' as const) : ('unavailable' as const),
+  };
+  useEffect(() => {
+    if (error) reportRevisionDenial(error, denied);
+  }, [error, denied]);
   const [operation, setOperation] = useState<Operation>({ kind: 'idle' });
   const [receipt, setReceipt] = useState<RevisionReceipt>();
   const [confirmedVersion, setConfirmedVersion] = useState(0);
-  const inFlight = useRef<AbortController | null>(null);
+  const command = useProfileRevisionCommand(channel.channel_id);
+  const submitting = useRef(false);
+  const mounted = useChannelWriteGuard(true);
   const currentChannel = useRef(channel);
   useLayoutEffect(() => {
     currentChannel.current = channel;
   }, [channel]);
-  useLayoutEffect(() => () => inFlight.current?.abort(), []);
 
   function refresh() {
     setSequence((value) => value + 1);
@@ -86,57 +68,6 @@ export function useChannelProfileRevision(
   }
 
   const channelId = channel.channel_id;
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const observe = (result: Availability) => {
-      if (!signal.aborted) setObservation({ key: readKey, result });
-    };
-    async function load() {
-      try {
-        const view = await gateway.getChannelConfigurationView(channelId, { signal });
-        observe({ kind: 'observed', view });
-      } catch (error) {
-        if (signal.aborted) return;
-        if (refusal(error, denied)) {
-          observe({ kind: 'unavailable' });
-          return;
-        }
-        if (error instanceof ApiError && error.status === 404) {
-          // A missing view can only indicate legacy support if its parent channel is still readable.
-          try {
-            const expected = currentChannel.current;
-            const address = await serviceRequest<Channel>(
-              'event-gateway',
-              `/v1/channels/${segment(channelId)}`,
-              { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
-            );
-            observe({
-              kind:
-                address.channel_id === channelId &&
-                address.version === expected.version &&
-                channelResponseMatches(expected, address)
-                  ? 'verified_address'
-                  : 'unavailable',
-            });
-          } catch (readError) {
-            if (signal.aborted) return;
-            const inaccessible =
-              refusal(readError, denied) ||
-              (readError instanceof ServiceError && readError.status === 404);
-            observe({ kind: inaccessible ? 'unavailable' : 'unknown' });
-          }
-          return;
-        }
-        observe({
-          kind: error instanceof ApiError && error.status === 409 ? 'conflict' : 'unknown',
-        });
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [channelId, denied, readKey]);
-
   const observed = result.kind === 'observed' ? result.view : undefined;
   const view =
     observed?.channel_id === channelId &&
@@ -180,6 +111,9 @@ export function useChannelProfileRevision(
   const retryAvailable =
     writable && (view !== undefined || result.kind === 'loading') && operation.kind === 'uncertain';
   const canRetry = useChannelWriteGuard(retryAvailable);
+  const canRetryOnCurrentChannel = useChannelWriteGuard(
+    writable && (view !== undefined || result.kind === 'loading'),
+  );
 
   const uncertainBaseline =
     operation.kind === 'uncertain' && operation.action.kind === 'baseline'
@@ -202,7 +136,7 @@ export function useChannelProfileRevision(
     submission: RevisionSubmission,
     retry = false,
   ): Promise<'digest_unavailable' | void> {
-    if (inFlight.current) return;
+    if (submitting.current) return;
     let action: RevisionAction | undefined;
     if (retry) {
       if (!canRetry() || operation.kind !== 'uncertain' || operation.action !== submission) return;
@@ -215,32 +149,28 @@ export function useChannelProfileRevision(
         currentChannel.current.version
     )
       return;
-    const controller = new AbortController();
-    inFlight.current = controller;
+    submitting.current = true;
     setOperation({ kind: 'sending' });
+    const allowed = () => {
+      if (retry) return canRetryOnCurrentChannel();
+      return submission.kind === 'baseline'
+        ? canBaseline() && submission.version === currentChannel.current.version
+        : canPublish() && submission.body.expected_version === currentChannel.current.version;
+    };
     try {
       if (!action && submission.kind === 'publish') {
         const digest = await eventWorkerProfileDigest(submission.body.profile);
-        if (controller.signal.aborted) return;
-        // The channel and its write authority can change while Web Crypto prepares the request.
-        if (!canPublish() || submission.body.expected_version !== currentChannel.current.version) {
-          setOperation({ kind: 'idle' });
-          return;
-        }
+        if (!mounted()) return;
         action = { ...submission, digest };
       }
       action ??= submission.kind === 'baseline' ? submission : undefined;
-      if (!action) return;
-      const options = { signal: controller.signal };
-      const next =
-        action.kind === 'baseline'
-          ? await gateway.baselineChannelProfileRevisions(
-              channelId,
-              { expected_version: action.version },
-              options,
-            )
-          : await gateway.publishChannelProfileRevision(channelId, action.body, options);
-      if (controller.signal.aborted) return;
+      if (!action) throw new Error('Missing profile revision action');
+      const next = await command.run({ action, allowed });
+      if (!mounted()) return;
+      if (!next) {
+        setOperation(retry ? { kind: 'uncertain', action } : { kind: 'idle' });
+        return;
+      }
       if (!matchesRevisionReceipt(action, channelId, next)) {
         setOperation({ kind: 'uncertain', action });
         if (action.kind === 'baseline') refresh();
@@ -251,12 +181,12 @@ export function useChannelProfileRevision(
       setOperation({ kind: 'confirmed', action: action.kind, receipt: next });
       refresh();
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (!mounted()) return;
       if (!action) {
         setOperation({ kind: 'idle' });
         return 'digest_unavailable';
       }
-      const inaccessible = refusal(error, denied);
+      const inaccessible = reportRevisionDenial(error, denied);
       if (error instanceof ApiError && error.status === 409 && error.code === 'conflict') {
         setOperation(
           retry
@@ -280,7 +210,7 @@ export function useChannelProfileRevision(
         if (action.kind === 'baseline') refresh();
       }
     } finally {
-      inFlight.current = null;
+      submitting.current = false;
     }
   }
 

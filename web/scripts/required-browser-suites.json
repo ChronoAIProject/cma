@@ -1,0 +1,112 @@
+[
+  {
+    "config": "e2e/component-catalogue.config.ts",
+    "spec": "e2e/component-catalogue.check.ts",
+    "projects": [""],
+    "titles": [
+      "table scrolls within the catalogue at 390px in light",
+      "empty table fits the catalogue at 390px in light",
+      "toolbar button has readable enabled text in light",
+      "table scrolls within the catalogue at 390px in dark",
+      "empty table fits the catalogue at 390px in dark",
+      "toolbar button has readable enabled text in dark",
+      "shared collection examples respond to keyboard and pointer input",
+      "ActionButton demonstrates an unknown result and a separate reconciliation",
+      "Form exposes a visible label and reports a native keyboard submission",
+      "Popover stays usable near the viewport edge at 390px in light",
+      "Picker dismissal and styles at 390px in light",
+      "catalogue at 390px in light",
+      "Popover stays usable near the viewport edge at 390px in dark",
+      "Picker dismissal and styles at 390px in dark",
+      "catalogue at 390px in dark",
+      "Popover stays usable near the viewport edge at 1600px in light",
+      "Picker dismissal and styles at 1600px in light",
+      "catalogue at 1600px in light",
+      "Popover stays usable near the viewport edge at 1600px in dark",
+      "Picker dismissal and styles at 1600px in dark",
+      "catalogue at 1600px in dark",
+      "AsyncStatus announces the sample only after the demo action",
+      "catalogue menus stay open after keyboard navigation scrolls the trigger into view"
+    ]
+  },
+  {
+    "config": "e2e/form-foundation.config.ts",
+    "spec": "e2e/form-foundation.check.ts",
+    "projects": [""],
+    "titles": [
+      "Enter submits and resolver errors move focus to the first invalid field",
+      "reopens the draft and keeps private values out of storage",
+      "keeps navigation confirmation for the first draft after discarding the second"
+    ]
+  },
+  {
+    "config": "e2e/authorized-query.config.ts",
+    "spec": "e2e/authorized-query.check.ts",
+    "projects": [""],
+    "titles": [
+      "withdraws browser data at the earlier deadline with a 5000 ms server lease",
+      "withdraws browser data at the earlier deadline with a 120000 ms server lease",
+      "remount and identity changes withhold earlier data while the latest read is pending"
+    ]
+  },
+  {
+    "config": "e2e/authorized-query.config.ts",
+    "spec": "e2e/resource-query-identity.check.ts",
+    "projects": [""],
+    "titles": [
+      "LOCAL Agents inventory withdraws prior rows when the same account loses a capability"
+    ]
+  },
+  {
+    "config": "e2e/structured-validation.config.ts",
+    "spec": "e2e/structured-validation.check.ts",
+    "projects": [""],
+    "titles": [
+      "structured Trigger and Channel validation at 390px light",
+      "structured Trigger and Channel validation at 390px dark",
+      "structured Trigger and Channel validation at 1600px light",
+      "structured Trigger and Channel validation at 1600px dark"
+    ]
+  },
+  {
+    "config": "e2e/migration/s2a-02.config.ts",
+    "spec": "e2e/migration/s2a-02.check.ts",
+    "projects": ["normal-motion", "reduced-motion"],
+    "titles": [
+      "Menu rows remain usable near the bottom at 390px in light",
+      "Menu rows remain usable near the bottom at 390px in dark",
+      "Menu rows remain usable near the right at 390px in light",
+      "Menu rows remain usable near the right at 390px in dark",
+      "Menu rows remain usable near the corner at 390px in light",
+      "Menu rows remain usable near the corner at 390px in dark",
+      "Menu rows remain usable near the bottom at 1600px in light",
+      "Menu rows remain usable near the bottom at 1600px in dark",
+      "Menu rows remain usable near the right at 1600px in light",
+      "Menu rows remain usable near the right at 1600px in dark",
+      "Menu rows remain usable near the corner at 1600px in light",
+      "Menu rows remain usable near the corner at 1600px in dark",
+      "Menu keeps the requested placement when there is room",
+      "Menu dismisses on an outside click and preserves the clicked focus destination",
+      "Menu typeahead reads plain and changing rich labels"
+    ]
+  },
+  {
+    "config": "e2e/migration/s2a-03.config.ts",
+    "spec": "e2e/migration/s2a-03.check.ts",
+    "projects": [""],
+    "titles": [
+      "Popover stays in bounds and dismisses before its parent at 390px",
+      "Popover stays in bounds and dismisses before its parent at 1440px"
+    ]
+  },
+  {
+    "config": "e2e/migration/tabs-tooltip-followup.config.ts",
+    "spec": "e2e/migration/tabs-tooltip-followup.check.ts",
+    "projects": [""],
+    "titles": [
+      "quick-message disclosure fits its content at 390px",
+      "quick-message disclosure fits its content at 1600px",
+      "context disclosure on touch flips at the top edge and leaves the trigger tappable"
+    ]
+  }
+]

@@ -112,7 +112,8 @@ test('LOCAL autolink bounds import, typing and paste through Preview, save and r
   ).toBe(suffix);
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
   await expect(content).toHaveAttribute('contenteditable', 'false');
-  await expect(page.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Product brief', level: 1 })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await expect(status).toHaveText('Saved');
   expect(fixture.writes).toHaveLength(0);

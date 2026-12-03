@@ -45,6 +45,17 @@ jobs:
         name: "Install (lockfile integrity)"
         run: "npm ci"
       -
+        name: "Frontend migration counts"
+        timeout-minutes: 5
+        env:
+          CMA_MIGRATION_COUNTS_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        run: |
+          if [ -n "$CMA_MIGRATION_COUNTS_BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$CMA_MIGRATION_COUNTS_BASE"
+          fi
+          node --test scripts/migration-counts.test.mjs
+          node scripts/migration-counts.mjs
+      -
         name: "Format"
         run: "npx prettier --check ."
       -
@@ -189,6 +200,34 @@ jobs:
         env:
           CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
+      -
+        name: "Component catalogue browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/component-catalogue.config.ts"
+      -
+        name: "Form foundation browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/form-foundation.config.ts"
+      -
+        name: "Query authority browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/authorized-query.config.ts"
+      -
+        name: "Structured validation browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/structured-validation.config.ts"
+      -
+        name: "Menu motion browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-02.config.ts"
+      -
+        name: "Nested Popover browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-03.config.ts"
+      -
+        name: "Tabs and Tooltip browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/tabs-tooltip-followup.config.ts"
       -
         name: "UI primitive failure evidence"
         if: "failure() && steps.ui_primitives.outcome == 'failure'"
@@ -390,6 +429,7 @@ jobs:
           retention-days: 1
       -
         name: "Design, shell and auth gate mechanics"
+        id: p1_mechanics
         timeout-minutes: 5
         run: "node --test ../.github/scripts/p1-browser-ci.test.mjs"
       -
@@ -437,6 +477,8 @@ jobs:
       -
         name: "Complete auth browser contracts"
         id: p1_auth
+        # Auth needs its setup and guard, but can run after a design timeout.
+        if: "!cancelled() && steps.p1_mechanics.outcome == 'success'"
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs auth"
       -
@@ -533,6 +575,11 @@ jobs:
           CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/documents.config.ts documents-unsaved.check.ts documents-legacy-history.check.ts documents-creation.check.ts documents-image-insertion.check.ts documents-markdown-round-trip.check.ts documents-outline.check.ts documents-quota.check.ts documents-editor-validation.check.ts"
     timeout-minutes: 60
+  web-screenshots:
+    name: "Web screenshot regression"
+    uses: "./.github/workflows/ci-web-screenshots.yml"
+    with:
+      compare-only: true
   # CI / Web sees only this workflow's aggregate result. Require each named
   # Web job here, so a skipped, cancelled or removed job cannot pass.
   web-result:
@@ -544,6 +591,7 @@ jobs:
       - "web-lifecycle"
       - "web-design"
       - "web-conversation"
+      - "web-screenshots"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:

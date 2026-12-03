@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useEffect, useState } from 'react';
 import type { UsageFilterOptionsQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { IconChevronDownOutline14 } from '../../ui/icons';
-import { useUsageRead } from './useReport';
+import { useUsageFilterOptions } from '../../data/usageMembers';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient } from './model';
 
@@ -43,31 +44,20 @@ export function FilterOptionPicker({
     return () => clearTimeout(timer);
   }, [search, query.search]);
   const cursor = query.cursors.at(-1);
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.options({
-        kind,
-        owner,
-        search: query.search.trim(),
-        cursor,
-        limit: 50,
-        signal,
-      }),
-    [api, kind, owner, query.search, cursor],
+  const page = useUsageFilterOptions(
+    api,
+    kind,
+    owner,
+    { search: query.search.trim(), cursor },
+    active && open && search === query.search,
   );
-  const page = useUsageRead(load, active && open && search === query.search, api);
-  const resolve = useCallback(
-    (signal: AbortSignal) =>
-      api.options({
-        kind,
-        owner,
-        selected: value,
-        limit: 1,
-        signal,
-      }),
-    [api, kind, owner, value],
+  const selected = useUsageFilterOptions(
+    api,
+    kind,
+    owner,
+    { selected: value },
+    active && !!value && chosen?.value !== value,
   );
-  const selected = useUsageRead(resolve, active && !!value && chosen?.value !== value, api);
   const current =
     chosen?.value === value ? chosen : selected.data?.items.find((item) => item.value === value);
   const currentLabel = !value
@@ -128,20 +118,26 @@ export function FilterOptionPicker({
         }
         footer={
           <div className="usage-option-footer">
-            {waiting && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+            {waiting && (
+              <AsyncStatus as="p" live="polite">
+                Loading {label.toLowerCase()} choices…
+              </AsyncStatus>
+            )}
             <MetricsNotice
               failure={failure || undefined}
               onRetry={retry}
               retryLabel="Retry choices"
             />
             {!waiting && !failure && options.length === 0 && (
-              <p role="status">No matching {label.toLowerCase()} choices.</p>
+              <AsyncStatus as="p" live="polite">
+                No matching {label.toLowerCase()} choices.
+              </AsyncStatus>
             )}
             {value && !current && !selected.loading && !selected.error && (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 The selected {label.toLowerCase()} is no longer available. Clear it or choose
                 another.
-              </p>
+              </AsyncStatus>
             )}
             <div className="usage-option-pages">
               <Button

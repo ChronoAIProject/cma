@@ -3,6 +3,12 @@ import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
+import { focusPopup } from '../ui/focus/focusElement';
+import { savedConnection, saveLegacyConnection } from '../state/connections';
+import { createRequestCancellation } from '../api-client/cancellation';
+import { useBootstrapMutation } from '../data/bootstrapMutation';
+import { useBootstrapRead } from '../data/bootstrapRead';
+import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
   connectionUrl,
@@ -12,14 +18,12 @@ import {
   type ConnectionTarget,
   type StartedConnection,
 } from './client';
-import { ConnectionWizardView } from './ConnectionWizardView';
-import { ConnectionIntentRecovery, savedConnection } from './intentRecovery';
+import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
 import './Connections.css';
 
 export { RepositoryConnectionRepair } from './RepositoryConnectionRepair';
-
 const POLL_MS = 2000;
 
 interface WizardProps {
@@ -70,6 +74,7 @@ function ConnectionSequence({
   client = connectionClient,
 }: WizardProps & { readonly onRetry: () => void; readonly onRecoverySelected: () => void }) {
   const key = JSON.stringify(target);
+  const read = useBootstrapRead();
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
     () => new ConnectionIntentRecovery(`${key}:${forceSubscription}`, recoveryEnabled),
@@ -77,7 +82,9 @@ function ConnectionSequence({
   const [report, setReport] = useState<ConnectionReport>();
   const [handoff, setHandoff] = useState<StartedConnection>();
   const [running, setRunning] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const startSession = useBootstrapMutation<StartedConnection>();
+  const authorizeService = useBootstrapMutation<string>();
+  const busy = startSession.isPending || authorizeService.isPending;
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string>();
   const [done, setDone] = useState(false);
@@ -101,12 +108,7 @@ function ConnectionSequence({
   const persist = (value: StartedConnection | undefined) => {
     attempt.current = value;
     if (live.current) setHandoff(value);
-    try {
-      if (value === undefined) sessionStorage.removeItem(`cma.connection.${key}`);
-      else sessionStorage.setItem(`cma.connection.${key}`, JSON.stringify(value));
-    } catch {
-      /* The server owns connection authority even if browser storage is unavailable. */
-    }
+    if (!recoveryEnabled || value === undefined) saveLegacyConnection(key, value);
   };
 
   const openPopup = () => {
@@ -125,7 +127,7 @@ function ConnectionSequence({
     try {
       if (popup.current !== null && !popup.current.closed) {
         popup.current.location.href = url;
-        popup.current.focus();
+        focusPopup(popup.current);
         setBlocked(false);
       } else setBlocked(true);
     } catch {
@@ -145,7 +147,6 @@ function ConnectionSequence({
     if (next === undefined) return;
     starting.current = true;
     const epoch = generation.current;
-    setBusy(true);
     setError(undefined);
     try {
       const prepared = intentRecovery.prepare(
@@ -153,7 +154,12 @@ function ConnectionSequence({
         !forceDone.current && next.service === subscriptionService,
       );
       const pending = { service_id: prepared.service_id, intent_id: prepared.intent_id };
-      const created = await client.start(target, pending, prepared.force);
+      const created = await startSession.mutateAsync(() => {
+        if (!live.current || epoch !== generation.current || cancelled.current)
+          throw new DOMException('Connection cancelled.', 'AbortError');
+        // A late receipt must stay observable so cancellation can reach the server intent.
+        return client.start(target, pending, prepared.force);
+      });
       if (!live.current || epoch !== generation.current || cancelled.current) {
         void client.cancel(target, created).catch(() => undefined);
         return;
@@ -183,10 +189,7 @@ function ConnectionSequence({
         cause instanceof Error ? cause.message : 'Sign-in could not start. Please try again.',
       );
     } finally {
-      if (epoch === generation.current) {
-        starting.current = false;
-        if (live.current) setBusy(false);
-      }
+      if (epoch === generation.current) starting.current = false;
     }
   };
 
@@ -198,7 +201,8 @@ function ConnectionSequence({
     recovery.current = null;
     recoveryPopup.current?.close();
     recoveryPopup.current = null;
-    setBusy(false);
+    startSession.reset();
+    authorizeService.reset();
     sequence.current = false;
     setRunning(false);
     const active = attempt.current ?? intentRecovery.pending ?? saved;
@@ -212,7 +216,6 @@ function ConnectionSequence({
     popup.current?.close();
     popup.current = null;
   };
-
   useEffect(() => {
     live.current = true;
     generation.current += 1;
@@ -223,12 +226,13 @@ function ConnectionSequence({
     completed.current = false;
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
-    const controller = new AbortController();
+    let stopped = false;
+    let request: ReturnType<typeof read<ConnectionReport>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
     const poll = async () => {
-      if (controller.signal.aborted || completed.current) return;
+      if (stopped || completed.current) return;
       if (recovery.current !== null) {
         timer = setTimeout(() => void poll(), POLL_MS);
         return;
@@ -236,8 +240,9 @@ function ConnectionSequence({
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        const result = await client.check(target, active, controller.signal);
-        if (controller.signal.aborted || cancelled.current) return;
+        request = read((signal) => client.check(target, active, signal));
+        const result = await request.result;
+        if (stopped || cancelled.current) return;
         if (recovery.current !== null) {
           timer = setTimeout(() => void poll(), POLL_MS);
           return;
@@ -348,7 +353,7 @@ function ConnectionSequence({
         if (attempt.current !== undefined && (popup.current === null || popup.current.closed))
           setBlocked(true);
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (stopped) return;
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         setError(
@@ -357,28 +362,30 @@ function ConnectionSequence({
             : 'The connection could not be verified. Please try again.',
         );
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
+      if (!stopped) timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
     };
     void poll();
     return () => {
       live.current = false;
       generation.current += 1;
-      controller.abort();
+      stopped = true;
+      startSession.reset();
+      authorizeService.reset();
+      request?.cancel();
       recovery.current?.abort();
       recovery.current = null;
       recoveryPopup.current?.close();
       recoveryPopup.current = null;
       clearTimeout(timer);
+      intentRecovery.close();
       popup.current?.close();
       popup.current = null;
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery]);
-
+  }, [key, client, read, forceSubscription, expectedOwner, repositoryRecovery]);
   const connect = () => {
-    if (busy || report === undefined) return;
+    if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;
     if (
       intentRecovery.needsResume &&
@@ -406,7 +413,7 @@ function ConnectionSequence({
     onCancel?.();
   };
   const authorize = async () => {
-    if (busy || report === undefined || recovery.current !== null) return;
+    if (busy || starting.current || report === undefined || recovery.current !== null) return;
     onRecoverySelected();
     const authorizationWindow = window.open('about:blank', '_blank', 'popup,width=580,height=760');
     if (authorizationWindow === null) {
@@ -415,18 +422,16 @@ function ConnectionSequence({
     }
     authorizationWindow.opener = null;
     recoveryPopup.current = authorizationWindow;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     recovery.current = controller;
-    setBusy(true);
     setError(undefined);
     try {
       const location = window.location;
-      const destination = await startServiceAuthorization(
-        target,
-        report.owner,
-        location.pathname + location.search,
-        controller.signal,
-      );
+      const returnTo = location.pathname + location.search;
+      const destination = await authorizeService.mutateAsync(() => {
+        controller.signal.throwIfAborted();
+        return startServiceAuthorization(target, report.owner, returnTo, controller.signal);
+      });
       if (controller.signal.aborted) return;
       // Leave the draft tab open while the separate window requests consent.
       recoveryPopup.current = null;
@@ -438,7 +443,6 @@ function ConnectionSequence({
         authorizationWindow.close();
         recoveryPopup.current = null;
         setError('Service authorization could not start. Your draft is still here.');
-        setBusy(false);
       }
     } finally {
       if (recovery.current === controller) recovery.current = null;
@@ -467,7 +471,7 @@ function ConnectionSequence({
     return false;
   };
   return (
-    <ConnectionWizardView
+    <ConnectionWizardContent
       {...{
         report,
         handoff,

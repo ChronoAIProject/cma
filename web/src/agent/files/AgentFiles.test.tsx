@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { FileExplorer } from './AgentFiles';
@@ -164,11 +164,14 @@ it('copies the selected absolute path without writing file contents', async () =
   await user.click(await screen.findByRole('button', { name: 'hello.txt' }));
   await user.click(screen.getByRole('button', { name: 'Copy path' }));
   expect(clipboard).toHaveBeenCalledExactlyOnceWith('/home/hello.txt');
-  expect(await screen.findByText('Path copied.')).toBeInTheDocument();
+  expect(
+    await within(screen.getByRole('region', { name: 'File preview' })).findByText('Path copied.'),
+  ).toBeVisible();
   expect(client.write).not.toHaveBeenCalled();
   expect(client.remove).not.toHaveBeenCalled();
 });
 it('confirms draft discard and deletion inline without nested dialogs', async () => {
+  const user = userEvent.setup();
   const { onClose, client } = fixture();
   await userEvent.click(await screen.findByRole('button', { name: 'hello.txt' }));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of hello.txt' }), {
@@ -179,9 +182,20 @@ it('confirms draft discard and deletion inline without nested dialogs', async ()
   expect(screen.getByRole('alert')).toHaveTextContent('Discard');
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Delete file' }));
+  const trigger = screen.getByRole('button', { name: 'Delete file' });
+  await user.click(trigger);
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.keyboard('{Enter}');
+  expect(trigger).toHaveFocus();
   expect(client.remove).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('alert')).toHaveTextContent('Delete /home/hello.txt');
+  await user.tab();
+  await user.keyboard('{Enter}');
   await waitFor(() =>
     expect(client.remove).toHaveBeenCalledWith('agent-one', file.path, false, expect.any(Object)),
   );
@@ -422,7 +436,8 @@ it('blocks file mutations when the runtime is unavailable and restores them afte
   for (const label of ['New file', 'New folder', 'Upload', 'Save', 'Delete file', 'Delete folder'])
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh files' })).toBeEnabled();
-  await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  const alert = screen.getByRole('alert');
+  await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
   expect(screen.getByText('Runtime unavailable')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument();
   unavailable = false;

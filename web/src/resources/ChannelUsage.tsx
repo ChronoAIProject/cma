@@ -1,6 +1,7 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useState } from 'react';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useChannelUsage } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ChannelHistory } from './ChannelHistory';
@@ -13,15 +14,9 @@ export function ChannelUsage({
   readonly client: ResourceViewsClient;
   readonly id: string;
 }) {
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      const value = await client.agents.channelUsage(id, { signal });
-      return { value };
-    },
-    [client, id],
-  );
+  const read = useMemo(() => ({ client, id }), [client, id]);
   const [historyFor, setHistoryFor] = useState<{ read: typeof read }>();
-  const current = useAuthorizedRead(read);
+  const current = useChannelUsage(client, id);
   const value = current.state.status === 'ready' ? current.state.value.channel_usage : undefined;
   const manager = current.state.status === 'ready' && current.state.value.bindings !== undefined;
   const [lastManagement, setLastManagement] = useState(false);
@@ -29,7 +24,11 @@ export function ChannelUsage({
   const retainManagement = manager || (current.state.status === 'loading' && lastManagement);
   return (
     <>
-      {current.state.status === 'loading' ? <p role="status">Checking channel activity</p> : null}
+      {current.state.status === 'loading' ? (
+        <AsyncStatus as="p" live="polite">
+          Checking channel activity
+        </AsyncStatus>
+      ) : null}
       {current.state.status === 'error' ? <p>Channel activity unavailable.</p> : null}
       {value === undefined ? null : (
         <p>

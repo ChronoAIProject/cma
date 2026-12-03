@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -209,11 +210,14 @@ export function MessageStream({
             />
           ),
         )}
-        <div className="message-stream__live-recovery-slot" aria-live="polite">
+        <div className="message-stream__live-recovery-slot">
           {(waitingForApproval ? liveNotices.slice(-1) : liveNotices).map((notice) => (
-            <p className="message__delivery" role="status" key={notice.id}>
-              {notice.title}
-            </p>
+            <AsyncStatus
+              className="message__delivery"
+              kind="refresh"
+              message={notice.title}
+              key={notice.id}
+            />
           ))}
         </div>
         {historyOnly ? null : (
@@ -242,17 +246,22 @@ export function MessageStream({
                   <span className="message__role">{identity.name}</span>
                 )}
                 <UserMessage message={presentation} />
-                <span className="message__delivery" role="status">
-                  {message.state === 'sending'
-                    ? 'Sending…'
-                    : message.state === 'accepted'
-                      ? message.queued
-                        ? 'Queued'
-                        : 'Sent'
-                      : message.state === 'unconfirmed'
-                        ? 'Awaiting confirmation'
-                        : 'Not sent'}
-                </span>
+                <AsyncStatus
+                  as="span"
+                  className="message__delivery"
+                  kind="refresh"
+                  message={
+                    message.state === 'sending'
+                      ? 'Sending…'
+                      : message.state === 'accepted'
+                        ? message.queued
+                          ? 'Queued'
+                          : 'Sent'
+                        : message.state === 'unconfirmed'
+                          ? 'Awaiting confirmation'
+                          : 'Not sent'
+                  }
+                />
                 <MessageFooter
                   id={message.id}
                   canVote={false}
@@ -265,8 +274,8 @@ export function MessageStream({
           );
         })}
         {retained.error ? (
-          <div className="message-footer__error" role="status">
-            <span>{retained.error}</span>
+          <div className="message-footer__error">
+            <AsyncStatus as="span" kind="refresh" message={retained.error} />
             <Button size="sm" variant="ghost" onClick={retained.retry}>
               Retry retained output
             </Button>
@@ -275,11 +284,9 @@ export function MessageStream({
         {children}
         <div ref={endRef} />
       </div>
-      {historyOnly ? null : (
-        <span className="sr-only" role="status" aria-atomic="true">
-          {turnCompleted ? 'Turn completed.' : null}
-        </span>
-      )}
+      {!historyOnly && turnCompleted ? (
+        <AsyncStatus as="span" className="sr-only" kind="complete" message="Turn completed." />
+      ) : null}
     </MessageResources>
   );
 }

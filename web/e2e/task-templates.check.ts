@@ -216,15 +216,17 @@ for (const theme of ['light', 'dark'] as const) {
       await selectHomeTemplate(page, 'Research a topic');
       await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
       const switcher = page.getByRole('button', { name: 'Templates', exact: true });
+      const menu = page.getByRole('menu', { name: 'Task templates' });
       for (const [item, field, next, offset] of [
         ['Write a document', 'Document type', 'Subject', 2],
         ['Research a topic', 'Topic', 'Templates', 0],
         ['Build a website', 'Project', 'Templates', 3],
       ] as const) {
         await switcher.press('Enter');
+        await expect(menu.getByRole('menuitem', { name: 'Research a topic' })).toBeFocused();
         await page.keyboard.press('Home');
         for (let index = 0; index < offset; index++) await page.keyboard.press('ArrowDown');
-        await expect(page.getByRole('menuitem', { name: item, exact: true })).toBeFocused();
+        await expect(menu.getByRole('menuitem', { name: item, exact: true })).toBeFocused();
         await page.keyboard.press('Enter');
         const first = page.getByLabel(field, { exact: true });
         await expect(first).toBeFocused();
