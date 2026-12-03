@@ -137,12 +137,33 @@ pub(super) async fn fenced_refused_reopen_then_retire(inactivity: bool) {
         .unwrap();
     failed.revision = 1;
     history.create_sandbox(failed.clone()).await.unwrap();
+    let retained_lease = mongodb::bson::serialize_to_document(&ctx.lease).unwrap();
+    let imported = history_db
+        .collection::<mongodb::bson::Document>("sandboxes")
+        .update_one(
+            mongodb::bson::doc! { "_id": failed.id.as_str(), "op_lease": null },
+            mongodb::bson::doc! { "$set": { "op_lease": retained_lease } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(imported.modified_count, 1);
     for event in admission_events {
         history
             .append_sandbox_event(&failed.id, event.appended_at, event.kind)
             .await
             .unwrap();
     }
+    history
+        .append_sandbox_event(
+            &failed.id,
+            at.clone(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Failed,
+            },
+        )
+        .await
+        .unwrap();
     history
         .append_sandbox_event(&failed.id, at, SandboxEventKind::Failed { failure })
         .await
