@@ -412,6 +412,11 @@ impl VerifiedReviveBatch {
             },
             SandboxEventKind::Revived,
         ];
+        if let Some(authority) = &self.renewed_credential {
+            events.push(SandboxEventKind::CredentialChanged {
+                key_generation: authority.generation,
+            });
+        }
         events.extend(
             agents
                 .iter()

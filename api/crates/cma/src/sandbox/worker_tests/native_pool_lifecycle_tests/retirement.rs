@@ -186,10 +186,20 @@ pub(super) async fn exercise(interruption: &'static str) {
     let result = tokio::time::timeout(Duration::from_secs(8), &mut execution)
         .await
         .unwrap();
-    assert!(matches!(
-        result,
-        Err(PhaseBError::RetryAfter(_) | PhaseBError::CustodyLost)
-    ));
+    let error = result.err().expect("sealed Create must refuse completion");
+    match interruption {
+        "claim" => assert!(
+            matches!(error, PhaseBError::RetryAfter(_) | PhaseBError::CustodyLost),
+            "{interruption}: {error:?}"
+        ),
+        _ => assert!(
+            matches!(
+                error,
+                PhaseBError::RetryNativeHomeAt { .. } | PhaseBError::CustodyLost
+            ),
+            "{interruption}: {error:?}"
+        ),
+    }
     assert_eq!(calls.plans.load(Ordering::SeqCst), 1);
     assert_eq!(calls.mints.load(Ordering::SeqCst), 0);
     assert!(fixture.custody.list(&created.id).await.unwrap().is_empty());
