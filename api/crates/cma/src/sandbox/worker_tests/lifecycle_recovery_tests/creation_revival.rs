@@ -24,6 +24,9 @@ async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_
 async fn paused_create_scenario() {
     let mut fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
     fixture.runtime_observations().record_credential_requests();
+    fixture
+        .runtime_observations()
+        .record_receiver_observations();
     let created = fixture.create().await;
     let now = start_time(&created);
     let image = native_fixture_image();
