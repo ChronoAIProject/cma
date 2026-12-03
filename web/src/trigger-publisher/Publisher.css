@@ -92,6 +92,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-rows: max-content 1fr;
   gap: 8px;
   color: var(--dsw-alias-label-caption);
   font: var(--dsw-font-xs-13);
