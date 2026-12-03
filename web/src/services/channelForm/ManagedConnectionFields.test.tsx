@@ -4,6 +4,7 @@ import { renderServiceWithQueryClient as render } from '../../data/services/test
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from '../EventGateway';
 import { ManagedConnectionFields } from './ManagedConnectionFields';
+import { channelInput, enterChannelField } from './fields.test-support';
 import { channelRequest, type Fields } from './model';
 afterEach(() => vi.unstubAllGlobals());
 const manual = {
@@ -387,21 +388,20 @@ it.each([
           name: 'New channel',
         }),
       );
-    const editor = () =>
-      within(screen.getByRole('heading', { name: 'New channel' }).closest('section')!);
+    const editor = () => screen.getByRole('heading', { name: 'New channel' }).closest('section')!;
     const openPicker = () => {
-      fireEvent.click(editor().getByRole('button', { name: 'Saved Telegram connection' }));
+      fireEvent.click(within(editor()).getByRole('button', { name: 'Saved Telegram connection' }));
       return within(screen.getByRole('listbox', { name: 'Saved Telegram connection' }));
     };
     const { rerender } = await act(async () => render(view(true)));
     openEditor();
-    const fields = editor();
-    fireEvent.change(fields.getByLabelText('Channel name'), {
-      target: { value: 'Retained draft' },
-    });
-    fireEvent.change(fields.getByLabelText('Route IDs 1'), { target: { value: 'retained-route' } });
+    const section = editor();
+    const fields = within(section);
+    enterChannelField('Channel name', 'Retained draft', section);
+    enterChannelField('Route IDs 1', 'retained-route', section);
+    const toggle = fields.getByRole('checkbox', { name: toggleLabel });
     await act(async () => {
-      fireEvent.click(fields.getByLabelText(toggleLabel));
+      fireEvent.click(toggle);
     });
     if (continuation) {
       const more = fields.getByRole('button', { name: 'Load more connections' });
@@ -427,8 +427,9 @@ it.each([
     } else {
       openEditor();
     }
-    expect(fields.getByLabelText(toggleLabel)).toBeChecked();
-    expect(fields.getByLabelText('Channel name')).toHaveValue('Retained draft');
+    expect(toggle).toBeVisible();
+    expect(toggle).toBeChecked();
+    expect(channelInput('Channel name', section)).toHaveValue('Retained draft');
     expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
     expect(fields.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
     fireEvent.click(
@@ -455,7 +456,7 @@ it.each([
     expect(denied).not.toHaveBeenCalled();
     expect(freshSignal?.aborted).toBe(false);
     expect(fields.getByText('Loading your connections…')).toBeVisible();
-    expect(fields.getByLabelText('Channel name')).toHaveValue('Retained draft');
+    expect(channelInput('Channel name', section)).toHaveValue('Retained draft');
     const options = openPicker();
     expect(options.queryByRole('option', { name: 'Cancelled bot' })).not.toBeInTheDocument();
     if (continuation) {
@@ -477,8 +478,8 @@ it.each([
     expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
     expect(fields.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
     fireEvent.click(freshOptions[0]!);
-    fireEvent.click(fields.getByLabelText(toggleLabel));
-    expect(fields.getByLabelText('Route IDs 1')).toHaveValue('retained-route');
+    fireEvent.click(toggle);
+    expect(channelInput('Route IDs 1', section)).toHaveValue('retained-route');
     expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   },
 );

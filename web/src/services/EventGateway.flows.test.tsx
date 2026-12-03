@@ -6,7 +6,7 @@ import { EventGateway } from './EventGateway';
 import type { Channel, ChannelListItem } from './ChannelEditor';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { resetAnnouncements } from '../ui/announcementTestSupport';
-import { enterChannelField } from './channelForm/fields.test-support';
+import { channelInput, enterChannelField } from './channelForm/fields.test-support';
 
 // Exercise the real graph without the lazy reveal in the lifecycle fixtures.
 vi.mock('./DeliveryFlow', async () => ({
@@ -135,12 +135,13 @@ it.each(['keyboard', 'pointer'])(
       'fetch',
       vi.fn().mockImplementation(async () => json({ items: [channel('Existing')] })),
     );
-    render(<EventGateway session={session} denied={vi.fn()} />);
+    await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
     const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
-    await actor.click(await sidebar.findByRole('button', { name: /^Existing/ }));
-    await actor.click(screen.getByRole('button', { name: 'New channel' }));
-    const draft = screen.getByRole('textbox', { name: 'Channel name' });
-    await actor.type(draft, 'Retained draft');
+    fireEvent.click(sidebar.getByRole('button', { name: /^Existing/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'New channel' }));
+    // Enter the fixture draft in one edit. The input sequence under test is the breadcrumb.
+    const editor = () => screen.getByRole('heading', { name: 'New channel' }).closest('section')!;
+    enterChannelField('Channel name', 'Retained draft', editor());
     const crumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', {
       name: 'Event Gateway',
     });
@@ -154,12 +155,14 @@ it.each(['keyboard', 'pointer'])(
     }
     expect(screen.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Existing' })).not.toBeInTheDocument();
-    await actor.click(
+    fireEvent.click(
       within(screen.getByRole('region', { name: 'Channel workspace' })).getByRole('button', {
         name: 'New channel',
       }),
     );
-    expect(screen.getByRole('textbox', { name: 'Channel name' })).toHaveValue('Retained draft');
+    const draft = channelInput('Channel name', editor());
+    expect(draft).toBeVisible();
+    expect(draft).toHaveValue('Retained draft');
   },
 );
 
@@ -198,6 +201,47 @@ async function clickAndSettle(button: HTMLElement) {
   });
 }
 
+function channelDetails(name: string) {
+  return within(screen.getByRole('region', { name: `${name} details` }));
+}
+
+function openChannelSettings(name: string) {
+  const map = channelDetails(name).getByRole('region', { name: 'Delivery map' });
+  // Match the graph button directly to avoid scanning labels in the retained editor.
+  const label = `Channel: ${name},`;
+  const node = map.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+  expect(node).toBeVisible();
+  expect(node).toHaveAccessibleName(new RegExp(`^${label}`));
+  expect(isInaccessible(node!)).toBe(false);
+  fireEvent.click(node!);
+  return screen.getByRole('dialog', { name: 'Channel settings' });
+}
+
+const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+
+it('protects an unsaved edit while channel settings are closed', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json({ items: [channel('Alpha')] })),
+  );
+  vi.stubGlobal('EventSource', undefined);
+  await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
+  const channels = within(screen.getByRole('region', { name: 'Channels' }));
+  fireEvent.click(channels.getByRole('button', { name: /^Alpha/ }));
+  const dialog = openChannelSettings('Alpha');
+  enterChannelField('Channel name', 'Unsaved Alpha', dialog);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+  expect(reloadBlocked()).toBe(true);
+  const proceed = vi.fn();
+  act(() => requestNavigation({ url: '/agents', state: null }, proceed));
+  const unsaved = screen.getByRole('dialog', { name: 'Leave without saving?' });
+  expect(unsaved.closest('[inert], [hidden]')).toBeNull();
+  fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+  expect(channelInput('Channel name', openChannelSettings('Alpha'))).toHaveValue('Unsaved Alpha');
+});
+
 it('retains an uncertain edit while switching channels and retries the original version and request', async () => {
   const alpha = channel('Alpha', 7),
     beta = channel('Beta');
@@ -219,8 +263,6 @@ it('retains an uncertain edit while switching channels and retries the original 
   vi.stubGlobal('EventSource', undefined);
   const view = await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
   const channels = within(screen.getByRole('region', { name: 'Channels' }));
-  // Label queries scan all form controls, including the retained editors.
-  const details = (name: string) => within(screen.getByRole('region', { name: `${name} details` }));
   // Resolve the one intended native control before computing its accessibility.
   // Named role queries compute names for every button in a retained inspector.
   function editorAction(dialog: HTMLElement, name: string) {
@@ -231,41 +273,30 @@ it('retains an uncertain edit while switching channels and retries the original 
     expect(button.closest('[inert]')).toBeNull();
     return button;
   }
-  function openSettings(name: string) {
+  function selectChannel(name: string) {
     fireEvent.click(channels.getByRole('button', { name: new RegExp(`^${name}`) }));
-    const map = within(details(name).getByRole('region', { name: 'Delivery map' }));
-    const node = map.getByLabelText(new RegExp(`^Channel: ${name},`), { selector: 'button' });
-    expect(node).toBeVisible();
-    fireEvent.click(node);
-    return screen.getByRole('dialog', { name: 'Channel settings' });
   }
-  const alphaDialog = openSettings('Alpha');
-  const alphaSettings = within(alphaDialog);
-  const closeAlpha = alphaSettings.getByRole('button', { name: 'Close' });
+  selectChannel('Alpha');
+  const alphaDialog = openChannelSettings('Alpha');
+  const closeAlpha = within(alphaDialog).getByRole('button', { name: 'Close' });
   enterChannelField('Channel name', 'Renamed Alpha', alphaDialog);
   const destination = { url: '/agents', state: null };
   const proceed = vi.fn();
-  const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
-  fireEvent.click(closeAlpha);
-  expect(reloadBlocked()).toBe(true);
-  act(() => requestNavigation(destination, proceed));
-  const unsaved = screen.getByRole('dialog', { name: 'Leave without saving?' });
-  expect(unsaved.closest('[inert], [hidden]')).toBeNull();
-  fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
-  expect(proceed).not.toHaveBeenCalled();
-  const reopenedAlpha = openSettings('Alpha');
-  const saveAlpha = editorAction(reopenedAlpha, 'Save channel');
+  const saveAlpha = editorAction(alphaDialog, 'Save channel');
   await clickAndSettle(saveAlpha);
-  const alphaRetry = editorAction(reopenedAlpha, 'Retry same request');
+  const alphaRetry = editorAction(alphaDialog, 'Retry same request');
   expect(alphaRetry).toBeEnabled();
   // The first request may have committed before its response was lost.
   // Refreshing its new version must preserve the original idempotent retry.
   fireEvent.click(closeAlpha);
   await clickAndSettle(channels.getByRole('button', { name: 'Refresh channels' }));
   // Keep the refreshed heading available after the settings dialog hides its background.
-  const renamedHeading = details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' });
+  const renamedHeading = channelDetails('Renamed Alpha').getByRole('heading', {
+    name: 'Renamed Alpha',
+  });
   expect(renamedHeading).toBeVisible();
-  const betaSettings = within(openSettings('Beta'));
+  selectChannel('Beta');
+  const betaSettings = within(openChannelSettings('Beta'));
   expect(betaSettings.queryByText('Retry same request', { selector: 'button' })).toBeNull();
   expect(isInaccessible(alphaRetry)).toBe(true);
   fireEvent.click(alphaRetry);
@@ -277,7 +308,8 @@ it('retains an uncertain edit while switching channels and retries the original 
   expect(uncertain.closest('[inert], [hidden]')).toBeNull();
   fireEvent.click(within(uncertain).getByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
-  const resumedDialog = openSettings('Renamed Alpha');
+  selectChannel('Renamed Alpha');
+  const resumedDialog = openChannelSettings('Renamed Alpha');
   const resumedSettings = within(resumedDialog);
   const resumedRetry = editorAction(resumedDialog, 'Retry same request');
   expect(resumedRetry).toBe(alphaRetry);
