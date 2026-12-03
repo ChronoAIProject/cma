@@ -462,7 +462,7 @@ async fn recover_interrupted_revive(
     };
     let previous_events = fixture.store.sandbox_events(id, 0, 100).await.unwrap();
     let after = previous_events.last().unwrap().seq;
-    replica().run_due(SystemTime::now()).await.unwrap();
+    assert!(replica().run_startup_binding_fixture().await.unwrap());
     let successor = fixture.stored(id).await;
     assert_eq!(successor.status, SandboxStatus::Reviving);
     let replacement = successor.in_flight_operation().unwrap();
@@ -485,7 +485,7 @@ async fn recover_interrupted_revive(
             to: SandboxStatus::Paused,
         }
     ));
-    replica().run_due(SystemTime::now()).await.unwrap();
+    assert!(replica().run_startup_binding_fixture().await.unwrap());
     assert_eq!(fixture.stored(id).await, successor);
     assert_eq!(
         fixture.store.sandbox_events(id, after, 100).await.unwrap(),
