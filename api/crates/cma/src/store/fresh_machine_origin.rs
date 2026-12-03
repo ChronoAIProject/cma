@@ -7,7 +7,8 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin, SandboxStatus, SandboxStoreError,
 };
-use mongodb::{bson::doc, ClientSession, Database};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::{ClientSession, Database};
 use serde::{Deserialize, Serialize};
 
 use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
@@ -49,6 +50,8 @@ pub(super) async fn bind(
 
 /// Attach original Machine evidence after the same transaction stages the
 /// numbered create's Active successor. The caller owns commit reconciliation.
+/// `current` carries the custody from before the runtime effect and `lease`
+/// the custody at Phase C entry. Renewal may extend either expiry.
 pub(in crate::store) async fn activate(
     store: &MongoSandboxStore,
     current: &Sandbox,
@@ -82,7 +85,9 @@ pub(in crate::store) async fn activate(
     };
     if current.status != SandboxStatus::Provisioning
         || activated.status != SandboxStatus::Active
-        || current.operation_lease() != Some(lease)
+        || !current
+            .operation_lease()
+            .is_some_and(|earlier| lease.renews(earlier))
         || current.revision.checked_add(1) != Some(activated.revision)
         || current.id != activated.id
         || current.owner != activated.owner
@@ -133,26 +138,26 @@ pub(in crate::store) async fn activate(
         .filter(|generation| *generation > 0)
         .ok_or(Domain(SandboxStoreError::Conflict))?;
     let revision = signed(activated.revision, "Machine activation revision").map_err(corrupt)?;
-    let lease = record_bson(lease).map_err(corrupt)?;
     let origin = record_bson(&SandboxRuntimeImageOrigin::ManagedMachine).map_err(corrupt)?;
+    let mut predicate = doc! {
+        "status": "active", "record.status": "active",
+        "owner": activated.owner.as_str(), "record.owner": activated.owner.as_str(),
+        "revision": revision, "record.revision": revision,
+        "record.lifecycle.runtime_image_origin": Bson::Null,
+        "channel_reuse_cleanup_execution": {"$exists": false},
+        "$expr": {"$and": [
+            {"$lt":[{"$toLong":"$$NOW"},"$op_lease.lease_until_ms"]},
+            {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
+        ]},
+    };
+    predicate.extend(custody_lineage(lease).map_err(corrupt)?);
     let outcome = side_write_with_generation_where(
         &store.sandboxes,
         session,
         activated.id.as_str(),
         RuntimeGenerationField::SandboxProvision,
         generation,
-        doc! {
-            "status": "active", "record.status": "active",
-            "owner": activated.owner.as_str(), "record.owner": activated.owner.as_str(),
-            "revision": revision, "record.revision": revision,
-            "op_lease": lease,
-            "record.lifecycle.runtime_image_origin": mongodb::bson::Bson::Null,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "$expr": {"$and": [
-                {"$lt":[{"$toLong":"$$NOW"},"$op_lease.lease_until_ms"]},
-                {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
-            ]},
-        },
+        predicate,
         doc! { "$set": {
             "document_schema_version": super::work_schema::MANAGED_MACHINE_ORIGIN_VERSION,
             "record.lifecycle.runtime_image_origin": origin,
@@ -178,6 +183,25 @@ pub(in crate::store) async fn activate(
         return Err(Domain(SandboxStoreError::Conflict));
     }
     Ok(Some(qualified))
+}
+
+/// Pin every custody field except the expiry, which must not move backward.
+/// Renewal can extend the stored expiry after the caller read it, and never
+/// changes who can publish.
+fn custody_lineage(lease: &ActiveOpLease) -> Result<Document, String> {
+    let Bson::Document(fields) = record_bson(lease)? else {
+        return Err("operation lease is not a document".into());
+    };
+    let mut lineage = doc! {
+        "op_lease.admitted_fence": {"$exists": false},
+        "op_lease.lease_until_ms": {"$gte": lease.lease_until_ms},
+    };
+    for (field, value) in fields {
+        if field != "lease_until_ms" {
+            lineage.insert(format!("op_lease.{field}"), value);
+        }
+    }
+    Ok(lineage)
 }
 
 fn corrupt(reason: String) -> TransactionEventError {

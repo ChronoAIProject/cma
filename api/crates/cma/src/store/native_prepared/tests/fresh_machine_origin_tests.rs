@@ -40,6 +40,8 @@ async fn first_machine_activations(
         .with_machine_runtime_version(Some(machine.warm.runtime_version.clone()));
     store.runtime_image_origin_enabled = true;
     store.fresh_machine_image_origin_enabled = true;
+    // Create admission places each new Sandbox with the serving member.
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let mut operations = crate::store::MongoAgentLifecycleStore::open(&database)
         .await
         .unwrap();
@@ -180,7 +182,24 @@ async fn first_machine_activations(
                 publish_activation(&store, &sandbox, &admitted).await,
                 Err(SandboxStoreError::Conflict)
             );
-            successor
+            // Renewal extends the same custody after the receipt's snapshot,
+            // at Phase C entry, and again before the activation transaction.
+            let entered = successor.renew(now + 1_000).unwrap();
+            let stored = if ambiguous_commit {
+                entered.clone()
+            } else {
+                entered.renew(now + 2_000).unwrap()
+            };
+            seed_create_snapshot(&store, &mut sandbox, &stored).await;
+            let mut behind = sandbox.clone();
+            behind.hydrate_operation_lease(Some(entered.clone()));
+            assert_eq!(
+                publish_activation(&store, &behind, &successor).await,
+                Err(SandboxStoreError::Conflict),
+                "custody never renews backward"
+            );
+            sandbox.hydrate_operation_lease(Some(successor));
+            entered
         } else {
             admitted
         };
@@ -322,6 +341,16 @@ async fn publish_activation(
     match commit_transaction(&mut session).await {
         CommitOutcome::Committed => Ok(next),
         CommitOutcome::Unknown(error) => {
+            // Wait, as production does, for the majority snapshot to reach
+            // the committing session before reading its outcome.
+            let revision = i64::try_from(next.revision).unwrap();
+            store
+                .read_sandbox_operation_commit(
+                    &session,
+                    doc! {"_id": next.id.as_str(), "revision": revision},
+                    error.clone(),
+                )
+                .await?;
             let parent = store.get_sandbox(&next.id).await?;
             let events = store.sandbox_events(&next.id, event.seq - 1, 1).await?;
             if parent.as_ref() == Some(&next) && events.as_slice() == [event] {
