@@ -38,10 +38,16 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
             fenced_native_pool_worker(&fixture, &store, &pools, &context, image, policy.clone());
         fixture.context = context.clone();
         let outcome = fixture.execute(&worker).await;
-        assert!(
-            matches!(outcome, Err(PhaseBError::RetryNativeHomeAt { .. })),
-            "{stage}: {outcome:?}"
-        );
+        match stage {
+            "claim" => assert!(
+                matches!(outcome, Err(PhaseBError::RetryAfter(_))),
+                "{stage}: {outcome:?}"
+            ),
+            _ => assert!(
+                matches!(outcome, Err(PhaseBError::RetryNativeHomeAt { .. })),
+                "{stage}: {outcome:?}"
+            ),
+        }
         assert_eq!(pools.calls.lock().unwrap().last().copied(), Some(stage));
 
         let pending = store
