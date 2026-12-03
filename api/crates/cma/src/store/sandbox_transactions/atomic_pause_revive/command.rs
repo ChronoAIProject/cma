@@ -341,6 +341,10 @@ impl MongoSandboxStore {
                             &lease,
                         )
                         .await?;
+                    if matches!(authority, LifecycleAdmission::LostRevive(_)) {
+                        self.readmit_lost_revive_agents(session, expected, &lease)
+                            .await?;
+                    }
                     (session, reviving)
                 }
             }

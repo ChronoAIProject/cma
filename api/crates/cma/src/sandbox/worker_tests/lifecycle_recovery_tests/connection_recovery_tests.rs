@@ -193,7 +193,8 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             reopen_effects.push((operation_id, reopened.clone()));
             if lose_process {
                 let waiting = fixture.stored(&active.id).await;
-                admitted = recover_interrupted_revive(&fixture, &waiting, &reopened, &image).await;
+                admitted =
+                    recover_interrupted_revive(&fixture, &waiting, &agent, &reopened, &image).await;
                 lost_receivers.push(reopened);
             }
         }
@@ -407,7 +408,10 @@ async fn drive_reopen_receipt(
             .is_err());
     }
     release.send(()).unwrap();
-    assert!(attempt.await.unwrap());
+    assert!(attempt.await.unwrap_or_else(|error| panic!(
+        "Revive {} generation {} after receipt release (lost process: {lose_process}): {error:?}",
+        lease.op_id, opened.receiver.generation,
+    )),);
     if lose_process {
         let waiting = fixture.stored(&admitted.id).await;
         assert_eq!(waiting.status, SandboxStatus::Reviving);
@@ -434,6 +438,7 @@ async fn drive_reopen_receipt(
 async fn recover_interrupted_revive(
     fixture: &FencedNativeFixture,
     waiting: &Sandbox,
+    agent: &Agent,
     lost: &RuntimeIdentity,
     image: &str,
 ) -> Sandbox {
@@ -446,6 +451,10 @@ async fn recover_interrupted_revive(
         + Duration::from_millis(u64::try_from(abandoned.deadline_at_ms).unwrap());
     wait_until(deadline.max(operation_available_at(abandoned))).await;
     assert_eq!(fixture.stored(id).await, *waiting);
+    let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    let child_lease = parked.operation_lease().unwrap();
+    assert_eq!(child_lease.op_id, abandoned.op_id);
     let replica = || {
         SandboxReconciler::new(
             fixture.store.clone(),
@@ -476,6 +485,13 @@ async fn recover_interrupted_revive(
     assert_eq!(stopped.provision_generation, Some(lost.generation));
     assert!(stopped.boot_id.is_none());
     assert_eq!(successor.lifecycle.home, waiting.lifecycle.home);
+    let queued = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    let retained_lease = queued.operation_lease().unwrap();
+    assert_eq!(retained_lease.op_id, replacement.op_id);
+    assert_eq!(retained_lease.op_fence, child_lease.op_fence + 1);
+    let mut expected_child = parked.clone();
+    expected_child.hydrate_operation_lease(Some(retained_lease.clone()));
+    assert_eq!(queued, expected_child);
     let events = fixture.store.sandbox_events(id, after, 100).await.unwrap();
     assert_eq!(events.len(), 2);
     assert!(matches!(
@@ -487,6 +503,10 @@ async fn recover_interrupted_revive(
     ));
     assert!(replica().run_startup_binding_fixture().await.unwrap());
     assert_eq!(fixture.stored(id).await, successor);
+    assert_eq!(
+        fixture.store.get_agent(&agent.id).await.unwrap(),
+        Some(queued)
+    );
     assert_eq!(
         fixture.store.sandbox_events(id, after, 100).await.unwrap(),
         events

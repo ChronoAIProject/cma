@@ -1,13 +1,15 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus};
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc, Document};
 use mongodb::options::ReadConcern;
+use mongodb::ClientSession;
 
-use super::super::{corrupt, db_unavailable, ReviveBatchDispatch};
+use super::super::{conflict, corrupt, db_unavailable, guarded_error, ReviveBatchDispatch};
 
 pub(super) fn can_recover(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Paused
@@ -29,6 +31,63 @@ fn automatic_revive(sandbox: &Sandbox, lease: &ActiveOpLease) -> bool {
 }
 
 impl MongoSandboxStore {
+    /// The parked child leases follow the automatic parent successor. Compare
+    /// each child independently so Stop or Delete can win without being preempted.
+    pub(super) async fn readmit_lost_revive_agents(
+        &self,
+        session: &mut ClientSession,
+        previous: &Sandbox,
+        revive: &ActiveOpLease,
+    ) -> Result<(), ApplyError> {
+        let abandoned = previous.operation_lease().ok_or_else(conflict)?;
+        let encode = |error: bson::error::Error| corrupt(error.to_string());
+        let duration =
+            i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
+        let admitted_at = revive
+            .deadline_at_ms
+            .checked_sub(duration)
+            .ok_or_else(conflict)?;
+        for agent in self.read_paused_revive_agents(previous, session).await? {
+            let Some(parked) = agent.operation_lease().filter(|parked| {
+                parked.op_kind == abandoned.op_kind && parked.op_id == abandoned.op_id
+            }) else {
+                continue;
+            };
+            let successor = ActiveOpLease::successor(
+                Some(parked),
+                revive.op_id.clone(),
+                revive.op_kind,
+                revive.owner_member.clone(),
+                admitted_at,
+            )
+            .ok_or_else(conflict)?;
+            let filter = lifecycle_admission_filter(
+                agent.id.as_str(),
+                Some(parked.op_fence),
+                AgentStatus::Paused.as_str(),
+                doc! {
+                    "sandbox_id": previous.id.as_str(),
+                    "owner": previous.owner.as_str(),
+                    "revision": signed(agent.revision, "Agent revision").map_err(corrupt)?,
+                    "op_lease": bson::serialize_to_document(parked).map_err(encode)?,
+                },
+            )
+            .map_err(guarded_error)?;
+            let installed = self.agents
+                .update_one(
+                    filter,
+                    doc! { "$set": { "op_lease": bson::serialize_to_document(&successor).map_err(encode)? } },
+                )
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if installed.matched_count != 1 {
+                return Err(conflict());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn dispatched_revive_rollback_due(
         &self,
         sandbox: &Sandbox,
