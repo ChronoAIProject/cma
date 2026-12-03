@@ -65,6 +65,28 @@
       "default_test": {"path": "api/crates/cmaeg/tests/management/binary.rs", "symbol": "compiled_binary_replica_readiness_requires_channel_record_access"}
     },
     {
+      "id": "event_gateway:KUBERNETES_SERVICE_HOST",
+      "key": "KUBERNETES_SERVICE_HOST",
+      "service": "event_gateway",
+      "kind": "policy",
+      "default": {"literal": null},
+      "definition": {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "KUBERNETES_SERVICE_HOST"},
+      "read_sites": [{"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "KUBERNETES_SERVICE_HOST"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/serve.rs", "symbol": "serve"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "metadata",
+      "issues": [],
+      "expiry_policy": "not_supported",
+      "exposure": "protected",
+      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
+      "status": "active",
+      "default_test": {"path": "api/crates/cmaeg/src/serve_listener_tests.rs", "symbol": "non_cluster_non_replica_wildcard_listener_is_allowed"}
+    },
+    {
       "id": "event_gateway:CMAEG_REQUEST_AUDIT_ENABLED",
       "key": "CMAEG_REQUEST_AUDIT_ENABLED",
       "service": "event_gateway",
