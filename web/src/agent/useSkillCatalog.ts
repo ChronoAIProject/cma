@@ -59,8 +59,10 @@ export function useSkillCatalog(
       ),
     );
   const { query, cursor, revision, notBefore } = state;
+  // A failed catalog request requires an explicit retry, even after session renewal.
+  const failed = state.phase === 'failed';
   useEffect(() => {
-    if (!active || !source || !sessionReady) return;
+    if (!active || !source || !sessionReady || failed) return;
     let cancelled = false;
     let cancelRead: (() => void) | undefined;
     const isCurrent = (previous: CatalogState) =>
@@ -141,6 +143,7 @@ export function useSkillCatalog(
     cursor,
     revision,
     notBefore,
+    failed,
     read,
     sessionReady,
     sessionSignal,

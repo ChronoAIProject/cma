@@ -1,12 +1,13 @@
 import { rateLimitDelay } from '../agent/transport/readRetry';
-import { useEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { readableError } from '../vocabulary/errors';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
 import { sandboxRefreshDelay } from '../sandbox/lifecycle';
 import { createPagePollDelay, sandboxPollKey } from '../sandbox/pollDelay';
-import { useTransientRead } from '../data/transientRead';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 
 export type OwnerWorkspaceState =
   | { readonly status: 'loading' }
@@ -31,18 +32,26 @@ export type OwnerWorkspaceState =
  */
 export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, revision: number) {
   const startRead = useTransientRead();
+  const { subject, epoch, ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const scope = useMemo(
-    () => ({ client, workspaceId, startRead }),
-    [client, workspaceId, startRead],
+    () => ({ client, workspaceId, subject, epoch }),
+    [client, workspaceId, subject, epoch],
   );
+  const authority = useRef({ startRead, ready: sessionReady, signal: sessionSignal });
+  const resume = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    authority.current = { startRead, ready: sessionReady, signal: sessionSignal };
+    if (sessionReady) resume.current?.();
+  }, [startRead, sessionReady, sessionSignal]);
   const [retry, setRetry] = useState(0);
   const [stored, setStored] = useState<{
     readonly scope: typeof scope;
     readonly key: string;
+    readonly session?: AbortSignal;
     readonly state: OwnerWorkspaceState;
   }>();
   const key = `${workspaceId}:${String(revision)}:${String(retry)}`;
-  useEffect(() => {
+  useLayoutEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current: { cancel: () => void } | undefined;
@@ -52,11 +61,13 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
     const poll = () => {
       if (stopped || current || document.hidden) return;
       clearTimeout(timer);
+      const readAuthority = authority.current;
+      if (!readAuthority.ready || readAuthority.signal?.aborted) return;
       if (Date.now() < retryAt) {
         timer = setTimeout(poll, retryAt - Date.now());
         return;
       }
-      const request = scope.startRead(undefined, async (signal) => {
+      const request = readAuthority.startRead(scope.subject, async (signal) => {
         const workspace = await scope.client.readWorkspace(scope.workspaceId, { signal });
         signal.throwIfAborted();
         if (workspace.id !== scope.workspaceId)
@@ -69,14 +80,17 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
       });
       current = request;
       void (async () => {
+        let cancelled = false;
         try {
           const { workspace, sandbox } = await request.result;
           if (stopped) return;
+          readAuthority.signal?.throwIfAborted();
           failures = 0;
           retryAt = 0;
           setStored({
             scope,
             key,
+            session: readAuthority.signal,
             state: { status: 'ready', workspace, sandbox, pollError: false },
           });
           timer = setTimeout(
@@ -88,10 +102,15 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
           );
         } catch (error) {
           if (stopped) return;
+          if (isTransientReadCancellation(error, readAuthority.signal)) {
+            cancelled = true;
+            return;
+          }
           const denied = error instanceof ApiError && [401, 403, 404, 410].includes(error.status);
           setStored((previous) => ({
             scope,
             key,
+            session: readAuthority.signal,
             state:
               !denied && previous?.scope === scope && previous.state.status === 'ready'
                 ? { ...previous.state, pollError: true }
@@ -104,6 +123,12 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
           timer = setTimeout(poll, retryAt - Date.now());
         } finally {
           current = undefined;
+          // Resuming may have raced the settlement of the cancelled request.
+          if (cancelled && !stopped) {
+            if (authority.current.signal !== readAuthority.signal) poll();
+            else if (readAuthority.ready && !readAuthority.signal?.aborted)
+              timer = setTimeout(poll, 5000);
+          }
         }
       })();
     };
@@ -113,10 +138,12 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
       delay.reset();
       poll();
     };
+    resume.current = poll;
     document.addEventListener('visibilitychange', visible);
     poll();
     return () => {
       stopped = true;
+      resume.current = undefined;
       current?.cancel();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', visible);
@@ -130,7 +157,11 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
       : { status: 'loading' };
   return {
     state,
-    revalidating: stored?.scope !== scope || stored.key !== key,
+    revalidating:
+      !sessionReady ||
+      stored?.scope !== scope ||
+      stored.key !== key ||
+      stored.session !== sessionSignal,
     retry: () => setRetry((value) => value + 1),
   };
 }
