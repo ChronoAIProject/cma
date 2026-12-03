@@ -439,5 +439,48 @@ class DagTests(DagEdgeTests, unittest.TestCase):
         self.workspace(members=["crates/cmaeg-core", "crates/cma"])
         self.assertIn("cma -> cmaeg-unknown: unregistered", "\n".join(dag.check_repository(self.root)[1]))
 
+    def test_cycle_through_implicit_shared_helper(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        self.crate("cma-service-auth", '[dependencies]\nshared-helper = { path = "../shared-helper" }')
+        self.crate("shared-helper", '[dev-dependencies]\ncmaeg = { path = "../cmaeg" }')
+        cycle = "dependency cycle: cmaeg -> cma-service-auth -> shared-helper -> cmaeg"
+        for extra in ("", 'exclude = ["crates/shared-*"]', 'exclude = ["crates/shared"]'):
+            with self.subTest(extra=extra):
+                self.workspace(extra, members=["crates/cmaeg", "crates/cma-service-auth"])
+                self.assertEqual(dag.check_repository(self.root), (["cmaeg"], [cycle]))
+                result = self.cli()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(cycle, result.stderr)
+        self.workspace()
+        self.assertEqual(dag.check_repository(self.root), (["cmaeg"], [cycle]))
+
+    def test_multi_hop_implicit_cycle(self):
+        for source, target in zip(("cmaeg", "a", "b", "c"), ("a", "b", "c", "cmaeg")):
+            self.crate(source, f'[dev-dependencies]\n{target} = {{ path = "../{target}" }}')
+        self.workspace(members=["crates/cmaeg"])
+        self.assertEqual(dag.check_repository(self.root)[1], [
+            "crates/cmaeg/Cargo.toml [dev-dependencies] cmaeg -> a: "
+            "dependency is not allowed by the tier rule",
+            "dependency cycle: cmaeg -> a -> b -> c -> cmaeg",
+        ])
+
+    def test_literal_exclusions_apply_to_implicit_path_members(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        for directory, excluded in (
+            ("shared-helper", "shared-helper"),
+            ("excluded-dir/shared-helper", "excluded-dir"),
+            ("excluded-dir/shared-helper", "excluded-dir/shared-helper"),
+        ):
+            for nested in ("", "[workspace]"):
+                with self.subTest(directory=directory, excluded=excluded, nested=nested):
+                    self.crate("cma-service-auth", '[dependencies]\n'
+                               f'shared-helper = {{ path = "../{directory}" }}')
+                    back = "../" * (directory.count("/") + 1) + "cmaeg"
+                    self.crate("shared-helper", f'[dev-dependencies]\ncmaeg = {{ path = "{back}" }}\n'
+                               + nested, directory=directory)
+                    self.workspace(f'exclude = ["crates/{excluded}"]',
+                                   members=["crates/cmaeg", "crates/cma-service-auth"])
+                    self.assertEqual(dag.check_repository(self.root), (["cmaeg"], []))
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 """Check CMAEG's declared Cargo dependency graph without Cargo or network access."""
 
 import argparse
+from glob import has_magic
 from pathlib import Path
 import sys
 import tomllib
@@ -87,16 +88,26 @@ def package_name(document, path):
     return canonical_name(name)
 
 
-def member_paths(api, workspace, key):
-    patterns = workspace.get(key, [])
-    if not isinstance(patterns, list) or any(not isinstance(p, str) for p in patterns):
+def workspace_paths(workspace, key):
+    paths = workspace.get(key, [])
+    if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
         raise ValueError(f"workspace.{key} must be an array of paths")
+    return paths
+
+
+def is_excluded(manifest, excluded_dirs):
+    return any(manifest.parent.is_relative_to(directory) for directory in excluded_dirs)
+
+
+def member_paths(api, workspace, excluded_dirs):
     paths = set()
-    for pattern in patterns:
-        matches = list(api.glob(pattern))
-        if not matches and key == "members":
+    for pattern in workspace_paths(workspace, "members"):
+        matches = [path.resolve() / "Cargo.toml" for path in api.glob(pattern)]
+        if not matches:
             raise ValueError(f"workspace member does not exist: {pattern}")
-        paths.update(path.resolve() / "Cargo.toml" for path in matches)
+        # Explicit members override exclusions; only glob matches are filtered.
+        paths.update(path for path in matches
+                     if not has_magic(pattern) or not is_excluded(path, excluded_dirs))
     return paths
 
 
@@ -143,6 +154,36 @@ def resolve_dependency(alias, spec, inherited, manifest, api, documents):
     return name, path
 
 
+def discover_members(api, workspace, document, inherited, documents):
+    excluded_dirs = {(api / path).resolve() for path in workspace_paths(workspace, "exclude")}
+    paths = member_paths(api, workspace, excluded_dirs)
+    if "package" in document:
+        paths.add(api / "Cargo.toml")
+    members = {}
+    for path in sorted(paths):
+        if path not in documents:
+            documents[path] = read_manifest(path)
+        name = package_name(documents[path], path)
+        if name in members:
+            raise ValueError(f"duplicate workspace package: {name}")
+        members[name] = path
+    pending = list(members.values())
+    for manifest in pending:
+        if manifest != api / "Cargo.toml" and "workspace" in documents[manifest]:
+            raise ValueError(f"multiple workspace roots: {api / 'Cargo.toml'} and {manifest}")
+        for _, alias, spec in dependency_tables(documents[manifest], manifest):
+            name, local = resolve_dependency(alias, spec, inherited, manifest, api, documents)
+            if (local is None or local in paths or not local.is_relative_to(api)
+                    or is_excluded(local, excluded_dirs)):
+                continue
+            if name in members:
+                raise ValueError(f"{manifest}: {alias} does not point to workspace member {name}")
+            members[name] = local
+            paths.add(local)
+            pending.append(local)
+    return members
+
+
 def find_cycles(graph, roots):
     """Include shared-library paths reachable from CMAEG, including dev edges."""
     visited, active, stack, errors = set(), set(), [], []
@@ -172,27 +213,19 @@ def check_repository(root):
     root_manifest = api / "Cargo.toml"
     document = read_manifest(root_manifest)
     workspace = table(document, "workspace", root_manifest)
-    paths = member_paths(api, workspace, "members") - member_paths(api, workspace, "exclude")
-    if "package" in document:
-        paths.add(root_manifest)
-    documents, members = {}, {}
-    for path in sorted(paths):
-        documents[path] = read_manifest(path)
-        name = package_name(documents[path], path)
-        if name in members:
-            raise ValueError(f"duplicate workspace package: {name}")
-        members[name] = path
-    gateway = {name for name in members if is_cmaeg(name)}
-    if not gateway:
-        raise ValueError("workspace has no CMAEG members")
-    errors = [f"{name}: unregistered CMAEG crate; register its allowlist before use"
-              for name in sorted(gateway - ALLOW.keys())]
     inherited = {}
     for alias, spec in table(workspace, "dependencies", root_manifest).items():
         key = canonical_name(alias)
         if key in inherited:
             raise ValueError(f"{root_manifest}: duplicate workspace dependency: {alias}")
         inherited[key] = spec
+    documents = {root_manifest: document}
+    members = discover_members(api, workspace, document, inherited, documents)
+    gateway = {name for name in members if is_cmaeg(name)}
+    if not gateway:
+        raise ValueError("workspace has no CMAEG members")
+    errors = [f"{name}: unregistered CMAEG crate; register its allowlist before use"
+              for name in sorted(gateway - ALLOW.keys())]
     graph = {name: set() for name in members}
     for name, manifest in members.items():
         for section, alias, spec in dependency_tables(documents[manifest], manifest):

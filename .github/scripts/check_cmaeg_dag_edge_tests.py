@@ -161,6 +161,39 @@ class DagEdgeTests:
         self.workspace(members=["crates/*"])
         self.assertIn("unregistered", "\n".join(dag.check_repository(self.root)[1]))
 
+    def test_literal_exclusions_apply_to_glob_members(self):
+        self.crate("cmaeg-core")
+        self.crate("cmaeg-unknown", directory="excluded-dir/shared-helper")
+        for excluded, included in (
+            ("crates/excluded-dir", False),
+            ("crates/excluded-dir/shared-helper", False),
+            ("crates/excluded-*", True),
+            ("crates/excluded-dir/shared-*", True),
+            ("crates/excluded", True),
+        ):
+            with self.subTest(excluded=excluded):
+                self.workspace(f'exclude = ["{excluded}"]',
+                               members=["crates/cmaeg-core", "crates/excluded-dir/*"])
+                members, errors = dag.check_repository(self.root)
+                self.assertEqual("cmaeg-unknown" in members, included)
+                self.assertEqual(errors, ["cmaeg-unknown: unregistered CMAEG crate; "
+                                          "register its allowlist before use"] if included else [])
+
+    def test_explicit_members_override_literal_exclusions(self):
+        self.crate("cmaeg-core")
+        self.crate("cmaeg-unknown", directory="excluded-dir/shared-helper")
+        for excluded in ("crates/excluded-dir", "crates/excluded-dir/shared-helper"):
+            for entries in (
+                ["crates/excluded-dir/shared-helper"],
+                ["crates/excluded-dir/*", "crates/excluded-dir/shared-helper"],
+                ["crates/excluded-dir/shared-helper", "crates/excluded-dir/*"],
+            ):
+                with self.subTest(excluded=excluded, entries=entries):
+                    self.workspace(f'exclude = ["{excluded}"]', members=["crates/cmaeg-core", *entries])
+                    self.assertEqual(dag.check_repository(self.root), (["cmaeg-core", "cmaeg-unknown"], [
+                        "cmaeg-unknown: unregistered CMAEG crate; register its allowlist before use",
+                    ]))
+
     def test_root_package_is_a_workspace_member(self):
         (self.api / "Cargo.toml").write_text('[package]\nname = "cmaeg-unknown"\n[workspace]\nmembers = []')
         self.assertIn("unregistered", "\n".join(dag.check_repository(self.root)[1]))
@@ -237,8 +270,111 @@ class DagEdgeTests:
     def test_local_shared_library_cannot_escape_workspace(self):
         self.crate("cma-service-auth")
         self.crate("cmaeg-engine", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
-        self.workspace(members=["crates/cmaeg-engine"])
+        self.workspace('exclude = ["crates/cma-service-auth"]', members=["crates/cmaeg-engine"])
         self.assertIn("local dependency must be a workspace member", "\n".join(dag.check_repository(self.root)[1]))
+
+    def test_implicit_members_in_every_dependency_section(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        self.crate("shared-helper", '[dev-dependencies]\ncmaeg = { path = "../cmaeg" }')
+        cycle = "dependency cycle: cmaeg -> cma-service-auth -> shared-helper -> cmaeg"
+        for section in SECTIONS:
+            for inherited in (False, True):
+                with self.subTest(section=section, inherited=inherited):
+                    spec = '{ package = "shared-helper", path = "../shared-helper" }'
+                    extra = ""
+                    if inherited:
+                        spec = "{ workspace = true }"
+                        extra = ('[workspace.dependencies]\nhelper = '
+                                 '{ package = "shared-helper", path = "crates/shared-helper" }')
+                    self.crate("cma-service-auth", f'[{section}]\nhelper = {spec}')
+                    self.workspace(extra, members=["crates/cmaeg"])
+                    self.assertEqual(dag.check_repository(self.root), (["cmaeg"], [cycle]))
+
+    def test_implicit_optional_member_is_discovered(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth", optional = true }')
+        self.crate("cma-service-auth", '[dev-dependencies]\ncmaeg = { path = "../cmaeg" }')
+        self.workspace(members=["crates/cmaeg"])
+        self.assertEqual(dag.check_repository(self.root)[1], [
+            "dependency cycle: cmaeg -> cma-service-auth -> cmaeg",
+        ])
+
+    def test_implicit_cmaeg_member_is_checked(self):
+        self.crate("cmaeg", '[dependencies]\ncmaeg-core = { path = "../cmaeg-core" }')
+        self.crate("cmaeg-core", '[dependencies]\naxum = "1"')
+        self.workspace(members=["crates/cmaeg"])
+        self.assertEqual(dag.check_repository(self.root), (["cmaeg", "cmaeg-core"], [
+            "crates/cmaeg-core/Cargo.toml [dependencies] cmaeg-core -> axum: forbidden third-party dependency",
+        ]))
+
+    def test_unused_workspace_paths_are_not_discovered(self):
+        self.crate("cmaeg")
+        self.crate("cmaeg-unknown")
+        self.workspace('[workspace.dependencies]\n'
+                       'cmaeg-unknown = { path = "crates/cmaeg-unknown" }\n'
+                       'missing = { path = "crates/missing" }', members=["crates/cmaeg"])
+        self.assertEqual(dag.check_repository(self.root), (["cmaeg"], []))
+
+    def test_root_package_discovers_implicit_members(self):
+        self.crate("cma-service-auth", '[dev-dependencies]\ncmaeg = { path = "../.." }')
+        (self.api / "Cargo.toml").write_text(
+            '[package]\nname = "cmaeg"\nversion = "0.1.0"\n[workspace]\nmembers = []\n'
+            '[dependencies]\ncma-service-auth = { path = "crates/cma-service-auth" }'
+        )
+        self.assertEqual(dag.check_repository(self.root), (["cmaeg"], [
+            "dependency cycle: cmaeg -> cma-service-auth -> cmaeg",
+        ]))
+
+    def test_nested_workspace_ancestor_does_not_hide_implicit_cycle(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        self.crate("cma-service-auth", '[dependencies]\nshared-helper = { path = "../nested/shared-helper" }')
+        self.crate("shared-helper", '[dev-dependencies]\ncmaeg = { path = "../../cmaeg" }',
+                   directory="nested/shared-helper")
+        (self.api / "crates/nested/Cargo.toml").write_text('[workspace]\nmembers = ["shared-helper"]')
+        for extra, errors in (
+            ("", ["dependency cycle: cmaeg -> cma-service-auth -> shared-helper -> cmaeg"]),
+            ('exclude = ["crates/nested"]', []),
+        ):
+            with self.subTest(extra=extra):
+                self.workspace(extra, members=["crates/cmaeg", "crates/cma-service-auth"])
+                self.assertEqual(dag.check_repository(self.root), (["cmaeg"], errors))
+
+    def test_member_declaring_workspace_fails_closed(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        for name in ("shared-helper", "cmaeg-unknown"):
+            self.crate("cma-service-auth", '[dependencies]\n'
+                       f'helper = {{ package = "{name}", path = "../shared-helper" }}')
+            self.crate(name, '[workspace]\n[dev-dependencies]\ncmaeg = { path = "../cmaeg" }',
+                       directory="shared-helper")
+            for members in (["crates/cmaeg"], ["crates/*"],
+                            ["crates/cmaeg", "crates/shared-helper"]):
+                with self.subTest(name=name, members=members):
+                    self.workspace(members=members)
+                    with self.assertRaisesRegex(ValueError, "multiple workspace roots"):
+                        dag.check_repository(self.root)
+                    result = self.cli()
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("multiple workspace roots", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_path_dependencies_outside_workspace_are_not_members(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }')
+        helper = self.crate("shared-helper", '[dev-dependencies]\ncmaeg = { path = "../../api/crates/cmaeg" }',
+                            directory="../../api-sibling/shared-helper")
+        (self.api / "crates/helper-link").symlink_to(helper.parent.resolve(), target_is_directory=True)
+        for path in ("../../../api-sibling/shared-helper", "../helper-link"):
+            with self.subTest(path=path):
+                self.crate("cma-service-auth", f'[dependencies]\nshared-helper = {{ path = "{path}" }}')
+                self.workspace(members=["crates/cmaeg", "crates/cma-service-auth"])
+                self.assertEqual(dag.check_repository(self.root), (["cmaeg"], []))
+
+    def test_shared_implicit_member_is_discovered_once(self):
+        self.crate("cmaeg", '[dependencies]\ncma-service-auth = { path = "../cma-service-auth" }\n'
+                   '[dev-dependencies]\ncma-service-auth = { path = "../cma-service-auth/." }')
+        self.crate("cma-service-auth", '[dev-dependencies]\ncmaeg = { path = "../cmaeg" }')
+        self.workspace(members=["crates/cmaeg"])
+        self.assertEqual(dag.check_repository(self.root)[1], [
+            "dependency cycle: cmaeg -> cma-service-auth -> cmaeg",
+        ])
 
     def test_cli_succeeds_without_cargo_or_external_tools(self):
         self.crate("cmaeg-core")
