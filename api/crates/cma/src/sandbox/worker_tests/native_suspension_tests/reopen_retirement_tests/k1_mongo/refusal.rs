@@ -83,6 +83,24 @@ pub(super) async fn fenced_refused_reopen_then_retire(inactivity: bool) {
     let paused = store.get_sandbox(&reopening.id).await.unwrap().unwrap();
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert_eq!(paused.lifecycle.home, reopening.lifecycle.home);
+    let settled = paused.operation_lease().unwrap();
+    assert_eq!(settled.op_id, ctx.lease.op_id);
+    assert_eq!(settled.op_fence, ctx.lease.op_fence);
+    assert_eq!(settled.deadline_at_ms, ctx.lease.deadline_at_ms);
+    assert_eq!(settled.originating_fence(), ctx.lease.originating_fence());
+    assert!(paused.in_flight_operation().is_none());
+    let events = store.sandbox_events(&reopening.id, 0, 31).await.unwrap();
+    assert_eq!(
+        &events[..admission_events.len()],
+        admission_events.as_slice()
+    );
+    assert!(matches!(
+        events.last().unwrap().kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Reviving,
+            to: SandboxStatus::Paused,
+        }
+    ));
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(agent.clone())
