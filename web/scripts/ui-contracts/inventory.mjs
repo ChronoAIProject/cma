@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { URL } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { loadUiDescriptors } from './load.mjs';
 import inventory from '../ui-contract-inventory.json' with { type: 'json' };
 
 export const guardRules = {
@@ -15,6 +18,11 @@ const primitives = {
   'Modal/usePlateFocus': 'plate',
   useRovingCollection: 'collection',
   RouteBoundary: 'route',
+  data: 'data',
+  state: 'state',
+  form: 'form',
+  useOperatorRecords: 'data',
+  useUsageSandboxPage: 'data',
 };
 
 const text = (value) => typeof value === 'string' && value.trim() !== '';
@@ -60,6 +68,24 @@ function expandMatrix(matrix, dimensions) {
   );
   validateCases(cases);
   return cases;
+}
+
+function validateBrowserSuites(suites) {
+  assert.ok(Array.isArray(suites), 'Invalid required browser suites');
+  unique(suites, ({ config, spec }) => JSON.stringify([config, spec]), 'Duplicate browser suite');
+  for (const { config, spec, projects, titles } of suites) {
+    assert.ok(path(config, 'e2e') && config.endsWith('.config.ts'), 'Invalid browser config');
+    assert.ok(path(spec, 'e2e') && spec.endsWith('.check.ts'), 'Invalid browser spec');
+    assert.ok(Array.isArray(projects) && projects.length, 'Missing browser projects');
+    assert.ok(projects.every((project) => typeof project === 'string' && /^[\w-]*$/.test(project)));
+    unique(projects, (project) => project, 'Duplicate browser project');
+    assert.ok(
+      Array.isArray(titles) && titles.length && titles.every(text),
+      'Missing browser cases',
+    );
+    unique(titles, (title) => title, 'Duplicate browser title');
+  }
+  return suites;
 }
 
 export function validateInventory(data) {
@@ -139,15 +165,49 @@ export function validateInventory(data) {
         id,
       );
   }
-  return { ...data, entries };
+  return { ...data, entries, browserSuites: validateBrowserSuites(data.browserSuites ?? []) };
 }
 
-export const contracts = validateInventory(inventory);
+export function loadInventory(web, central = inventory) {
+  const migrationEntries = loadUiDescriptors(web, central.entries).map(
+    ({ browserSpec, scenario, cases = [{ project: 'chromium', suffix: '' }], ...entry }) => ({
+      ...entry,
+      id: `slice-${entry.source.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${entry.primitive.toLowerCase()}`,
+      checks: [primitives[entry.primitive]],
+      browser:
+        entry.status === 'migrated'
+          ? [
+              {
+                config: 'e2e/ui-primitives.config.ts',
+                spec: `e2e/${browserSpec}`,
+                title: scenario,
+                cases,
+              },
+            ]
+          : [],
+    }),
+  );
+
+  const suites = new URL('scripts/required-browser-suites.json', web);
+  const browserSuites = existsSync(suites) ? JSON.parse(readFileSync(suites, 'utf8')) : [];
+  return validateInventory({
+    ...central,
+    entries: [...central.entries, ...migrationEntries],
+    browserSuites,
+  });
+}
+
+export const contracts = loadInventory(new URL('../../', import.meta.url));
 export const migrated = (data = contracts) =>
   data.entries.filter(({ status }) => status === 'migrated');
 
 export function browserConfigs(data = contracts) {
-  return [...new Set(migrated(data).flatMap(({ browser }) => browser.map(({ config }) => config)))];
+  return [
+    ...new Set([
+      ...migrated(data).flatMap(({ browser }) => browser.map(({ config }) => config)),
+      ...(data.browserSuites ?? []).map(({ config }) => config),
+    ]),
+  ];
 }
 
 export function browserCoordinates(config, data = contracts) {
@@ -163,23 +223,30 @@ export function browserCoordinates(config, data = contracts) {
       }
     }
   }
+  for (const suite of data.browserSuites ?? []) {
+    if (suite.config !== config) continue;
+    for (const project of suite.projects) {
+      for (const title of suite.titles) {
+        const key = JSON.stringify([config, project, suite.spec, title]);
+        const ids = coordinates.get(key) ?? new Set();
+        ids.add(suite.spec);
+        coordinates.set(key, ids);
+      }
+    }
+  }
   return coordinates;
 }
 
 export function browserSpecs(config, data = contracts) {
   return [
-    ...new Set(
-      migrated(data).flatMap(({ browser }) =>
-        browser.filter((ref) => ref.config === config).map(({ spec }) => spec),
-      ),
-    ),
+    ...new Set([...browserCoordinates(config, data).keys()].map((key) => JSON.parse(key)[2])),
   ];
 }
 
-export function guardConfig(check) {
+export function guardConfig(check, data = contracts) {
   const [rule, severity] = guardRules[check];
   const bySource = Map.groupBy(
-    contracts.entries.filter((entry) => entry.checks.includes(check)),
+    data.entries.filter((entry) => entry.checks.includes(check)),
     (entry) => entry.source,
   );
   return [...bySource].map(([source, registered]) => {
@@ -191,7 +258,7 @@ export function guardConfig(check) {
         : [...new Set(active.map(({ entry }) => entry ?? null))];
     const options =
       check === 'focus'
-        ? { entries, exceptions: contracts.exceptions.filter((entry) => entry.source === source) }
+        ? { entries, exceptions: data.exceptions.filter((entry) => entry.source === source) }
         : entries;
     return {
       files: [source],

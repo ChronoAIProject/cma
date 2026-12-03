@@ -1,6 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
+import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
+import { channelInput, enterChannelField } from './channelForm/fields.test-support';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { newChannelDraft } from './channelForm/model';
@@ -22,6 +25,12 @@ const unload = () => {
   window.dispatchEvent(event);
   return event.defaultPrevented;
 };
+function expectOnlyClearedDraft() {
+  const key = channelDraftStorageKey(session.subject);
+  expect(sessionStorage.length).toBe(1);
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ state: { draft: null } });
+  expect(readNewChannelDraft(session.subject)).toBeUndefined();
+}
 function channel(id: string, version = 1): Channel {
   return {
     record_id: `${id}-record`,
@@ -43,8 +52,8 @@ function fillValidNewChannel(form: HTMLFormElement, name: string) {
     ['NyxID issuer', 'https://nyx.example'],
     ['Signing key ID', 'fixture-kid'],
     ['Route IDs 1', 'fixture-route'],
-  ]) {
-    fireEvent.change(within(form).getByLabelText(label!), { target: { value } });
+  ] as const) {
+    enterChannelField(label, value, form);
   }
 }
 
@@ -73,8 +82,7 @@ it('discards a sessionStorage-restored draft without a pending record on explici
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(unload()).toBe(false);
-  expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
   first.unmount();
 
   writeNewChannelDraft(
@@ -88,8 +96,7 @@ it('discards a sessionStorage-restored draft without a pending record on explici
   expect(screen.getByLabelText('Channel name')).toHaveValue('Untouched restored draft');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(unload()).toBe(false);
-  expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
 
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(screen.getByLabelText('Channel name')).toHaveValue('');
@@ -108,14 +115,16 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   );
   const rendered = await act(async () => render(view(true)));
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Retained draft' } });
+  const name = channelInput('Channel name');
+  fireEvent.change(name, { target: { value: 'Retained draft' } });
   expect(unload()).toBe(true);
 
   // Simulate Service Switcher navigating to Agent Manager / Artifacts / Consumers.
   rendered.rerender(view(false));
   expect(unload()).toBe(false);
   rendered.rerender(view(true));
-  expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  expect(name).toBeVisible();
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 
   // Navigate via Event Gateway breadcrumb to Welcome.
@@ -127,7 +136,8 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   expect(screen.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
   expect(unload()).toBe(false);
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
-  expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  expect(name).toBeVisible();
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 
   // Select an existing channel from the sidebar.
@@ -139,10 +149,9 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
   expect(unload()).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'New channel' }));
-  const createForm = within(
-    screen.getByRole('button', { name: 'Create channel' }).closest('form')!,
-  );
-  expect(createForm.getByLabelText('Channel name')).toHaveValue('Retained draft');
+  const createForm = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
+  expect(channelInput('Channel name', createForm)).toBe(name);
+  expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
 });
 
@@ -185,7 +194,7 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
 
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(editor.getByRole('button', { name: 'Retry same request' })).toBeVisible();
-  expect(within(form).getByLabelText('Channel name')).toBeDisabled();
+  expect(channelInput('Channel name', form)).toBeDisabled();
   expect(unload()).toBe(true);
 
   await act(async () => {
@@ -193,7 +202,7 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
   });
   expect(screen.getByRole('heading', { name: 'Created' })).toBeVisible();
   expect(unload()).toBe(false);
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
 });
 
 it('preserves a reload-recovered submitted record when Cancel is clicked', async () => {
@@ -224,7 +233,7 @@ it('preserves a reload-recovered submitted record when Cancel is clicked', async
   expect(screen.queryByRole('button', { name: 'Create channel' })).not.toBeInTheDocument();
 });
 
-it('gates beforeunload on NodeInspector open and EventGateway active for existing channel edits', async () => {
+it('protects an existing channel edit while the inspector or portal is hidden', async () => {
   const alpha = channel('Alpha', 7);
   const updated = {
     ...alpha,
@@ -267,13 +276,13 @@ it('gates beforeunload on NodeInspector open and EventGateway active for existin
   expect(unload()).toBe(true);
 
   fireEvent.click(settings.getByRole('button', { name: 'Close' }));
-  expect(unload()).toBe(false);
+  expect(unload()).toBe(true);
 
   fireEvent.click(await map.findByRole('button', { name: /^Channel: Alpha/ }));
   expect(unload()).toBe(true);
 
   rendered.rerender(view(false));
-  expect(unload()).toBe(false);
+  expect(unload()).toBe(true);
 
   rendered.rerender(view(true));
   expect(unload()).toBe(true);

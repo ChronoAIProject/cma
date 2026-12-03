@@ -191,7 +191,7 @@ test('LOCAL Agent rename and system prompt updates keep the conversation mounted
     await message.fill('Keep my draft while changing Agent preferences.');
     const original = await message.elementHandle();
     await page.getByRole('button', { name: 'More Agent actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Rename Agent', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
     await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Research partner');
     await page
       .getByRole('dialog', { name: 'Rename Agent' })

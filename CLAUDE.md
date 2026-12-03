@@ -565,9 +565,26 @@ Full procedure in private maintainer guidance.
 
 ## 7. Frontend design authority
 
-the shared tokens and components in `web/src/styles` and `web/src/ui` is the **single source of truth** for all frontend design and style. No colour, spacing value, type scale, component pattern, or interaction rule may be introduced in `web/` that is not in that document.
+The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions. Preserve shared control props and styling when changing their implementation.
 
-Keep component contracts and their tests aligned with deliberate design changes.
+- Route application data reads through domain hooks in `web/src/data/`. This layer uses the existing API client and owns query keys, authority, caching, cancellation, retries, and polling. Keep TanStack Query imports inside it, with the root provider and test wiring exceptions named in ESLint.
+- Keep shared client state and browser storage access in `web/src/state/`. Import Zustand there. Keep component-local state with its component and keep shareable view state in the route.
+- Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
+- Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
+
+Agent streaming, journal storage, replay, and recovery are transport-owned exceptions to the frontend migration. Keep them in `web/src/agent/controller.ts` and `web/src/agent/transport/`, including the raw network and storage access they require.
+
+Defer a generic stream-to-query bridge until the Agent transport owner provides a reviewed contract for publishing committed observations. The contract must carry the originating authority and session-read lifetime or provide equivalent safeguards. The bridge must check that authority both when it queues an observation and when it applies the queued observations to the query cache.
+
+These exceptions cover the existing Agent transport and stop flows.
+
+- Keep the existing `AbortController` instances in `web/src/agent/actions.ts` for replay, Agent commands, and recovery of pending sends. These operations own their cancellation lifetimes.
+- Keep the existing `role="status"` regions in `web/src/agent/ActiveThinking.tsx` and `web/src/agent/DesktopPanel.tsx` for Agent stop notices. They report an interrupted response, a wait for the Agent to stop during Desktop takeover, or a lack of stop access.
+- Keep the per-turn submission state and conditional stop notice in `web/src/agent/ResponseStop.tsx`. They prevent duplicate stop requests and let the conversation announce progress when it owns the notice.
+- Keep the existing `AbortController` in `web/src/agent/presentation.ts`. It cancels retained-input journal recovery when the active session or command changes.
+- Keep the visibility listener in `web/src/agent/readinessWait.ts`. It wakes preparation and replay waits on return to the foreground while preserving their retry spacing.
+
+Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
 
 ---
 

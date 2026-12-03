@@ -1,8 +1,9 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
-import { useMeasuredUsage } from './metrics/useMeasuredUsage';
-import { useUsageSelection } from './metrics/selection';
+import { useMeasuredUsage } from '../data/usage';
+import { useUsageSelection } from '../state/usageSelection';
 import { UsageAgentPicker } from './UsageAgentPicker';
 import { AccountLimits } from './AccountLimits';
 import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';
@@ -29,7 +30,11 @@ export function UsageDialog({
       ) : (
         <p className="usage-section-description">Usage only, not a bill</p>
       )}
-      {appearanceNotice && <p role="status">Appearance is now in your account menu.</p>}
+      {appearanceNotice && (
+        <AsyncStatus as="p" live="polite">
+          Appearance is now in your account menu.
+        </AsyncStatus>
+      )}
       {client ? (
         <MetricsDashboard
           api={client.usageMetrics}
@@ -51,9 +56,9 @@ export function UsageDialog({
           )}
         />
       ) : (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Usage reporting is unavailable. Try again when the service is connected.
-        </p>
+        </AsyncStatus>
       )}
     </Modal>
   );

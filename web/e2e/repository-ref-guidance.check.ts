@@ -39,6 +39,8 @@ for (const width of [390, 1600]) {
         { label: 'blank', value: '', valid: true },
         { label: 'valid', value: 'feature/example', valid: true },
         { label: 'invalid', value: 'invalid ref', valid: false },
+        { label: 'empty-path-component', value: 'dev//main', valid: false },
+        { label: 'lock-suffix', value: 'feature/test.lock', valid: false },
       ];
       for (const { label, value, valid } of states) {
         await ref.fill(value);
@@ -49,9 +51,10 @@ for (const width of [390, 1600]) {
           await expect(ref).toHaveAccessibleDescription(guidance);
           await expect(save).toBeEnabled();
         } else {
+          await expect(save, `Reject repository ref ${label}`).toBeDisabled();
           const error = dialog.getByRole('alert');
+          await expect(error).toBeVisible();
           await expect(ref).toHaveAccessibleDescription(`${await error.innerText()} ${guidance}`);
-          await expect(save).toBeDisabled();
           await ref.press('Enter');
           await expect(ref).toBeFocused();
         }

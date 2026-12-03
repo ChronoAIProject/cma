@@ -76,9 +76,9 @@ it('resets after visibility changes while an aborted read is still settling', as
   renderHook(() => useNavigation(client));
   await act(async () => {
     hidden.mockReturnValue(true);
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     hidden.mockReturnValue(false);
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     finish({ items: [sandbox] });
   });
   await act(() => vi.advanceTimersByTimeAsync(0));

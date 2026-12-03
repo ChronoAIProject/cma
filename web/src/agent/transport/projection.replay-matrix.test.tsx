@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { connectionClient } from '../../connections/client';
@@ -159,7 +159,11 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
     new URL(String(subscriptions()[1]![0]), 'https://cma.example').searchParams.get('after_cursor'),
   ).toBe(cursor(beforeReply));
   await act(async () => transport.gap('reconnected', 1));
-  expect(screen.getByText('Refreshing live updates…')).toBeVisible();
+  const recoveryMessage = 'Refreshing live updates…';
+  await screen.findByText(recoveryMessage, {
+    selector: '[data-live-announcer] [aria-live="polite"] > div',
+  });
+  expect(within(view.container).getByText(recoveryMessage)).toBeVisible();
   assertActive(true);
 
   vi.useFakeTimers();

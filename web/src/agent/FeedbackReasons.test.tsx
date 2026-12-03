@@ -231,7 +231,7 @@ it('retries only the exact failed reasons while preserving the down vote and dra
   server.mode('fail');
   await userEvent.click(screen.getByRole('button', { name: 'Save reasons' }));
   await screen.findByText('Reasons could not be confirmed. Retry the same reasons.');
-  expect(screen.getByRole('button', { name: 'Needs improvement' })).toHaveAttribute(
+  expect(screen.getByRole('button', { name: 'Needs improvement', hidden: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
@@ -278,6 +278,7 @@ it.each(['Helpful', 'Remove vote'])(
     server.mode('delay');
     await userEvent.click(screen.getByRole('button', { name: 'Save reasons' }));
     await screen.findByText('Saving reasons…');
+    if (label === 'Helpful') await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await userEvent.click(screen.getByRole('button', { name: label }));
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Reasons for improvement' })).toBeNull(),
@@ -403,7 +404,9 @@ it('saves down immediately, retains a closed draft, then independently confirms 
   await userEvent.click(screen.getByRole('button', { name: 'Save reasons' }));
   await screen.findByText('Reasons saved');
   expect(writes).toHaveLength(2);
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Unsent question');
+  expect(screen.getByRole('textbox', { name: 'Message', hidden: true })).toHaveValue(
+    'Unsent question',
+  );
   view.unmount();
   render(draw());
   await userEvent.click(await screen.findByRole('button', { name: 'Needs improvement' }));

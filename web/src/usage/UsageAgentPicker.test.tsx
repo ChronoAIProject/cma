@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -59,7 +60,7 @@ it('retains a full title chosen off the first page across pagination and picker 
     ),
   );
   await userEvent.click(screen.getByRole('button', { name: 'Usage Agent' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: `${name} (agt-later)` }));
+  await userEvent.click(screen.getByRole('option', { name: `${name} (agt-later)` }));
   expect(screen.getByRole('button', { name: `Agent: ${name}` })).toHaveTextContent(name);
   rerender(<Subject shown={false} />);
   expect(screen.queryByRole('button', { name: /^Agent:/ })).not.toBeInTheDocument();
@@ -156,9 +157,9 @@ it('shows unnamed and same-name choices distinctly without reading details for a
   render(<UsageAgentPicker client={client} sandbox="sbx-1" value="" active onChange={change} />);
   await userEvent.click(screen.getByRole('button', { name: 'Agent: All Agents in this Sandbox' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Usage Agent' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Research (a)' })).toBeVisible();
-  expect(screen.getByRole('menuitemradio', { name: 'Untitled Agent (c)' })).toBeVisible();
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research (b)' }));
+  expect(screen.getByRole('option', { name: 'Research (a)' })).toBeVisible();
+  expect(screen.getByRole('option', { name: 'Untitled Agent (c)' })).toBeVisible();
+  await userEvent.click(screen.getByRole('option', { name: 'Research (b)' }));
   expect(change).toHaveBeenCalledWith('b');
   expect(client.agents.read).not.toHaveBeenCalled();
 });

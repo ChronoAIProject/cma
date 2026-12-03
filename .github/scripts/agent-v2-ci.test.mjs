@@ -101,6 +101,7 @@ function verify(workflow, suite) {
     "assistant-avatar.check.ts",
     "file-create-form.check.ts",
     "agent-computer-close-focus.check.ts",
+    "migration/s2b-10d.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
@@ -228,6 +229,7 @@ test("omitting a test family, retrying or reusing another preview fails the cont
     ["'assistant-avatar.check.ts'", "'other.check.ts'"],
     ["'file-create-form.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
+    ["'migration/s2b-10d.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

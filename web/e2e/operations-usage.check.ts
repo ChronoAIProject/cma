@@ -1,9 +1,40 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
-import { LocalUsageFilterOptions, filterOwners } from './usage-filter-options.fixture';
+import {
+  LocalUsageFilterOptions,
+  filterOwners,
+  openUsageOwnerChoices,
+} from './usage-filter-options.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
+
+test('LOCAL measured charts stay visible during the regular settings check', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.measuredVisible = true;
+  await page.clock.install();
+  await boundary.route(page, baseURL!);
+  await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+  await metrics.route(page);
+  await page.goto('/operations?tab=usage&range=7d');
+  const charts = page.getByRole('region', { name: 'Measured resource charts' });
+  await expect(charts).toBeVisible();
+  const held: Route[] = [];
+  await page.route('**/auth/session', (route) => {
+    held.push(route);
+  });
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect(charts).toBeVisible();
+  await Promise.all(held.map((route) => route.fallback()));
+  await expect(charts).toBeVisible();
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+});
 
 for (const theme of ['light', 'dark', 'system']) {
   test(`LOCAL Operations dashboard in ${theme}`, async ({ page, baseURL }, info) => {
@@ -74,8 +105,8 @@ for (const theme of ['light', 'dark', 'system']) {
       fullPage: true,
       animations: 'disabled',
     });
-    await page.getByRole('button', { name: 'Owner: Everyone' }).click();
-    await page
+    const ownerChoices = await openUsageOwnerChoices(page);
+    await ownerChoices
       .getByRole('menuitemradio', { name: /Alex Chen/ })
       .first()
       .click();
@@ -103,7 +134,7 @@ for (const theme of ['light', 'dark', 'system']) {
       animations: 'disabled',
     });
     await page.getByRole('button', { name: 'Usage Sandbox status' }).click();
-    await page.getByRole('menuitemradio', { name: 'Deleted', exact: true }).click();
+    await page.getByRole('option', { name: 'Deleted', exact: true }).click();
     await page.getByRole('button', { name: 'Apply usage filters' }).click();
     await expect(page.getByText('No Sandboxes match this selection.')).toBeVisible();
     metrics.failure = 503;
@@ -134,6 +165,7 @@ test.describe('Operations custom Usage range', () => {
         await new LocalUsageFilterOptions().route(page);
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.clock.setFixedTime(new Date('2026-11-30T00:01:00+08:00'));
         await page.goto('/operations?tab=sandboxes');
         const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
@@ -157,8 +189,29 @@ test.describe('Operations custom Usage range', () => {
         const apply = form.getByRole('button', { name: 'Apply usage filters' });
         const originalFrom = '2026-11-29T10:00';
         const originalTo = '2026-11-29T11:00';
-        await form.getByRole('button', { name: 'Usage time range' }).click();
-        await page.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }).click();
+        const range = form.getByRole('button', { name: 'Usage time range' });
+        const popup = page.locator('.picker__popup');
+        const custom = popup.getByRole('option', { name: 'Custom (up to 30 days)', exact: true });
+        await range.scrollIntoViewIfNeeded();
+        await range.press('Enter');
+        await expect(custom).toBeVisible();
+        if (width === 390) {
+          const scrolled = await range.evaluate(async (anchor) => {
+            const panel = anchor.closest('.operator-scroll');
+            if (!panel) throw new Error('Missing Operations scroll panel');
+            const before = panel.scrollTop;
+            const direction = before > 28 ? -1 : 1;
+            panel.scrollTop += direction * 28;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            );
+            return panel.scrollTop !== before;
+          });
+          expect(scrolled).toBe(true);
+          await expect(range).toBeInViewport({ ratio: 1 });
+          await expect(custom).toBeVisible();
+        }
+        await custom.click();
 
         // A browser helper may assign the DOM value before dispatching change.
         // The next date edit must preserve that value even if React suppresses onChange.

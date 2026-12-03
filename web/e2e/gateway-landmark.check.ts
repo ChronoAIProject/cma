@@ -2,6 +2,85 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
+for (const moduleAvailable of [true, false]) {
+  test(`Gateway loads its route module during the account check (${moduleAvailable ? 'available' : 'unavailable'})`, async ({
+    page,
+    baseURL,
+  }) => {
+    const startup = new LocalStartup();
+    await startup.route(page, baseURL!);
+    const portalAsset = /\/assets\/EventGatewayPortal-[^/]+\.js$/;
+    if (!moduleAvailable) {
+      await page.route(portalAsset, (route) => route.fulfill({ status: 503 }));
+    }
+    let releaseIdentity!: () => void;
+    const identityPending = new Promise<void>((resolve) => {
+      releaseIdentity = resolve;
+    });
+    await page.route(`${baseURL}/auth/session`, async (route) => {
+      await identityPending;
+      await route.fulfill({ json: cmaSession });
+    });
+    const gatewayReads: string[] = [];
+    await page.route(`${baseURL}/api/event-gateway/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      gatewayReads.push(path);
+      if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+      if (path.endsWith('/v1/channel-capabilities'))
+        return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    });
+
+    try {
+      const portalModule = page.waitForResponse((response) => portalAsset.test(response.url()), {
+        timeout: 5_000,
+      });
+      await page.goto('/event-gateway');
+      expect((await portalModule).ok()).toBe(moduleAvailable);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('status', { name: 'Signing you in' })).toBeVisible();
+      expect(startup.errors).toEqual([]);
+      expect(gatewayReads).toEqual([]);
+      releaseIdentity();
+      if (moduleAvailable) {
+        await expect(main.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+        await expect(
+          page.getByRole('region', { name: 'Channels', exact: true }).getByText('No channels yet.'),
+        ).toBeVisible();
+        expect(gatewayReads[0]).toBe('/api/event-gateway/auth/session');
+      } else {
+        await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+        expect(gatewayReads).toEqual([]);
+      }
+    } finally {
+      releaseIdentity();
+    }
+  });
+}
+
+for (const width of [390, 1600]) {
+  test(`Gateway skip link leads to main content at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await new LocalStartup().route(page, baseURL!);
+    await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+    await page.route('**/api/event-gateway/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+      if (path.endsWith('/v1/channel-capabilities'))
+        return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    });
+    await page.goto('/event-gateway');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: 'Skip to main content' });
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+  });
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600]) {
     test(`LOCAL Gateway main landmark at ${width}px in ${theme} mode`, async ({
@@ -56,8 +135,14 @@ for (const theme of ['light', 'dark'] as const) {
         timeout: 1500,
       });
       releaseIdentity();
-      await expect(page.getByText('Opening Event Gateway…')).toBeVisible();
-      await expect.soft(main.getByText('Opening Event Gateway…')).toBeVisible({ timeout: 1500 });
+      await expect(main.getByText('Opening Event Gateway…', { exact: true })).toBeVisible({
+        timeout: 1500,
+      });
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText('Opening Event Gateway…', { exact: true }),
+      ).toHaveCount(1);
       releaseGateway();
       const retry = page.getByRole('button', { name: 'Try again', exact: true });
       await expect(retry).toBeVisible();
@@ -119,10 +204,9 @@ for (const theme of ['light', 'dark'] as const) {
     }, info) => {
       const boundary = new LocalStartup();
       let requests = 0;
-      let releaseRetry!: () => void;
-      const retryReady = new Promise<void>((resolve) => {
-        releaseRetry = resolve;
-      });
+      let phase: 'failure' | 'success' = 'failure';
+      let releaseRetry = () => {};
+      let retryReady: Promise<void> | undefined;
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -140,12 +224,13 @@ for (const theme of ['light', 'dark'] as const) {
         if (pathname.endsWith('/v1/connections'))
           return route.fulfill({ json: { items: [], next_cursor: null } });
         expect(pathname).toBe('/api/event-gateway/v1/channels');
-        if (++requests === 1)
+        requests++;
+        await retryReady;
+        if (phase === 'failure')
           return route.fulfill({
             status: 503,
             json: { detail: 'Channels are temporarily unavailable.' },
           });
-        await retryReady;
         return route.fulfill({ json: { items: [], next_cursor: null } });
       });
 
@@ -154,12 +239,16 @@ for (const theme of ['light', 'dark'] as const) {
         const navigation = page.getByRole('navigation', { name: 'Event Gateway navigation' });
         if (width === 390) await expect(navigation).toBeHidden();
         const main = page.getByRole('main');
-        const error = main.getByRole('alert');
-        const retry = error.getByRole('button', { name: 'Try again', exact: true });
+        const error = main.getByText('Channels are temporarily unavailable.', { exact: true });
+        const retry = main.getByRole('button', { name: 'Try again', exact: true });
         const welcome = main.getByRole('heading', { name: 'Connect events to action' });
-        await expect(error).toContainText('Channels are temporarily unavailable.', {
+        await expect(error).toBeVisible({
           timeout: 2500,
         });
+        const announcement = main
+          .getByRole('alert')
+          .getByText('Channels are temporarily unavailable.', { exact: true });
+        await expect(announcement).toHaveCount(1);
         await expect(welcome).toBeHidden();
         await expect(retry).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);
@@ -171,12 +260,39 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
 
-        await retry.click();
-        await expect.poll(() => requests).toBe(2);
-        await expect(retry).toBeDisabled();
-        releaseRetry();
+        for (const result of ['failure', 'success'] as const) {
+          const priorError = await announcement.elementHandle();
+          if (!priorError) throw new Error('Expected the current channel error before retry.');
+          phase = result;
+          retryReady = new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          });
+          const before = requests;
+          await retry.press('Enter');
+          await expect.poll(() => requests).toBe(before + 1);
+          await expect(retry).toHaveAttribute('aria-disabled', 'true');
+          await expect(retry).toBeFocused();
+          await page.keyboard.press('Enter');
+          await page.keyboard.press('Space');
+          expect(requests).toBe(before + 1);
+          releaseRetry();
+          if (result === 'failure') {
+            await expect(retry).toBeEnabled();
+            await expect(retry).toBeFocused();
+            await expect.poll(() => priorError.evaluate((node) => node.isConnected)).toBe(false);
+            await expect(announcement).toHaveCount(1);
+          }
+          await priorError.dispose();
+        }
         await expect(welcome).toBeVisible();
+        await expect(welcome).toBeFocused();
         await expect(error).toHaveCount(0);
+        await expect(announcement).toHaveCount(0);
+        await expect(
+          page.locator('[data-live-announcer]').getByText('Channels are temporarily unavailable.', {
+            exact: true,
+          }),
+        ).toHaveCount(0);
         if (width === 390) await expect(navigation).toBeHidden();
         await page.screenshot({
           path: info.outputPath('channel-list-recovered.png'),

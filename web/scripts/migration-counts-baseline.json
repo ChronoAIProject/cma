@@ -1,0 +1,281 @@
+{
+  ".": {
+    "focus": 0,
+    "statusRole": 5,
+    "busyState": 1,
+    "abortController": 4,
+    "visibilityListener": 2,
+    "storage": 12,
+    "widgetRole": 0
+  },
+  "agent": {
+    "focus": 0,
+    "statusRole": 5,
+    "busyState": 2,
+    "abortController": 19,
+    "visibilityListener": 7,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "api": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "api-client": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 5,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "assets": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "auth": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "bots": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "brand": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 1,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "character": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "connections": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "create": {
+    "focus": 8,
+    "statusRole": 16,
+    "busyState": 2,
+    "abortController": 17,
+    "visibilityListener": 2,
+    "storage": 34,
+    "widgetRole": 0
+  },
+  "data": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "dev-catalogue": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "documents": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "landing": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "operator": {
+    "focus": 7,
+    "statusRole": 9,
+    "busyState": 7,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "preparation": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "profile": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "profiles": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "public": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "resources": {
+    "focus": 0,
+    "statusRole": 1,
+    "busyState": 0,
+    "abortController": 3,
+    "visibilityListener": 1,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "routing": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "sandbox": {
+    "focus": 5,
+    "statusRole": 12,
+    "busyState": 1,
+    "abortController": 13,
+    "visibilityListener": 7,
+    "storage": 3,
+    "widgetRole": 0
+  },
+  "services": {
+    "focus": 5,
+    "statusRole": 12,
+    "busyState": 6,
+    "abortController": 5,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "shell": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "state": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "theme": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "trigger-publisher": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "ui": {
+    "focus": 13,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "usage": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  },
+  "vocabulary": {
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
+    "storage": 0,
+    "widgetRole": 0
+  }
+}

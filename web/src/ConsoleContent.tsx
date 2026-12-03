@@ -1,12 +1,10 @@
 import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
-import { SkeletonRows } from './ui/Skeleton';
-import { Documents, TriggerPublisherPage } from './ConsolePages';
-import { BotManagement, isBotRoute } from './BotManagement';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { AgentSurface, Documents, SharedAgent, TriggerPublisherPage } from './ConsolePages';
+import { BotManagement } from './BotManagement';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
-import { AgentSurface } from './agent/AgentSurface';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { useDraftAccess } from './agent/useDraftAccess';
@@ -20,7 +18,9 @@ import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
 import { ProfileMenu } from './profile/ProfileMenu';
 import { LegacyProfileNotice } from './profile/LegacyProfileNotice';
-import { routePath } from './routing/routes';
+import { RouteBoundary } from './routing/RouteBoundary';
+import { RouteNavigationContext } from './routing/RouteNavigation';
+import { isBotRoute, routePath } from './routing/routes';
 import { useViewArrival } from './ui/arrivalMotion';
 import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewFrame';
 import { Sidebar } from './shell/Sidebar';
@@ -35,16 +35,15 @@ import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from '
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
+import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
-import { SharedAgent } from './resources/SharedAgent';
 import { AgentSharePage } from './resources/AgentSharePage';
-import { AgentInventory } from './resources/AgentInventory';
+import { ConsoleInventory } from './ConsoleInventory';
 import { ArtifactPublicationScope } from './resources/artifactRecovery';
 import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
-import { scopeValue } from './resources/scope';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
 import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
@@ -164,11 +163,10 @@ export function ConsoleContent({
     { accessUncertain, access: agentAccess.state, agent },
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
+  const routeNavigation = useContext(RouteNavigationContext);
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
-      <Suspense fallback={<SkeletonRows rows={3} label="Opening Artifacts" />}>
-        <Documents route={route} user={user} onNavigate={onNavigate} />
-      </Suspense>
+      <Documents route={route} user={user} onNavigate={onNavigate} />
     ) : route.kind === 'docs' ? (
       <DocsPage view={route.view} onNavigate={onNavigate} />
     ) : isBotRoute(route) ? (
@@ -177,32 +175,18 @@ export function ConsoleContent({
       <AgentSharePage
         key={route.shareId}
         shareId={route.shareId}
+        owner={user.id}
         onScope={setNavigationScope}
         onRefresh={refreshNavigation}
         onNavigate={onNavigate}
       />
     ) : route.kind === 'inventory' ? (
-      client.resourceViews === undefined ? (
-        <UnavailableView
-          title="Agent inventory unavailable"
-          reason="This CMA deployment does not offer the Agents list. Your Agents are still listed in the sidebar."
-        />
-      ) : (
-        <AgentInventory
-          client={client.resourceViews}
-          organization={route.organization}
-          shared={route.shared}
-          personalStatus={route.status}
-          onPersonalStatusChange={(status) =>
-            onNavigate({ kind: 'inventory', status }, { replace: true })
-          }
-          onNavigate={(next) => {
-            if (next.kind === 'inventory')
-              setNavigationScope(scopeValue(next.organization, next.shared));
-            onNavigate(next);
-          }}
-        />
-      )
+      <ConsoleInventory
+        client={client.resourceViews}
+        route={route}
+        onScope={setNavigationScope}
+        onNavigate={onNavigate}
+      />
     ) : route.kind === 'agent' && shared !== undefined && client.resourceViews !== undefined ? (
       <SharedAgent
         key={shared.id}
@@ -299,21 +283,13 @@ export function ConsoleContent({
       />
     ) : route.kind === 'triggers' || route.kind === 'trigger' || route.kind === 'trigger_embed' ? (
       publisher !== undefined && !user.visitor && user.capabilities.includes('publish_triggers') ? (
-        <Suspense
-          fallback={
-            <section className="console__empty" role="status">
-              Loading CMA Trigger
-            </section>
-          }
-        >
-          <TriggerPublisherPage
-            key={route.kind === 'triggers' ? 'new' : route.triggerId}
-            client={publisher}
-            triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
-            view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
-            onNavigate={onNavigate}
-          />
-        </Suspense>
+        <TriggerPublisherPage
+          client={publisher}
+          owner={user.id}
+          triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
+          view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
+          onNavigate={onNavigate}
+        />
       ) : (
         <UnavailableView
           title="Publishing unavailable"
@@ -456,7 +432,10 @@ export function ConsoleContent({
                   if (next.kind !== 'usage') onSidebarNavigate();
                   onNavigate(next);
                 }}
-                onRestoreTaskRoute={onNavigate}
+                onRestoreTaskRoute={(target) => {
+                  routeNavigation?.retainFocusOn(target);
+                  onNavigate(target);
+                }}
                 onAgentIntent={navigationScope === '' ? onAgentIntent : undefined}
                 onAction={actions.select}
               />
@@ -490,7 +469,18 @@ export function ConsoleContent({
             {actions.notice}
             {route.kind !== 'agent' ? actions.deletionStatusButton : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
-            {content}
+            <RouteBoundary
+              route={route}
+              managesTitle={route.kind !== 'agent' && route.kind !== 'sandbox'}
+              fallback={openingPreparationFallback(taskPreparation.operation, {
+                client,
+                viewerId: user.id,
+                authEpoch,
+                visible,
+              })}
+            >
+              {content}
+            </RouteBoundary>
           </main>
         }
       />

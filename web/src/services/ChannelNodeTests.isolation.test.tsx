@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { AddressedChannel } from './AddressedChannel';
 import { ChannelNodeTests } from './ChannelNodeTests';
 import type { Channel } from './ChannelEditor';

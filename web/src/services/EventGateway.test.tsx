@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
@@ -39,12 +40,15 @@ it('keeps same-name channel rows concise and independently selectable with the k
   const rows = await within(tree).findAllByRole('treeitem');
   const date = new Date(created_at).toLocaleDateString([], { month: 'short', day: 'numeric' });
   for (const [index, row] of rows.entries()) {
-    const label = `${items[index]!.record_id} · Updates`;
-    expect(row).toHaveAccessibleName(`${label}, Created ${date}`);
-    expect(within(row).getByRole('button')).toHaveAccessibleName(`${label}, Created ${date}`);
+    const label = `Updates · Channel ${index + 1}`;
+    expect(row).toHaveAccessibleName(`${label} ${date}`);
+    expect(row).toHaveAccessibleDescription(`Created ${date}`);
+    expect(within(row).getByRole('button')).toHaveAccessibleName(`${label} ${date}`);
+    expect(within(row).getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
     expect(within(row).getByText(`${label}`)).toBeVisible();
     expect(row).not.toHaveAttribute('aria-label');
-    expect(row.querySelector('.sr-only')).toHaveTextContent(`, Created ${date}`);
+    expect(row.querySelector('.tree-row__age')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).not.toHaveAttribute('aria-hidden', 'true');
     expect(row.querySelector('time')).toHaveTextContent(date);
     expect(row.querySelector('time')).toHaveAttribute('datetime', created_at);
     for (const title of row.querySelectorAll('[title]')) {
@@ -52,9 +56,13 @@ it('keeps same-name channel rows concise and independently selectable with the k
       expect(title.getAttribute('title')).not.toContain(created_at);
     }
   }
+  expect(rows[0]).toHaveAttribute('tabindex', '0');
+  expect(rows[1]).toHaveAttribute('tabindex', '-1');
   rows[0]!.focus();
   await userEvent.keyboard('{ArrowDown}');
   expect(rows[1]).toHaveFocus();
+  expect(rows[0]).toHaveAttribute('tabindex', '-1');
+  expect(rows[1]).toHaveAttribute('tabindex', '0');
   await userEvent.keyboard('{Enter}');
   expect(rows[1]).toHaveAttribute('aria-selected', 'true');
   expect(within(rows[1]!).getByRole('button')).toHaveAttribute('aria-current', 'page');
@@ -187,7 +195,13 @@ it('puts channels in the sidebar and shows only the selected channel details', a
     'aria-current',
     'page',
   );
-  await userEvent.click(within(sidebar).getByRole('button', { name: /Modern channel/ }));
+  const existing = within(sidebar).getByRole('treeitem', { name: /Existing channel/ });
+  const modern = within(sidebar).getByRole('treeitem', { name: /Modern channel/ });
+  act(() => existing.focus());
+  await userEvent.keyboard('m');
+  expect(modern).toHaveFocus();
+  expect(existing).toHaveAttribute('aria-selected', 'true');
+  await userEvent.keyboard('{Enter}');
   expect(screen.queryByRole('heading', { name: 'Existing channel' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Modern channel' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -195,10 +209,9 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
-  expect(within(sidebar).getByRole('button', { name: /Modern channel/ })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  expect(
+    within(sidebar).getByRole('button', { name: /Modern channel/, hidden: true }),
+  ).toHaveAttribute('aria-current', 'page');
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
@@ -255,7 +268,8 @@ it.each(['completed', 'timeout'] as const)(
       return controller.signal;
     });
     try {
-      fireEvent.click(send);
+      await act(async () => fireEvent.click(send));
+      await act(() => vi.advanceTimersByTimeAsync(0));
       expect(timeout).toHaveBeenCalledWith(125_000);
       expect(screen.getByRole('button', { name: 'Sending test…' })).toBeDisabled();
       await act(() => vi.advanceTimersByTimeAsync(120_000));

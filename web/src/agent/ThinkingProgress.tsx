@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useEffect, useState } from 'react';
 import type { ConversationState } from './model';
 import { isPendingTool } from './toolStatus';
@@ -86,10 +87,10 @@ export function useTurnClock(progress: string | undefined) {
     if (!active) return;
     const update = () => setNow(Date.now());
     const timer = window.setInterval(update, 1000);
-    document.addEventListener('visibilitychange', update);
+    const unsubscribe = subscribeToPageFocus(update);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', update);
+      unsubscribe();
     };
   }, [active]);
 
@@ -101,11 +102,11 @@ export function useTurnClock(progress: string | undefined) {
     };
     const timer = window.setInterval(update, 60_000);
     const threshold = window.setTimeout(update, THINKING_NO_PROGRESS_THRESHOLD_MS);
-    document.addEventListener('visibilitychange', update);
+    const unsubscribe = subscribeToPageFocus(update);
     return () => {
       window.clearInterval(timer);
       window.clearTimeout(threshold);
-      document.removeEventListener('visibilitychange', update);
+      unsubscribe();
     };
   }, [progress]);
 

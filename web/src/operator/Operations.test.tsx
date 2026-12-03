@@ -1,6 +1,7 @@
 import { chooseOptionValue } from '../test/select';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
@@ -12,6 +13,29 @@ afterEach(() => {
 });
 
 describe('operator capabilities and record views', () => {
+  it('selects the next permitted tab and updates its route when configuration access is lost', async () => {
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const view = render(
+      <Operations
+        client={client}
+        capabilities={['read_all_sandboxes', 'configure_platform', 'read_activity_log']}
+      />,
+    );
+    await user.tab();
+    expect(
+      screen.getByRole('tab', { name: 'Effective configuration', selected: true }),
+    ).toHaveFocus();
+
+    view.rerender(
+      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    );
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeVisible();
+    expect(window.location.search).toBe('?tab=activity');
+  });
+
   it('clears Activity state and ignores an old response when the account changes', async () => {
     const client = operatorClient();
     const user = userEvent.setup();
@@ -164,12 +188,11 @@ describe('operator capabilities and record views', () => {
       'Activity',
     ]);
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sandboxes & usage' }), {
-      key: 'ArrowRight',
-    });
+    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
+    await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity' }), { key: 'Home' });
+    await userEvent.keyboard('{Home}');
     expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
@@ -350,7 +373,10 @@ describe('operator record tables', () => {
       'Request ID',
     ]);
     const tones = ['Succeeded', 'Refused', 'Failed'].map((word) =>
-      screen.getByText(word).closest('.badge')?.getAttribute('data-tone'),
+      within(screen.getByRole('table', { name: 'Activity' }))
+        .getByText(word)
+        .closest('.badge')
+        ?.getAttribute('data-tone'),
     );
     expect(tones).toEqual(['neutral', 'warning', 'error']);
     expect(screen.getByRole('cell', { name: 'quota_exceeded' })).toHaveAttribute('data-mono');
@@ -405,7 +431,8 @@ describe('operator record tables', () => {
       );
 
       // Switching back to the first tab via keyboard Home scrolls the strip back to reveal it.
-      fireEvent.keyDown(reloadedSettings, { key: 'Home' });
+      act(() => reloadedSettings.focus());
+      await userEvent.keyboard('{Home}');
       expect(reloadedSandboxes).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBe(0);
       expect(reloadedSandboxes.getBoundingClientRect().left).toBeGreaterThanOrEqual(
@@ -414,7 +441,7 @@ describe('operator record tables', () => {
       await screen.findByText('Research Sandbox');
 
       // Switching back to Platform settings reveals it again.
-      fireEvent.click(reloadedSettings);
+      await userEvent.click(reloadedSettings);
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(

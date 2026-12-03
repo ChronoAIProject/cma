@@ -48,6 +48,9 @@
   gap: 24px;
   max-width: 920px;
 }
+.bots__refresh-status:empty {
+  position: absolute;
+}
 .bots__check {
   display: flex;
   align-items: flex-start;

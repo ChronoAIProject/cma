@@ -4,6 +4,7 @@ import {
   PartitionResetResponseSchema,
   type PartitionResetRequest,
 } from '../api-client/cmaeg/types/channel-results';
+import { clearChannelRecord, readChannelRecord } from '../state/channels';
 import { segment, ServiceError, serviceRequest } from './client';
 import { channelNodes, consumerConfig, object } from './channelTopology';
 import type { Channel } from './channelTypes';
@@ -51,12 +52,18 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length;
 export const validPartitionKey = (value: string) => value.length > 0 && byteLength(value) <= 8192;
 export const validAgentId = (value: string) => value.length > 0 && byteLength(value) <= 128;
 
-export async function inspectPartition(channel: string, partitionKey: string, consumer: string) {
+export async function inspectPartition(
+  channel: string,
+  partitionKey: string,
+  consumer: string,
+  signal?: AbortSignal,
+) {
   const query = new URLSearchParams({ partition_key: partitionKey, consumer_id: consumer });
   const value = PartitionInspectionSchema(
     await serviceRequest<unknown>(
       'event-gateway',
       `/v1/channels/${segment(channel)}/partition?${query}`,
+      { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
     ),
   );
   if (
@@ -75,7 +82,7 @@ interface ResetIntent {
 }
 
 export function readResetIntent(storageKey: string): ResetIntent | undefined {
-  const raw = sessionStorage.getItem(storageKey);
+  const raw = readChannelRecord(storageKey);
   if (raw === null) return undefined;
   const { key, request, conversation } = JSON.parse(raw) as Record<string, unknown>;
   const body = PartitionResetRequestSchema(request);
@@ -93,7 +100,7 @@ export function readResetIntent(storageKey: string): ResetIntent | undefined {
 }
 
 export function clearResetIntent(storageKey: string, key: string) {
-  if (readResetIntent(storageKey)?.key === key) sessionStorage.removeItem(storageKey);
+  if (readResetIntent(storageKey)?.key === key) clearChannelRecord(storageKey);
 }
 
 export async function resetPartition(channel: string, intent: ResetIntent) {

@@ -1,106 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { raceWithAbortSignal } from '../api-client/http';
+import { type ReactNode, type Ref } from 'react';
 import { Presence } from '../ui/Presence';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { ActionButton } from '../ui/actions/ActionButton';
-import type { ActionOutcome, AsyncActionHandle } from '../ui/actions/types';
+import type { AsyncActionHandle } from '../ui/actions/types';
 import {
   IconChevronLeftOutline14,
   IconChevronRightOutline14,
   IconRefreshOutline16,
 } from '../ui/icons';
-import { operatorFailure, type OperatorFailure } from './failure';
-
-export interface RecordPage<T> {
-  readonly items: readonly T[];
-  readonly next?: string | null;
-}
-
-export function useRecords<Page extends RecordPage<unknown>>(
-  load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>,
-  {
-    retainOnError = true,
-    describeFailure = operatorFailure,
-  }: {
-    readonly retainOnError?: boolean;
-    readonly describeFailure?: (error: unknown) => OperatorFailure;
-  } = {},
-) {
-  const [pages, setPages] = useState<readonly { cursor: string | undefined; offset: number }[]>([
-    { cursor: undefined, offset: 0 },
-  ]);
-  const active = useRef<AbortController | undefined>(undefined);
-  const [state, setState] = useState<{
-    page?: Page;
-    error?: OperatorFailure;
-    loading: boolean;
-  }>({ loading: true });
-  const { cursor, offset } = pages[pages.length - 1]!;
-  const nextCursor = state.page?.next;
-  const nextOffset = offset + (state.page?.items.length ?? 0);
-  const read = useCallback(
-    (pageCursor: string | undefined): Promise<ActionOutcome> => {
-      active.current?.abort();
-      const controller = new AbortController();
-      active.current = controller;
-      const interrupted = {
-        kind: 'rejected',
-        message: 'The records read was interrupted.',
-      } satisfies ActionOutcome;
-      return raceWithAbortSignal(controller.signal, () => load(pageCursor, controller.signal))
-        .then<ActionOutcome, ActionOutcome>(
-          (page) => {
-            if (controller.signal.aborted) return interrupted;
-            setState({ page, loading: false });
-            return { kind: 'succeeded', message: 'Records updated.' };
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return interrupted;
-            const failure = describeFailure(error);
-            setState((previous) => ({
-              ...(retainOnError ? previous : {}),
-              error: failure,
-              loading: false,
-            }));
-            return { kind: 'rejected', message: failure.message };
-          },
-        )
-        .finally(() => {
-          if (active.current === controller) active.current = undefined;
-        });
-    },
-    [load, retainOnError, describeFailure],
-  );
-  useEffect(() => {
-    void read(cursor);
-    return () => active.current?.abort();
-  }, [read, cursor]);
-  const refresh = () => {
-    setState((previous) => ({ ...previous, error: undefined, loading: true }));
-    return read(cursor);
-  };
-  return {
-    ...state,
-    refresh,
-    pageNumber: pages.length,
-    offset,
-    previous:
-      pages.length > 1
-        ? () => {
-            setState({ loading: true });
-            setPages(pages.slice(0, -1));
-          }
-        : undefined,
-    next:
-      nextCursor && !pages.some(({ cursor }) => cursor === nextCursor)
-        ? () => {
-            setState({ loading: true });
-            setPages([...pages, { cursor: nextCursor, offset: nextOffset }]);
-          }
-        : undefined,
-  };
-}
+import type { OperatorFailure } from './failure';
 
 export function FailureNotice({ failure }: { readonly failure?: OperatorFailure }) {
   return (
@@ -147,7 +56,13 @@ export function RecordControls({
 }) {
   return (
     <div className="operator-actions">
-      <ActionButton action={refresh} ref={refreshRef} size="sm" icon={<IconRefreshOutline16 />}>
+      <ActionButton
+        action={refresh}
+        ref={refreshRef}
+        size="sm"
+        icon={<IconRefreshOutline16 />}
+        showPendingLabel
+      >
         Refresh records
       </ActionButton>
       <PageButton

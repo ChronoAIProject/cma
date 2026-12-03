@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from 'react';
+import { useRef, useState, type MouseEventHandler, type Ref } from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -6,6 +6,8 @@ import {
   type AgentFileContent,
   type AgentFileEntry,
 } from '../../api/agentFiles';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { Button } from '../../ui/Button';
 import { IconDownloadOutline16, IconEditOutline16, IconTrashOutline16 } from '../../ui/icons';
 import { SelectedFilePath } from './FilePaths';
@@ -70,7 +72,7 @@ export function FilePreview({
   readonly onSave: () => void;
   readonly onReload: () => void;
   readonly onDownload: () => void;
-  readonly onDelete: () => void;
+  readonly onDelete: MouseEventHandler<HTMLButtonElement>;
   readonly onRename?: (file: AgentFileEntry, name: string) => void;
   readonly selectedNameRef?: Ref<HTMLElement>;
   readonly hideHeader?: boolean;
@@ -116,7 +118,7 @@ export function FilePreview({
                     ref={(button) => {
                       if (button && restoreRenameFocus.current) {
                         restoreRenameFocus.current = false;
-                        button.focus();
+                        focusTarget(button);
                       }
                     }}
                     size="sm"
@@ -156,7 +158,7 @@ export function FilePreview({
             />
           ) : null}
           {loading ? (
-            <p role="status">Opening file…</p>
+            <AsyncStatus kind="loading" message="Opening file…" />
           ) : imageSource && onExpandImage ? (
             <ImagePreview
               key={`image:${file.path}`}
@@ -192,7 +194,7 @@ export function FilePreview({
                     variant="primary"
                     disabled={busy || !dirty}
                     onClick={() => {
-                      editor.current?.focus();
+                      focusTarget(editor.current);
                       onSave();
                     }}
                   >
@@ -202,16 +204,18 @@ export function FilePreview({
               ) : null}
             </>
           ) : !content && canPreviewFile(file) ? (
-            <div role="status">
-              <p>File preview unavailable.</p>
+            <div>
+              <AsyncStatus kind="refresh" message="File preview unavailable." />
               <Button size="sm" disabled={busy} onClick={onReload}>
                 Retry preview
               </Button>
             </div>
           ) : (
-            <p className="agent-files__empty" role="status">
-              Preview unavailable. Download this file to view its contents.
-            </p>
+            <AsyncStatus
+              kind="empty"
+              className="agent-files__empty"
+              message="Preview unavailable. Download this file to view its contents."
+            />
           )}
         </>
       )}

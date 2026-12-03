@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5431,
+    "source": "src/agent/OwnerAgentHeader.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-10d.check.ts",
+    "scenario": "checks prompt support once per menu opening and discards a closed menu read",
+    "status": "migrated"
+  }
+]

@@ -24,6 +24,7 @@ const config = readFileSync(
 const invocation =
   "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts";
 const axeCheck = "gateway-axe.check.ts";
+const announcementsCheck = "gateway-announcements.check.ts";
 
 function verify(workflow, suite) {
   const job = jobRunning(workflow, "Local channel setup validation");
@@ -48,7 +49,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',\s*'gateway-axe\.check\.ts',\s*'channel-refresh-focus\.check\.ts',?\s*\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',\s*'gateway-axe\.check\.ts',\s*'gateway-announcements\.check\.ts',\s*'channel-refresh-focus\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -64,6 +65,14 @@ function verify(workflow, suite) {
 
 test("CI runs the complete channel setup suite with owned preview and failure evidence", () =>
   verify(workflow, config));
+test("the Gateway announcement contracts are present and selected", () => {
+  assert.ok(
+    existsSync(new URL(`../../web/e2e/${announcementsCheck}`, import.meta.url)),
+  );
+  assert.throws(() =>
+    verify(workflow, config.replace(`'${announcementsCheck}',`, "")),
+  );
+});
 test("the Event Gateway axe regression is present and selected", () => {
   assert.ok(existsSync(new URL(`../../web/e2e/${axeCheck}`, import.meta.url)));
   for (const replacement of ["", "'unrelated.check.ts',"]) {
@@ -131,7 +140,9 @@ test("Channel setup validation registers the partition recovery cases", () => {
   verify(workflow, config);
   verifyPartitionRecovery(validation);
   assert.throws(() =>
-    verifyPartitionRecovery(validation.replace("registerChannelPartitionRecoveryCases();", "")),
+    verifyPartitionRecovery(
+      validation.replace("registerChannelPartitionRecoveryCases();", ""),
+    ),
   );
 });
 

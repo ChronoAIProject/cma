@@ -12,7 +12,11 @@ test('reads available startup configuration and preserves focus through a refusa
 }, info) => {
   await new LocalStartup().route(page, baseURL!);
   await new LocalUsageMetrics().session(page, ['configure_platform']);
-  await page.route('**/api/v1/admin/effective-config', (route) => route.fulfill({ status: 404 }));
+  let missingSnapshotReads = 0;
+  await page.route('**/api/v1/admin/effective-config', (route) => {
+    missingSnapshotReads++;
+    return route.fulfill({ status: 404 });
+  });
   let refuse = false;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -33,7 +37,14 @@ test('reads available startup configuration and preserves focus through a refusa
   await page.goto('/operations?tab=effective_config');
   const panel = page.getByRole('region', { name: 'Effective configuration' });
   const status = panel.getByRole('status');
-  await expect(status).toContainText('Agent Manager startup snapshot is unavailable');
+  await expect(status).toHaveText(
+    'Agent Manager startup snapshot is not available on this server.',
+  );
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  const refresh = panel.getByRole('button', { name: 'Refresh snapshot' });
+  await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(status).toContainText('not available on this server');
   await expect(
     panel.getByText('Current runtime settings can differ.', { exact: false }),
   ).toBeVisible();
@@ -41,12 +52,13 @@ test('reads available startup configuration and preserves focus through a refusa
   const picker = panel.getByRole('button', { name: 'Configuration service' });
   await picker.focus();
   await picker.press('Enter');
-  await page.getByRole('menuitemradio', { name: 'Event Gateway' }).press('Enter');
+  await page.getByRole('option', { name: 'Event Gateway' }).press('Enter');
   const table = panel.getByRole('table', { name: 'Event Gateway settings' });
   await expect(table.getByText('Standalone override')).toBeVisible();
   await expect(table.getByText('9007199254740993')).toBeVisible();
   await expect(table.getByText('[REDACTED]')).toBeVisible();
   await expect(picker).toBeFocused();
+  expect(missingSnapshotReads).toBe(1);
   const scrollRegion = panel.getByRole('region', { name: 'Event Gateway settings' });
   await scrollRegion.focus();
   await expect(scrollRegion).toBeFocused();
@@ -68,7 +80,6 @@ test('reads available startup configuration and preserves focus through a refusa
   await page.screenshot({ path: info.outputPath('startup-snapshot.png') });
 
   refuse = true;
-  const refresh = panel.getByRole('button', { name: 'Refresh snapshot' });
   await refresh.focus();
   await refresh.press('Enter');
   await expect(status).toHaveText('Reading Event Gateway startup configuration…');

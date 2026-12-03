@@ -137,6 +137,12 @@ for (const touch of [true, false]) {
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
       await expect(button).toBeFocused();
+      await button.press('Space');
+      await expect(menu).toBeVisible();
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(button).toBeFocused();
       await row.focus();
       await page.keyboard.press('Tab');
       await expect(row.locator(':focus')).toHaveCount(0);

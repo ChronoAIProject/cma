@@ -76,6 +76,56 @@ export function revealHorizontalItem(
   }
 }
 
+/** Reveal on mount and when the horizontal layout changes. */
+export function observeHorizontalItem(
+  container: HTMLElement,
+  getItem: () => HTMLElement | undefined,
+): (() => void) | undefined {
+  const item = getItem();
+  if (!item) return;
+  const reveal = () => revealHorizontalItem(container, getItem());
+  reveal();
+
+  let lastClientWidth = container.clientWidth;
+  let lastScrollWidth = container.scrollWidth;
+  let lastItemWidth = item.getBoundingClientRect().width;
+
+  const onResize = () => {
+    const currentItem = getItem();
+    const nextClientWidth = container.clientWidth;
+    const nextScrollWidth = container.scrollWidth;
+    const nextItemWidth = currentItem?.getBoundingClientRect().width ?? 0;
+    if (
+      nextClientWidth === lastClientWidth &&
+      nextScrollWidth === lastScrollWidth &&
+      nextItemWidth === lastItemWidth
+    ) {
+      return;
+    }
+    lastClientWidth = nextClientWidth;
+    lastScrollWidth = nextScrollWidth;
+    lastItemWidth = nextItemWidth;
+    reveal();
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(onResize);
+    // A layout commit can run inside another observer's delivery. Register the
+    // strip in the next frame so its first notification can run at its own depth.
+    const frame = requestAnimationFrame(() => {
+      observer.observe(container);
+      observer.observe(item);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }
+
+  window.addEventListener('resize', onResize);
+  return () => window.removeEventListener('resize', onResize);
+}
+
 export interface UseRevealHorizontalItemOptions<K extends string> {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly itemsRef: RefObject<ReadonlyMap<K, HTMLElement>>;
@@ -99,45 +149,6 @@ export function useRevealHorizontalItem<K extends string>({
   useLayoutEffect(() => {
     if (!enabled || activeKey === undefined) return;
     const container = containerRef.current;
-    const item = itemsRef.current.get(activeKey);
-    if (!container || !item) return;
-
-    const reveal = () => {
-      revealHorizontalItem(container, itemsRef.current.get(activeKey));
-    };
-
-    reveal();
-
-    let lastClientWidth = container.clientWidth;
-    let lastScrollWidth = container.scrollWidth;
-    let lastItemWidth = item.getBoundingClientRect().width;
-
-    const onResize = () => {
-      const currentItem = itemsRef.current.get(activeKey);
-      const nextClientWidth = container.clientWidth;
-      const nextScrollWidth = container.scrollWidth;
-      const nextItemWidth = currentItem ? currentItem.getBoundingClientRect().width : 0;
-      if (
-        nextClientWidth === lastClientWidth &&
-        nextScrollWidth === lastScrollWidth &&
-        nextItemWidth === lastItemWidth
-      ) {
-        return;
-      }
-      lastClientWidth = nextClientWidth;
-      lastScrollWidth = nextScrollWidth;
-      lastItemWidth = nextItemWidth;
-      reveal();
-    };
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(onResize);
-      observer.observe(container);
-      observer.observe(item);
-      return () => observer.disconnect();
-    }
-
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    if (container) return observeHorizontalItem(container, () => itemsRef.current.get(activeKey));
   }, [containerRef, itemsRef, activeKey, enabled, layoutKey]);
 }

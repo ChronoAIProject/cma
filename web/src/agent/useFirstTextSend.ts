@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
@@ -38,8 +39,9 @@ export function useFirstTextSend({
     [v2, authEpoch, connection.scope],
   );
   const [used, setUsed] = useState<typeof binding>();
-  const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState<typeof binding>();
   const intent = useRef<{ binding: typeof binding } | undefined>(undefined);
+  const pending = connections.pending && checking !== undefined;
   const current = useRef<typeof binding | undefined>(undefined);
   const cancelGate = connections.cancel;
   const cancel = useCallback(() => {
@@ -73,8 +75,7 @@ export function useFirstTextSend({
     const hidden = () => {
       if (document.hidden) cancel();
     };
-    document.addEventListener('visibilitychange', hidden);
-    return () => document.removeEventListener('visibilitychange', hidden);
+    return subscribeToPageFocus(hidden);
   }, [pending, cancel]);
 
   return {
@@ -92,11 +93,11 @@ export function useFirstTextSend({
         return;
       const action = { binding };
       intent.current = action;
-      setPending(true);
+      setChecking(binding);
       const settle = () => {
         if (intent.current !== action) return false;
         intent.current = undefined;
-        setPending(false);
+        setChecking(undefined);
         return true;
       };
       void connections.checkAndRun(

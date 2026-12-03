@@ -13,7 +13,8 @@ import { singaporeTime, type ActivityFilters } from './activityFilters';
 import { ActivityResultCell } from './activityResult';
 import type { OperatorClient } from './client';
 import { operatorFailure } from './failure';
-import { FailureNotice, RecordControls, Timestamp, useRecords } from './records';
+import { FailureNotice, RecordControls, Timestamp } from './records';
+import { useOperatorRecords } from '../data/operatorRecords';
 
 const COLUMNS = [
   { header: 'Recorded time (SGT)' },
@@ -135,12 +136,12 @@ export function ActivityRecords({
         }),
     [client, filters, onAccessDenied],
   );
-  const records = useRecords(load, { retainOnError: false, describeFailure: activityReadFailure });
+  const records = useOperatorRecords(client, ['activity', filters], load, activityReadFailure);
   const loadingReason = useId();
   const refreshAction = useAsyncAction({
     execute: records.refresh,
     availability: records.loading ? { allowed: false, reasonId: loadingReason } : { allowed: true },
-    pendingLabel: 'Refreshing records',
+    pendingLabel: 'Refreshing records…',
     unknownMessage: 'The Activity refresh did not complete.',
     reportUnexpectedError: () => console.warn('Unexpected Activity refresh failure.'),
   });

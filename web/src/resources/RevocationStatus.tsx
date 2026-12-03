@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import type { ResourceRevocationStatus } from '@cma/client';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useEffect, useRef } from 'react';
 import type { ResourceViewsClient } from './client';
 import type { RevocationIntent } from './revocationIntent';
 import type { RetainedShareChange } from './retainedShareChange';
-import { observePendingRevocation } from './revocationObservation';
+import { usePendingRevocationQuery } from '../data/revocations';
 import { Button } from '../ui/Button';
 
 export function RevocationStatus({
@@ -21,47 +21,29 @@ export function RevocationStatus({
   readonly intent: RevocationIntent;
   readonly onEffective: (shareId: string, unresolved: number) => void;
 }) {
-  const { kind, id } = target;
-  const [status, setStatus] = useState<ResourceRevocationStatus>();
-  const [error, setError] = useState<string>();
-  const [retry, setRetry] = useState(0);
+  const { result, failed, retry } = usePendingRevocationQuery(
+    client,
+    owner,
+    target,
+    intent,
+    expected,
+  );
+  const completed = useRef<typeof result>(undefined);
+  const status = result?.status;
+  const error = failed
+    ? 'Revocation could not be confirmed. Your original request is saved.'
+    : result?.retained === false
+      ? 'The access change is confirmed, but saved recovery information could not be updated. Keep this tab open and restore session storage.'
+      : undefined;
   useEffect(() => {
-    if (!intent.operation || !client.resourceRevocations) return;
-    const request = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        if (!owner) throw new Error('The owner identity is unavailable.');
-        const { status: value, retained } = await observePendingRevocation(
-          client,
-          { owner, kind, id },
-          intent,
-          expected,
-          request.signal,
-        );
-        if (request.signal.aborted) return;
-        setStatus(value);
-        setError(undefined);
-        if (!retained)
-          setError(
-            'The access change is confirmed, but saved recovery information could not be updated. Keep this tab open and restore session storage.',
-          );
-        else if (value.state === 'effective') onEffective(intent.shareId, value.unresolved_effects);
-        else timer = setTimeout(() => void poll(), 2000);
-      } catch {
-        if (!request.signal.aborted)
-          setError('Revocation could not be confirmed. Your original request is saved.');
-      }
-    };
-    void poll();
-    return () => {
-      request.abort();
-      clearTimeout(timer);
-    };
-  }, [client, owner, kind, id, expected, intent, onEffective, retry]);
+    if (result?.retained && status?.state === 'effective' && completed.current !== result) {
+      completed.current = result;
+      onEffective(intent.shareId, status.unresolved_effects);
+    }
+  }, [result, status, intent.shareId, onEffective]);
   return (
     <div aria-label="Revocation status">
-      <p role="status">
+      <AsyncStatus as="p" live="polite">
         {status?.state === 'effective'
           ? expected?.revoked === false
             ? 'Access change confirmed.'
@@ -77,13 +59,14 @@ export function RevocationStatus({
               : expected?.revoked === false
                 ? 'Access change pending. Waiting for in-flight work to stop.'
                 : 'Revocation pending. Waiting for in-flight work to stop.'}
-      </p>
+      </AsyncStatus>
       {status === undefined || status.unresolved_effects > 0 ? (
         <p>Previously submitted external requests may still complete.</p>
       ) : null}
       {error ? (
         <p role="alert">
-          {error} <Button onClick={() => setRetry((n) => n + 1)}>Check revocation</Button>
+          {error}{' '}
+          <Button onClick={() => void retry({ cancelRefetch: false })}>Check revocation</Button>
         </p>
       ) : null}
     </div>

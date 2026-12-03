@@ -39,16 +39,16 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         await page.route('**/auth/session', async (route) => {
           if (intercept) {
             heldReads += 1;
-            if (heldReads >= 2) reached();
+            reached();
             await held;
           }
           await route.fallback();
         });
         const holdBackground = async () => {
-          // Application focus refresh and transport observation are independent.
-          // Hold both so the transport gate is definitely occupied.
+          // Signal the transport observer only so application session
+          // verification does not interrupt the in-flight receipt.
           intercept = true;
-          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
           await ready;
           intercept = false;
         };
@@ -70,7 +70,7 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
             );
             if (!row || row.getBoundingClientRect().height === 0) return;
             marks.echo ??= performance.now();
-            if (row.querySelector('[role="status"]')?.textContent === 'Sent')
+            if (row.querySelector('.message__delivery')?.textContent === 'Sent')
               marks.accepted ??= performance.now();
             const composer = document.querySelector<HTMLTextAreaElement>('[aria-label="Message"]');
             if (composer?.value === '') marks.composerClear ??= performance.now();
@@ -94,13 +94,14 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         await send.click();
         marks.clickReturned = performance.now();
         const echo = page.locator('.message--user').filter({ hasText: input });
+        const delivery = echo.locator('.message__delivery');
         await expect(echo).toHaveCount(1);
         await expect(echo).toBeVisible();
         marks.echoObserved = performance.now();
         if (phase === 'receipt') {
           await expect.poll(() => fixture.writes.length).toBe(1);
           await holdBackground();
-          await expect(echo.getByRole('status')).toHaveText('Sending…');
+          await expect(delivery).toHaveText('Sending…');
           if (baseline) timer = setTimeout(releaseBackground, 1000);
           marks.receiptReleased = performance.now();
           fixture.acceptInput();
@@ -108,7 +109,7 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         const response = await receipt;
         marks.receiptHeaders = performance.now();
         expect(response.status()).toBe(200);
-        await expect(echo.getByRole('status')).toHaveText('Sent');
+        await expect(delivery).toHaveText('Sent');
         marks.acceptedObserved = performance.now();
         await expect(composer).toHaveValue('');
         expect(released).toBe(baseline && phase !== 'unblocked');
@@ -123,7 +124,7 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         releaseBackground();
         fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
         fixture.append({ type: 'message', role: 'user', content: input });
-        await expect(echo.getByRole('status')).toHaveCount(0);
+        await expect(delivery).toHaveCount(0);
         await expect(echo).toHaveCount(1);
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);

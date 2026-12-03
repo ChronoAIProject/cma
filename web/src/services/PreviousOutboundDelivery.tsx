@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { OutboundMediaReview } from './OutboundMediaFields';
 import type { OutboundIntent } from './outboundJournal';
-import { outboundStatus, validOutboundReceipt } from './outboundStatus';
-import { segment, serviceRequest, ServiceError, type Denied } from './client';
+import { outboundStatus } from './outboundStatus';
+import { requestOutboundReceipt } from '../data/services/outbound';
+import { ServiceError, type Denied } from './client';
 
 export function PreviousOutboundDelivery({
   base,
@@ -31,21 +33,12 @@ export function PreviousOutboundDelivery({
     setPending(true);
     setError('');
     try {
-      const value = await serviceRequest(
-        'event-gateway',
-        `${base}/${segment(receipt.delivery_id)}`,
-        {
-          method: 'GET',
-          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]),
-        },
+      const value = await requestOutboundReceipt(
+        base,
+        { action: 'read', draft: intent.draft, deliveryId: receipt.delivery_id },
+        abort.signal,
       );
       if (abort.signal.aborted) return;
-      if (
-        !validOutboundReceipt(value) ||
-        value.delivery_id !== receipt.delivery_id ||
-        value.route_id !== intent.draft.body.route_id
-      )
-        throw new Error('Unverified delivery');
       retain({ ...intent, receipt: value, uncertain: value.delivery?.outcome === 'unknown' });
     } catch (cause) {
       if (abort.signal.aborted) return;
@@ -63,7 +56,9 @@ export function PreviousOutboundDelivery({
       <h4>Previous unconfirmed delivery</h4>
       <p>{intent.draft.body.message.text}</p>
       <OutboundMediaReview items={intent.draft.body.message.native_attachments ?? []} />
-      <p role="status">{status.message}</p>
+      <AsyncStatus as="p" live="polite">
+        {status.message}
+      </AsyncStatus>
       <p className="channel-field-hint">Delivery reference: {receipt.delivery_id}</p>
       {error ? <Alert tone="warning">{error}</Alert> : null}
       {status.check ? (

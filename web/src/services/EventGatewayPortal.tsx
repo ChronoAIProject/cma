@@ -1,14 +1,13 @@
-import { useState, type ReactNode } from 'react';
-import { BotManagement, canManageBots, isBotRoute } from '../BotManagement';
+import { QueryIdentity } from '../data/queryIdentity';
+import { useContext, useState, type ReactNode } from 'react';
+import { BotManagement, canManageBots } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
-import type { BotRoute } from '../bots/BotPage';
-import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
-import { routePath, type AppRoute } from '../routing/routes';
+import { isBotRoute, routePath, type AppRoute, type BotRoute } from '../routing/routes';
 import { PortalFrame } from '../shell/PortalFrame';
 import { SIDEBAR_AUTO_COLLAPSE } from '../shell/columns';
 import { NavigationViews } from '../shell/NavigationViews';
@@ -37,6 +36,7 @@ export function EventGatewayPortal({
 }) {
   const { state, signIn, explicitlySignedOut } = useAuth();
   const client = useCmaClient();
+  const authority = useContext(QueryIdentity);
   const consumers = isBotRoute(route);
   const [visitedChannels, setVisitedChannels] = useState(!consumers);
   const [consumerRoute, setConsumerRoute] = useState<BotRoute | undefined>(
@@ -68,9 +68,10 @@ export function EventGatewayPortal({
       </div>
       {selected === 'channels' ? (
         channels
-      ) : client.botViews ? (
+      ) : canManage && client.botViews ? (
         <GatewayConsumers
-          key={state.status === 'authenticated' ? state.user.id : ''}
+          key={authority.epoch}
+          viewer={state.status === 'authenticated' ? state.user.id : undefined}
           client={client.botViews}
           selected={consumerRoute?.kind === 'bot' ? consumerRoute.botId : undefined}
           onNavigate={onNavigate}
@@ -120,6 +121,11 @@ export function EventGatewayPortal({
                 : state.status === 'anonymous'
                   ? 'anonymous'
                   : undefined
+            }
+            authority={
+              state.status === 'authenticated'
+                ? JSON.stringify([...state.user.capabilities].sort())
+                : undefined
             }
             renderStatus={(content) => frame(content)}
           >
@@ -193,10 +199,7 @@ function Consumers({
       <SignInLanding
         as="div"
         legalTerms={state.legalTerms}
-        onSignIn={async () => {
-          retainFatherDraftForSignIn();
-          await signIn(routePath(route));
-        }}
+        onSignIn={() => signIn(routePath(route))}
       />
     );
   return (

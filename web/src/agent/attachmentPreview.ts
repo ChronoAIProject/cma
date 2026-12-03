@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useAttachmentPreview } from '../data/agentDetails/attachment';
 import { attachmentSizeLimit, type MessageAttachment } from './attachments';
 import type { MessageMediaAccess } from './mediaSources';
 
@@ -36,42 +36,5 @@ export function useAttachmentImage(
 ) {
   const { agentId, files } = access ?? {};
   const path = agentId && file ? attachmentImagePath(file, agentId) : undefined;
-  const type = file?.media_type;
-  const size = file?.size_bytes;
-  const [result, setResult] = useState<{
-    path: string;
-    files: NonNullable<typeof files>;
-    type: string;
-    size: number;
-    image: Blob | null;
-  }>();
-
-  useEffect(() => {
-    if (!agentId || !files || !path || !type || size === undefined) return;
-    const request = new AbortController();
-    void files.download(agentId, path, { signal: request.signal }).then(
-      (blob) => {
-        if (!request.signal.aborted)
-          setResult({
-            path,
-            files,
-            type,
-            size,
-            image: blob.size === size ? blob.slice(0, size, type) : null,
-          });
-      },
-      () => {
-        if (!request.signal.aborted) setResult({ path, files, type, size, image: null });
-      },
-    );
-    return () => request.abort();
-  }, [agentId, files, path, size, type]);
-
-  if (
-    result?.path === path &&
-    result?.files === files &&
-    result?.type === type &&
-    result?.size === size
-  )
-    return result?.image;
+  return useAttachmentPreview(files, agentId, path, file?.media_type, file?.size_bytes);
 }

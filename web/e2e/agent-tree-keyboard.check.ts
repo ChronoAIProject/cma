@@ -58,6 +58,34 @@ for (const width of [390, 1600]) {
       const other = tasks.getByRole('treeitem', { name: /Second example Agent/ });
       await expect(other).toBeVisible();
       await expectSingleTabStop(tasks, task);
+      const filter = page.getByRole('button', { name: 'Filter', exact: true });
+      if (width === 390) {
+        const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+        await expect(drawer.getByRole('link', { name: 'CMA home', exact: true })).toBeFocused();
+        for (let step = 0; step < 12; step += 1) {
+          if (await filter.evaluate((element) => element === document.activeElement)) break;
+          await page.keyboard.press('Tab');
+          await expect(drawer.locator(':focus')).toHaveCount(1);
+        }
+        await expect(filter).toBeFocused();
+      } else {
+        await filter.focus();
+      }
+      await page.keyboard.press('Tab');
+      await expect(task).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(filter).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(task).toBeFocused();
+      await page.keyboard.press('Shift+F10');
+      const selectedMenu = page.getByRole('menu', { name: /^Actions for/ });
+      await expect(selectedMenu.getByRole('menuitem').first()).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(task).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(filter).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(task).toBeFocused();
       await task.focus();
       await page.keyboard.press('Home');
       await page.keyboard.press('ArrowDown');

@@ -1,9 +1,10 @@
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { useRef, useState } from 'react';
+import { useChannelNodeTest, type NodeCheck } from '../data/services/nodeTests';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import { segment, ServiceError, serviceRequest, type Denied } from './client';
+import { segment, ServiceError, type Denied } from './client';
 import { partitionRefusal } from './partitionRecovery';
 import { selectionKey, type ChannelSelection } from './channelTopology';
 
@@ -11,7 +12,7 @@ type ProducerResult = {
   readonly kind: 'producer';
   readonly text: string;
   readonly uncertain?: boolean;
-  readonly checks?: readonly Check[];
+  readonly checks?: readonly NodeCheck[];
   readonly requestedVersion?: number;
 };
 type ConsumerResult = {
@@ -23,12 +24,6 @@ type ConsumerResult = {
   readonly acceptedAfterMs?: number;
   readonly requestedVersion?: number;
 };
-interface Check {
-  id: string;
-  label: string;
-  status: 'passed' | 'unavailable';
-  detail: string;
-}
 export function ChannelNodeTests({
   channelId,
   writable = true,
@@ -46,19 +41,17 @@ export function ChannelNodeTests({
   const scopeKey = `${channelId}:${selectionKey(selection)}`;
   const [producerResults, setProducerResults] = useState<Record<string, ProducerResult>>({});
   const [consumerResults, setConsumerResults] = useState<Record<string, ConsumerResult>>({});
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const { busy, run } = useChannelNodeTest(scopeKey);
   const running = useRef(new Set<string>());
   const source = selection.kind === 'producer';
   const consumerTarget = selection.kind === 'consumer' || selection.kind === 'channel';
   const producerResult = source ? producerResults[scopeKey] : undefined;
   const consumerResult = consumerTarget ? consumerResults[scopeKey] : undefined;
-  const busy = pending.has(scopeKey);
   async function test() {
     if ((!source && !consumerTarget) || !canWrite() || running.current.has(scopeKey)) return;
     const targetKey = scopeKey;
     const isProducer = source;
     running.current.add(targetKey);
-    setPending(new Set(running.current));
     if (isProducer) {
       setProducerResults((values) => ({
         ...values,
@@ -78,11 +71,7 @@ export function ChannelNodeTests({
           ? `/consumers/${segment(selection.id)}/test`
           : '/test');
     try {
-      const value = await serviceRequest<{
-        first_text?: string;
-        accepted_after_ms?: number;
-        checks?: readonly Check[];
-      }>('event-gateway', path, { method: 'POST', signal: AbortSignal.timeout(125_000) });
+      const value = await run(path);
       if (!isProducer && typeof value?.first_text !== 'string') {
         throw new Error('Invalid channel test response');
       }
@@ -151,7 +140,6 @@ export function ChannelNodeTests({
       }
     } finally {
       running.current.delete(targetKey);
-      setPending(new Set(running.current));
     }
   }
   const staleNotice = (requestedVersion?: number) =>

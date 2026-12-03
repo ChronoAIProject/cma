@@ -7,12 +7,15 @@ import {
   type ActivitySummary,
 } from '@cma/client';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { Input } from '../ui/Input';
 import { IconSearchOutline16 } from '../ui/icons';
 import { ActivityRecords, CHANNELS, actorLabel } from './ActivityRecords';
 import { activityDateRangeError, type ActivityFilters } from './activityFilters';
 import { OUTCOMES } from './activityResult';
 import type { OperatorClient } from './client';
+import { useActivityActors } from '../data/operator';
 import { stateWord } from './records';
 
 const ENTRY_CHANNEL_LABEL = 'Entry channel';
@@ -56,13 +59,11 @@ export function Activity({
   });
   const [resultStatus, setResultStatus] = useState('');
   const [search, setSearch] = useState('');
-  const [reply, setReply] = useState<{ text: string; options?: readonly ActorOption[] }>();
   const [selection, setSelection] = useState<ActorOption>();
   const [recent, setRecent] = useState<readonly ActorOption[]>([]);
   const clearActorData = useCallback(() => {
     setActor('');
     setSearch('');
-    setReply(undefined);
     setSelection(undefined);
     setRecent([]);
   }, []);
@@ -75,32 +76,20 @@ export function Activity({
   const text = search.trim();
   const bytes = new TextEncoder().encode(text).length;
   const searching = canSearchActors && bytes >= 2 && bytes <= 128;
-  const result = searching && reply?.text === text ? reply : undefined;
+  const [debounced, setDebounced] = useState('');
   useEffect(() => {
     if (!searching) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void client.admin.searchActivityActors(text, { signal: controller.signal }).then(
-        (people) => {
-          if (controller.signal.aborted) return;
-          setReply({
-            text,
-            options: people.map((person) => ({
-              value: person.subject,
-              label: person.display_name?.trim() || 'Name unavailable',
-            })),
-          });
-        },
-        () => {
-          if (!controller.signal.aborted) setReply({ text });
-        },
-      );
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [client, searching, text]);
+    const timer = setTimeout(() => setDebounced(text), 250);
+    return () => clearTimeout(timer);
+  }, [searching, text]);
+  const directory = useActivityActors(client, text, searching && debounced === text);
+  const actors =
+    searching && debounced === text && directory.isSuccess
+      ? (directory.data ?? []).map((person) => ({
+          value: person.subject,
+          label: person.display_name?.trim() || 'Name unavailable',
+        }))
+      : [];
   const rememberActors = useCallback((items: readonly ActivitySummary[]) => {
     setRecent((previous) => {
       const known = new Map(previous.map((option) => [option.value, option]));
@@ -115,7 +104,7 @@ export function Activity({
     });
   }, []);
   const choices = new Map<string, ActorOption>([['', { value: '', label: 'All actors' }]]);
-  for (const option of text ? (result?.options ?? []) : recent) choices.set(option.value, option);
+  for (const option of text ? actors : recent) choices.set(option.value, option);
   if (text && bytes <= 255 && !choices.has(text))
     choices.set(text, { value: text, label: `Use exact actor ID ${text}` });
   if (selection && !choices.has(selection.value)) choices.set(selection.value, selection);
@@ -133,7 +122,7 @@ export function Activity({
         onSubmit={(event) => {
           event.preventDefault();
           if (rangeError !== undefined) {
-            fromInput.current?.focus();
+            focusElement(fromInput.current);
             return;
           }
           const nextFilters: ActivityFilters = {
@@ -156,14 +145,21 @@ export function Activity({
             maxLength={255}
             onChange={(event) => {
               const next = event.target.value;
-              if (next.trim() !== text) setReply(undefined);
               setSearch(next);
             }}
           />
-          {searching && result === undefined ? <span role="status">Finding actors…</span> : null}
-          {result && !result.options ? <span role="status">Actor search unavailable.</span> : null}
+          {searching && (debounced !== text || directory.isPending) ? (
+            <AsyncStatus as="span" live="polite">
+              Finding actors…
+            </AsyncStatus>
+          ) : null}
+          {searching && debounced === text && directory.isError ? (
+            <AsyncStatus as="span" live="polite">
+              Actor search unavailable.
+            </AsyncStatus>
+          ) : null}
         </label>
-        <label className="operator-field">
+        <label className="operator-field operator-activity-actor">
           <span>Actor</span>
           <Picker
             label="Activity actor"
@@ -245,9 +241,9 @@ export function Activity({
       {filters.action === 'audit' ? (
         <p>Audit events hides successful reads. Choose All actions to include them.</p>
       ) : null}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" className="sr-only" live="polite" aria-atomic="true">
         {resultStatus}
-      </p>
+      </AsyncStatus>
       <ActivityRecords
         key={filterKey}
         client={client}

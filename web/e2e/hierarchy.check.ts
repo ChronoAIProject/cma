@@ -9,7 +9,6 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   await boundary.route(page, baseURL!);
   let revoked = false;
   const forbidden: string[] = [];
-  const reads: string[] = [];
   const sandbox = {
     access: 'shared',
     id: 'sbx_shared',
@@ -50,10 +49,28 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
     title: 'Review conversation',
     updated_at: localTime,
   };
+  const revokedAccess = {
+    code: 'resource_not_found',
+    detail: 'Shared resource access was removed.',
+  };
+  const incarnation = 'a'.repeat(64);
+  await page.route(`**/api/v2/agents/${agent.id}/events/head`, (route) => {
+    expect(route.request().method()).toBe('GET');
+    if (revoked) return route.fulfill({ status: 404, json: revokedAccess });
+    return route.fulfill({
+      json: {
+        object: 'cma.agent.event_head',
+        schema_version: 1,
+        agent_id: agent.id,
+        incarnation,
+        through_cursor: `ag1.${incarnation}.0`,
+        active_turn: null,
+      },
+    });
+  });
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    reads.push(path);
     const reply = (json: unknown, status = 200) => route.fulfill({ json, status });
     if (route.request().method() !== 'GET') {
       forbidden.push(path);
@@ -65,14 +82,31 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
       });
     if (path === '/api/v1/sandboxes' && !url.searchParams.has('organization'))
       return reply({ items: [] });
-    if (revoked)
-      return reply(
-        { code: 'resource_not_found', detail: 'Shared resource access was removed.' },
-        404,
-      );
+    if (revoked) return reply(revokedAccess, 404);
     if (path === '/api/v1/sandboxes') {
       expect(url.searchParams.get('organization')).toBe('org_research');
       return reply({ items: [sandbox] });
+    }
+    if (path === '/api/v1/agents/provenance') {
+      expect(url.searchParams.get('organization')).toBe('org_research');
+      return reply({
+        items: [
+          {
+            agent_id: agent.id,
+            title: agent.title,
+            status: agent.status,
+            created_at: localTime,
+            updated_at: localTime,
+            creation_origin: 'manual',
+            channel_usage: {
+              active: true,
+              has_history: true,
+              first_used_at: null,
+              last_used_at: null,
+            },
+          },
+        ],
+      });
     }
     if (
       path === '/api/v1/resource-access/sandbox/sbx_shared' ||
@@ -113,15 +147,37 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
     forbidden.push(path);
     return reply({ code: 'fixture_forbidden', detail: 'No grant for this resource.' }, 403);
   });
+  const navigation = page.getByRole('complementary', { name: 'Application navigation' });
+  const filter = navigation.getByRole('button', { name: 'Filter', exact: true });
+  const scope = navigation.getByRole('button', { name: 'Navigation scope', exact: true });
+  const organization = 'Research (Organization)';
+  const tree = navigation.getByRole('tree').filter({
+    has: page.getByRole('link', { name: new RegExp(sandbox.name) }),
+  });
+  const agentHeading = page.getByRole('heading', { name: agent.title, exact: true });
+  const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
+  async function expectOrganizationScope() {
+    await filter.click();
+    await expect(scope).toHaveText(organization);
+    await filter.click();
+  }
+  async function openOrganizationEnvironments() {
+    await navigation.getByRole('button', { name: 'Environments', exact: true }).click();
+    await filter.click();
+    await scope.click();
+    await page.getByRole('option', { name: organization, exact: true }).click();
+    await filter.click();
+    await expect(tree).toBeVisible();
+  }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/sandboxes/sbx_shared');
   const content = page.locator('.sandbox-page');
   await expect(content.getByRole('heading', { name: sandbox.name })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Navigation scope', exact: true })).toContainText(
-    'Research',
-  );
-  await expect(page.getByRole('button', { name: 'New agent', exact: true })).toHaveCount(0);
-  const tree = page.locator('.scoped-navigation');
+  await expectOrganizationScope();
+  const newAgent = navigation.getByRole('button', { name: 'New agent', exact: true });
+  await expect(newAgent).toBeDisabled();
+  await expect(newAgent).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
+  await openOrganizationEnvironments();
   await expect(tree.getByRole('link', { name: new RegExp(agent.title) })).toHaveAttribute(
     'href',
     '/agents/agt_shared',
@@ -170,11 +226,8 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   await page.reload();
   await expect(content.getByRole('heading', { name: workspace.name })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
-  await expect(tree).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Navigation scope', exact: true })).toContainText(
-    'Research',
-  );
+  await expectOrganizationScope();
+  await openOrganizationEnvironments();
   await expect(tree.getByRole('link', { name: new RegExp(workspace.name) })).toHaveAttribute(
     'aria-current',
     'page',
@@ -184,21 +237,18 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   await tree.getByRole('link', { name: new RegExp(workspace.name) }).click();
   await expect(content.getByRole('heading', { name: workspace.name })).toBeVisible();
   await tree.getByRole('link', { name: new RegExp(agent.title) }).click();
-  await expect(
-    page.locator('.agent-header').getByRole('heading', { name: agent.title }),
-  ).toBeVisible();
+  await expect(agentHeading).toBeVisible();
   await expect(tree.getByRole('link', { name: new RegExp(agent.title) })).toHaveAttribute(
     'aria-current',
     'page',
   );
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Navigation scope', exact: true })).toContainText(
-    'Research',
-  );
-  await expect(tree.getByRole('link', { name: new RegExp(agent.title) })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  await expectOrganizationScope();
+  await expect(
+    navigation.getByRole('tree', { name: 'Organization Agents' }).getByRole('link', {
+      name: new RegExp(agent.title),
+    }),
+  ).toHaveAttribute('aria-current', 'page');
   await page.screenshot({
     path: info.outputPath('organization-agent-desktop.png'),
     fullPage: true,
@@ -207,6 +257,7 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   await page.setViewportSize({ width: 390, height: 1000 });
   await expect(showNavigation).toBeVisible();
   await showNavigation.click();
+  await openOrganizationEnvironments();
   await tree.getByRole('link', { name: new RegExp(workspace.name) }).click();
   await expect(content.getByRole('heading', { name: workspace.name })).toBeVisible();
   await expect(showNavigation).toBeVisible();
@@ -218,13 +269,10 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   await page.reload();
   await expect(content.getByRole('heading', { name: workspace.name })).toBeVisible();
   await showNavigation.click();
-  await expect(page.getByRole('button', { name: 'Navigation scope', exact: true })).toContainText(
-    'Research',
-  );
+  await expectOrganizationScope();
+  await openOrganizationEnvironments();
   await tree.getByRole('link', { name: new RegExp(agent.title) }).click();
-  await expect(
-    page.locator('.agent-header').getByRole('heading', { name: agent.title }),
-  ).toBeVisible();
+  await expect(agentHeading).toBeVisible();
   await page.screenshot({
     path: info.outputPath('organization-agent-mobile.png'),
     fullPage: true,

@@ -1,3 +1,7 @@
+import { useCommand } from '../../data/command';
+import { focusWhenUnclaimed } from '../../ui/focusWhenUnclaimed';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useProfileRead } from '../../data/profiles/queries';
 import { Presence } from '../../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import { CommandKeys } from '../../api/client';
@@ -47,14 +51,29 @@ function Detail({
   onUse,
   canManage = true,
 }: ProfileDetailProps) {
-  const [entry, setEntry] = useState<MarketplaceEntry>();
-  const [readError, setReadError] = useState<string>();
-  const [reload, setReload] = useState(0);
-  const [pending, setPending] = useState(false);
+  const {
+    value: entry,
+    error,
+    reload,
+  } = useProfileRead(client, ['marketplace-detail', kind, profileId], async (signal) => {
+    const result = await client.readMarketplace(kind, profileId, { signal });
+    if (
+      result.kind !== kind ||
+      result.summary.id !== profileId ||
+      result.revision.profileId !== profileId
+    )
+      throw new Error('Profile identity mismatch');
+    return result;
+  });
+  const command = useCommand({
+    send: (revision: number, { signal, idempotencyKey }) =>
+      client.forkProfile(kind, profileId, { revision }, { signal, idempotencyKey }),
+  });
+  const pending = command.isPending;
   const [failure, setFailure] = useState<ProfileFailure>();
   const [forkedId, setForkedId] = useState<string>();
   const keys = useRef(new CommandKeys());
-  const write = useRef<AbortController | undefined>(undefined);
+  const retainedRevision = useRef<number>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const navigate = useRef(onNavigate);
   useEffect(() => {
@@ -64,73 +83,46 @@ function Detail({
     if (forkedId !== undefined)
       navigate.current({ kind: 'profile', profileKind: kind, profileId: forkedId });
   }, [forkedId, kind]);
-  useEffect(() => () => write.current?.abort(), []);
-  useEffect(() => {
-    const request = new AbortController();
-    void client
-      .readMarketplace(kind, profileId, { signal: request.signal })
-      .then((record) => {
-        if (request.signal.aborted) return;
-        if (
-          record.kind !== kind ||
-          record.summary.id !== profileId ||
-          record.revision.profileId !== profileId
-        )
-          throw new Error('Profile identity mismatch');
-        setEntry(record);
-        setReadError(undefined);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setReadError('This marketplace profile could not be loaded.');
-      });
-    return () => request.abort();
-  }, [client, kind, profileId, reload]);
   useEffect(() => {
     document.title = `${entry?.summary.name ?? 'Profile'} · Marketplace · CMA`;
-    if (entry !== undefined) heading.current?.focus();
+    if (entry !== undefined) focusWhenUnclaimed(heading.current);
     return () => {
       document.title = 'CMA';
     };
   }, [entry]);
   const fork = async () => {
-    if (entry === undefined || write.current !== undefined || !canManage) return;
-    const request = new AbortController();
-    write.current = request;
-    setPending(true);
+    if (entry === undefined || pending || !canManage) return;
+    const revision = retainedRevision.current ?? entry.revision.revision;
+    retainedRevision.current = revision;
     setFailure(undefined);
     try {
-      const profile = await client.forkProfile(
-        kind,
-        profileId,
-        { revision: entry.revision.revision },
-        { idempotencyKey: keys.current.for('fork'), signal: request.signal },
-      );
-      if (request.signal.aborted) return;
+      const profile = await command.run(revision, keys.current.for('fork'));
       keys.current.settle('fork');
+      retainedRevision.current = undefined;
       setForkedId(profile.id);
-    } catch (error: unknown) {
-      if (request.signal.aborted) return;
-      const problem = profileFailure(error);
-      if (!problem.uncertain) keys.current.settle('fork');
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return;
+      const problem = profileFailure(cause);
+      if (!problem.uncertain) {
+        keys.current.settle('fork');
+        retainedRevision.current = undefined;
+      }
       setFailure(problem);
-    } finally {
-      write.current = undefined;
-      if (!request.signal.aborted) setPending(false);
     }
   };
-  if (readError !== undefined)
+  if (error !== undefined)
     return (
       <section className="marketplace" role="alert">
         <h1>Profile unavailable</h1>
-        <p>{readError}</p>
-        <Button onClick={() => setReload((version) => version + 1)}>Try again</Button>
+        <p>This marketplace profile could not be loaded.</p>
+        <Button onClick={reload}>Try again</Button>
       </section>
     );
   if (entry === undefined)
     return (
       <section className="marketplace" aria-busy="true">
         <h1>Marketplace profile</h1>
-        <p role="status">Loading profile</p>
+        <AsyncStatus kind="loading" message="Loading profile" />
       </section>
     );
   return (

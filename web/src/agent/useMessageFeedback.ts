@@ -2,6 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
+import { useConcurrentCommands } from '../data/command';
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
 import { useFeedbackReasons, type FeedbackReasonControls } from './useFeedbackReasons';
 
@@ -27,20 +31,27 @@ export function useMessageFeedback(
   viewerId: string | undefined,
   enabled: boolean,
   cursor?: number,
+  accessReady = true,
 ): MessageFeedbackControls | undefined {
   const client = useCmaClient();
+  const { ready: sessionReady, signal: sessionSignal, epoch } = useQuerySession();
+  const readReady = sessionReady && accessReady;
+  const startRead = useTransientRead();
+  const startVote = useConcurrentCommands();
   const supported =
     enabled &&
     viewerId !== undefined &&
     Boolean(client.readMessageFeedback && client.setMessageFeedback);
-  const reasons = useFeedbackReasons(agentId, viewerId, supported);
-  const scope = useMemo(
-    () => ({ agentId, viewerId, supported, client }),
-    [agentId, viewerId, supported, client],
+  const reasons = useFeedbackReasons(agentId, viewerId, supported, accessReady);
+  // Availability may pause while the same viewer's conversation is revalidated.
+  const owner = useMemo(
+    () => ({ agentId, viewerId, client, epoch }),
+    [agentId, viewerId, client, epoch],
   );
+  const scope = useMemo(() => ({ owner, supported }), [owner, supported]);
   const active = useRef<object | undefined>(scope);
   const lastConversation = useRef({ scope, cursor });
-  const pending = useRef(new Map<string, AbortController>());
+  const pending = useRef(new Map<string, { cancel: () => void }>());
   const refresh = useRef<{
     reload: () => void;
     invalidate: () => void;
@@ -48,20 +59,20 @@ export function useMessageFeedback(
     waitingForWrites: boolean;
   } | null>(null);
   const [state, setState] = useState<{
-    scope: object;
+    scope: typeof scope;
     ready: boolean;
     rows: Readonly<Record<string, FeedbackRow>>;
     error?: string;
   }>({ scope, ready: false, rows: {} });
   useLayoutEffect(() => {
-    active.current = scope;
+    active.current = supported ? scope : undefined;
     const requests = pending.current;
     return () => {
       active.current = undefined;
-      for (const request of requests.values()) request.abort();
+      for (const request of requests.values()) request.cancel();
       requests.clear();
     };
-  }, [scope]);
+  }, [scope, supported]);
   useLayoutEffect(() => {
     const previous = lastConversation.current;
     lastConversation.current = { scope, cursor };
@@ -70,8 +81,9 @@ export function useMessageFeedback(
     if (previous.scope === scope && previous.cursor !== cursor) refresh.current?.invalidate();
   }, [scope, cursor]);
   useEffect(() => {
-    if (!supported) return;
-    let reading: AbortController | undefined;
+    if (!supported || !readReady) return;
+    let reading: { cancel: () => void } | undefined;
+    let closed = false;
     let leftForeground = document.visibilityState !== 'visible';
     let refreshQueued = false;
     const leaveForeground = () => {
@@ -85,7 +97,7 @@ export function useMessageFeedback(
         else if (!read.waitingForWrites) read.reload();
       },
       reload: () => {
-        if (reading || active.current !== scope) return;
+        if (reading || sessionSignal?.aborted || active.current !== scope) return;
         read.blocked = true;
         setState((previous) =>
           previous.scope === scope ? { ...previous, ready: false, error: undefined } : previous,
@@ -93,11 +105,14 @@ export function useMessageFeedback(
         // A refresh must observe any votes already being saved when it was requested.
         read.waitingForWrites = pending.current.size !== 0;
         if (read.waitingForWrites) return;
-        const request = new AbortController();
+        const request = startRead(viewerId, (signal) =>
+          client.readMessageFeedback!(agentId, { signal }),
+        );
         reading = request;
-        void client.readMessageFeedback!(agentId, { signal: request.signal })
+        void request.result
           .then((items) => {
-            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            if (closed || sessionSignal?.aborted || active.current !== scope || refreshQueued)
+              return;
             const rows: Record<string, FeedbackRow> = Object.fromEntries(
               items.map((item) => [item.message_id, { vote: item.vote }]),
             );
@@ -130,7 +145,13 @@ export function useMessageFeedback(
             });
           })
           .catch((cause: unknown) => {
-            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
+            if (
+              closed ||
+              active.current !== scope ||
+              refreshQueued ||
+              isTransientReadCancellation(cause, sessionSignal)
+            )
+              return;
             const retryable =
               cause instanceof ApiError ? cause.isRetryable : cause instanceof TypeError;
             setState((previous) => ({
@@ -138,7 +159,7 @@ export function useMessageFeedback(
               ready: false,
               // A transient read error does not replace the last confirmed vote.
               rows:
-                retryable && previous.scope === scope
+                retryable && previous.scope.owner === owner
                   ? Object.fromEntries(
                       Object.entries(previous.rows).map(([id, { vote }]) => [id, { vote }]),
                     )
@@ -149,7 +170,7 @@ export function useMessageFeedback(
           })
           .finally(() => {
             reading = undefined;
-            if (request.signal.aborted || active.current !== scope) return;
+            if (closed || active.current !== scope) return;
             if (refreshQueued) {
               refreshQueued = false;
               read.reload();
@@ -172,17 +193,18 @@ export function useMessageFeedback(
     };
     refresh.current = read;
     read.reload();
-    document.addEventListener('visibilitychange', foreground);
+    const unsubscribe = subscribeToPageFocus(foreground);
     window.addEventListener('blur', leaveForeground);
     window.addEventListener('focus', foreground);
     return () => {
       refresh.current = null;
-      reading?.abort();
-      document.removeEventListener('visibilitychange', foreground);
+      closed = true;
+      reading?.cancel();
+      unsubscribe();
       window.removeEventListener('blur', leaveForeground);
       window.removeEventListener('focus', foreground);
     };
-  }, [scope, supported, client, agentId, viewerId]);
+  }, [scope, owner, supported, client, agentId, viewerId, startRead, readReady, sessionSignal]);
 
   return useMemo(() => {
     if (!supported) return undefined;
@@ -190,6 +212,7 @@ export function useMessageFeedback(
       state.scope === scope ? state : { ready: false, rows: {} };
     return {
       ...current,
+      ready: current.ready && readReady,
       reasons,
       reload: () => {
         if (active.current !== scope) return;
@@ -198,6 +221,8 @@ export function useMessageFeedback(
       setVote: (messageId, vote) => {
         if (
           active.current !== scope ||
+          !readReady ||
+          sessionSignal?.aborted ||
           !current.ready ||
           refresh.current?.blocked ||
           pending.current.has(messageId)
@@ -206,8 +231,10 @@ export function useMessageFeedback(
         const retained = current.rows[messageId];
         if (retained?.error && vote !== retained.retryVote) return;
         if (vote === 'down') reasons?.open(messageId, false);
-        const request = new AbortController();
         retainFeedback(agentId, viewerId!, messageId, vote);
+        const request = startVote((signal) =>
+          client.setMessageFeedback!(agentId, messageId, vote, { signal }),
+        );
         pending.current.set(messageId, request);
         setState((previous) => ({
           ...previous,
@@ -216,7 +243,7 @@ export function useMessageFeedback(
             [messageId]: { vote: previous.rows[messageId]?.vote ?? null, pending: true },
           },
         }));
-        void client.setMessageFeedback!(agentId, messageId, vote, { signal: request.signal })
+        void request.result
           .then((result) => {
             if (request.signal.aborted || active.current !== scope) return;
             retainFeedback(agentId, viewerId!, messageId, undefined);
@@ -248,5 +275,16 @@ export function useMessageFeedback(
           });
       },
     };
-  }, [supported, state, scope, client, agentId, viewerId, reasons]);
+  }, [
+    supported,
+    state,
+    scope,
+    client,
+    agentId,
+    viewerId,
+    reasons,
+    startVote,
+    readReady,
+    sessionSignal,
+  ]);
 }

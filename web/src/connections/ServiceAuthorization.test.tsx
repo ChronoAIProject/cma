@@ -102,6 +102,7 @@ it('preserves the draft when the authorization window is closed before consent l
       }),
   );
   fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
   popup.closed = true;
   await act(async () => finish(Response.json({ owner: 'owner-a', hosted_url: consentUrl })));
   expect(navigateToServiceAuthorization).not.toHaveBeenCalled();
@@ -118,6 +119,7 @@ it('ignores a delayed start response after closing the dialog', async () => {
       }),
   );
   fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await act(async () => finish(Response.json({ owner: 'owner-a', hosted_url: consentUrl })));
   expect(navigateToServiceAuthorization).not.toHaveBeenCalled();

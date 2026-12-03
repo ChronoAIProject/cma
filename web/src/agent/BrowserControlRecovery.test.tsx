@@ -1,7 +1,10 @@
+import { resetAnnouncements } from '../ui/announcementTestSupport';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentBrowserControlClient } from '@cma/client';
 import { BrowserControl } from './environment/BrowserControl';
+
+const controlStatus = { selector: '.workspace-control-status span' };
 
 const context = 'e9ed9ab9-02a9-4c1e-91f5-7e13ca191b24';
 const token = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -94,6 +97,7 @@ function panel(
 }
 
 afterEach(() => {
+  resetAnnouncements();
   sessionStorage.clear();
   vi.restoreAllMocks();
 });
@@ -102,14 +106,14 @@ it('stops new input on policy closure while keeping mounted control and explicit
   const runtime = fixture();
   const view = render(panel(runtime.client));
   fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-  await screen.findByText('You are controlling');
+  await screen.findByText('You are controlling', controlStatus);
   view.rerender(panel(runtime.client, 'owner-a', false));
-  expect(screen.getByText('You are controlling')).toBeInTheDocument();
+  expect(screen.getByText('You are controlling', controlStatus)).toBeInTheDocument();
   expect(screen.getByLabelText('Text to type in browser')).toBeDisabled();
   fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
   expect(runtime.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Return to Agent' }));
-  await screen.findByText('Agent has browser control.');
+  await screen.findByText('Agent has browser control.', controlStatus);
   expect(
     runtime.requests
       .filter((request) => request.method === 'POST')
@@ -131,11 +135,11 @@ it.each([
     const runtime = fixture();
     const view = render(panel(runtime.client));
     fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-    await screen.findByText('You are controlling');
+    await screen.findByText('You are controlling', controlStatus);
     view.rerender(panel(runtime.client, 'owner-a', true, false));
     runtime.replaceReceipt(receipt, status);
     fireEvent(window, new Event('online'));
-    expect(await screen.findByText(label)).toBeVisible();
+    expect(await screen.findByText(label, controlStatus)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Return to Agent' })).not.toBeInTheDocument();
     expect(screen.getByRole('application')).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
@@ -161,7 +165,7 @@ it('keeps the acquisition action unavailable while its current-state read is set
   await act(async () => finish?.());
   expect(acquire).toBeEnabled();
   fireEvent.click(acquire);
-  await screen.findByText('You are controlling');
+  await screen.findByText('You are controlling', controlStatus);
   expect(runtime.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
 });
 
@@ -169,7 +173,7 @@ it('drains keyboard input queued while a status read is in flight', async () => 
   const runtime = fixture();
   render(panel(runtime.client));
   fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-  await screen.findByText('You are controlling');
+  await screen.findByText('You are controlling', controlStatus);
   let finish: (() => void) | undefined;
   runtime.hold(
     () =>
@@ -194,7 +198,7 @@ it.each([true, false])(
     const original = render(panel(runtime.client));
     runtime.drop();
     fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-    await screen.findByText('Control state unknown');
+    await screen.findByText('Control state unknown', controlStatus);
     const acquisition = runtime.requests.find((request) => request.method === 'POST')!.value;
     original.unmount();
     render(panel(runtime.client, 'owner-a', enabled));
@@ -202,7 +206,9 @@ it.each([true, false])(
       expect(runtime.requests.at(-1)?.method).toBe('GET');
       expect(runtime.requests.at(-1)?.value.operation_id).toBe(acquisition.operation_id);
     });
-    expect(await screen.findByText('Another client is controlling')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Another client is controlling', controlStatus),
+    ).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
     expect(runtime.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
     expect(JSON.stringify(sessionStorage)).not.toContain(token);
@@ -213,10 +219,10 @@ it('stops input offline and verifies current state on reconnect before accepting
   const runtime = fixture();
   render(panel(runtime.client));
   fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-  await screen.findByText('You are controlling');
+  await screen.findByText('You are controlling', controlStatus);
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   fireEvent(window, new Event('offline'));
-  await screen.findByText('Control state unknown');
+  await screen.findByText('Control state unknown', controlStatus);
   fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
   expect(runtime.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
   let finish: (() => void) | undefined;
@@ -233,7 +239,7 @@ it('stops input offline and verifies current state on reconnect before accepting
   expect(runtime.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
   runtime.hold();
   await act(async () => finish?.());
-  await screen.findByText('You are controlling');
+  await screen.findByText('You are controlling', controlStatus);
   fireEvent.keyDown(screen.getByRole('application'), { key: 'Z' });
   await waitFor(() =>
     expect(runtime.requests.at(-1)?.value.input).toEqual({ kind: 'text', text: 'Z' }),
@@ -259,9 +265,9 @@ it('ignores an old account acquisition response after its panel is removed', asy
   oldPanel.unmount();
   const another = fixture();
   render(panel(another.client, 'owner-b'));
-  await screen.findByText('Agent has browser control.');
+  await screen.findByText('Agent has browser control.', controlStatus);
   await act(async () => acknowledge?.());
-  expect(screen.queryByText('You are controlling')).not.toBeInTheDocument();
+  expect(screen.queryByText('You are controlling', controlStatus)).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('application'), { key: 'X' });
   expect(another.requests.every((request) => request.method === 'GET')).toBe(true);
 });
@@ -271,11 +277,11 @@ it("does not query another account's stored uncertain operation after switching 
   const oldPanel = render(panel(original.client));
   original.drop();
   fireEvent.click(await screen.findByRole('button', { name: 'Take control' }));
-  await screen.findByText('Control state unknown');
+  await screen.findByText('Control state unknown', controlStatus);
   oldPanel.unmount();
   const next = fixture();
   render(panel(next.client, 'owner-b'));
-  await screen.findByText('Agent has browser control.');
+  await screen.findByText('Agent has browser control.', controlStatus);
   expect(next.requests.at(-1)?.value.operation_id).toBeUndefined();
   expect(next.requests.every((request) => request.method === 'GET')).toBe(true);
 });

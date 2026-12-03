@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
+import { revealHorizontalItem } from '../ui/revealHorizontalItem';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
 
@@ -9,7 +10,7 @@ export function useSandboxPageNavigation(
   sandbox?: SandboxDetail,
 ) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const activityTab = useRef<HTMLButtonElement>(null);
+  const [activityButton, setActivityButton] = useState<HTMLButtonElement | null>(null);
   const focusProgress = useRef(false);
   const [chosen, setChosen] = useState(() => readSandboxTab(window.location.search));
   const [initial, setInitial] = useState<SandboxTab>();
@@ -21,15 +22,16 @@ export function useSandboxPageNavigation(
   useEffect(() => {
     if (document.activeElement !== document.body && document.activeElement !== heading.current)
       return;
-    const target =
-      phase === 'ready' && chosen === 'activity' ? activityTab.current : heading.current;
-    target?.focus({ preventScroll: target === activityTab.current });
-  }, [sandboxId, phase, chosen]);
+    const target = phase === 'ready' && chosen === 'activity' ? activityButton : heading.current;
+    target?.focus({ preventScroll: target === activityButton });
+    if (target && target === activityButton) revealHorizontalItem(target.parentElement, target);
+  }, [sandboxId, phase, chosen, activityButton]);
   useLayoutEffect(() => {
-    if (tab !== 'activity' || !focusProgress.current) return;
+    if (tab !== 'activity' || !focusProgress.current || !activityButton) return;
     focusProgress.current = false;
-    activityTab.current?.focus({ preventScroll: true });
-  }, [tab]);
+    activityButton.focus({ preventScroll: true });
+    revealHorizontalItem(activityButton.parentElement, activityButton);
+  }, [tab, activityButton]);
 
   const selectTab = (next: SandboxTab) => {
     setChosen(next);
@@ -39,5 +41,5 @@ export function useSandboxPageNavigation(
     focusProgress.current = true;
     selectTab('activity');
   };
-  return { heading, activityTab, tab, selectTab, viewProgress };
+  return { heading, activityTab: setActivityButton, tab, selectTab, viewProgress };
 }

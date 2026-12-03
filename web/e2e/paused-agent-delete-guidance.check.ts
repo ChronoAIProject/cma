@@ -30,6 +30,8 @@ for (const width of [390, 1600]) {
 
       for (const source of ['header', 'task-row'] as const) {
         await page.goto(`/agents/${boundary.agent.id}`);
+        // The deferred composer may claim unoccupied focus when it first becomes usable.
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable();
         if (source === 'task-row') {
           if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).click();
           else await navigation(page, true);
@@ -47,9 +49,7 @@ for (const width of [390, 1600]) {
         const recovery = menu.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
         const reason = 'Resume the Sandbox before deleting this Agent and its Worktree.';
         await expect(async () => {
-          if ((await trigger.getAttribute('aria-expanded')) === 'true') {
-            await page.keyboard.press('Escape');
-          }
+          if (await menu.isVisible()) await page.keyboard.press('Escape');
           await trigger.press('Enter');
           await expect(remove).toContainText(reason, { timeout: 500 });
         }).toPass({ timeout: 10_000 });

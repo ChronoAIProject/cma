@@ -1,11 +1,13 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { UsageReceiptQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { MetricsNotice } from './MetricsNotice';
 import { localDateTimeInput, utcDateTimeValue } from './CustomRangeFields';
 import { type MetricsClient } from './model';
-import { useUsageRead } from './useReport';
+import { useUsageReceipt } from '../../data/usageMembers';
 import { UsageReceiptDetail } from './UsageReceiptDetail';
 
 export function UsageReceiptPanel({
@@ -25,20 +27,14 @@ export function UsageReceiptPanel({
   const [time, setTime] = useState(() =>
     localDateTimeInput(new Date(atMs).toISOString(), 'second'),
   );
-  const load = useCallback(
-    async (signal: AbortSignal) => ({
-      view: await api.receipt?.(sandbox, { ...query, signal }),
-    }),
-    [api, sandbox, query],
-  );
-  const result = useUsageRead(load, open && active, api);
+  const result = useUsageReceipt(api, sandbox, query, open && active);
   const receipt = result.revalidating ? undefined : result.data?.view?.receipt;
   const unavailable = result.data !== undefined && result.data.view === undefined;
   const requestedTime = Date.parse(utcDateTimeValue(time));
 
   useLayoutEffect(() => {
     // The old revision's action unmounts while its predecessor is being read.
-    if (query.revision !== undefined) revisionHeading.current?.focus();
+    if (query.revision !== undefined) focusTarget(revisionHeading.current);
   }, [query]);
 
   return (
@@ -53,7 +49,8 @@ export function UsageReceiptPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (Number.isFinite(requestedTime) && requestedTime >= 0) {
-                  setQuery({ atMs: requestedTime });
+                  if (query.atMs === requestedTime && query.revision === undefined) result.retry();
+                  else setQuery({ atMs: requestedTime });
                 }
               }}
             >
@@ -87,27 +84,29 @@ export function UsageReceiptPanel({
                 : 'Previous revision'}
             </h3>
           )}
-          {result.loading && <p role="status">Loading usage receipt…</p>}
+          {result.loading && (
+            <AsyncStatus as="p" live="polite">
+              Loading usage receipt…
+            </AsyncStatus>
+          )}
           <MetricsNotice failure={result.error} onRetry={result.retry} />
-          {unavailable && <p role="status">Usage receipts are unavailable.</p>}
+          {unavailable && (
+            <AsyncStatus as="p" live="polite">
+              Usage receipts are unavailable.
+            </AsyncStatus>
+          )}
           {result.data?.view?.receipt === null && (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               No measured receipt for this period. Lifecycle history shows allocated usage from
               older records.
-            </p>
+            </AsyncStatus>
           )}
           {receipt && (
             <UsageReceiptDetail
               key={receipt.evidence_id}
+              api={api}
+              sandbox={sandbox}
               receipt={receipt}
-              readExact={(signal) =>
-                api.receipt?.(sandbox, {
-                  atMs: receipt.from_ms,
-                  revision: receipt.revision,
-                  expectedEvidence: receipt,
-                  signal,
-                })
-              }
               onPrevious={() => {
                 if (!receipt.correction_of) return;
                 setQuery({

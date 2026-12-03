@@ -1,6 +1,6 @@
-import { MeasuredChart } from './MeasuredChart';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { UsageChart } from './UsageChart';
 import { useMemo, useState } from 'react';
-import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from 'recharts';
 import type { UsageMetricQuantity, UsageMetricSeries } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
@@ -14,14 +14,45 @@ const strokes = [
 ];
 const dashes = ['', '8 4', '2 4', '8 3 2 3'];
 
+type TablePosition = { readonly lineId: string; readonly page: number };
+
 export function MetricChart({
   series,
   capacity,
 }: {
-  readonly series: UsageMetricSeries;
+  readonly series: UsageMetricSeries | undefined;
   readonly capacity?: UsageMetricQuantity | null;
 }) {
   const [tableOpen, setTableOpen] = useState(false);
+  const [position, setPosition] = useState<TablePosition>();
+  if (!series) return null;
+  return (
+    <MetricChartContent
+      series={series}
+      capacity={capacity}
+      tableOpen={tableOpen}
+      setTableOpen={setTableOpen}
+      position={position}
+      setPosition={setPosition}
+    />
+  );
+}
+
+function MetricChartContent({
+  series,
+  capacity,
+  tableOpen,
+  setTableOpen,
+  position,
+  setPosition,
+}: {
+  readonly series: UsageMetricSeries;
+  readonly capacity?: UsageMetricQuantity | null;
+  readonly tableOpen: boolean;
+  readonly setTableOpen: (open: boolean) => void;
+  readonly position?: TablePosition;
+  readonly setPosition: (position: TablePosition | undefined) => void;
+}) {
   const divisor = series.metric === 'cpu' ? 1 : 2 ** 30;
   const points = useMemo(() => {
     const rows = new Map<number, Record<string, number | null>>();
@@ -43,71 +74,73 @@ export function MetricChart({
       </h3>
       <p>Source: {series.source}. Gaps indicate unavailable measurements.</p>
       {hasData ? (
-        <MeasuredChart className="usage-metric-chart__plot">
-          <LineChart
-            accessibilityLayer={false}
-            data={points}
-            margin={{ top: 12, right: 16, bottom: 8, left: 0 }}
-          >
-            <CartesianGrid stroke="var(--dsw-alias-border-l1)" strokeDasharray="3 3" />
-            <XAxis
-              dataKey="at"
-              type="number"
-              domain={['dataMin', 'dataMax']}
-              tickFormatter={(value: number) =>
-                new Date(value * 1000).toLocaleString('en-SG', {
-                  timeZone: 'Asia/Singapore',
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              }
-              tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
-            />
-            <YAxis
-              domain={[0, 'auto']}
-              tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
-              width={60}
-            />
-            <Tooltip
-              contentStyle={{
-                background: 'var(--dsw-alias-bg-layer-2)',
-                color: 'var(--dsw-alias-label-primary)',
-                borderColor: 'var(--dsw-alias-border-l1)',
-              }}
-              labelFormatter={(value) => metricTime(Number(value))}
-            />
-            {capacity != null && (
-              <ReferenceLine
-                y={Number(capacity) / divisor}
-                stroke="var(--dsw-alias-label-secondary)"
-                strokeDasharray="5 5"
-                ifOverflow="extendDomain"
+        <UsageChart className="usage-metric-chart__plot">
+          {({ CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis }) => (
+            <LineChart
+              accessibilityLayer={false}
+              data={points}
+              margin={{ top: 12, right: 16, bottom: 8, left: 0 }}
+            >
+              <CartesianGrid stroke="var(--dsw-alias-border-l1)" strokeDasharray="3 3" />
+              <XAxis
+                dataKey="at"
+                type="number"
+                domain={['dataMin', 'dataMax']}
+                tickFormatter={(value: number) =>
+                  new Date(value * 1000).toLocaleString('en-SG', {
+                    timeZone: 'Asia/Singapore',
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                }
+                tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
               />
-            )}
-            {series.lines.map((line, index) => (
-              <Line
-                key={line.id}
-                dataKey={`value${index}`}
-                name={line.label}
-                type="linear"
-                connectNulls={false}
-                stroke={strokes[index % strokes.length]}
-                strokeDasharray={dashes[Math.floor(index / strokes.length)]}
-                strokeWidth={2}
-                dot={false}
-                isAnimationActive={false}
+              <YAxis
+                domain={[0, 'auto']}
+                tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
+                width={60}
               />
-            ))}
-          </LineChart>
-        </MeasuredChart>
+              <Tooltip
+                contentStyle={{
+                  background: 'var(--dsw-alias-bg-layer-2)',
+                  color: 'var(--dsw-alias-label-primary)',
+                  borderColor: 'var(--dsw-alias-border-l1)',
+                }}
+                labelFormatter={(value) => metricTime(Number(value))}
+              />
+              {capacity != null && (
+                <ReferenceLine
+                  y={Number(capacity) / divisor}
+                  stroke="var(--dsw-alias-label-secondary)"
+                  strokeDasharray="5 5"
+                  ifOverflow="extendDomain"
+                />
+              )}
+              {series.lines.map((line, index) => (
+                <Line
+                  key={line.id}
+                  dataKey={`value${index}`}
+                  name={line.label}
+                  type="linear"
+                  connectNulls={false}
+                  stroke={strokes[index % strokes.length]}
+                  strokeDasharray={dashes[Math.floor(index / strokes.length)]}
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              ))}
+            </LineChart>
+          )}
+        </UsageChart>
       ) : (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {series.lines.length
             ? 'No measured samples in this range.'
             : 'No Sandboxes in this selection.'}
-        </p>
+        </AsyncStatus>
       )}
       {capacity != null && (
         <p>
@@ -132,34 +165,44 @@ export function MetricChart({
           </li>
         ))}
       </ul>
-      <details onToggle={(event) => setTableOpen(event.currentTarget.open)}>
+      <details
+        open={tableOpen}
+        onToggle={(event) => {
+          const open = event.currentTarget.open;
+          if (!open) setPosition(undefined);
+          setTableOpen(open);
+        }}
+      >
         <summary>View {metricLabels[series.metric]} chart data</summary>
-        {tableOpen && (
-          <ChartTable
-            key={series.report_id + series.metric + series.lines.map((line) => line.id).join(':')}
-            series={series}
-          />
-        )}
+        {tableOpen && <ChartTable series={series} position={position} setPosition={setPosition} />}
       </details>
     </section>
   );
 }
 
-function ChartTable({ series }: { readonly series: UsageMetricSeries }) {
-  const [lineId, setLineId] = useState(series.lines[0]?.id ?? '');
-  const [page, setPage] = useState(0);
-  const line = series.lines.find((entry) => entry.id === lineId);
+function ChartTable({
+  series,
+  position,
+  setPosition,
+}: {
+  readonly series: UsageMetricSeries;
+  readonly position?: TablePosition;
+  readonly setPosition: (position: TablePosition) => void;
+}) {
+  const line = series.lines.find((entry) => entry.id === position?.lineId) ?? series.lines[0];
+  const lineId = line?.id ?? '';
   const points = line?.points ?? [];
+  const page = Math.min(
+    position?.lineId === lineId ? position.page : 0,
+    Math.max(0, Math.ceil(points.length / 50) - 1),
+  );
   return (
     <>
       <Picker
         label="Chart data series"
         value={lineId}
         options={series.lines.map((entry) => ({ value: entry.id, label: entry.label }))}
-        onChange={(value) => {
-          setLineId(value);
-          setPage(0);
-        }}
+        onChange={(lineId) => setPosition({ lineId, page: 0 })}
       />
       <Table
         label={`${metricLabels[series.metric]} chart data`}
@@ -201,14 +244,18 @@ function ChartTable({ series }: { readonly series: UsageMetricSeries }) {
         ))}
       </Table>
       <div className="usage-metric-actions">
-        <Button size="sm" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>
+        <Button
+          size="sm"
+          disabled={page === 0}
+          onClick={() => setPosition({ lineId, page: page - 1 })}
+        >
           Previous chart data
         </Button>
         <span>Chart data page {page + 1}</span>
         <Button
           size="sm"
           disabled={(page + 1) * 50 >= points.length}
-          onClick={() => setPage((value) => value + 1)}
+          onClick={() => setPosition({ lineId, page: page + 1 })}
         >
           Next chart data
         </Button>

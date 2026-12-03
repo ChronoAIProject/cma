@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import type { Channel, ChannelListItem } from './channelTypes';
@@ -43,11 +44,13 @@ function fixture(initial: ChannelListItem) {
   });
   vi.stubGlobal('fetch', fetcher);
   vi.stubGlobal('EventSource', undefined);
-  const view = render(<EventGateway session={session} denied={vi.fn()} />);
+  const denied = vi.fn();
+  const view = render(<EventGateway session={session} denied={denied} />);
   return {
     current,
     fetcher,
     view,
+    denied,
     writes: () => fetcher.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET'),
   };
 }
@@ -62,8 +65,9 @@ async function open() {
   return within(await screen.findByRole('dialog', { name: 'Channel settings' }));
 }
 async function refresh() {
+  // Inject a read refresh while the modal keeps the underlying page inert.
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh channel status' }));
+    fireEvent.click(screen.getByText('Refresh channel status', { selector: 'button' }));
   });
 }
 afterEach(() => vi.unstubAllGlobals());
@@ -185,9 +189,8 @@ it.each([
       !ready,
     );
     expect(settings.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
-    const row = within(screen.getByRole('tree', { name: 'Channels' })).getByRole('button', {
-      name: /^Original/,
-    });
+    const tree = within(screen.getByLabelText('Channels', { selector: '[role="tree"]' }));
+    const row = tree.getByRole('button', { name: /^Original/, hidden: true });
     expect(row).toHaveTextContent(ready ? 'Setup complete' : 'Creation incomplete');
     expect(writes()).toHaveLength(0);
   },
@@ -204,7 +207,9 @@ it.each([403, 409, 503])(
       fireEvent.click(settings.getByRole('button', { name: 'Confirm delete' }));
     });
     expect(settings.getByRole('alert')).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible();
+    expect(
+      within(screen.getByLabelText('Original details')).getByText('Original', { selector: 'h1' }),
+    ).toBeVisible();
     expect(writes()).toHaveLength(1);
     expect(writes()[0]?.[0]).toBe(
       '/api/event-gateway/v1/channels/original-channel?expected_version=7',
@@ -213,17 +218,17 @@ it.each([403, 409, 503])(
   },
 );
 
-it('retains a draft after an authorization read refusal but blocks all writes', async () => {
-  const { current, writes } = fixture(channel());
+it('withdraws channel details and write controls after an authorization read refusal', async () => {
+  const { current, denied, writes } = fixture(channel());
   const settings = await open();
   const input = settings.getByLabelText('Channel name');
   fireEvent.change(input, { target: { value: 'Retained after refusal' } });
   current.status = 403;
   await refresh();
-  expect(input).toBeInTheDocument();
-  expect(input).toHaveValue('Retained after refusal');
-  expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
-  expect(settings.getByRole('button', { name: 'Delete channel' })).toBeDisabled();
+  expect(denied).toHaveBeenCalledWith(403);
+  expect(input).not.toBeInTheDocument();
+  expect(screen.queryByText('Original', { selector: 'h1' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Delete channel', { selector: 'button' })).not.toBeInTheDocument();
   expect(writes()).toHaveLength(0);
 });
 

@@ -25,7 +25,10 @@ export function registerDocumentRedesignCases() {
       const original = structuredClone(fixture.writes[0]);
       await page.getByRole('button', { name: 'Preview', exact: true }).click();
       const retry = page.getByRole('button', { name: 'Retry same save' });
-      await expect(titleOf(page)).toBeDisabled();
+      await expect(
+        page.getByRole('heading', { name: 'Weekly project summary', level: 1 }),
+      ).toBeVisible();
+      await expect(titleOf(page)).toHaveCount(0);
       await expect(contentOf(page)).toHaveAttribute('contenteditable', 'false');
       await expect(retry).toBeDisabled();
       await retry.dispatchEvent('click');

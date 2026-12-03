@@ -1,3 +1,5 @@
+import { focusTarget } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -71,13 +73,20 @@ export function ProfileRevisionPanel(props: Props) {
         {open ? 'Hide configuration and partition check' : 'Show configuration and partition check'}
       </Button>
       <div id={`${id}-details`} hidden={!open}>
-        {visited ? <ProfileRevisionEditor key={identity} {...props} /> : null}
+        {visited ? <ProfileRevisionEditor key={identity} {...props} active={open} /> : null}
       </div>
     </section>
   );
 }
 
-function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }: Props) {
+function ProfileRevisionEditor({
+  channel,
+  subject,
+  writable,
+  denied,
+  onChanged,
+  active,
+}: Props & { active: boolean }) {
   const state = useChannelProfileRevision(channel, subject, writable, denied, onChanged);
   const { view, profile, operation, receipt } = state;
   const revision = view?.profile_revision;
@@ -145,7 +154,7 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Review the proposed configuration.');
       // The alert remains mounted so keyboard users can reach each field again.
-      errorRef.current?.focus();
+      focusTarget(errorRef.current);
       return;
     }
     const submittedKey = key;
@@ -161,7 +170,7 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
           setError(
             'The proposed configuration could not be verified. Review it before trying again.',
           );
-          errorRef.current?.focus();
+          focusTarget(errorRef.current);
         }
       });
   }
@@ -219,7 +228,7 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
           binding and key.
         </li>
       </ul>
-      <div role="status">
+      <AsyncStatus live="polite">
         <p>{status}</p>
         {restrictions.map((reason) => (
           <p key={reason}>{reason}</p>
@@ -239,18 +248,18 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
             Saved default revision {revision.current_revision} · {revision.profile_digest}
           </p>
         ) : null}
-      </div>
+      </AsyncStatus>
       <Button variant="outline" onClick={state.refresh}>
         Refresh configuration evidence
       </Button>
       {operation.kind === 'confirmed' && operation.action === 'baseline' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Baseline confirmed at channel version {operation.receipt.version}. Existing assignments
           keep their configuration.
-        </p>
+        </AsyncStatus>
       ) : null}
       {receipt ? (
-        <section aria-label="Publication receipt" role="status">
+        <AsyncStatus live="polite" as="section" aria-label="Publication receipt">
           <h3>Publication receipt</h3>
           <p>
             Channel version {receipt.version} · Profile revision {receipt.profile_revision}
@@ -260,9 +269,9 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
             Baseline complete. This publication applies to future first assignments for the default
             consumer.
           </p>
-        </section>
+        </AsyncStatus>
       ) : null}
-      {busy ? <p role="status">Waiting for the operation receipt…</p> : null}
+      {busy ? <AsyncStatus kind="loading" message="Waiting for the operation receipt…" /> : null}
       {uncertain ? (
         <p role="alert">
           The operation result is unconfirmed.{' '}
@@ -328,10 +337,10 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
                   : 'Confirm partition baseline'}
           </Button>
           {state.baselineObserved ? (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               The current channel shows a completed baseline. The earlier operation receipt is still
               unavailable.
-            </p>
+            </AsyncStatus>
           ) : null}
         </div>
       ) : null}
@@ -356,10 +365,10 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
               }}
             >
               {staleDraft ? (
-                <p role="status">
+                <AsyncStatus as="p" live="polite">
                   This draft was prepared at version {draft.version}. Start from the current saved
                   configuration before publishing.
-                </p>
+                </AsyncStatus>
               ) : null}
               <ProfileRevisionFields
                 draft={draft}
@@ -401,7 +410,10 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
       ) : null}
       <PartitionComparison
         channelId={channel.channel_id}
+        record={channel.record_id}
+        subject={subject}
         version={channel.version}
+        active={active}
         consumers={consumers}
         denied={denied}
       />

@@ -356,6 +356,10 @@
 }
 /* Touch targets, after every rule they override. */
 @media (max-width: 30rem) {
+  .sidebar__head {
+    /* The outer focus ring extends four pixels below the brand link. */
+    margin-bottom: 4px;
+  }
   .sidebar__new,
   .sidebar__search,
   .sidebar__link,
@@ -399,12 +403,15 @@
   align-items: center;
   gap: 4px;
 }
-.sidebar__account > :first-child {
+.sidebar__account > :not(.sidebar__settings) {
   flex: 1;
   min-width: 0;
 }
 .sidebar__settings {
   flex: none;
+}
+.sidebar__settings:empty {
+  display: none;
 }
 @media (pointer: coarse) {
   .sidebar__settings .sidebar__toggle {

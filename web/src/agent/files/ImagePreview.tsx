@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { Button } from '../../ui/Button';
@@ -61,7 +63,7 @@ export function ImagePreview({
 
   useEffect(() => {
     if (initialFocus && loaded)
-      controls.current?.querySelector<HTMLButtonElement>('[data-initial-focus]')?.focus();
+      focusTarget(controls.current?.querySelector<HTMLButtonElement>('[data-initial-focus]'));
   }, [initialFocus, loaded]);
 
   useEffect(() => {
@@ -246,7 +248,7 @@ export function ImagePreview({
       >
         <div className="agent-image-preview__canvas">
           {failed ? (
-            <p role="status">Image preview unavailable.</p>
+            <AsyncStatus kind="empty" message="Image preview unavailable." />
           ) : (
             <img
               ref={image}

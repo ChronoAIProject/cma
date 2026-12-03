@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusTarget } from '../ui/focus';
 import { useImperativeHandle, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -23,7 +25,7 @@ export function ComposerSuggestionEditor({
   readonly hasAttachments?: boolean;
   readonly restoreDisabled?: boolean;
 }) {
-  const [pending, setPending] = useState<{
+  const [confirmation, setConfirmation] = useState<{
     text: string;
     restoring?: boolean;
     onEdited?: (edited: boolean) => void;
@@ -33,40 +35,40 @@ export function ComposerSuggestionEditor({
     after: string;
     onEdited?: (edited: boolean) => void;
   }>();
-  if (restoreDisabled && pending?.restoring) setPending(undefined);
+  if (restoreDisabled && confirmation?.restoring) setConfirmation(undefined);
   useImperativeHandle(editorRef, () => ({
     discardUndo: () => setReplacement(undefined),
     edit(text, onEdited) {
-      inputRef.current?.focus({ preventScroll: true });
+      focusTarget(inputRef.current, { preventScroll: true });
       if (content === '') {
         setReplacement(undefined);
         onChange(text);
         onEdited?.(true);
-      } else setPending({ text, onEdited });
+      } else setConfirmation({ text, onEdited });
     },
     restore(text, onRestored) {
       if (restoreDisabled) return;
-      inputRef.current?.focus({ preventScroll: true });
+      focusTarget(inputRef.current, { preventScroll: true });
       if (content === '' && !hasAttachments) {
         setReplacement(undefined);
         onChange(text);
         onRestored();
-      } else setPending({ text, restoring: true, onEdited: onRestored });
+      } else setConfirmation({ text, restoring: true, onEdited: onRestored });
     },
   }));
-  const cancel = () => setPending(undefined);
+  const cancel = () => setConfirmation(undefined);
   return (
     <>
       {replacement && content === replacement.after && (
-        <p className="agent-composer__notice" role="status">
-          Draft text replaced.{' '}
+        <p className="agent-composer__notice">
+          <AsyncStatus as="span" kind="complete" message="Draft text replaced." />{' '}
           <Button
             size="sm"
             onClick={() => {
               onChange(replacement.before);
               replacement.onEdited?.(false);
               setReplacement(undefined);
-              inputRef.current?.focus({ preventScroll: true });
+              focusTarget(inputRef.current, { preventScroll: true });
             }}
           >
             Undo replacement
@@ -74,29 +76,29 @@ export function ComposerSuggestionEditor({
         </p>
       )}
       <Modal
-        open={pending !== undefined}
+        open={confirmation !== undefined}
         title="Keep your draft?"
         onClose={cancel}
         description={
-          pending?.restoring
+          confirmation?.restoring
             ? 'Add this message to your current draft? Your text and attachments will be kept. Nothing will be sent.'
             : 'Choose how to add the suggestion. Your attachments stay in the composer.'
         }
         footer={
           <>
-            {!pending?.restoring ? <Button onClick={cancel}>Cancel</Button> : null}
-            {!pending?.restoring ? (
+            {!confirmation?.restoring ? <Button onClick={cancel}>Cancel</Button> : null}
+            {!confirmation?.restoring ? (
               <Button
                 onClick={() => {
-                  if (pending === undefined) return;
+                  if (confirmation === undefined) return;
                   setReplacement({
                     before: content,
-                    after: pending.text,
-                    onEdited: pending.onEdited,
+                    after: confirmation.text,
+                    onEdited: confirmation.onEdited,
                   });
-                  onChange(pending.text);
-                  pending.onEdited?.(true);
-                  setPending(undefined);
+                  onChange(confirmation.text);
+                  confirmation.onEdited?.(true);
+                  setConfirmation(undefined);
                 }}
               >
                 Replace text
@@ -104,18 +106,18 @@ export function ComposerSuggestionEditor({
             ) : null}
             <Button
               onClick={() => {
-                if (pending === undefined) return;
+                if (confirmation === undefined) return;
                 onChange(
-                  `${content}${pending.restoring && content === '' ? '' : '\n'}${pending.text}`,
+                  `${content}${confirmation.restoring && content === '' ? '' : '\n'}${confirmation.text}`,
                 );
                 setReplacement(undefined);
-                pending.onEdited?.(true);
-                setPending(undefined);
+                confirmation.onEdited?.(true);
+                setConfirmation(undefined);
               }}
             >
-              {pending?.restoring ? 'Add to current draft' : 'Append to draft'}
+              {confirmation?.restoring ? 'Add to current draft' : 'Append to draft'}
             </Button>
-            {pending?.restoring ? (
+            {confirmation?.restoring ? (
               <Button onClick={cancel} variant="primary" data-initial-focus="true">
                 Keep editing
               </Button>

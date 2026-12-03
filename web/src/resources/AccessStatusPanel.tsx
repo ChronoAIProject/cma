@@ -15,6 +15,7 @@ export function AccessStatusPanel({
 }) {
   const selected =
     choices.options.find((option) => option.value === scope)?.label ?? 'Selected organization';
+  const reload = choices.reload;
   return (
     <Modal
       open
@@ -44,12 +45,15 @@ export function AccessStatusPanel({
                   : 'You can return to your current view or choose a scope in the sidebar.'}
             </p>
           </div>
-          {choices.reload ? (
+          {reload ? (
             <Button
               variant="outline"
               icon={<IconRefreshOutline16 />}
-              disabled={choices.loading}
-              onClick={choices.reload}
+              aria-disabled={choices.loading || undefined}
+              onClick={() => {
+                // Native disabling can drop focus before the dialog receives Escape.
+                if (!choices.loading) reload();
+              }}
             >
               Try again
             </Button>

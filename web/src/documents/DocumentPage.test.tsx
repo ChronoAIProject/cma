@@ -1,9 +1,53 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentView } from '../api/documents';
+import { QueryAuthorityEpoch } from '../data/queryIdentity';
+import { DocumentPage } from './DocumentPage';
 import { client, editorCallbacks, id, page, view } from './DocumentPage.testFixture';
 import { documentDraft, retainDocumentDraft } from './drafts';
+
+it('retries the same save after revalidation cancels an unanswered attempt', async () => {
+  let respondToFirst!: (document: DocumentView) => void;
+  const acknowledged = { ...view, title: 'Draft', revision: 4, source_revision: 4 };
+  const update = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respondToFirst = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(acknowledged);
+  const api = client({ update });
+  const navigate = vi.fn();
+  const atEpoch = (value: number) => (
+    <QueryAuthorityEpoch.Provider value={value}>
+      <DocumentPage client={api} id={id} viewer="owner" onNavigate={navigate} />
+    </QueryAuthorityEpoch.Provider>
+  );
+  const { rerender } = render(atEpoch(1));
+  const title = await screen.findByRole('textbox', { name: 'Document title' });
+  fireEvent.change(title, { target: { value: 'Draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('status')).toHaveTextContent('Saving…');
+
+  rerender(atEpoch(2));
+  const retry = await screen.findByRole('button', { name: 'Retry same save' });
+  await waitFor(() => expect(retry).toHaveAttribute('aria-disabled', 'false'));
+  expect(screen.getByRole('status')).toHaveTextContent('Save not confirmed');
+  expect(update.mock.calls[0]![2].signal.aborted).toBe(true);
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'));
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update.mock.calls[1]!.slice(0, 2)).toEqual(update.mock.calls[0]!.slice(0, 2));
+  expect(update.mock.calls[1]![2].idempotencyKey).toBe(update.mock.calls[0]![2].idempotencyKey);
+
+  await act(async () => respondToFirst({ ...view, title: 'Late stale response' }));
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toHaveValue('Draft');
+  expect(screen.getByRole('status')).toHaveTextContent('Saved');
+});
 
 it.each([403, 404])('shows access guidance when a document read returns %s', async (status) => {
   const api = client({
@@ -69,15 +113,16 @@ it('preserves the same unsaved editor and source baseline through preview withou
   expect(content).toHaveValue('# Unfinished draft');
   expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
   expect(screen.getByText('Switch to Edit to save')).toBeVisible();
-  expect(title).toBeDisabled();
-  expect(title).toHaveValue('Draft');
+  expect(title).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Draft', level: 1 })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   act(() => editorCallbacks.save());
   expect(update).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   expect(content).toBeEnabled();
-  expect(title).toBeEnabled();
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toHaveValue('Draft');
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toBeEnabled();
   expect(documentDraft('owner', id)?.sourceRevision).toBe(1);
   expect(api.source).toHaveBeenCalledTimes(1);
   expect(update).not.toHaveBeenCalled();
@@ -100,16 +145,16 @@ it('keeps a clean preview out of title focus and ignores typing and save callbac
   const content = await screen.findByRole('textbox', { name: 'Document content' });
   const title = screen.getByRole('textbox', { name: 'Document title' });
   await user.click(screen.getByRole('button', { name: 'Preview' }));
-  expect(title).toBeDisabled();
-  title.focus();
-  expect(title).not.toHaveFocus();
-  await user.type(title, 'Accidental edit');
+  expect(title).not.toBeInTheDocument();
+  const heading = screen.getByRole('heading', { name: 'Original', level: 1 });
+  heading.focus();
+  expect(heading).not.toHaveFocus();
   await user.type(content, 'Accidental edit');
   await user.click(screen.getByRole('button', { name: 'Back to artifacts' }));
   await user.tab();
   expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus();
   act(() => editorCallbacks.save());
-  expect(title).toHaveValue('Original');
+  expect(heading).toHaveTextContent('Original');
   expect(content).toHaveValue('# Original');
   expect(screen.getByRole('status')).toHaveTextContent('Saved');
   expect(documentDraft('owner', id)).toBeUndefined();
@@ -217,7 +262,9 @@ it('preserves content after a conflict and loads the latest only after explicit 
   await screen.findByText('Revision conflict');
   for (const mode of ['Preview', 'Edit']) {
     fireEvent.click(screen.getByRole('button', { name: mode }));
-    expect(screen.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
+    if (mode === 'Preview')
+      expect(screen.getByRole('heading', { name: 'Original', level: 1 })).toBeVisible();
+    else expect(screen.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Document content' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     act(() => editorCallbacks.save());
@@ -286,6 +333,7 @@ it('reconciles a save admitted in Edit after switching to Preview', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
   expect(screen.getByRole('status')).toHaveTextContent('Saving…');
   act(() => editorCallbacks.save());
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await act(async () => acknowledge({ ...view, revision: 4, source_revision: 4 }));
   expect(screen.getByRole('status')).toHaveTextContent('Saved');
   expect(content).toHaveValue('# Saved draft');

@@ -1,8 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
-import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { useState } from 'react';
+import {
+  DocumentError,
+  type DocumentsClient,
+  type DocumentView,
+  type DocumentDeletionReceipt,
+} from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 
 type DeleteIntent = { id: string; title: string; revision: number; key: string };
 
@@ -21,56 +32,56 @@ export function DocumentDeletion({
 }) {
   const [open, setOpen] = useState(false);
   const [intent, setIntent] = useState<DeleteIntent>();
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [error, setError] = useState<string>();
   const [refused, setRefused] = useState(false);
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), [client, document.id]);
+  const request = useDocumentRequest(client, document.id);
+  const runDelete = useDocumentCommand<DocumentDeletionReceipt>();
 
   const close = () => {
-    if (request.current) return;
+    if (request.pending()) return;
     setOpen(false);
   };
 
   const confirm = async () => {
-    if (request.current || refused || document.access !== 'owner' || !intent) return;
+    if (request.pending() || refused || document.access !== 'owner' || !intent) return;
     if (!error && (disabled || intent.revision !== document.revision)) {
       setRefused(true);
       setError('The document changed. Reload it and confirm deletion again.');
       return;
     }
-    const current = new AbortController();
-    request.current = current;
-    setBusy(true);
+    const current = request.begin();
+    if (!current) return;
     setError(undefined);
-    try {
-      await client.delete(intent.id, intent.revision, {
-        signal: current.signal,
-        idempotencyKey: intent.key,
-      });
-      if (!current.signal.aborted) {
-        setOpen(false);
-        setIntent(undefined);
-        onDeleted();
-      }
-    } catch (cause) {
-      if (!current.signal.aborted) {
-        const status = cause instanceof DocumentError ? cause.status : undefined;
-        const definitive = status !== undefined && [400, 401, 403, 404, 409, 422].includes(status);
-        console.warn('Document deletion could not be confirmed.', { status });
-        setRefused(definitive);
-        setError(
-          definitive
-            ? 'Deletion was not confirmed. Reload the document before trying again.'
-            : 'Deletion has not been confirmed. Retry the same request.',
+    await perform(async () => {
+      try {
+        await runDelete(
+          (options) => client.delete(intent.id, intent.revision, options),
+          current.signal,
+          intent.key,
         );
+        if (!current.signal.aborted) {
+          setOpen(false);
+          setIntent(undefined);
+          onDeleted();
+        }
+      } catch (cause) {
+        if (!current.signal.aborted) {
+          const status = cause instanceof DocumentError ? cause.status : undefined;
+          const definitive =
+            status !== undefined && [400, 401, 403, 404, 409, 422].includes(status);
+          console.warn('Document deletion could not be confirmed.', { status });
+          setRefused(definitive);
+          setError(
+            definitive
+              ? 'Deletion was not confirmed. Reload the document before trying again.'
+              : 'Deletion has not been confirmed. Retry the same request.',
+          );
+        }
+      } finally {
+        current.finish();
       }
-    } finally {
-      if (request.current === current) {
-        request.current = undefined;
-        if (!current.signal.aborted) setBusy(false);
-      }
-    }
+    });
   };
 
   return (

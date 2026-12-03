@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 /**
@@ -6,8 +6,7 @@ import type { ReactNode, RefObject } from 'react';
  *
  * The focus trap, Escape, and the return of focus on close are written once,
  * here, because they are the parts nobody notices are missing until a
- * keyboard user is stranded behind a plate they cannot leave. The dialog and
- * the command bar both call this; neither carries its own copy.
+ * keyboard user is stranded behind a drawer. Modal trapping is handled by React Aria.
  */
 
 /** A connected element in an interactive, visible part of the document. */
@@ -18,6 +17,13 @@ export function isFocusAvailable(element: HTMLElement): boolean {
     element.closest('[hidden], [inert]') === null &&
     element.checkVisibility?.({ visibilityProperty: true }) !== false
   );
+}
+
+/** Attempt an explicit focus handoff within the active plate. */
+export function recoverFocus(target: HTMLElement | null | undefined, options?: FocusOptions) {
+  if (!target || !canRecoverFocusWithin(target)) return false;
+  target.focus(options);
+  return target.ownerDocument.activeElement === target;
 }
 
 /** Everything inside `root` that a Tab can reach. */
@@ -104,8 +110,6 @@ export function usePlateFocus(
   onClose: () => void,
   enabled = true,
   getReturnFocus?: () => HTMLElement | null,
-  layer: 'drawer' | 'modal' = 'drawer',
-  recoverFocusOnContentChange = false,
 ): void {
   const closeRef = useRef(onClose);
 
@@ -119,30 +123,9 @@ export function usePlateFocus(
     // Remembered before focus moves, so closing returns the user to the
     // control they opened this from rather than the top of the document.
     const opener = document.activeElement as HTMLElement | null;
-    const plate = { panel, layer };
+    const plate = { panel, layer: 'drawer' as const };
     activePlates.push(plate);
     if (topPlate() === plate) focusInitial(panel);
-
-    // A state change can remove or disable the focused control without a Tab
-    // event. Only the active plate may recover focus after the DOM update.
-    const observer = recoverFocusOnContentChange
-      ? new MutationObserver(() => {
-          if (
-            topPlate() === plate &&
-            document.activeElement === document.body &&
-            panel.isConnected &&
-            panel.closest('[hidden], [inert]') === null
-          ) {
-            focusInitial(panel);
-          }
-        })
-      : undefined;
-    observer?.observe(panel, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['disabled', 'hidden', 'inert'],
-    });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || topPlate() !== plate) return;
@@ -183,17 +166,103 @@ export function usePlateFocus(
 
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      observer?.disconnect();
       document.removeEventListener('keydown', onKeyDown);
       const wasTop = topPlate() === plate;
       activePlates.splice(activePlates.indexOf(plate), 1);
       if (!wasTop) return;
       const remaining = topPlate();
+      const active = panel.ownerDocument.activeElement;
+      // Navigation can move focus to its destination before the drawer effect cleans up.
+      if (
+        active instanceof HTMLElement &&
+        active !== panel.ownerDocument.body &&
+        !panel.contains(active) &&
+        (!remaining || remaining.panel.contains(active)) &&
+        isFocusAvailable(active)
+      )
+        return;
       const target = getReturnFocus?.() ?? opener;
       if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
       else target?.focus();
     };
-  }, [panelRef, enabled, getReturnFocus, layer, recoverFocusOnContentChange]);
+  }, [panelRef, enabled, getReturnFocus]);
+}
+
+/** Keep the app's explicit focus targets and inline Escape priority inside React Aria. */
+export function useModalFocus(
+  panelRef: RefObject<HTMLElement | null>,
+  openerRef: RefObject<Element | null>,
+  active: boolean,
+  restoreOnClose: boolean,
+  getReturnFocus: (() => HTMLElement | null) | undefined,
+  recoverOnChange: boolean,
+): void {
+  const returnFocus = useRef(getReturnFocus);
+  useLayoutEffect(() => {
+    returnFocus.current = getReturnFocus;
+  }, [getReturnFocus]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!active || !panel) return;
+    const opener = openerRef.current;
+    const plate = { panel, layer: 'modal' as const };
+    activePlates.push(plate);
+    // Child layout effects may run before the overlay ref is refreshed on reopen.
+    const overlay = panel.closest('.react-aria-ModalOverlay');
+    overlay?.removeAttribute('inert');
+    overlay?.removeAttribute('aria-hidden');
+    focusInitial(panel);
+
+    const closeDisclosure = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || topPlate() !== plate) return;
+      const nested = topEscapeDismiss(panel);
+      if (!nested) return;
+      event.preventDefault();
+      event.stopPropagation();
+      nested.close();
+    };
+    panel.addEventListener('keydown', closeDisclosure);
+
+    const observer = recoverOnChange
+      ? new MutationObserver(() => {
+          if (topPlate() === plate && document.activeElement === document.body) {
+            focusInitial(panel);
+          }
+        })
+      : undefined;
+    observer?.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'inert'],
+    });
+
+    return () => {
+      observer?.disconnect();
+      panel.removeEventListener('keydown', closeDisclosure);
+      const wasTop = topPlate() === plate;
+      activePlates.splice(activePlates.indexOf(plate), 1);
+      if (!wasTop) return;
+      const explicit = returnFocus.current;
+      if (!explicit && !restoreOnClose && !topPlate() && !panel.isConnected) return;
+      // Wait for React Aria to release the background's inert state.
+      const restore = (retry: boolean) => {
+        const target = explicit?.() ?? (opener instanceof HTMLElement ? opener : null);
+        const remaining = topPlate();
+        if (remaining?.layer === 'modal') return;
+        if (target?.isConnected && (!remaining || remaining.panel.contains(target))) {
+          if (recoverFocus(target, { preventScroll: true })) return;
+          if (retry) {
+            requestAnimationFrame(() => restore(false));
+            return;
+          }
+        }
+        if (remaining) focusInitial(remaining.panel);
+      };
+      queueMicrotask(() => restore(true));
+    };
+  }, [panelRef, openerRef, active, restoreOnClose, recoverOnChange]);
 }
 
 /**

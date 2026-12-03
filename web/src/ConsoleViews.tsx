@@ -5,16 +5,21 @@ import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import type { AppRoute } from './routing/routes';
+import { useContext } from 'react';
+import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
 
 export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
+  const navigation = useContext(RouteNavigationContext);
   useDocumentTitle(
     route.kind === 'home' || route.kind === 'agent_manager'
       ? 'Agent Manager'
       : route.kind === 'not_found'
         ? 'Page not found'
         : undefined,
-    route.kind === 'sandbox' || (route.kind === 'agent' && agentAvailable) ? 'inherit' : 'product',
+    route.kind === 'sandbox' || (route.kind === 'agent' ? agentAvailable : navigation !== undefined)
+      ? 'inherit'
+      : 'product',
   );
 }
 

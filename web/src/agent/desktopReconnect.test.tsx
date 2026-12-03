@@ -90,7 +90,7 @@ function mount(failure?: unknown, defaults: Partial<ComponentProps<typeof Deskto
 function visible(value: boolean) {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(!value);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(value ? 'visible' : 'hidden');
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
 }
 const exhausted = 'Could not reconnect automatically. Choose Reconnect to try again.';
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));

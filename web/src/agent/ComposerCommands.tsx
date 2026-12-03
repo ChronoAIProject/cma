@@ -1,7 +1,10 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusTarget } from '../ui/focus';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { usePresence, presenceAttributes } from '../ui/Presence';
+import { usePresence } from '../ui/Presence';
+import { CommandListBox } from '../ui/CommandListBox';
 import {
   commandPrefix,
   commandQuery,
@@ -29,7 +32,7 @@ export function useComposerCommands(
     if (!open) return;
     replace(`${commandPrefix(command)} `);
     setSelected(undefined);
-    input.current?.focus();
+    focusTarget(input.current);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!open) return false;
@@ -48,7 +51,7 @@ export function useComposerCommands(
   };
   return {
     open,
-    id,
+    listId: open && matches.length > 0 ? id : undefined,
     activeId: open && activeIndex >= 0 ? `${id}-${activeIndex}` : undefined,
     onKeyDown,
     onFocus: () => setDismissed(undefined),
@@ -86,6 +89,7 @@ function ComposerCommands({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const { present, exiting } = usePresence(open);
+  const hasMatches = matches.length > 0;
   useLayoutEffect(() => {
     if (!open || !present) return;
     const place = () => {
@@ -118,49 +122,47 @@ function ComposerCommands({
       window.visualViewport?.removeEventListener('resize', place);
       window.visualViewport?.removeEventListener('scroll', place);
     };
-  }, [input, open, present]);
+  }, [input, open, present, hasMatches]);
   useLayoutEffect(() => {
     if (open && activeIndex >= 0)
       document.getElementById(`${id}-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [id, activeIndex, matches, open]);
   if (!present) return null;
   return createPortal(
-    <div
-      ref={panel}
+    <CommandListBox
+      listRef={panel}
       id={id}
-      role="listbox"
-      aria-label="Agent commands"
+      label="Agent commands"
       className="composer-commands"
-      style={{ visibility: 'hidden' }}
-      {...presenceAttributes(exiting)}
-    >
-      {matches.length === 0 ? (
-        <p className="composer-commands__empty" role="status">
-          {reported
-            ? 'No matching commands.'
-            : 'This session has not reported available commands yet.'}
-        </p>
-      ) : (
-        matches.map((command, index) => (
-          <button
-            key={command.name}
-            id={`${id}-${index}`}
-            type="button"
-            role="option"
-            aria-selected={index === activeIndex}
-            tabIndex={-1}
-            className="composer-commands__item"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              if (!exiting) onChoose(command);
-            }}
-          >
+      optionClassName="composer-commands__item"
+      activeIndex={activeIndex}
+      exiting={exiting}
+      onChoose={(index) => {
+        const command = matches[index];
+        if (command) onChoose(command);
+      }}
+      empty={
+        <AsyncStatus
+          kind="empty"
+          className="composer-commands__empty"
+          message={
+            reported
+              ? 'No matching commands.'
+              : 'This session has not reported available commands yet.'
+          }
+        />
+      }
+      options={matches.map((command) => ({
+        key: command.name,
+        text: `${commandPrefix(command)} ${command.description}`,
+        content: (
+          <>
             <span className="composer-commands__name">{commandPrefix(command)}</span>{' '}
             <span className="composer-commands__description">{command.description}</span>
-          </button>
-        ))
-      )}
-    </div>,
+          </>
+        ),
+      }))}
+    />,
     document.body,
   );
 }

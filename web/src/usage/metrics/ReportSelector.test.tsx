@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -26,7 +27,7 @@ it('retains the chosen Sandbox name after closing and reopening discovery', asyn
   render(<Subject />);
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
   const selected = screen.getByRole('button', { name: 'Sandbox: Research Sandbox' });
   expect(selected).toHaveTextContent('Research Sandbox');
   expect(selected.querySelector('[title]')).toHaveAttribute('title', 'Research Sandbox');
@@ -161,8 +162,8 @@ it('retains same-name and unnamed Sandbox choices across pages without detail re
   render(<Subject />);
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-a)' })).toBeVisible();
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-b)' }));
+  expect(screen.getByRole('option', { name: 'Research Sandbox (sbx-a)' })).toBeVisible();
+  await userEvent.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-b)' }));
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Next choices' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Next choices' })).toBeDisabled());
@@ -170,7 +171,7 @@ it('retains same-name and unnamed Sandbox choices across pages without detail re
     'Research Sandbox',
   );
   await userEvent.click(screen.getByRole('button', { name: 'Choose sandbox' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Unnamed Sandbox (sbx-later)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Unnamed Sandbox (sbx-later)' }));
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: Unnamed Sandbox' }));
   expect(await screen.findByRole('button', { name: 'Choose sandbox' })).toHaveTextContent(
     'Unnamed Sandbox',
@@ -221,9 +222,7 @@ it('searches all owner subjects and pages their frozen cohort without scanning S
     ),
   );
   await actor.click(screen.getByRole('button', { name: 'Choose owner' }));
-  await actor.click(
-    screen.getByRole('menuitemradio', { name: 'Remote owner (remote-owner-25001)' }),
-  );
+  await actor.click(screen.getByRole('option', { name: 'Remote owner (remote-owner-25001)' }));
   expect(change).toHaveBeenCalledWith('remote-owner-25001');
   expect(api.create).toHaveBeenCalledTimes(1);
   expect(api.sandboxes).not.toHaveBeenCalled();
@@ -250,5 +249,6 @@ it('distinguishes failed choices from empty choices and retries without changing
   api.owners.mockResolvedValue({ report_id: 'report-one', items: [], next: null });
   await actor.click(screen.getByRole('button', { name: 'Retry usage' }));
   await screen.findByText('No matching owner choices.');
+  expect(screen.getByRole('button', { name: 'Choose owner' })).toBeDisabled();
   expect(change).not.toHaveBeenCalled();
 });

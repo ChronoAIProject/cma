@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { renderWithQueryClient as render } from '../test/query';
 import { ChannelActivity } from './ChannelActivity';
 import type { ActivityPage } from './useChannelActivity';
 

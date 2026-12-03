@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useState } from 'react';
 import CodeBlock from '@tiptap/extension-code-block';
 import {
@@ -98,7 +99,9 @@ function Diagram({ source }: { readonly source: string }) {
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(current.svg)}`}
         />
       ) : (
-        <p role="status">{current?.error ?? 'Rendering diagram…'}</p>
+        <AsyncStatus as="p" live="polite">
+          {current?.error ?? 'Rendering diagram…'}
+        </AsyncStatus>
       )}
     </div>
   );

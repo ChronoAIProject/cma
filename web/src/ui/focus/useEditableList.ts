@@ -5,16 +5,19 @@ interface ListSnapshot<T> {
   readonly keys: readonly string[];
 }
 
-function hasSameValues<T>(left: readonly T[], right: readonly T[]): boolean {
-  return (
-    left.length === right.length && left.every((value, index) => Object.is(value, right[index]))
-  );
+function hasSameValues<T>(
+  left: readonly T[],
+  right: readonly T[],
+  equal: (left: T, right: T) => boolean,
+): boolean {
+  return left.length === right.length && left.every((value, index) => equal(value, right[index]!));
 }
 
 /** Keep editor identity local while publishing the original controlled value shape. */
 export function useEditableList<T, Edit = undefined>(
   values: readonly T[],
   onChange: (values: T[], edit?: Edit) => void,
+  equal: (left: T, right: T) => boolean = Object.is,
 ) {
   const prefix = useId();
   const [snapshot, setSnapshot] = useState<ListSnapshot<T> & { readonly scope: number }>(() => ({
@@ -27,9 +30,9 @@ export function useEditableList<T, Edit = undefined>(
 
   let { keys, scope } = snapshot;
   if (values !== snapshot.values) {
-    if (proposed && hasSameValues(values, proposed.values)) {
+    if (proposed && hasSameValues(values, proposed.values, equal)) {
       keys = proposed.keys;
-    } else if (!hasSameValues(values, snapshot.values)) {
+    } else if (!hasSameValues(values, snapshot.values, equal)) {
       // A replacement draft has no row identity in common with the prior editor.
       keys = values.map((_, index) => `${prefix}-${nextId + index}`);
       setNextId(nextId + values.length);

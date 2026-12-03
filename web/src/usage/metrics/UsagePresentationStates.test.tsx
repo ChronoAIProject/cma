@@ -1,4 +1,5 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type UsageMetricRow } from '@cma/client';
@@ -49,8 +50,8 @@ it('preserves key server sorts in the compact table and hides all measured sort 
     expect.objectContaining({ sort: 'allocated_cpu_core_hours', order: 'asc' }),
   );
   await actor.click(screen.getByRole('button', { name: 'Sort usage inventory' }));
-  expect(screen.queryByRole('menuitemradio', { name: /Measured/ })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Status' }));
+  expect(screen.queryByRole('option', { name: /Measured/ })).not.toBeInTheDocument();
+  await actor.click(screen.getByRole('option', { name: 'Status' }));
   expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'status' }));
 });
 

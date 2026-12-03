@@ -73,23 +73,30 @@ test("Web CI executes each registered config and its inventory check", () => {
     const { report, status } = browserReport(config, false);
     assert.equal(status, 0);
     verifyBrowserReport(report, { root, config });
+    if (config === "e2e/ui-primitives.config.ts") {
+      assert.equal(report.config.workers, 2);
+      assert.equal(report.config.fullyParallel, true);
+    }
   }
 });
 
 test("rejects a removed or filtered workflow run and permissive failure", () => {
-  const config = browserConfigs()[0];
-  const command = `${runner} ${config}`;
-  for (const replacement of [
-    "true",
-    `${command} --grep subset`,
-    `true"\n        continue-on-error: true\n        run: "${command}`,
-  ])
-    assert.throws(() => verifyWorkflow(workflow.replace(command, replacement)));
+  for (const config of browserConfigs()) {
+    const command = `${runner} ${config}`;
+    for (const replacement of [
+      "true",
+      `${command} --grep subset`,
+      `true"\n        continue-on-error: true\n        run: "${command}`,
+    ])
+      assert.throws(() =>
+        verifyWorkflow(workflow.replace(command, replacement)),
+      );
+  }
   assert.throws(() => verifyWorkflow(workflow.replace(checks, "true")));
   assert.throws(() => verifyWorkflow(workflow.replace(fetchBase, "true")));
   assert.throws(() =>
     verifyWorkflow(
-      workflow.replace("github.event.pull_request.base.sha", "''"),
+      workflow.replace("github.event.pull_request.base.sha != ''", "''"),
     ),
   );
 });

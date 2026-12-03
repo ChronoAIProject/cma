@@ -200,7 +200,7 @@ it('reports the history boundary only from a loaded snapshot', () => {
       feed={{ page: { ...page, has_more: true }, connection: 'disconnected', retry }}
     />,
   );
-  expect(boundary).toHaveTextContent('Earlier activity is unavailable in this view.');
+  expect(boundary).toHaveTextContent('The recent activity list is limited.');
   expect(
     screen.getByText('Showing 1 recent events (up to 50; retained for 7 days).'),
   ).toBeVisible();
@@ -215,9 +215,7 @@ it('reports the history boundary only from a loaded snapshot', () => {
   expect(boundary).toHaveTextContent(
     'End of available activity. Activity is retained for up to 1 day.',
   );
-  expect(
-    screen.queryByText('Earlier activity is unavailable in this view.'),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText('The recent activity list is limited.')).not.toBeInTheDocument();
   const refresh = screen.getByRole('button', { name: 'Refresh activity' });
   expect(refresh).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(refresh);
@@ -229,7 +227,7 @@ it('reports the history boundary only from a loaded snapshot', () => {
       feed={{ page: { ...page, items: [], has_more: true }, connection: 'live', retry }}
     />,
   );
-  expect(boundary).toHaveTextContent('Earlier activity is unavailable in this view.');
+  expect(boundary).toHaveTextContent('The recent activity list is limited.');
   expect(screen.queryByText(/No events recorded/)).not.toBeInTheDocument();
 });
 

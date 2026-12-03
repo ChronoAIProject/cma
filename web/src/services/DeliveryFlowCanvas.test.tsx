@@ -192,7 +192,54 @@ function mapMeasurements(initialWidth = 720) {
   };
 }
 
-it('keeps resize subscriptions live while fitting the latest overlay and motion settings once', () => {
+it('commits a stacked layout only after the resize notification finishes', () => {
+  const measurements = mapMeasurements();
+  const { container, unmount } = render(<DeliveryFlowCanvas groups={groups} />);
+  const map = container.querySelector<HTMLElement>('.delivery-flow')!;
+  measurements.flush();
+
+  measurements.width(390);
+  measurements.resize(map);
+  expect(map.style.minHeight).toBe('');
+  measurements.flush();
+  expect(map.style.minHeight).toBe('480px');
+
+  measurements.width(720);
+  measurements.resize(map);
+  expect(map.style.minHeight).toBe('480px');
+  measurements.flush();
+  expect(map.style.minHeight).toBe('');
+
+  measurements.width(390);
+  measurements.resize(map);
+  unmount();
+  expect(measurements.frames.size).toBe(0);
+});
+
+it('updates the stacked map height after the overlay resize delivery', () => {
+  const measurements = mapMeasurements(390);
+  const { container } = render(
+    <DeliveryFlowCanvas groups={groups} overlay={<button>Activity</button>} />,
+  );
+  const map = container.querySelector<HTMLElement>('.delivery-flow')!;
+  const overlay = container.querySelector('.delivery-flow__overlay')!;
+  measurements.resize(map);
+  measurements.resize(overlay);
+  measurements.flush();
+  measurements.flush();
+  expect(map.style.minHeight).toBe('576px');
+
+  measurements.overlayHeight(160);
+  measurements.resize(overlay);
+  expect(map.style.minHeight).toBe('576px');
+
+  measurements.overlayHeight(72);
+  measurements.resize(overlay);
+  measurements.flush();
+  expect(map.style.minHeight).toBe('552px');
+});
+
+it('keeps resize subscriptions live while fitting the latest overlay and motion settings', () => {
   const measurements = mapMeasurements();
   const { container } = render(
     <DeliveryFlowCanvas groups={groups} overlay={<button>Activity</button>} />,
@@ -219,9 +266,12 @@ it('keeps resize subscriptions live while fitting the latest overlay and motion 
 
   expect(measurements.active(map)).toEqual(subscriptions);
   for (const observer of subscriptions) expect(observer.disconnect).not.toHaveBeenCalled();
+  // The map fit and the pending overlay measurement each have one frame queued.
+  expect(measurements.frames.size).toBe(2);
+  measurements.flush();
   expect(measurements.frames.size).toBe(1);
   measurements.flush();
-  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({
+  expect(flow.fitView).toHaveBeenLastCalledWith({
     padding: { top: '224px', bottom: '64px', left: '32px', right: '32px' },
     maxZoom: 1,
     duration: 0,
@@ -260,6 +310,21 @@ it('fits initially without waiting for the first resize notification', () => {
   expect(flow.fitView).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the automatic fit consistent between initial layout and resize', () => {
+  const measurements = mapMeasurements();
+  const { rerender } = render(<DeliveryFlowCanvas groups={groups} />);
+  const initialFit = capture.mock.lastCall![0].fitViewOptions;
+
+  expect(initialFit).toEqual({
+    padding: { top: '48px', bottom: '64px', left: '32px', right: '32px' },
+    maxZoom: 1,
+  });
+  rerender(<DeliveryFlowCanvas groups={groups} selected="channel" />);
+  expect(capture.mock.lastCall![0].fitViewOptions).toBe(initialFit);
+  measurements.flush();
+  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ ...initialFit, duration: 200 });
+});
+
 it('does not fit a hidden map and fits after its width becomes positive', () => {
   const measurements = mapMeasurements(0);
   const { container } = render(<DeliveryFlowCanvas groups={groups} />);
@@ -279,9 +344,11 @@ it.each([false, true])(
     const { container, unmount } = render(strict ? <StrictMode>{canvas}</StrictMode> : canvas);
     expect(measurements.frames.size).toBe(1);
     const map = container.querySelector('.delivery-flow')!;
+    const overlay = container.querySelector('.delivery-flow__overlay')!;
     measurements.resize(map);
     measurements.resize(map);
-    expect(measurements.frames.size).toBe(1);
+    measurements.resize(overlay);
+    expect(measurements.frames.size).toBe(2);
     unmount();
     expect(measurements.frames.size).toBe(0);
     for (const observer of measurements.observers) {

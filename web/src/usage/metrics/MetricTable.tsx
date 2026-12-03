@@ -1,19 +1,12 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { focusTarget } from '../../ui/focus';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { UsageMetricPage, UsageMetricRow, UsageMetricSort } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
-import { useUsageRead } from './useReport';
+import { useUsageSandboxPage } from '../../data/usageMembers';
 import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
@@ -73,7 +66,7 @@ export function MetricTable({
       if (clipped && header.contains(document.activeElement)) {
         const picker = document.getElementById(sortPickerId);
         restoredSortPicker.current = picker;
-        picker?.focus({ preventScroll: true });
+        focusTarget(picker, { preventScroll: true });
       }
       setHeaderClipped(clipped);
     };
@@ -102,12 +95,13 @@ export function MetricTable({
   if (visibility.active !== active) {
     setVisibility({ active, seenActive: visibility.seenActive || active, reopened });
   }
-  const load = useCallback(
-    (signal: AbortSignal) => api.sandboxes(reportId, { signal, limit: 50, cursor, sort, order }),
-    [api, reportId, cursor, sort, order],
-  );
   const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
-  const records = useUsageRead(load, active && !useInitialPage, api);
+  const records = useUsageSandboxPage(
+    api,
+    reportId,
+    { cursor, sort, order },
+    active && !useInitialPage,
+  );
   const page = useInitialPage ? initialPage : records.data;
   const loading = records.loading && !page;
   useLayoutEffect(() => {

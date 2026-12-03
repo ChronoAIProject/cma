@@ -25,12 +25,17 @@ export default defineConfig({
     'focus-recovery-pages.check.ts',
     'agents-inventory-accessibility.check.ts',
     'artifacts-settings-focus.check.ts',
+    'account-session-continuity.check.ts',
+    'documents-unsaved.check.ts',
+    'migration/*.check.ts',
   ],
-  workers: 1,
+  // Balance the larger spec matrices across two browsers sharing one preview.
+  workers: 2,
+  fullyParallel: true,
   retries: 0,
   forbidOnly: true,
   timeout: 30_000,
-  reporter: 'list',
+  reporter: [['list'], ['./ui-primitive-contract-reporter.mjs']],
   outputDir:
     process.env.CMA_UI_PRIMITIVES_EVIDENCE_DIR ?? mkdtempSync(join(tmpdir(), 'cma-ui-primitives-')),
   webServer: {

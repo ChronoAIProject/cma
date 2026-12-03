@@ -3,6 +3,30 @@ import { expect, it } from 'vitest';
 import { FormField } from './FormField';
 import { fieldState } from './fieldBinding';
 
+it('uses one instruction when the current error repeats the hint', () => {
+  const instruction = 'Enter a whole number from 0 to 60,000.';
+  const field = (revision: number, error?: string) => (
+    <FormField
+      label="Delay"
+      hint={instruction}
+      revision={revision}
+      state={fieldState(revision, error)}
+    >
+      {(binding) => <input {...binding} value={revision} readOnly />}
+    </FormField>
+  );
+  const { rerender } = render(field(60_001, instruction));
+  const input = screen.getByRole('textbox', { name: 'Delay' });
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input).toHaveAccessibleDescription(instruction);
+  expect(screen.getAllByText(instruction)).toHaveLength(1);
+
+  rerender(field(1500));
+  expect(input).not.toHaveAttribute('aria-invalid');
+  expect(input).toHaveAccessibleDescription(instruction);
+  expect(screen.getAllByText(instruction)).toHaveLength(1);
+});
+
 it('clears a rejected revision from the visible error, description and native validity', () => {
   const error = 'This name is already in use.';
   const rejection = fieldState(1, error);
