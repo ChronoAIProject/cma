@@ -113,12 +113,24 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
             .await
             .unwrap()
             .is_none());
+        let SandboxOrigin::Lifecycle { operation_id } = &mismatch.origin else {
+            panic!("expected a Lifecycle origin in the mismatch fixture");
+        };
+        let admission = SandboxAdmission::new(
+            mismatch.clone(),
+            SandboxAdmissionName::Allocate(mismatch.name.clone()),
+            1,
+            mismatch.created_at.clone(),
+        )
+        .unwrap();
         assert_eq!(
             sandboxes
                 .update_one(
                     doc! {"_id": parent.id.as_str()},
                     doc! {"$set": {
                         "owner": mismatch.owner.as_str(),
+                        "origin_operation_id": operation_id,
+                        "admission_fingerprint": admission.admission_fingerprint,
                         "record": mongodb::bson::serialize_to_document(&mismatch).unwrap(),
                     }},
                 )
@@ -127,6 +139,7 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
                 .matched_count,
             1,
         );
+        assert!(store.read_executing_create(&ctx).await.unwrap().is_some());
         assert!(matches!(
             harness
                 .worker
