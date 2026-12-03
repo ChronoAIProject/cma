@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::Workspace;
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::WriteConcern;
 
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
@@ -20,6 +20,17 @@ impl MongoSandboxStore {
     pub(in crate::store) async fn defer_orphaned_workspace(
         &self,
         workspace: &Workspace,
+    ) -> Result<OrphanDeferral, SandboxStoreError> {
+        self.defer_orphaned_workspace_operation(workspace, None)
+            .await
+    }
+
+    /// `operation` is the exact `op_lease` observed with this revision, or
+    /// `None` when the observation had none.
+    pub(in crate::store) async fn defer_orphaned_workspace_operation(
+        &self,
+        workspace: &Workspace,
+        operation: Option<&Document>,
     ) -> Result<OrphanDeferral, SandboxStoreError> {
         // The claim's snapshot may predate a repair. A later repair can race this
         // read, so the child update only delays the next parent check.
@@ -47,6 +58,16 @@ impl MongoSandboxStore {
             .lease
             .as_ref()
             .map_or(Bson::Null, |lease| Bson::String(lease.expires_at.clone()));
+        let custody = match operation {
+            // An unadmitted observation must not defer custody acquired since its read.
+            None => doc! {"op_lease": {"$exists": false}},
+            // Admitted custody is deferred only while its exact captured lease
+            // is still current and has expired by Mongo time.
+            Some(lease) => doc! {
+                "op_lease": lease.clone(),
+                "$expr": {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            },
+        };
         let result = self
             .workspaces
             .update_one(
@@ -62,9 +83,6 @@ impl MongoSandboxStore {
                         "record.revision": revision,
                         "status": &status,
                         "record.status": &status,
-                        // Admitted rows use the scoped claim path. An unadmitted
-                        // observation must not defer custody acquired since its read.
-                        "op_lease": {"$exists": false},
                         "work_ready_at": &workspace.work.ready_at,
                         "record.work.ready_at": &workspace.work.ready_at,
                         "work_lease_expires_at": &lease_expiry,
@@ -72,6 +90,7 @@ impl MongoSandboxStore {
                         "channel_reuse_cleanup_execution": {"$exists": false},
                         "owned_workspace_cleanup_admission_v1": {"$exists": false},
                     },
+                    custody,
                     work_claim_authority::due_unleased(),
                 ]},
                 vec![doc! {"$set": {
