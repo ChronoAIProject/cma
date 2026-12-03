@@ -195,6 +195,14 @@ pub trait SandboxAdapter: Send + Sync {
             "original provider incarnation receipts are unavailable",
         ))
     }
+    /// Close an already-dispatched Create only after exact provider finality.
+    async fn finalize_create_allocation(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Ok(None)
+    }
     /// Delete only the original incarnation and return actual provider effect receipts.
     async fn finalize_runtime(
         &self,

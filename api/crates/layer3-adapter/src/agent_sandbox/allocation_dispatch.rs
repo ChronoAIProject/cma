@@ -1,0 +1,134 @@
+//! Send a numbered Create POST at most once and recover its original UID.
+use kube::{
+    api::{DynamicObject, PostParams},
+    Api, ResourceExt,
+};
+
+use super::{api_error, rejected, unavailable};
+use crate::create_allocation::{
+    AllocationObject, AllocationPost, AllocationResource, AllocationSend, ALLOCATION_DISPATCH,
+};
+use crate::HomeVolumeScope;
+use crate::Result;
+
+pub(super) const DISPATCH_ANNOTATION: &str = "cma/create-allocation-dispatch";
+
+pub(super) fn recorded_post(
+    sandbox_id: &str,
+    generation: u64,
+    scope: &HomeVolumeScope,
+    resource: AllocationResource,
+    desired: &DynamicObject,
+) -> Result<Option<AllocationPost>> {
+    let Ok(dispatch) = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone) else {
+        return Ok(None);
+    };
+    let name = desired.name_any();
+    let namespace = desired
+        .namespace()
+        .ok_or_else(|| rejected("Create provider namespace is absent"))?;
+    let mut specification = desired.data["spec"].clone();
+    if let Some(specification) = specification.as_object_mut() {
+        specification.remove("shutdownTime");
+        specification.remove("shutdownPolicy");
+    }
+    Ok(Some(AllocationPost {
+        allocation: dispatch.allocation(sandbox_id, generation)?,
+        scope: scope.clone(),
+        namespace,
+        resource,
+        name,
+        request_digest: crate::provider_request_digest(&(desired.annotations(), specification))?,
+    }))
+}
+
+/// The configured Kubernetes clients must never transparently resend this request.
+#[derive(Clone)]
+pub(super) struct SingleCreateDispatch;
+
+pub(super) async fn send_once(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+) -> Result<DynamicObject> {
+    let body =
+        serde_json::to_vec(desired).map_err(|_| rejected("invalid Create provider request"))?;
+    let mut request = kube::core::Request::new(api.resource_url())
+        .create(&PostParams::default(), body)
+        .map_err(|_| rejected("invalid Create provider POST"))?;
+    request.extensions_mut().insert("create");
+    request.extensions_mut().insert(SingleCreateDispatch);
+    api.clone()
+        .into_client()
+        .request(request)
+        .await
+        .map_err(api_error)
+}
+
+pub(super) async fn create(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    post: AllocationPost,
+    send: impl AsyncFnOnce(&DynamicObject) -> Result<DynamicObject>,
+    verify: impl FnOnce(&DynamicObject, &DynamicObject) -> Result<()>,
+) -> Result<DynamicObject> {
+    let dispatch = ALLOCATION_DISPATCH
+        .try_with(std::sync::Arc::clone)
+        .map_err(|_| rejected("numbered Create provider dispatch has no journal"))?;
+    let mut desired = desired.clone();
+    let marker = post.marker()?;
+    desired
+        .annotations_mut()
+        .insert(DISPATCH_ANNOTATION.into(), marker);
+
+    let permission = dispatch.journal.begin_post(&post).await?;
+    let (actual, expected_uid) = match permission {
+        AllocationSend::Closed => return Err(rejected("Create provider dispatch is closed")),
+        AllocationSend::Observe(expected) => {
+            let object = read_post(api, &post.name).await?;
+            (object, expected.map(|expected| expected.uid))
+        }
+        AllocationSend::Send => {
+            let object = match send(&desired).await {
+                Ok(object) => object,
+                Err(_) => read_post(api, &post.name).await?,
+            };
+            (object, None)
+        }
+    };
+    verify(&actual, &desired)?;
+    let observed = observe(&post, &actual)?;
+    if expected_uid.is_some_and(|uid| uid != observed.uid) {
+        return Err(rejected("Create provider allocation UID changed"));
+    }
+    dispatch.journal.observe_post(&post, &observed).await?;
+    Ok(actual)
+}
+
+pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<AllocationObject> {
+    let wrong = || rejected("provider object does not match the admitted Create POST");
+    if actual.name_any() != post.name
+        || actual.namespace().as_deref() != Some(post.namespace.as_str())
+        || actual.annotations().get(DISPATCH_ANNOTATION) != Some(&post.marker()?)
+    {
+        return Err(wrong());
+    }
+    let uid = actual
+        .uid()
+        .filter(|uid| !uid.is_empty())
+        .ok_or_else(wrong)?;
+    let resource_version = actual
+        .resource_version()
+        .filter(|version| !version.is_empty() && version != "0")
+        .ok_or_else(wrong)?;
+    Ok(AllocationObject {
+        uid,
+        resource_version,
+    })
+}
+
+async fn read_post(api: &Api<DynamicObject>, name: &str) -> Result<DynamicObject> {
+    api.get_opt(name)
+        .await
+        .map_err(api_error)?
+        .ok_or_else(|| unavailable("original Create POST remains unconfirmed"))
+}

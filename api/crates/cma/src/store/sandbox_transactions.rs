@@ -27,6 +27,7 @@ mod channel_reuse;
 mod cold_allocation_custody;
 mod command_revival;
 mod commit;
+mod create_allocation_dispatch;
 mod launch_repair_receipt;
 mod readback;
 pub(in crate::store) mod repository_failure;
