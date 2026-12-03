@@ -8,6 +8,10 @@ use super::{
 };
 
 impl Sandbox {
+    pub fn runtime_loss_operation_id(&self, revision: u64) -> String {
+        format!("runtime-loss:{}:{revision}", self.id)
+    }
+
     pub(super) fn runtime_loss_retains_home(&self) -> bool {
         self.credential.current.is_some()
             && self
@@ -185,7 +189,7 @@ impl Sandbox {
                 self.lifecycle.cancel_operation();
                 ActiveOpLease::successor(
                     previous.operation_lease(),
-                    format!("runtime-loss:{}:{next_revision}", self.id),
+                    self.runtime_loss_operation_id(next_revision),
                     kind,
                     "unclaimed".into(),
                     admitted_at_ms,

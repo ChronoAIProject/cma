@@ -159,6 +159,15 @@ pub trait SandboxReconciliationStore: SandboxStore {
     /// Wake the scheduler that acquires and executes the fenced operation.
     fn wake_sandbox_executor(&self) {}
 
+    /// Admit a successor for a settled automatic Revive whose replacement boot was lost.
+    async fn recover_lost_revive(
+        &self,
+        _sandbox: &Sandbox,
+        _scope: &WorkScope<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
     async fn claim_global_reconciliation(
         &self,
         _namespace: &str,

@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
     agent_manager::shard_router::DispatchRouting,
-    sandbox::reconciliation::{
-        authority::active_member,
-        startup::{bound_store_step, scope_is_current, ScopedBindingStore, STORE_STEP},
+    sandbox::reconciliation::startup::{
+        bound_store_step, scope_is_current, ScopedBindingStore, STORE_STEP,
     },
     store::{
-        commit_transaction, start_transaction, transaction_terminal::GuardedTerminal, CommitOutcome,
+        agent_ownership::active_member, commit_transaction, start_transaction,
+        transaction_terminal::GuardedTerminal, CommitOutcome,
     },
 };
 use cma_am_mongo_primitives::guarded::{

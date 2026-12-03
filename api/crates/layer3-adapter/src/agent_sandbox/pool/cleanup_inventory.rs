@@ -46,14 +46,35 @@ impl AgentSandboxPools {
                 return Err(rejected("native Pod is outside its namespace"));
             }
             present |= captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
-                || pod
-                    .metadata
-                    .owner_references
-                    .iter()
-                    .flatten()
-                    .any(|owner| owner.uid == member_uid);
+                || owners(&pod).iter().any(|owner| owner.uid == member_uid);
         }
         Ok((!present).then_some(version))
+    }
+
+    pub(in crate::agent_sandbox) async fn member_successor_pod(
+        &self,
+        member_uid: &str,
+        predecessor_uid: &str,
+    ) -> Result<k8s_openapi::api::core::v1::Pod> {
+        let mut successor = None;
+        for pod in complete(&self.pods).await? {
+            if pod.namespace().as_deref() != Some(&self.config.namespace) {
+                return Err(rejected("native Pod is outside its namespace"));
+            }
+            if pod.metadata.uid.as_deref() == Some(predecessor_uid) {
+                return Err(unavailable("Revive predecessor Pod remains present"));
+            }
+            if owners(&pod).iter().any(|owner| owner.uid == member_uid) {
+                if successor.is_some() {
+                    return Err(unavailable("Revive member Pods are ambiguous"));
+                }
+                successor = Some(pod);
+            }
+        }
+        successor
+            .ok_or_else(|| unavailable("Revive successor Pod is absent"))?
+            .try_parse()
+            .map_err(|_| rejected("Revive successor Pod is invalid"))
     }
 
     pub(in crate::agent_sandbox) async fn prove_retirement_volumes_absent(

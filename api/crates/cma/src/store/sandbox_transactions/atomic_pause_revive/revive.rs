@@ -220,6 +220,7 @@ impl MongoSandboxStore {
             let next = &mutation.sandbox;
             let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_receipt_sha256", receipt_sha256);
+            crate::store::agent_receiver_pause::retain_revive_predecessor(&mut fields, &current, &ctx.lease)?;
             let outcomes = mutation
                 .agents
                 .iter()

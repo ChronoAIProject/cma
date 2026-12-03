@@ -13,6 +13,14 @@ impl HostedBackend for NativeBackend {
             .await
     }
 
+    async fn fence_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        permit: &layer3_adapter::RuntimeTransitionPermit,
+    ) -> layer3_adapter::Result<()> {
+        self.fence_numbered_transition(handle, permit).await
+    }
+
     async fn suspend_with_permit(
         &self,
         handle: &RuntimeHandle,
@@ -265,9 +273,7 @@ impl HostedBackend for NativeBackend {
     ) -> layer3_adapter::Result<()> {
         let rows = self.row.lock().await;
         let row = rows.as_ref().ok_or_else(absent)?;
-        assert_eq!(row.observation.handle, *handle);
-        assert_eq!(row.request, *request);
-        if row.pod.is_some() {
+        if row.observation.handle != *handle || row.request != *request || row.pod.is_some() {
             return Err(absent());
         }
         self.calls.push("verify-suspended");

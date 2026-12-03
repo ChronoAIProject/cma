@@ -290,6 +290,8 @@ impl MongoSandboxStore {
         if observed_epoch != Some(epoch) {
             return Err(conflict());
         }
+        let receiver_epoch =
+            super::admission_write::receiver_epoch(&row, &current, request.owner_member, epoch)?;
         let original = current
             .runtime
             .as_ref()
@@ -397,7 +399,7 @@ impl MongoSandboxStore {
         let shard = i32::from(layer2_core::sandbox_shard_id(current.id.as_str()));
         fields.extend(doc! {
             "shard_id": shard,
-            "owner_epoch": epoch,
+            "owner_epoch": receiver_epoch,
             "runtime_generation": signed(generation, "image update generation").map_err(corrupt)?,
             "runtime_image": &original.runtime_version,
             "op_attempt": 0_i64,

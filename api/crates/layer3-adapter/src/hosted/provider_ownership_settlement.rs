@@ -1,6 +1,7 @@
 use super::*;
 use crate::owner_protocol::{
-    ReceiverPauseLookup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
+    ReceiverPauseLookup, ReceiverReplacement, ReceiverRevocation, ReceiverSettlementFailure,
+    ReceiverSettlementWatch,
 };
 
 #[async_trait::async_trait]
@@ -59,29 +60,57 @@ impl ReceiverRevocation for ReceiverFence {
         }
     }
 
-    async fn settle_committed_pause(
+    async fn settle_stopped_receiver(
         &self,
         pauses: &dyn ReceiverPauseLookup,
-    ) -> Result<bool, ReceiverSettlementFailure> {
+    ) -> Result<Option<ReceiverCleanup>, ReceiverSettlementFailure> {
         let RuntimeDiscovery::AgentSandbox(client) = &self.template.client else {
-            return Ok(false);
+            return Ok(None);
         };
         let (Some((runtime, binding)), Some(sandbox_id)) =
             (self.endpoint.native_binding(), self.sandbox_id())
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(generation) = pauses
+        let Some(generation) = binding.runtime_generation else {
+            return Ok(None);
+        };
+        let unavailable = |_| ReceiverSettlementFailure::Unavailable;
+        if pauses
             .committed_pause_generation(sandbox_id, runtime)
             .await?
+            == Some(generation)
+        {
+            client
+                .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+                .await
+                .map_err(unavailable)?;
+            return Ok(Some(ReceiverCleanup::StoppedAfterPause));
+        }
+        let Some(replacement) = pauses
+            .committed_receiver_replacement(sandbox_id, runtime, generation)
+            .await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        client
-            .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+        let (successor, cleanup) = match replacement {
+            ReceiverReplacement::Revive(runtime) => (runtime, ReceiverCleanup::StoppedBeforeRevive),
+            ReceiverReplacement::ImageUpdate(runtime) => {
+                (runtime, ReceiverCleanup::StoppedBeforeImageUpdate)
+            }
+        };
+        let verification = async {
+            let current = client
+                .observe_replacement_receiver(runtime, binding, sandbox_id, successor.generation)
+                .await?;
+            self.verify_replacement_successor(client, runtime, &current, &successor)
+                .await
+        };
+        tokio::time::timeout(NEGOTIATION_DEADLINE, verification)
             .await
-            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
-        Ok(true)
+            .map_err(|_| ReceiverSettlementFailure::Deadline)?
+            .map_err(unavailable)?;
+        Ok(Some(cleanup))
     }
 }
 
@@ -124,6 +153,43 @@ fn qualification_faults_preserve_the_incident_classifications() {
 }
 
 impl ReceiverFence {
+    async fn verify_replacement_successor(
+        &self,
+        client: &crate::agent_sandbox::AgentSandboxClient,
+        runtime: &RuntimeHandle,
+        pod: &crate::agent_sandbox::PodBinding,
+        expected: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<()> {
+        // Read the boot over a native stream pinned to the sole successor
+        // from the complete inventory. This exchange carries no owner token.
+        let address = std::net::SocketAddr::new(pod.pod_ip, SUPERVISOR_PORT);
+        let identity = self
+            .endpoint
+            .native_identity()
+            .cloned()
+            .ok_or_else(native_pool::retired)?;
+        let endpoint =
+            RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
+                .with_control_token(client.control_token(&pod.sandbox_name))
+                .with_native_binding(runtime.clone(), pod.clone())
+                .with_native_identity(identity);
+        let mut transport = self.template.clone();
+        transport.state = Arc::new(Mutex::new(
+            native_pool::revoke_state(&endpoint).ok_or_else(native_pool::retired)?,
+        ));
+        let request = RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
+            sandbox_id: expected.sandbox_id.clone(),
+            generation: expected.generation,
+            home_identity: expected.home_identity.clone(),
+        });
+        let response = transport.control_exchange(&endpoint, &request).await?;
+        verify_replacement_status(response, expected)?;
+        if client.pod_binding(runtime).await? != *pod {
+            return Err(native_pool::retired());
+        }
+        Ok(())
+    }
+
     async fn settlement_exchange(&self) -> Result<ReceiverCleanup, OwnershipExchangeFailure> {
         let status = Arc::new(NativeHttpObservation::default());
         let operation = async {
@@ -172,4 +238,40 @@ impl ReceiverFence {
             }
         }
     }
+}
+
+fn verify_replacement_status(
+    response: ResponseFrame,
+    expected: &crate::wire::v4::RuntimeIdentity,
+) -> crate::Result<()> {
+    if let ResponseFrame::RuntimeStatus(status) = response {
+        if status.ready_process_identity()? == *expected {
+            return Ok(());
+        }
+    }
+    Err(AdapterError::Rejected(
+        "Committed successor runtime identity changed".into(),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn revived_receiver_rejects_a_different_boot_at_the_committed_generation() {
+    let status: crate::RuntimeStatus = serde_json::from_value(serde_json::json!({
+        "sandbox_id": "fixture-sandbox",
+        "generation": 2,
+        "home_identity": "a".repeat(43),
+        "boot_id": "b".repeat(32),
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap();
+    let mut expected = status.ready_process_identity().unwrap();
+    assert!(
+        verify_replacement_status(ResponseFrame::RuntimeStatus(status.clone()), &expected).is_ok()
+    );
+    expected.boot_id = "c".repeat(32);
+    assert!(verify_replacement_status(ResponseFrame::RuntimeStatus(status), &expected).is_err());
 }
