@@ -356,6 +356,10 @@
 }
 /* Touch targets, after every rule they override. */
 @media (max-width: 30rem) {
+  .sidebar__head {
+    /* The outer focus ring extends four pixels below the brand link. */
+    margin-bottom: 4px;
+  }
   .sidebar__new,
   .sidebar__search,
   .sidebar__link,
