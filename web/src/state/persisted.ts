@@ -5,8 +5,8 @@ import { createStore } from 'zustand/vanilla';
 export function tabStorage(): Storage {
   const storage = window.sessionStorage;
   const pending = storage.getItem(cleanupMarker);
-  if (pending === 'sign-out' || pending === 'owner-change') {
-    if (cleanupPending !== 'sign-out') cleanupPending = pending;
+  if (pending === 'sign-out' || pending === 'owner-change' || pending === 'refresh-owner-change') {
+    cleanupPending = strongestCleanup(pending);
   }
   if (cleanupPending) clearSessionRecords(cleanupPending);
   if (cleanupPending) throw new Error('Persisted tab cleanup is pending.');
@@ -25,8 +25,15 @@ export const agentShareHandoffPrefix = 'cma:agent-share:';
 export const documentShareHandoffPrefix = 'cma:document-share:';
 export const botSetupHandoffKey = 'cma:bot-father-draft:v2';
 export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
+export const draftCredentialRecoveryPrefix = 'cma:draft-credential-recovery:';
+export const recoveryOwnerNoticeKey = 'cma:recovery-owner-notice';
 const openStores = new Map<() => void, string>();
-type Cleanup = 'sign-out' | 'owner-change';
+type Cleanup = 'sign-out' | 'owner-change' | 'refresh-owner-change';
+const cleanupPriority: Record<Cleanup, number> = {
+  'refresh-owner-change': 0,
+  'owner-change': 1,
+  'sign-out': 2,
+};
 let cleanupPending: Cleanup | undefined;
 let recoveryGeneration = 0;
 const cleanupMarker = 'cma.auth.tab-cleanup';
@@ -34,6 +41,12 @@ const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-ou
 
 export function tabRecoveryGeneration() {
   return recoveryGeneration;
+}
+
+function strongestCleanup(reason: Cleanup): Cleanup {
+  return cleanupPending && cleanupPriority[cleanupPending] > cleanupPriority[reason]
+    ? cleanupPending
+    : reason;
 }
 
 type Update<State> = Partial<State> | ((state: State) => Partial<State>);
@@ -81,11 +94,21 @@ function clearSessionRecords(reason: Cleanup) {
       if (key === null || !applicationKey.test(key) || authKeys.has(key)) continue;
       // These handoffs have their own verified claim/invalidation lifecycle.
       const handoff = isVerifiedHandoffKey(key);
-      if (reason === 'owner-change' && handoff) continue;
+      if (reason !== 'sign-out' && handoff) continue;
       // Submitted public requests are already owner-bound and can have an
       // uncertain outcome. Their existing recovery contract prevents another
       // account from submitting a replacement before the original settles.
-      if (reason === 'owner-change' && key === 'cma:public-intent') continue;
+      if (reason !== 'sign-out' && key === 'cma:public-intent') continue;
+      // A Start receipt is already bound to its original account and must
+      // survive a refresh that temporarily verifies a different account.
+      // Review recovery checks that account before replaying the command.
+      // Retain the notice along with the receipt so a cleanup retry after a
+      // document replacement can still detect a subsequent sign-out.
+      if (
+        reason === 'refresh-owner-change' &&
+        (key.startsWith(draftCredentialRecoveryPrefix) || key === recoveryOwnerNoticeKey)
+      )
+        continue;
       try {
         if (handoff) removeVerifiedHandoffRecord(storage, key);
         else storage.removeItem(key);
@@ -124,10 +147,12 @@ export function clearPersistedOnSignOut() {
   clearSessionRecords('sign-out');
 }
 
-export function clearPersistedOnOwnerChange() {
+export function clearPersistedOnOwnerChange(preserveDraftRecovery: boolean) {
   recoveryGeneration++;
   for (const close of openStores.keys()) close();
-  clearSessionRecords(cleanupPending === 'sign-out' ? 'sign-out' : 'owner-change');
+  clearSessionRecords(
+    strongestCleanup(preserveDraftRecovery ? 'refresh-owner-change' : 'owner-change'),
+  );
 }
 
 export function retainPersistedOwner(owner: string) {

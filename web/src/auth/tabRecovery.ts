@@ -12,6 +12,7 @@ import { clearDeletionNoticeRecovery } from '../state/deletionNotice';
 import {
   clearPersistedOnOwnerChange,
   clearPersistedOnSignOut,
+  recoveryOwnerNoticeKey,
   retainPersistedOwner,
   tabStorage,
 } from '../state/persisted';
@@ -19,19 +20,20 @@ import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { tabRecoveryScope } from '../state/recoveryScope';
 import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 
-const noticeKey = 'cma:recovery-owner-notice';
 let verifiedOwner: string | undefined;
 
 export function retainVerifiedTabOwner(owner: string) {
   const memoryReplaced = verifiedOwner !== undefined && verifiedOwner !== owner;
   let replaced = memoryReplaced;
   let signedOutElsewhere = false;
+  let noticeVerified = false;
   try {
     const previous = tabRecoveryScope();
     if (previous) {
-      const notice = tabStorage().getItem(noticeKey);
+      const notice = tabStorage().getItem(recoveryOwnerNoticeKey);
       replaced ||= previous.owner !== null && previous.owner !== owner;
       signedOutElsewhere = notice !== null && notice !== JSON.stringify(previous.signOutNotice);
+      noticeVerified = notice === JSON.stringify(previous.signOutNotice);
     } else {
       replaced = true;
     }
@@ -46,7 +48,7 @@ export function retainVerifiedTabOwner(owner: string) {
   if (signedOutElsewhere || replaced) {
     clearMemoryRecovery();
     clearTransportRecovery();
-    clearPersistedOnOwnerChange();
+    clearPersistedOnOwnerChange(noticeVerified && !signedOutElsewhere);
     if (replaced && !signedOutElsewhere) clearFatherDraftLink();
   }
   retainAgentDraftOwner(owner);
@@ -57,7 +59,7 @@ export function retainVerifiedTabOwner(owner: string) {
   verifiedOwner = owner;
   try {
     const scope = tabRecoveryScope();
-    if (scope) tabStorage().setItem(noticeKey, JSON.stringify(scope.signOutNotice));
+    if (scope) tabStorage().setItem(recoveryOwnerNoticeKey, JSON.stringify(scope.signOutNotice));
   } catch {
     console.warn('Could not retain the verified tab recovery scope.');
   }

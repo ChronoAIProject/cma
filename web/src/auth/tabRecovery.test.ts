@@ -10,6 +10,7 @@ import {
   tabStorage,
 } from '../state/persisted';
 import { publishSignOutNotice } from '../state/authRecovery';
+import { readDraftRecoverySnapshot, replaceDraftRecovery } from '../state/publicJourney';
 import {
   handoffGeneration,
   stageVerifiedHandoff,
@@ -45,6 +46,50 @@ it('retires tab records and in-memory drafts on account replacement', () => {
   retainVerifiedTabOwner('other-owner');
   expect(records.map((key) => sessionStorage.getItem(key))).toEqual([null, null, null]);
   expect(documentDraft('fixture-owner', 'fixture-document')).toBeUndefined();
+});
+
+it('keeps an unresolved Start receipt available for the original account during refresh', () => {
+  retainVerifiedTabOwner('fixture-owner');
+  const receipt = replaceDraftRecovery(
+    'fixture-launch',
+    readDraftRecoverySnapshot('fixture-launch'),
+    {
+      owner: 'fixture-owner',
+      confirmedDigest: 'reviewed',
+      command: { key: 'fixture-command', body: { trust_confirmed_digest: 'reviewed' } },
+    },
+  );
+  retainVerifiedTabOwner('fixture-owner');
+  expect(readDraftRecoverySnapshot('fixture-launch')).toEqual(receipt);
+  retainVerifiedTabOwner('other-owner');
+  retainVerifiedTabOwner('fixture-owner');
+  expect(readDraftRecoverySnapshot('fixture-launch')).toEqual(receipt);
+  clearSignedOutTab();
+  expect(readDraftRecoverySnapshot('fixture-launch').recovery).toBeUndefined();
+});
+
+it('retires an unresolved Start receipt when the browser confirms sign-out elsewhere', () => {
+  retainVerifiedTabOwner('fixture-owner');
+  replaceDraftRecovery('fixture-launch', readDraftRecoverySnapshot('fixture-launch'), {
+    owner: 'fixture-owner',
+    command: { key: 'fixture-command', body: {} },
+  });
+  publishSignOutNotice();
+  retainVerifiedTabOwner('fixture-owner');
+  expect(readDraftRecoverySnapshot('fixture-launch').recovery).toBeUndefined();
+});
+
+it('reconciles a new sign-out notice after an interrupted refresh cleanup', () => {
+  retainVerifiedTabOwner('fixture-owner');
+  replaceDraftRecovery('fixture-launch', readDraftRecoverySnapshot('fixture-launch'), {
+    owner: 'fixture-owner',
+    command: { key: 'fixture-command', body: {} },
+  });
+  // A document replacement may leave the refresh cleanup marker behind.
+  sessionStorage.setItem('cma.auth.tab-cleanup', 'refresh-owner-change');
+  publishSignOutNotice();
+  retainVerifiedTabOwner('fixture-owner');
+  expect(readDraftRecoverySnapshot('fixture-launch').recovery).toBeUndefined();
 });
 
 it('cancels and clears report observations at either identity boundary', () => {
