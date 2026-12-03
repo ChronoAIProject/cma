@@ -2,6 +2,7 @@ use super::nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::MongoProfileStore;
+use layer2_core::profiles::store::WorkspaceProfileStore as _;
 use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
