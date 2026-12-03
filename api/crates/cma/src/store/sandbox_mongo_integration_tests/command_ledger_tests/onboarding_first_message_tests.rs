@@ -15,6 +15,8 @@ mod legacy;
 mod lifecycle;
 #[path = "onboarding_first_message_tests/owner_lifecycle_stop.rs"]
 mod owner_lifecycle_stop;
+#[path = "onboarding_first_message_tests/replacement_stream.rs"]
+mod replacement_stream;
 #[path = "onboarding_first_message_tests/retained_setup.rs"]
 mod retained_setup;
 use fixture::Fixture;
