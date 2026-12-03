@@ -6,6 +6,8 @@ mod erasure;
 mod feature_bundle;
 #[path = "feature_bundle_extension_tests.rs"]
 mod feature_bundle_extension;
+#[path = "feature_bundle_retirement_tests.rs"]
+mod feature_bundle_retirement;
 #[path = "machine_pool_tests.rs"]
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
