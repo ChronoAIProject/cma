@@ -277,18 +277,19 @@ async fn run<T: serde::de::DeserializeOwned>(command: &mut tokio::process::Comma
 }
 
 impl Fixture {
-    pub(in crate::startup::recovery) fn readiness_sample_command(
+    pub(in crate::startup::recovery) fn launch_readiness_sample(
         &self,
         bind: &str,
         inventory: &str,
         authority: &str,
-    ) -> tokio::process::Command {
+    ) -> tokio::process::Child {
         let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") else {
-            return self.command(bind, inventory, authority);
+            return self.launch(bind, inventory, authority);
         };
-        let mut command = self.configured_command(binary, bind, inventory, authority);
-        command.stderr(Stdio::inherit());
-        command
+        self.configured_command(binary, bind, inventory, authority)
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap()
     }
 }
 
