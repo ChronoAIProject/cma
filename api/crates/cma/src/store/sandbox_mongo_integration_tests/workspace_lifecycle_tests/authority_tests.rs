@@ -221,6 +221,17 @@ async fn seed_workspace(store: &MongoSandboxStore, parent: &Sandbox) {
         .unwrap();
 }
 
+async fn captured_workspace(store: &MongoSandboxStore) -> Workspace {
+    // Capture the aggregate and its numbered custody from the same read.
+    let row = Kind::Workspace.row(store).await;
+    let mut workspace = crate::store::workspaces::read_workspace(&row).unwrap();
+    let lease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    workspace.hydrate_operation_lease(Some(lease));
+    workspace
+}
+
 async fn peer(name: &str) -> MongoSandboxStore {
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await

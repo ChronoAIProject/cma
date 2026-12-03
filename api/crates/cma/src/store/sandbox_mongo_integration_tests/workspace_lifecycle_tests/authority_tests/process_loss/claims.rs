@@ -26,13 +26,7 @@ pub(super) async fn captured(store: &MongoSandboxStore, kind: Kind) -> CapturedC
             }
         }
         Kind::Workspace => CapturedClaim {
-            work: ClaimedWork::Workspace(Box::new(
-                store
-                    .get_workspace(&WorkspaceId(kind.id().into()))
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            )),
+            work: ClaimedWork::Workspace(Box::new(captured_workspace(store).await)),
             operation: None,
         },
     }
