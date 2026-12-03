@@ -354,6 +354,38 @@ impl MongoRuntimeRouting {
         .await
         .map_err(route_io)
     }
+
+    async fn allocation_choice(
+        &self,
+        source: &Document,
+        generation: u64,
+        default: Backend,
+    ) -> layer3_adapter::Result<Backend> {
+        let current = super::sandboxes::read_sandbox(source).map_err(|_| {
+            AdapterError::Unavailable("retained runtime authority is unreadable".into())
+        })?;
+        let high_water = current.lifecycle.runtime_generation_high_water.max(1);
+        let mut backend = current.runtime.as_ref().and_then(|runtime| {
+            (runtime.provision_generation.unwrap_or(high_water) == generation)
+                .then(|| Backend::from_runtime_id(&runtime.runtime_id))
+        });
+        if backend.is_none() && generation < high_water {
+            return Err(AdapterError::Rejected(
+                "runtime generation has been superseded".into(),
+            ));
+        }
+        if backend.is_none()
+            && self.legacy_backfill_pending
+            && generation == high_water
+            && !self
+                .initialized()
+                .await
+                .map_err(AdapterError::Unavailable)?
+        {
+            backend = Some(Backend::Opensandbox);
+        }
+        Ok(backend.unwrap_or(default))
+    }
 }
 #[async_trait::async_trait]
 impl RuntimeRoutingStore for MongoRuntimeRouting {
@@ -364,6 +396,27 @@ impl RuntimeRoutingStore for MongoRuntimeRouting {
             ));
         }
         Ok(())
+    }
+
+    async fn preview(
+        &self,
+        sandbox: &str,
+        generation: u64,
+        default_new: bool,
+    ) -> layer3_adapter::Result<Option<bool>> {
+        let key = RouteKey::new(&self.deployment, sandbox, generation)?;
+        if let Some(backend) = self.recorded(&key).await? {
+            return Ok(Some(backend.is_agent_sandbox()));
+        }
+        let Some(source) = self.read_source(sandbox).await? else {
+            return Ok(None);
+        };
+        let default = Backend::from_allocation_choice(default_new);
+        Ok(Some(
+            self.allocation_choice(&source, generation, default)
+                .await?
+                .is_agent_sandbox(),
+        ))
     }
 
     async fn select(
@@ -381,33 +434,8 @@ impl RuntimeRoutingStore for MongoRuntimeRouting {
             let Some(source) = self.read_source(sandbox).await? else {
                 return self.persist(&key, default).await;
             };
-            let current = super::sandboxes::read_sandbox(&source).map_err(|_| {
-                AdapterError::Unavailable("retained runtime authority is unreadable".into())
-            })?;
-            let high_water = current.lifecycle.runtime_generation_high_water.max(1);
-            let mut backend = current.runtime.as_ref().and_then(|runtime| {
-                (runtime.provision_generation.unwrap_or(high_water) == generation)
-                    .then(|| Backend::from_runtime_id(&runtime.runtime_id))
-            });
-            if backend.is_none() && generation < high_water {
-                return Err(AdapterError::Rejected(
-                    "runtime generation has been superseded".into(),
-                ));
-            }
-            if backend.is_none()
-                && self.legacy_backfill_pending
-                && generation == high_water
-                && !self
-                    .initialized()
-                    .await
-                    .map_err(AdapterError::Unavailable)?
-            {
-                backend = Some(Backend::Opensandbox);
-            }
-            if let Some(selected) = self
-                .persist_fenced(&key, backend.unwrap_or(default), &source)
-                .await?
-            {
+            let backend = self.allocation_choice(&source, generation, default).await?;
+            if let Some(selected) = self.persist_fenced(&key, backend, &source).await? {
                 return Ok(selected);
             }
         }

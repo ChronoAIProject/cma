@@ -14,7 +14,10 @@ use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{HomeVolumeAttachment, RuntimeProvisionRequest};
 use serde_json::json;
 
-use super::super::native_suspension_tests::{api::Api, runtime_image};
+use super::super::native_suspension_tests::{
+    api::{Api, ApiState},
+    runtime_image,
+};
 use super::super::runtime_attachment_tests::fenced_rollback::routing;
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
@@ -113,7 +116,13 @@ impl Provider {
         );
         state.before_delete = Some(Box::new(|| Box::pin(async {})));
         drop(state);
-        let transport = Arc::new(Transport::default());
+        let transport = Arc::new(Transport {
+            bootstrap: AtomicUsize::new(0),
+            credentials: AtomicUsize::new(0),
+            retires: AtomicUsize::new(0),
+            original: handle.clone(),
+            provider: api.state.clone(),
+        });
         let adapter = Arc::new(
             CodexAdapter::with_backend(
                 AgentSandboxBackend::new(client.clone(), transport.clone()),
@@ -217,6 +226,7 @@ impl Provider {
     }
 
     pub(super) fn assert_surviving_pod_and_one_delete(&self) {
+        assert_eq!(self.transport.retires.load(Ordering::Relaxed), 0);
         assert!(self.api.state.lock().unwrap().rows.contains_key(POD));
         self.assert_controller_absent_and_one_delete();
     }
@@ -226,6 +236,7 @@ impl Provider {
     }
 
     pub(super) fn assert_absent_and_one_delete(&self) {
+        assert_eq!(self.transport.retires.load(Ordering::Relaxed), 1);
         assert!(!self.api.state.lock().unwrap().rows.contains_key(POD));
         self.assert_controller_absent_and_one_delete();
     }
@@ -244,10 +255,12 @@ impl Provider {
     }
 }
 
-#[derive(Default)]
 struct Transport {
     bootstrap: AtomicUsize,
     credentials: AtomicUsize,
+    retires: AtomicUsize,
+    original: RuntimeHandle,
+    provider: Arc<Mutex<ApiState>>,
 }
 
 #[async_trait::async_trait]
@@ -278,8 +291,16 @@ impl HostedControlTransport for Transport {
         panic!("expiry rollback must not issue a runtime mutation");
     }
 
-    async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        panic!("expiry rollback must use the original provider allocation");
+    async fn retire(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        assert_eq!(handle, &self.original);
+        let provider = self.provider.lock().unwrap();
+        assert!(!provider.rows.contains_key(POD));
+        assert!(provider
+            .rows
+            .keys()
+            .all(|path| !path.starts_with(SANDBOXES)));
+        self.retires.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 }
 

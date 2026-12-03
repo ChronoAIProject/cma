@@ -25,6 +25,7 @@ impl SandboxWorker {
         if parent.runtime.is_some() {
             return Ok(());
         }
+        require_sandbox_provider_placement(ctx)?;
         let use_journal = store
             .has_journaled_cold_allocation(ctx)
             .await

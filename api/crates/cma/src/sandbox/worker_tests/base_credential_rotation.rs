@@ -137,6 +137,34 @@ async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
     let (database, store) = open_numbered_create_fixture().await;
     let ctx = admit_numbered_create(&store, harness.create().await).await;
     let id = ctx.sandbox_id.clone();
+    use layer3_adapter::hosted::RuntimeRoutingStore as _;
+    let routing = crate::store::runtime_routing::MongoRuntimeRouting::open(&database, "test", true)
+        .await
+        .unwrap();
+    let route_rows = database.collection::<mongodb::bson::Document>("runtime_backend_routes");
+    let sandbox_rows = database.collection::<mongodb::bson::Document>("sandboxes");
+    let filter = doc! { "_id": id.as_str() };
+    let before = sandbox_rows
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let route_count = route_rows.count_documents(doc! {}).await.unwrap();
+    assert_eq!(
+        routing
+            .preview(id.as_str(), ctx.runtime_generation, true)
+            .await
+            .unwrap(),
+        Some(true),
+    );
+    assert_eq!(
+        route_rows.count_documents(doc! {}).await.unwrap(),
+        route_count
+    );
+    assert_eq!(
+        sandbox_rows.find_one(filter).await.unwrap().unwrap(),
+        before
+    );
     let at = layer2_core::now_rfc3339();
     assert_eq!(
         store
