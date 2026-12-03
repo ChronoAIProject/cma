@@ -29,7 +29,7 @@ jobs:
           python3 -B .github/scripts/effective_config_reads_tests.py
           python3 -B .github/scripts/effective_config_reads.py
       -
-        name: "Validate the switch registry"
+        name: "Fetch the switch registry base"
         env:
           SWITCH_REGISTRY_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
         run: |
@@ -38,6 +38,11 @@ jobs:
             ! git cat-file -e "${SWITCH_REGISTRY_BASE}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$SWITCH_REGISTRY_BASE"
           fi
+      -
+        name: "Validate the switch registry"
+        env:
+          SWITCH_REGISTRY_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        run: |
           python3 -m pip install --disable-pip-version-check -r .github/scripts/switch_registry/requirements.txt
           python3 -B -m unittest discover -s .github/scripts -p 'switch_registry_tests.py'
           python3 -B .github/scripts/switch_registry_scan.py --base "$SWITCH_REGISTRY_BASE"
