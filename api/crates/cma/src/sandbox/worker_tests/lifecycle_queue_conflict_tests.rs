@@ -316,7 +316,10 @@ async fn revive_publication_conflict_never_releases_a_replacement_workers_lease(
 }
 
 pub(super) async fn verify_c1b_paused_update_replay() {
+    use super::harness::Harness;
     use super::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::SandboxReconciler;
     use crate::store::MongoOperationStore;
     use crate::store::MongoSandboxStore;
     use axum::{
@@ -328,6 +331,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
         FixedSandboxCredentialPrerequisite, HierarchyReadService, SandboxRuntimeUpdateService,
         WorkspaceService,
     };
+    use mongodb::bson::{doc, Document};
     use serde_json::{json, Value};
     use tower::ServiceExt as _;
 
@@ -336,6 +340,22 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     let name = format!("b3_c1b_pinned_{}", uuid::Uuid::new_v4().simple());
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let paused = store.seed_retained_paused_sandbox("sbx_c1b_update").await;
+    assert!(paused.runtime_update_request().is_none());
+    let shard = layer2_core::sandbox_shard_id(paused.id.as_str());
+    let placed = client
+        .database(&name)
+        .collection::<Document>("sandboxes")
+        .update_one(
+            doc! {"_id": paused.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(shard)}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(placed.matched_count, 1);
+    let routing = DispatchRouting::fixture();
+    store
+        .install_sandbox_admission_routing(routing.clone())
+        .unwrap();
     let original = paused.retained_runtime_binding().unwrap();
     let target = format!("ghcr.io/fixture/runtime@sha256:{}", "b".repeat(64));
     let newer = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
@@ -386,7 +406,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     assert_eq!(first.status(), StatusCode::ACCEPTED);
     let first = to_bytes(first.into_body(), 64 * 1024).await.unwrap();
     let view: Value = serde_json::from_slice(&first).unwrap();
-    assert_eq!(view["status"], "reviving");
+    assert_eq!(view["status"], "paused");
     assert_eq!(view["runtime_update"]["state"], "queued");
     assert_eq!(
         view["runtime_update"]["current_version"],
@@ -394,8 +414,29 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     );
     assert_eq!(view["runtime_update"]["target_version"], target);
 
+    let queued = store.get_sandbox(&paused.id).await.unwrap().unwrap();
+    assert_eq!(queued.status, SandboxStatus::Paused);
+    let request = queued.runtime_update_request().unwrap();
+    assert_eq!(request.target_version, target);
+    assert!(request.started_at.is_none());
+    assert!(queued.in_flight_operation().is_none());
+
+    // Scoped maintenance admits Op 7 from the durable request returned by POST.
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let reconciler = SandboxReconciler::new(
+        store.clone(),
+        harness.adapter,
+        Arc::new(harness.policy),
+        "test".into(),
+    )
+    .with_dispatch_routing(routing.clone(), store.clone(), false);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !reconciler.run_due(SystemTime::now()).await.unwrap() {}
+    })
+    .await
+    .expect("scoped reconciliation must finish admitting the update");
+
     let admitted = store.get_sandbox(&paused.id).await.unwrap().unwrap();
-    let shard = layer2_core::sandbox_shard_id(paused.id.as_str());
     let operation = store
         .read_admitted_sandbox_operation(&paused.id, shard)
         .await
@@ -407,7 +448,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     );
     assert_eq!(admitted.status, SandboxStatus::Reviving);
     assert_eq!(admitted.pending_followup_update(), Some(target.as_str()));
-    assert!(admitted.runtime_update_request().is_none());
+    assert_eq!(admitted.runtime_update_request(), Some(request));
     assert_eq!(admitted.retained_runtime_binding(), Some(original));
     assert_eq!(admitted.lifecycle.home, paused.lifecycle.home);
     assert_eq!(admitted.profile, paused.profile);
@@ -418,6 +459,9 @@ pub(super) async fn verify_c1b_paused_update_replay() {
             .await
             .unwrap(),
     );
+    restarted_store
+        .install_sandbox_admission_routing(routing)
+        .unwrap();
     let operations = MongoOperationStore::open_for_test(&restarted_client, &name)
         .await
         .unwrap();
@@ -451,6 +495,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     assert_eq!(observed.status(), StatusCode::OK);
     let observed: Value =
         serde_json::from_slice(&to_bytes(observed.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(observed["status"], "reviving");
     assert_eq!(
         observed["runtime_update"]["current_version"],
         original.runtime_version
