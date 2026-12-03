@@ -337,6 +337,55 @@ test('LOCAL pending owner report resolves and empty selections are explicit', as
   expect(boundary.writes).toEqual([]);
 });
 
+test('LOCAL Usage restores focus between consecutive Escape presses', async ({ page, baseURL }) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  metrics.measuredVisible = measured;
+  await metrics.session(page, ['use_own_sandboxes']);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+  await page.goto('/agent-manager');
+
+  const account = page.getByRole('button', { name: /Account menu for/ });
+  await account.press('Enter');
+  await page.getByRole('menuitem', { name: 'Usage', exact: true }).press('Enter');
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const range = usage.getByRole('button', { name: 'Usage time range' });
+  await range.press('Enter');
+  const list = page.getByRole('listbox', { name: 'Usage time range' });
+  await expect(list).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.locator(':focus')).toBeVisible();
+
+  const trigger = await range.elementHandle();
+  const dismissal = await list.evaluateHandle(
+    (options, button) => ({
+      // Record focus when the list leaves the DOM, before a later frame can restore it.
+      restored: new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (options.isConnected) return;
+          observer.disconnect();
+          resolve(document.activeElement === button);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      }),
+    }),
+    trigger,
+  );
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  expect(await dismissal.evaluate(({ restored }) => restored)).toBe(true);
+  await expect(usage).toBeHidden();
+  await expect(account).toBeFocused();
+  expect(metrics.creates).toHaveLength(1);
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 test('LOCAL mobile Usage returns focus to the retained account trigger', async ({
   page,
   baseURL,
