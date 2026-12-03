@@ -164,6 +164,11 @@ jobs:
             && { echo "::error::the resource execution wire contract must be independent of services and transport"; fail=1; }
           exit $fail
       -
+        name: "CMAEG internal crate DAG rule"
+        run: |
+          python3 -B .github/scripts/check_cmaeg_dag_tests.py
+          python3 -B .github/scripts/check_cmaeg_dag.py
+      -
         name: "Layer 2 is protocol- and kernel-agnostic"
         run: |
           hits=$(grep -rniE 'agui|\ba2a\b|\bmcp\b|codex|claude[_-]?code' api/crates/layer2-core/src || true)
