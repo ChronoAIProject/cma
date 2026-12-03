@@ -37,7 +37,9 @@ export function PageStatus({
             </Button>
           }
         >
-          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
+          <AsyncStatus as="span" live="assertive">
+            <span key={errorRevision}>{error}</span>
+          </AsyncStatus>
         </Alert>
       ) : null}
     </>

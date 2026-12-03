@@ -48,16 +48,15 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => rejectRead(new Error('Channel read failed')));
   expect(sidebar.getByText('Channel read failed')).toBeVisible();
-  await waitFor(() => {
-    const region = document.querySelector<HTMLElement>(
-      '[data-live-announcer] [aria-live="assertive"]',
-    );
-    expect(region).toHaveTextContent('Channel read failed');
-  });
+  expect(sidebar.getByRole('alert')).toHaveTextContent('Channel read failed');
   expect(refresh).toHaveFocus();
   await actor.keyboard('{Enter}');
   expect(await sidebar.findByText('No channels yet.')).toBeVisible();
   expect(sidebar.queryByText('Channel read failed')).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    document.querySelector('[data-live-announcer] [aria-live="assertive"]')?.textContent ?? '',
+  ).not.toContain('Channel read failed');
   expect(refresh).toHaveFocus();
   expect(read).toHaveBeenCalledTimes(3);
 });
@@ -91,18 +90,28 @@ it.each([
     );
     render(<EventGateway session={session} denied={vi.fn()} />);
     const announcement = () => {
-      const region = document.querySelector<HTMLElement>(
-        `[data-live-announcer] [aria-live="${mode}"]`,
-      );
+      const region =
+        mode === 'assertive'
+          ? screen.getByRole('alert')
+          : document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="polite"]');
       if (!region) throw new Error('Missing shared announcement channel');
       return within(region).getAllByText(result, { exact: true });
     };
     await waitFor(() => expect(announcement()).toHaveLength(1));
+    const first = announcement()[0];
     fireEvent.click(screen.getByRole('button', { name: 'Refresh channels' }));
     expect(announcement()).toHaveLength(1);
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => settleRefresh(response()));
-    await waitFor(() => expect(announcement()).toHaveLength(2));
+    await waitFor(() => {
+      const current = announcement();
+      if (mode === 'assertive') {
+        expect(current).toHaveLength(1);
+        expect(current[0]).not.toBe(first);
+      } else {
+        expect(current).toHaveLength(2);
+      }
+    });
   },
 );
 
