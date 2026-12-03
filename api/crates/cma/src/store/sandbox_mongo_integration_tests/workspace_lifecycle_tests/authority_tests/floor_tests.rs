@@ -1,14 +1,5 @@
 use super::*;
 
-async fn seed_ordinary_sandbox(store: &MongoSandboxStore) -> Sandbox {
-    let parent = sandbox(Kind::Sandbox.id());
-    store.create_sandbox(parent.clone()).await.unwrap();
-    // Retained unclaimed ordinary work uses the queue hint. Newly admitted
-    // numbered Sandbox operations have their own discovery and custody.
-    Kind::Sandbox.set(store, doc! {"work_pending": true}).await;
-    parent
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_refuses_missing_downgraded_or_malformed_retained_floor() {
@@ -17,15 +8,9 @@ async fn startup_refuses_missing_downgraded_or_malformed_retained_floor() {
         .await
         .unwrap()
         .with_renewable_work(true);
-    let parent = seed_ordinary_sandbox(&store).await;
-    seed_workspace(&store, &parent).await;
-    store
-        .claim_sandbox_work(
-            &SandboxId(Kind::Sandbox.id().into()),
-            "protected",
-            at(0),
-            at(15),
-        )
+    seed(&store).await;
+    Kind::Sandbox
+        .claim(&store, "protected", at(0), at(15))
         .await
         .unwrap()
         .unwrap();
@@ -175,24 +160,12 @@ async fn aggregate_replacement_cannot_remove_a_retained_work_floor() {
         .await
         .unwrap()
         .with_renewable_work(true);
-    let parent = seed_ordinary_sandbox(&store).await;
-    seed_workspace(&store, &parent).await;
+    seed(&store).await;
     for kind in [Kind::Sandbox, Kind::Workspace] {
-        match kind {
-            Kind::Sandbox => {
-                store
-                    .claim_sandbox_work(&SandboxId(kind.id().into()), "original", at(0), at(15))
-                    .await
-                    .unwrap()
-                    .unwrap();
-            }
-            Kind::Workspace => {
-                kind.claim(&store, "original", at(0), at(15))
-                    .await
-                    .unwrap()
-                    .unwrap();
-            }
-        }
+        kind.claim(&store, "original", at(0), at(15))
+            .await
+            .unwrap()
+            .unwrap();
         match kind {
             Kind::Sandbox => {
                 let mut row = store
