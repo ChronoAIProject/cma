@@ -1,7 +1,7 @@
 use super::*;
 use crate::outbox::authority::StoredHomeAuthority;
 use crate::outbox::home::{tests::settle_claimed_home, HomeRelease};
-use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::sandbox::credential::SandboxCredentialCustody;
 use crate::sandbox::worker_tests::native_suspension_tests::{runtime_image, FencedNativeFixture};
 use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
 use layer2_core::{sandbox_shard_id, OutboxStatus};
@@ -11,6 +11,17 @@ use layer3_adapter::HomeVolumeMode;
 pub(super) async fn exercise_native_home_replay() {
     let fixture = FencedNativeFixture::new().await;
     let created = fixture.create().await;
+    let custody = fixture.credential_custody();
+    let original_material = custody.get(&created.id, 1).await.unwrap().unwrap();
+    assert!(!created.credential.delivered);
+    assert!(custody.issuance(&created).await.unwrap().is_none());
+    assert_eq!(
+        fixture
+            .backend()
+            .credential_delivery_attempts
+            .load(Ordering::SeqCst),
+        0
+    );
     let local = Homes::for_cluster(fixture.harness(), "local");
     let remote = fixture.backend().pools.as_ref().unwrap().clone();
     let routes = Arc::new(Routes::default());
@@ -79,6 +90,25 @@ pub(super) async fn exercise_native_home_replay() {
     );
     assert_eq!(local.prepare_calls.load(Ordering::SeqCst), 0);
     assert!(interrupted.runtime.is_none());
+    assert_eq!(interrupted.credential, created.credential);
+    let retained_material = custody.list(&created.id).await.unwrap();
+    let [material] = retained_material.as_slice() else {
+        panic!("only the admitted credential may remain in custody");
+    };
+    assert_eq!(material.source, original_material.source);
+    assert_eq!(material.sandbox_id, original_material.sandbox_id);
+    assert_eq!(material.owner, original_material.owner);
+    assert_eq!(material.authority, original_material.authority);
+    assert_eq!(material.value, original_material.value);
+    assert_eq!(material.github_route, original_material.github_route);
+    assert!(custody.issuance(&interrupted).await.unwrap().is_none());
+    assert_eq!(
+        fixture
+            .backend()
+            .credential_delivery_attempts
+            .load(Ordering::SeqCst),
+        0
+    );
     assert!(fixture.harness().actions.snapshot().is_empty());
     assert!(fixture
         .runtime_observations()
@@ -114,6 +144,14 @@ pub(super) async fn exercise_native_home_replay() {
     }
     let active = fixture.stored(&created.id).await;
     assert_eq!(active.status, SandboxStatus::Active);
+    assert!(active.credential.delivered);
+    assert!(
+        fixture
+            .backend()
+            .credential_delivery_attempts
+            .load(Ordering::SeqCst)
+            > 0
+    );
     let home = active.lifecycle.home.as_ref().unwrap();
     assert_eq!(home.request, reserved.request);
     assert_eq!(home.native_pool.as_ref().unwrap().request, native.request);
@@ -147,21 +185,20 @@ pub(super) async fn exercise_native_home_replay() {
     );
     assert_eq!(fixture.backend().inventory().await.unwrap().len(), 1);
 
+    let service = SandboxService::new(
+        fixture.store.clone(),
+        Arc::new(InMemoryProfileStore::default()),
+        fixture.policy(),
+        Arc::new(layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready),
+    );
+    let owner = caller(active.owner.as_str(), [Capability::DeleteOwnSandbox]);
+    let retiring = service.delete(&owner, &active.id).await.unwrap();
+    assert_eq!(retiring.status, SandboxStatus::Retiring);
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
     let now = mongodb::bson::DateTime::now().timestamp_millis();
-    let RetirementOutcome::Sealed(_) = fixture
-        .store
-        .seal_retirement(&RetireRequest {
-            sandbox_id: &active.id,
-            owner: &active.owner,
-            op_id: "fixture-home-replay-retire",
-            member: "fixture-member",
-            now_ms: now,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("numbered Retire must seal the original Home");
-    };
     let writer = fixture.store.outbox_debts();
     let debts = writer
         .due_in(&[sandbox_shard_id(active.id.as_str())], now, 10)

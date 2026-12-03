@@ -65,6 +65,8 @@ impl NativeBackend {
 
 impl NativeBackend {
     pub(super) fn credential_delivery_fault(&self) -> layer3_adapter::Result<()> {
+        self.credential_delivery_attempts
+            .fetch_add(1, Ordering::SeqCst);
         if self.fail_credential_transiently.load(Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(
                 "fixture credential delivery unavailable".into(),

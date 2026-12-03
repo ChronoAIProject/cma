@@ -51,6 +51,7 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub hold_delete: Arc<AtomicBool>,
     pub reject_credential: Arc<AtomicBool>,
     pub fail_credential_transiently: Arc<AtomicBool>,
+    pub credential_delivery_attempts: Arc<AtomicUsize>,
     pub recovery_plan: Arc<Mutex<serde_json::Value>>,
     pub recovery_code: Arc<Mutex<Option<&'static str>>>,
     pub recovery_response: Arc<Mutex<Option<Vec<u8>>>>,
