@@ -55,7 +55,7 @@ def check_component_cache_writers(documents)
     step = images.find { |s| s.fetch('uses', '').start_with?(action + '@') }
     require_check(step&.dig('with', option) == writer, "#{action} may save a PR cache")
   end
-  web_jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_BROWSER_AND_CHECK_JOBS).map { |job| job.fetch('steps') }
+  web_jobs = web_step_jobs(documents).values.map { |job| job.fetch('steps') }
   require_check(web_jobs.all? { |steps|
     web_nodes = steps.select(&node_setup)
     web_nodes.size == 1 && web_nodes.first.dig('with', 'package-manager-cache') == false &&
@@ -88,7 +88,15 @@ WEB_SETUP = 5
 WEB_PRODUCERS = ['Production build', 'Install pinned local browser'].freeze
 
 WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
-WEB_JOBS = (WEB_BROWSER_AND_CHECK_JOBS + ['web-screenshots']).freeze
+WEB_UNIT_JOBS = %w[web-units web-critical-coverage].freeze
+WEB_JOBS = (%w[web] + WEB_UNIT_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + ['web-screenshots']).freeze
+
+def web_step_jobs(documents)
+  jobs = documents.fetch('ci-web').fetch('jobs').slice(*(WEB_BROWSER_AND_CHECK_JOBS + WEB_UNIT_JOBS))
+  journeys = documents.fetch('ci-web-journeys').fetch('jobs')
+  require_check(journeys.keys == ['web-journeys'], 'Web journeys must run one named job')
+  jobs.merge(journeys)
+end
 
 # CI / Web sees only the reusable workflow's aggregate result. The always()
 # web-result job must need exactly the named Web jobs and require success.
@@ -100,16 +108,28 @@ def check_web_result(documents)
     'uses' => './.github/workflows/ci-web-screenshots.yml',
     'with' => {'compare-only' => true}
   }, 'the Web gate must run the screenshot comparison as a dedicated job')
+  require_check(all['web-journeys'] == {
+    'name' => 'Web browser: harness and journeys',
+    'uses' => './.github/workflows/ci-web-journeys.yml'
+  }, 'the Web gate must run the full Web journeys workflow')
   check_web_screenshot_workflow(documents.fetch('ci-web-screenshots'))
   result = all.fetch('web-result')
   require_check(result['if'] == 'always()' && result['needs'] == WEB_JOBS &&
     result['timeout-minutes'] == 5 && result['runs-on'] == 'ubuntu-latest', 'web-result must always run and need every Web job')
+  downloads = {
+    'name' => 'Download Web unit and coverage reports',
+    'timeout-minutes' => 2,
+    'env' => {'GH_TOKEN' => '${{ github.token }}'},
+    'run' => 'gh run download "$GITHUB_RUN_ID" --pattern "web-unit-report-$GITHUB_RUN_ATTEMPT-*" --dir "$RUNNER_TEMP/web-unit-reports"'
+  }
   gate = {
     'name' => 'Require every Web job to succeed',
-    'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
+    'if' => 'always()',
+    'env' => {'NEEDS' => '${{ toJSON(needs) }}', 'WEB_UNIT_REPORTS' => '${{ runner.temp }}/web-unit-reports',
+      'WEB_UNIT_ATTEMPT' => '${{ github.run_attempt }}'},
     'run' => 'python3 -B .github/scripts/ci_tracks/web_result.py'
   }
-  require_check(result.fetch('steps') == [all.fetch('web').fetch('steps').first, gate] &&
+  require_check(result.fetch('steps') == [all.fetch('web').fetch('steps').first, downloads, gate] &&
     !result.key?('continue-on-error'), 'web-result must check every named job result')
   listed = File.read(File.join(__dir__, 'ci_tracks', 'web_result.py'))[/^JOBS = \((.*?)\)$/, 1].to_s.scan(/"([^"]+)"/).flatten
   require_check(listed == WEB_JOBS, 'web_result.py must list the named Web jobs')
@@ -132,23 +152,51 @@ def check_web_screenshot_workflow(workflow)
 end
 
 def check_web_jobs(documents)
-  jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_BROWSER_AND_CHECK_JOBS)
+  job_map = web_step_jobs(documents)
+  jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_UNIT_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
   require_check(jobs.all? { |job|
     job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == 'ubuntu-latest' &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
-      (job.keys - %w[name runs-on defaults steps timeout-minutes]).empty?
+      (job.keys - %w[name runs-on defaults steps timeout-minutes strategy]).empty?
   }, 'Web job setup, runner, directory or bound differs')
   names = jobs.flat_map { |job| job.fetch('steps').drop(WEB_SETUP).map { |s| s['name'] } }
   owned = names - WEB_PRODUCERS
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
-  browser_jobs = jobs.drop(1)
+  check_web_units(job_map)
+  browser_jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS.drop(1))
+  other_jobs = job_map.values_at('web', *WEB_UNIT_JOBS)
   WEB_PRODUCERS.each do |producer|
     copies = browser_jobs.map { |job| job.fetch('steps').select { |s| s['name'] == producer } }
-    require_check(jobs.first.fetch('steps').none? { |s| s['name'] == producer } &&
+    require_check(other_jobs.all? { |job| job.fetch('steps').none? { |s| s['name'] == producer } } &&
       copies.all? { |found| found.size == 1 } && copies.flatten(1).uniq.size == 1,
       "#{producer} must be identical in each browser job")
+  end
+end
+
+def check_web_units(jobs)
+  require_check(jobs['web-units']['strategy'] == {
+    'fail-fast' => false, 'max-parallel' => 4, 'matrix' => {'shard' => [1, 2, 3, 4]}
+  } && jobs.reject { |name, _| name == 'web-units' }.values.none? { |job| job.key?('strategy') },
+    'Web units must run all four native shards independently')
+  steps = {
+    'web-units' => ['Run complete Web unit shard', 'node scripts/ci-unit.mjs shard "$SHARD"',
+      {'SHARD' => '${{ matrix.shard }}'}, 'Upload Web unit shard report', 'shard-${{ matrix.shard }}'],
+    'web-critical-coverage' => ['Measure critical Web coverage', 'node scripts/ci-unit.mjs coverage',
+      nil, 'Upload critical Web coverage report', 'coverage']
+  }
+  steps.each do |job, (name, command, env, upload_name, suffix)|
+    run = {'name' => name, 'run' => command}
+    run['env'] = env if env
+    upload = {
+      'name' => upload_name, 'if' => '!cancelled()',
+      'uses' => 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+      'with' => {'name' => "web-unit-report-${{ github.run_attempt }}-#{suffix}",
+        'path' => '${{ runner.temp }}/web-unit-report/', 'if-no-files-found' => 'error', 'retention-days' => 7}
+    }
+    require_check(jobs.fetch(job).fetch('steps').drop(WEB_SETUP) == [run, upload],
+      "#{job} must run its tests and upload the required report")
   end
 end
 
@@ -173,6 +221,12 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['run'] = 'true' },
   ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['if'] = 'false' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].reject! { |s| s['name'] == 'Install pinned local browser' } },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Tests and critical Agent browser coverage' }.dup },
+  ->(d) { d['ci-web']['jobs']['web-units']['strategy']['matrix']['shard'].pop },
+  ->(d) { d['ci-web']['jobs']['web-units']['strategy']['fail-fast'] = true },
+  ->(d) { d['ci-web']['jobs']['web-units']['steps'].pop },
+  ->(d) { d['ci-web']['jobs']['web-critical-coverage']['steps'][-2]['continue-on-error'] = true },
+  ->(d) { d['ci-web']['jobs'].delete('web-critical-coverage'); d['ci-web']['jobs']['web-result']['needs'].delete('web-critical-coverage') },
+  ->(d) { d['ci-web']['jobs']['web-result']['steps'].delete_at(1) },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web']['jobs']['web-units']['steps'][-2].dup },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Production build' }['env'].delete('CHRONO_BUILD_ARTIFACT') },
 ].freeze

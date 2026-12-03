@@ -30,6 +30,7 @@ RESPONSES_REPLAY_INPUTS = frozenset({
 })
 WEB_SCREENSHOT_WORKFLOWS = frozenset({
     ".github/workflows/ci-web.yml",
+    ".github/workflows/ci-web-journeys.yml",
     ".github/workflows/ci-web-screenshots.yml",
 })
 PUBLIC_CONTRACT_FIXTURES = "api/crates/layer1-public/tests/fixtures/public-contract/"

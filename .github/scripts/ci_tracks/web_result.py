@@ -7,9 +7,12 @@ each one by name.
 
 import json
 import os
+from pathlib import Path
 import sys
 
-JOBS = ("web", "web-journeys", "web-lifecycle", "web-design", "web-conversation", "web-screenshots")
+from web_unit_reports import require_reports
+
+JOBS = ("web", "web-units", "web-critical-coverage", "web-journeys", "web-lifecycle", "web-design", "web-conversation", "web-screenshots")
 
 
 def check(needs):
@@ -30,7 +33,13 @@ def main():
     if error:
         print(f"::error title=Web track incomplete::{error}")
         return 1
-    print("PASS web result: all " + str(len(JOBS)) + " Web jobs succeeded")
+    try:
+        files = require_reports(Path(os.environ["WEB_UNIT_REPORTS"]),
+                                os.environ["WEB_UNIT_ATTEMPT"], os.environ["GITHUB_SHA"])
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        print(f"::error title=Web reports incomplete::{error}")
+        return 1
+    print(f"PASS web result: all {len(JOBS)} Web jobs succeeded with {files} discovered unit files")
     return 0
 
 
