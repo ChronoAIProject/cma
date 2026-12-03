@@ -12,6 +12,7 @@ mod effect_roots;
 pub mod effects;
 mod head_evidence;
 pub(crate) mod membership;
+mod operator_audit;
 mod operator_auth;
 mod operator_cli;
 mod operator_client;

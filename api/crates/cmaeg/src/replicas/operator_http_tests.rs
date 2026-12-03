@@ -34,10 +34,8 @@ async fn probe(
 }
 
 async fn send(router: &Router, peer: &str, token: Option<&str>, body: &[u8]) -> StatusCode {
-    let mut request = HttpRequest::post(PATH)
-        .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
-        .header("x-forwarded-for", "127.0.0.1")
-        .header("forwarded", "for=127.0.0.1");
+    let mut request =
+        HttpRequest::post(PATH).extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }

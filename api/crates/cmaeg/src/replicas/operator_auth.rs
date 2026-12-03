@@ -1,5 +1,10 @@
 //! Request-bound operator tickets for private peers. Replay state is process-local.
 use super::Error;
+use axum::{
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
 use cmaeg_core::seal::{open_connection, seal_connection, MasterKeyRing};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +18,26 @@ const PURPOSE: &str = "cmaeg_replica_operator_v2";
 const TTL: i64 = 25;
 const MAX_FORWARD_SKEW: i64 = 5;
 const MAX_NONCES: usize = 4096;
+
+pub(super) fn reject_forwarded(headers: &HeaderMap) -> Option<Response> {
+    [
+        "x-forwarded-for",
+        "forwarded",
+        "via",
+        "x-real-ip",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+    ]
+    .iter()
+    .any(|name| headers.contains_key(*name))
+    .then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"code":"forwarded_operator_request_forbidden"})),
+        )
+            .into_response()
+    })
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

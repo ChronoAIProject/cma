@@ -22,21 +22,23 @@ fn drain_auth_binds_loopback_deployment_port_and_bounded_time() {
     let (control, _) = setup();
     let token = ticket(&control.keys, 8090, "https://fixture.invalid", 1000).unwrap();
     let peer = "127.0.0.1:42000".parse().unwrap();
-    assert!(control.authorize(peer, &token, 1000));
-    assert!(control.authorize(peer, &token, 1024));
-    assert!(!control.authorize(peer, &token, 999));
-    assert!(!control.authorize(peer, &token, 1025));
-    assert!(!control.authorize("192.0.2.1:42000".parse().unwrap(), &token, 1000));
+    assert_eq!(control.authorize(peer, &token, 1000), Some(1));
+    assert_eq!(control.authorize(peer, &token, 1024), Some(1));
+    assert!(control.authorize(peer, &token, 999).is_none());
+    assert!(control.authorize(peer, &token, 1025).is_none());
+    assert!(control
+        .authorize("192.0.2.1:42000".parse().unwrap(), &token, 1000)
+        .is_none());
     for (port, origin) in [
         (8091, "https://fixture.invalid"),
         (8090, "https://other.invalid"),
     ] {
         let wrong = ticket(&control.keys, port, origin, 1000).unwrap();
-        assert!(!control.authorize(peer, &wrong, 1000));
+        assert!(control.authorize(peer, &wrong, 1000).is_none());
     }
     let (other, _) = setup();
-    assert!(!other.authorize(peer, &token, 1000));
-    assert!(!control.authorize(peer, "malformed", 1000));
+    assert!(other.authorize(peer, &token, 1000).is_none());
+    assert!(control.authorize(peer, "malformed", 1000).is_none());
 }
 
 #[tokio::test]
@@ -124,9 +126,8 @@ async fn v2_drain_binds_private_peer_body_path_and_nonce_before_readiness_change
     };
     let token = v2("https://fixture.invalid", PATH, b"", now);
     let send = |peer: &str, token: Option<String>, body: &'static str| {
-        let mut request = Request::post(PATH)
-            .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
-            .header("x-forwarded-for", "127.0.0.1");
+        let mut request =
+            Request::post(PATH).extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
         if let Some(token) = token {
             request = request.header("authorization", format!("Bearer {token}"));
         }
