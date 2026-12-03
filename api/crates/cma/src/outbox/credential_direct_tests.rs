@@ -6,7 +6,7 @@ use crate::dependency_test_support::{finish, Exchange, Peer};
 use axum::http::{header, Method};
 use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     Arc,
 };
 use tokio::task::JoinHandle;
@@ -468,4 +468,530 @@ async fn d2_receipt_settlement_never_deletes_or_lists_keys() {
     );
     assert_eq!(peer.count(), 1);
     assert_eq!(peer.count_route("GET", "/api/v1/api-keys"), 0);
+}
+
+fn direct_effects(
+    issuer: &Arc<KeyIssuer>,
+    settlement: CredentialSettlement,
+) -> super::super::worker::CredentialEffects {
+    super::super::worker::CredentialEffects {
+        issuer: issuer.clone(),
+        grants: Arc::new(Grants),
+        exact_keys: None,
+        settlement,
+        reauthorization_recovery: false,
+    }
+}
+
+struct TestClock {
+    now_ms: Arc<AtomicI64>,
+    reads: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl QuiescenceClock for TestClock {
+    async fn server_time_ms(&self) -> Result<i64, CredentialFailure> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self.now_ms.load(Ordering::SeqCst))
+    }
+}
+
+struct FailingClock;
+
+#[async_trait::async_trait]
+impl QuiescenceClock for FailingClock {
+    async fn server_time_ms(&self) -> Result<i64, CredentialFailure> {
+        Err(CredentialFailure::Retry(AttemptError::Unavailable))
+    }
+}
+
+fn deliver_direct(
+    issuer: &Arc<KeyIssuer>,
+    settlement: CredentialSettlement,
+    anchor_ms: Option<i64>,
+    authority: Option<SealedCredentialAuthority>,
+    targets: Vec<CredentialTarget>,
+    clock: Arc<AtomicI64>,
+    clock_reads: Arc<AtomicUsize>,
+) -> JoinHandle<Result<AttemptResult, CredentialFailure>> {
+    let effects = direct_effects(issuer, settlement);
+    let clock = TestClock {
+        now_ms: clock,
+        reads: clock_reads,
+    };
+    tokio::spawn(async move {
+        deliver_targets(
+            &effects,
+            DeliverContext {
+                owner_id: &SubjectId::new(OWNER),
+                mint_quiescence_anchor_ms: anchor_ms,
+                schedule: QuiescenceSchedule::default(),
+                authority: authority.as_ref(),
+                targets: &targets,
+                qualified: None,
+            },
+            |_| None,
+            &|| true,
+            &clock,
+        )
+        .await
+    })
+}
+
+fn linked_authority(
+    mint_target: CredentialTarget,
+    key_target: CredentialTarget,
+    mint_op_id: &str,
+    request_digest: &str,
+    generation: u64,
+    key_issuance: Option<crate::store::outbox_debts::SealedCredentialIssuance>,
+) -> SealedCredentialAuthority {
+    use crate::store::outbox_debts::{SealedCredentialIssuance, SealedCredentialTargetAuthority};
+    SealedCredentialAuthority {
+        owner_id: SubjectId::new(OWNER),
+        sandbox_id: layer2_core::SandboxId("fixture-sandbox".into()),
+        targets: vec![
+            SealedCredentialTargetAuthority {
+                target: mint_target,
+                issuance: Some(SealedCredentialIssuance {
+                    mint_op_id: mint_op_id.into(),
+                    request_digest: request_digest.into(),
+                    generation,
+                }),
+                connection_ref: None,
+                original_grant: None,
+            },
+            SealedCredentialTargetAuthority {
+                target: key_target,
+                issuance: key_issuance,
+                connection_ref: None,
+                original_grant: None,
+            },
+        ],
+    }
+}
+
+#[tokio::test]
+async fn direct_mint_empty_listing_before_quiescence_defers_instead_of_settling() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_000_000_i64;
+    let quiesce_at_ms = anchor_ms + DIRECT_MINT_QUIESCENCE_MS;
+    assert_eq!(DIRECT_MINT_QUIESCENCE_MS, 20_000);
+
+    for now_ms in [anchor_ms + 900, quiesce_at_ms - 1] {
+        let clock = Arc::new(AtomicI64::new(now_ms));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let task = deliver_direct(
+            &issuer,
+            CredentialSettlement::DirectRevocation,
+            Some(anchor_ms),
+            None,
+            vec![mint(&issuer, MINT)],
+            clock,
+            reads.clone(),
+        );
+        listing(peer.next().await, &[]);
+        listing(peer.next().await, &[]);
+        assert_eq!(
+            finish(task).await,
+            Ok(AttemptResult::DeferMintQuiescence {
+                next_attempt_at_ms: quiesce_at_ms,
+                anchor_ms: None,
+            })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+    assert_eq!(
+        peer.count_route("DELETE", &format!("/api/v1/api-keys/{KEY}")),
+        0
+    );
+}
+
+#[tokio::test]
+async fn direct_mint_clock_crossing_quiescence_during_empty_read_still_defers() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_050_000_i64;
+    let quiesce_at_ms = anchor_ms + DIRECT_MINT_QUIESCENCE_MS;
+    let clock = Arc::new(AtomicI64::new(quiesce_at_ms - 5));
+    let reads = Arc::new(AtomicUsize::new(0));
+
+    let task = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock.clone(),
+        reads.clone(),
+    );
+    // Advance clock past quiesce_at_ms WHILE the first inventory GET is in flight.
+    // Because server_time_ms is sampled BEFORE the read, empty inventory MUST still defer.
+    let first_get = peer.next().await;
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    clock.store(quiesce_at_ms + 500, Ordering::SeqCst);
+    listing(first_get, &[]);
+    listing(peer.next().await, &[]);
+    assert_eq!(
+        finish(task).await,
+        Ok(AttemptResult::DeferMintQuiescence {
+            next_attempt_at_ms: quiesce_at_ms,
+            anchor_ms: None,
+        })
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn direct_mint_late_key_appearing_before_quiescence_is_revoked_on_deferred_retry() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_100_000_i64;
+    let quiesce_at_ms = anchor_ms + DIRECT_MINT_QUIESCENCE_MS;
+    let clock = Arc::new(AtomicI64::new(anchor_ms + 900));
+    let reads = Arc::new(AtomicUsize::new(0));
+
+    // Attempt 1 at t+0.9s sees an empty inventory because the delayed POST has
+    // not committed on the provider yet; it defers cleanly to quiesce_at_ms.
+    let attempt1 = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock.clone(),
+        reads.clone(),
+    );
+    listing(peer.next().await, &[]);
+    listing(peer.next().await, &[]);
+    assert_eq!(
+        finish(attempt1).await,
+        Ok(AttemptResult::DeferMintQuiescence {
+            next_attempt_at_ms: quiesce_at_ms,
+            anchor_ms: None,
+        })
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    // The delayed POST commits at t+3.3s. On the deferred retry at quiesce_at_ms,
+    // the late key is discovered, revoked, confirmed absent, and settled.
+    clock.store(quiesce_at_ms, Ordering::SeqCst);
+    let issued = issued_name(MINT);
+    let attempt2 = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock,
+        reads.clone(),
+    );
+    listing(peer.next().await, &[(KEY, &issued)]);
+    let delete_req = peer.next().await;
+    delete_of(&delete_req, KEY);
+    delete_req.respond(204, "");
+    listing(peer.next().await, &[]);
+    let settled = finish(attempt2).await.unwrap();
+    assert!(matches!(settled, AttemptResult::Settled { .. }));
+    assert_eq!(
+        peer.count_route("DELETE", &format!("/api/v1/api-keys/{KEY}")),
+        1
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn direct_mint_empty_listing_after_quiescence_settles_cleanly() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_200_000_i64;
+    let quiesce_at_ms = anchor_ms + DIRECT_MINT_QUIESCENCE_MS;
+    let clock = Arc::new(AtomicI64::new(quiesce_at_ms));
+    let reads = Arc::new(AtomicUsize::new(0));
+
+    let task = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock,
+        reads.clone(),
+    );
+    listing(peer.next().await, &[]);
+    listing(peer.next().await, &[]);
+    let settled = finish(task).await.unwrap();
+    let AttemptResult::SettledWithLateMintWatch { watch, .. } = settled else {
+        panic!("expected post-quiescence empty direct mint settlement to hand off late_mint_watch, got {settled:?}");
+    };
+    assert_eq!(watch.targets.len(), 1);
+    assert_eq!(watch.targets[0].mint_op_id, MINT);
+    assert_eq!(
+        watch.targets[0].provider_identity,
+        issuer.provider_identity()
+    );
+    assert_eq!(watch.targets[0].request_digest, "a".repeat(64));
+    assert_eq!(
+        watch.initial_delay_ms,
+        crate::store::outbox_debts::LATE_MINT_WATCH_INITIAL_DELAY_MS
+    );
+    assert_eq!(
+        watch.horizon_ms,
+        crate::store::outbox_debts::LATE_MINT_WATCH_HORIZON_MS
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn direct_mint_non_empty_listing_before_quiescence_revokes_and_settles_immediately() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_300_000_i64;
+    let clock = Arc::new(AtomicI64::new(anchor_ms + 100));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let issued = issued_name(MINT);
+
+    let task = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock,
+        reads.clone(),
+    );
+    listing(peer.next().await, &[(KEY, &issued)]);
+    let delete_req = peer.next().await;
+    delete_of(&delete_req, KEY);
+    delete_req.respond(204, "");
+    listing(peer.next().await, &[]);
+    let settled = finish(task).await.unwrap();
+    assert!(matches!(settled, AttemptResult::Settled { .. }));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        peer.count_route("DELETE", &format!("/api/v1/api-keys/{KEY}")),
+        1
+    );
+}
+
+#[tokio::test]
+async fn direct_mint_unrelated_same_provider_key_revokes_key_immediately_without_bypassing_mint_quiescence(
+) {
+    use crate::store::outbox_debts::SealedCredentialIssuance;
+
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_400_000_i64;
+    let quiesce_at_ms = anchor_ms + DIRECT_MINT_QUIESCENCE_MS;
+    let mint_target = mint(&issuer, MINT);
+    let key_target = key(&issuer);
+
+    // Case 1: Same provider_identity with NO sealed authority linkage -> Key is
+    // revoked immediately, Mint still defers for full quiescence.
+    // Case 2: Sealed authority binds Key to an OLDER generation/operation -> Key
+    // is still revoked immediately, Mint STILL defers for full quiescence.
+    let older_gen_authority = linked_authority(
+        mint_target.clone(),
+        key_target.clone(),
+        MINT,
+        &"a".repeat(64),
+        2,
+        Some(SealedCredentialIssuance {
+            mint_op_id: "older-mint-gen1".into(),
+            request_digest: "b".repeat(64),
+            generation: 1,
+        }),
+    );
+
+    for (idx, authority) in [None, Some(older_gen_authority)].into_iter().enumerate() {
+        let clock = Arc::new(AtomicI64::new(anchor_ms + 100));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let task = deliver_direct(
+            &issuer,
+            CredentialSettlement::DirectRevocation,
+            Some(anchor_ms),
+            authority,
+            vec![mint_target.clone(), key_target.clone()],
+            clock,
+            reads.clone(),
+        );
+        // Mint runs first and observes empty listing (defers), then Key STILL runs immediately.
+        listing(peer.next().await, &[]);
+        listing(peer.next().await, &[]);
+        let delete_req = peer.next().await;
+        delete_of(&delete_req, KEY);
+        delete_req.respond(204, "");
+        listing(peer.next().await, &[]);
+        assert_eq!(
+            finish(task).await,
+            Ok(AttemptResult::DeferMintQuiescence {
+                next_attempt_at_ms: quiesce_at_ms,
+                anchor_ms: None,
+            })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            peer.count_route("DELETE", &format!("/api/v1/api-keys/{KEY}")),
+            idx + 1
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_mint_operation_linked_key_settles_with_zero_quiescence_delay() {
+    use crate::store::outbox_debts::SealedCredentialIssuance;
+
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let anchor_ms = 1_700_000_450_000_i64;
+    let clock = Arc::new(AtomicI64::new(anchor_ms + 100));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mint_target = mint(&issuer, MINT);
+    let key_target = key(&issuer);
+    let authority = linked_authority(
+        mint_target.clone(),
+        key_target.clone(),
+        MINT,
+        &"a".repeat(64),
+        1,
+        Some(SealedCredentialIssuance {
+            mint_op_id: MINT.into(),
+            request_digest: "a".repeat(64),
+            generation: 1,
+        }),
+    );
+
+    // Operation-specific durable linkage proves Key was issued by this exact Mint:
+    // settles immediately without 20s wait or clock reads.
+    let task = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        Some(authority),
+        vec![mint_target, key_target],
+        clock.clone(),
+        reads.clone(),
+    );
+    listing(peer.next().await, &[]);
+    listing(peer.next().await, &[]);
+    let delete_req = peer.next().await;
+    delete_of(&delete_req, KEY);
+    delete_req.respond(404, "");
+    listing(peer.next().await, &[]);
+    assert!(matches!(
+        finish(task).await.unwrap(),
+        AttemptResult::Settled { .. }
+    ));
+
+    // Key-only target also settles immediately with 0 clock reads.
+    let task = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(anchor_ms),
+        None,
+        vec![key(&issuer)],
+        clock,
+        reads.clone(),
+    );
+    let delete_req = peer.next().await;
+    delete_of(&delete_req, KEY);
+    delete_req.respond(404, "");
+    listing(peer.next().await, &[]);
+    assert!(matches!(
+        finish(task).await.unwrap(),
+        AttemptResult::Settled { .. }
+    ));
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn direct_mint_missing_anchor_defers_from_pre_read_and_persists_anchor() {
+    let mut peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let first_read_ms = 1_700_000_480_000_i64;
+    let quiesce_at_ms = first_read_ms + DIRECT_MINT_QUIESCENCE_MS;
+    let clock = Arc::new(AtomicI64::new(first_read_ms));
+    let reads = Arc::new(AtomicUsize::new(0));
+
+    // Legacy/migrated row without pending_activated_at_ms anchors conservatively
+    // to pre_read_ms and returns anchor_ms=Some(first_read_ms) to persist durably.
+    let attempt1 = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        None,
+        None,
+        vec![mint(&issuer, MINT)],
+        clock.clone(),
+        reads.clone(),
+    );
+    listing(peer.next().await, &[]);
+    listing(peer.next().await, &[]);
+    assert_eq!(
+        finish(attempt1).await,
+        Ok(AttemptResult::DeferMintQuiescence {
+            next_attempt_at_ms: quiesce_at_ms,
+            anchor_ms: Some(first_read_ms),
+        })
+    );
+
+    // Once persisted, the scheduled retry at quiesce_at_ms settles cleanly.
+    clock.store(quiesce_at_ms, Ordering::SeqCst);
+    let attempt2 = deliver_direct(
+        &issuer,
+        CredentialSettlement::DirectRevocation,
+        Some(first_read_ms),
+        None,
+        vec![mint(&issuer, MINT)],
+        clock,
+        reads,
+    );
+    listing(peer.next().await, &[]);
+    listing(peer.next().await, &[]);
+    assert!(matches!(
+        finish(attempt2).await.unwrap(),
+        AttemptResult::SettledWithLateMintWatch { .. }
+    ));
+}
+
+#[test]
+fn late_mint_patrol_backoff_schedule_is_bounded_15s_to_600s() {
+    use super::super::late_mint_patrol::patrol_backoff_ms;
+    assert_eq!(patrol_backoff_ms(0), 15_000);
+    assert_eq!(patrol_backoff_ms(1), 30_000);
+    assert_eq!(patrol_backoff_ms(2), 60_000);
+    assert_eq!(patrol_backoff_ms(3), 120_000);
+    assert_eq!(patrol_backoff_ms(4), 300_000);
+    assert_eq!(patrol_backoff_ms(5), 600_000);
+    assert_eq!(patrol_backoff_ms(99), 600_000);
+}
+
+#[tokio::test]
+async fn direct_mint_clock_error_fails_closed_without_settling() {
+    let peer = Peer::start().await;
+    let issuer = issuer(&peer);
+    let effects = direct_effects(&issuer, CredentialSettlement::DirectRevocation);
+    let targets = vec![mint(&issuer, MINT)];
+    let task = tokio::spawn(async move {
+        deliver_targets(
+            &effects,
+            DeliverContext {
+                owner_id: &SubjectId::new(OWNER),
+                mint_quiescence_anchor_ms: Some(1_700_000_500_000),
+                schedule: QuiescenceSchedule::default(),
+                authority: None,
+                targets: &targets,
+                qualified: None,
+            },
+            |_| None,
+            &|| true,
+            &FailingClock,
+        )
+        .await
+    });
+    assert_eq!(
+        finish(task).await,
+        Err(CredentialFailure::Retry(AttemptError::Unavailable))
+    );
+    assert_eq!(peer.count(), 0);
 }

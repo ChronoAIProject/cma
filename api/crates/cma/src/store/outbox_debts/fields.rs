@@ -10,6 +10,15 @@ pub(super) fn integer(row: &Document, field: &str) -> Result<i64, WriterError> {
     }
 }
 
+pub(super) fn optional_integer(row: &Document, field: &str) -> Result<Option<i64>, WriterError> {
+    match row.get(field) {
+        None => Ok(None),
+        Some(Bson::Int32(value)) => Ok(Some(i64::from(*value))),
+        Some(Bson::Int64(value)) => Ok(Some(*value)),
+        _ => Err(WriterError::Invalid("stored integer")),
+    }
+}
+
 pub(super) fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, WriterError> {
     let value = row
         .get_str(field)
@@ -54,4 +63,27 @@ pub(super) fn optional_document<'a>(
                 .ok_or(WriterError::Invalid("stored document"))
         })
         .transpose()
+}
+
+impl AttemptResult {
+    /// Ensure retry/deferral due times remain strictly after the commit clock.
+    pub(crate) fn clamp_retry_due(self, min_due_ms: i64) -> Self {
+        match self {
+            Self::Retry {
+                next_attempt_at_ms,
+                error,
+            } => Self::Retry {
+                next_attempt_at_ms: next_attempt_at_ms.max(min_due_ms),
+                error,
+            },
+            Self::DeferMintQuiescence {
+                next_attempt_at_ms,
+                anchor_ms,
+            } => Self::DeferMintQuiescence {
+                next_attempt_at_ms: next_attempt_at_ms.max(min_due_ms),
+                anchor_ms,
+            },
+            other => other,
+        }
+    }
 }

@@ -41,6 +41,7 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
             == Some(AttemptError::ReauthorizationRequired.as_str()),
         reauthorization_admission,
         sealed_grant: sealed_grant(row),
+        credential_issuance_authority: decode_sealed_credential_authority(row).ok().flatten(),
         origin_fence: fence(row).ok(),
         stored_origin_fence: row.get("op_fence").cloned(),
         stored_claim,
@@ -56,6 +57,19 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
             .map_err(|_| WriterError::Invalid("stored shard"))?,
         attempts: stored_attempts(row)?,
         claim_revision: claim.revision,
+        mint_quiescence_anchor_ms: match (
+            optional_integer(row, "pending_activated_at_ms")
+                .ok()
+                .flatten(),
+            optional_integer(row, "mint_dispatched_at_ms")
+                .ok()
+                .flatten(),
+        ) {
+            (Some(activated), Some(dispatched)) => Some(activated.max(dispatched)),
+            (Some(activated), None) => Some(activated),
+            (None, Some(dispatched)) => Some(dispatched),
+            (None, None) => None,
+        },
         next_attempt_at_ms: integer(row, "next_attempt_at_ms")?,
     })
 }

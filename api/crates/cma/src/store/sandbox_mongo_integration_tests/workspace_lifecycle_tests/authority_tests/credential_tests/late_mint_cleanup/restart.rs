@@ -81,12 +81,15 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
 
     let sandbox_id = fixture.claim.id.clone();
     let owner = fixture.claim.owner.clone();
+    // This test exercises post-quiescence recovery after an empty Mint debt
+    // has already settled, so seal the retirement past DIRECT_MINT_QUIESCENCE_MS.
     let now_ms = fixture
         .store
         .sandbox_phases("provisioning")
         .server_time_ms()
         .await
-        .unwrap();
+        .unwrap()
+        .saturating_sub(crate::outbox::credential::DIRECT_MINT_QUIESCENCE_MS);
     let request = RetireRequest {
         sandbox_id: &sandbox_id,
         owner: &owner,
@@ -154,6 +157,26 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
     })
     .await;
     initial_worker.stop().await;
+    // Empty DirectRevocation Mint settlement atomically hands off an active
+    // late_mint_watch. Mark that watch exhausted here because this fixture
+    // exercises post-horizon supplemental Key recovery for a renamed late key.
+    assert_eq!(
+        settled_mint
+            .get_document("late_mint_watch")
+            .unwrap()
+            .get_str("status")
+            .unwrap(),
+        "active"
+    );
+    database
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
+        .update_one(
+            doc! {"_id": &mint_debt.debt_key},
+            doc! {"$set": {"late_mint_watch.status": "exhausted"}},
+        )
+        .await
+        .unwrap();
+    let settled_mint = read_debt(&fixture, &mint_debt.debt_key).await;
     let after_empty_settlement = parents
         .find_one(parent_filter.clone())
         .await

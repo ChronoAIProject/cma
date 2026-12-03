@@ -156,6 +156,8 @@ pub(crate) struct DebtCandidate {
     pub debt_key: String,
     pub sandbox_id: String,
     pub kind: CompensationDebtKind,
+    pub mint_quiescence_anchor_ms: Option<i64>,
+    pub credential_issuance_authority: Option<SealedCredentialAuthority>,
     pub next_attempt_at_ms: i64,
     pub origin_fence: Option<u64>,
     pub shard_id: u16,
@@ -240,6 +242,10 @@ pub(crate) enum AttemptResult {
     Settled {
         evidence_id: String,
     },
+    SettledWithLateMintWatch {
+        evidence_id: String,
+        watch: LateMintWatchHandoff,
+    },
     ReservationSettled {
         finality: Box<HomeReservationFinality>,
     },
@@ -249,6 +255,10 @@ pub(crate) enum AttemptResult {
     Retry {
         next_attempt_at_ms: i64,
         error: AttemptError,
+    },
+    DeferMintQuiescence {
+        next_attempt_at_ms: i64,
+        anchor_ms: Option<i64>,
     },
     DeadLetter {
         error: AttemptError,
@@ -364,6 +374,19 @@ impl OutboxDebtStore {
             agents: super::durability::majority_collection(database, "agents"),
         }
     }
+
+    pub(crate) async fn server_time_ms(&self) -> Result<i64, WriterError> {
+        let reply = self
+            .rows
+            .client()
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await?;
+        reply
+            .get_datetime("localTime")
+            .map(|time| time.timestamp_millis())
+            .map_err(|_| WriterError::Invalid("server time"))
+    }
 }
 
 /// The caller owns the transaction and handles driver errors at its boundary.
@@ -454,7 +477,9 @@ mod worker;
 mod writer;
 
 pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
-use fields::{decode, encode, integer, optional_document, same_identity, status, string};
+use fields::{
+    decode, encode, integer, optional_document, optional_integer, same_identity, status, string,
+};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
@@ -462,6 +487,8 @@ pub(super) use worker::decode_migrated_credential;
 
 mod credential_authority;
 pub(crate) use credential_authority::*;
+mod late_mint_watch;
+pub(crate) use late_mint_watch::*;
 
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))

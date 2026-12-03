@@ -122,6 +122,9 @@ impl OutboxDebtStore {
             "status": initial.as_str(), "created_at_ms": now_ms,
             "next_attempt_at_ms": now_ms, "attempts": 0_i64,
         });
+        if initial == PENDING {
+            envelope.insert("pending_activated_at_ms", now_ms);
+        }
         // A concurrent insert may abort this transaction. Preserve Mongo's
         // original error and let the caller replay under a fresh snapshot.
         self.rows.insert_one(envelope).session(tx).await?;
@@ -158,7 +161,7 @@ impl OutboxDebtStore {
         tx: &mut ClientSession,
         guard: &GuardRef,
         row: &Document,
-        update: Document,
+        update: impl Into<mongodb::options::UpdateModifications>,
     ) -> Result<(), WriterError> {
         let mut filter = guard.envelope()?;
         filter.extend(doc! {
@@ -167,7 +170,7 @@ impl OutboxDebtStore {
         });
         if self
             .rows
-            .update_one(filter, doc! {"$set": update})
+            .update_one(filter, update)
             .session(tx)
             .await?
             .matched_count
@@ -207,8 +210,10 @@ impl OutboxDebtStore {
         let mut update = doc! {"status": target.as_str(), "guard_resolution": encoded};
         if let Some(due_at) = due_at {
             update.insert("next_attempt_at_ms", due_at);
+            update.insert("pending_activated_at_ms", due_at);
         }
-        self.update_guard(tx, guard, row, update).await?;
+        self.update_guard(tx, guard, row, doc! {"$set": update})
+            .await?;
         Ok(GuardOutcome::Applied(target))
     }
 
@@ -318,8 +323,11 @@ impl DebtWriter for OutboxDebtStore {
             TransitionOutcome::StaleFence => return Err(WriterError::StaleFence),
             TransitionOutcome::Superseded => return Err(WriterError::Superseded),
         }
-        self.update_guard(tx, guard, &row, doc! {"prepared": encoded})
-            .await?;
+        let dispatch = vec![doc! {"$set": {
+            "prepared": {"$literal": encoded},
+            "mint_dispatched_at_ms": {"$toLong": "$$NOW"},
+        }}];
+        self.update_guard(tx, guard, &row, dispatch).await?;
         Ok(DispatchReservation::Reserved)
     }
 

@@ -3,13 +3,25 @@
 use crate::{
     auth::{keys::KeyIssuer, persistence::SecretValue},
     sandbox::OwnerTokenSource,
-    store::outbox_debts::{AttemptError, AttemptResult, CredentialTarget, DebtCandidate},
+    store::outbox_debts::{
+        AttemptError, AttemptResult, CredentialTarget, DebtCandidate, LateMintWatchHandoff,
+        LateMintWatchTarget, SealedCredentialAuthority,
+    },
 };
-use cma_am_auth::auth::keys::{
-    valid_provider_key_id, KeyIssuerError, OwnedKey, ProviderKeyListingError,
-};
+use cma_am_auth::auth::keys::valid_provider_key_id;
 use layer2_core::{DerivedOpKey, SubjectId};
 use sha2::{Digest, Sha256};
+
+mod direct;
+#[cfg(test)]
+use direct::NoQuiescenceClock;
+pub(crate) use direct::QuiescenceSchedule;
+#[cfg(test)]
+pub(crate) use direct::DIRECT_MINT_QUIESCENCE_MS;
+use direct::{
+    has_linked_issued_key, is_digest, DirectContext, DirectOutcome, MintQuiescence, QuiescenceClock,
+};
+pub(in crate::outbox) use direct::{issuer_failure, listing_failure};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CredentialFailure {
@@ -37,13 +49,6 @@ impl CredentialSettlement {
             Self::DirectRevocation
         }
     }
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum DirectDisposition {
-    Revoked,
-    Absent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -109,6 +114,25 @@ pub(crate) async fn deliver(
     targets: &[CredentialTarget],
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<AttemptResult, CredentialFailure> {
+    deliver_with_schedule(
+        effects,
+        store,
+        row,
+        targets,
+        current,
+        QuiescenceSchedule::default(),
+    )
+    .await
+}
+
+pub(crate) async fn deliver_with_schedule(
+    effects: Option<&super::worker::CredentialEffects>,
+    store: &crate::store::outbox_debts::OutboxDebtStore,
+    row: &DebtCandidate,
+    targets: &[CredentialTarget],
+    current: &(dyn Fn() -> bool + Send + Sync),
+    schedule: QuiescenceSchedule,
+) -> Result<AttemptResult, CredentialFailure> {
     use CredentialFailure::{Permanent, Retry};
 
     if targets.is_empty() {
@@ -133,21 +157,90 @@ pub(crate) async fn deliver(
     } else {
         None
     };
+    deliver_targets(
+        effects,
+        DeliverContext {
+            owner_id: &row.owner_id,
+            mint_quiescence_anchor_ms: row.mint_quiescence_anchor_ms,
+            schedule,
+            authority: row.credential_issuance_authority.as_ref(),
+            targets,
+            qualified: qualified.as_ref(),
+        },
+        |target_digest| row.effect_key("revoke", target_digest),
+        current,
+        store,
+    )
+    .await
+}
+
+struct DeliverContext<'a> {
+    owner_id: &'a SubjectId,
+    mint_quiescence_anchor_ms: Option<i64>,
+    schedule: QuiescenceSchedule,
+    authority: Option<&'a SealedCredentialAuthority>,
+    targets: &'a [CredentialTarget],
+    qualified: Option<&'a SecretValue>,
+}
+
+async fn deliver_targets(
+    effects: &super::worker::CredentialEffects,
+    context: DeliverContext<'_>,
+    effect_key_for: impl Fn(&str) -> Option<DerivedOpKey>,
+    current: &(dyn Fn() -> bool + Send + Sync),
+    clock: &dyn QuiescenceClock,
+) -> Result<AttemptResult, CredentialFailure> {
+    use CredentialFailure::Retry;
+
+    let hold = AttemptResult::Hold {
+        error: AttemptError::ReauthorizationRequired,
+    };
     let retirement = CredentialRetirement::from(effects);
-    let mut receipts = Vec::with_capacity(targets.len());
-    for target in targets {
-        let key = row.effect_key("revoke", &digest(target)?);
+    let mut receipts = Vec::with_capacity(context.targets.len());
+    let mut watch_targets = Vec::new();
+    let mut deferred: Option<(i64, Option<i64>)> = None;
+    for target in context.targets {
+        let key = effect_key_for(&digest(target)?);
+        let mint_quiescence = match (retirement.settlement, target) {
+            (CredentialSettlement::DirectRevocation, CredentialTarget::Mint { .. })
+                if !has_linked_issued_key(context.authority, context.targets, target) =>
+            {
+                Some(MintQuiescence {
+                    anchor_ms: context.mint_quiescence_anchor_ms,
+                    window_ms: context.schedule.quiescence_ms,
+                })
+            }
+            _ => None,
+        };
         match retirement
             .retire_with(
-                &row.owner_id,
-                target,
-                key.as_ref(),
-                qualified.as_ref(),
+                RetireRequest {
+                    owner: context.owner_id,
+                    target,
+                    effect_key: key.as_ref(),
+                    qualified: context.qualified,
+                    mint_quiescence,
+                },
+                clock,
                 current,
             )
             .await
         {
-            Ok(receipt) => receipts.push(receipt),
+            Ok(RetireOutcome::Receipt { receipt, watch }) => {
+                receipts.push(receipt);
+                if let Some(target) = watch {
+                    watch_targets.push(target);
+                }
+            }
+            Ok(RetireOutcome::Defer {
+                next_attempt_at_ms,
+                anchor_ms,
+            }) => {
+                deferred = Some(match deferred {
+                    Some((due, existing)) => (due.max(next_attempt_at_ms), existing.or(anchor_ms)),
+                    None => (next_attempt_at_ms, anchor_ms),
+                });
+            }
             Err(Retry(AttemptError::ReauthorizationRequired))
                 if !effects.reauthorization_recovery =>
             {
@@ -156,9 +249,44 @@ pub(crate) async fn deliver(
             Err(failure) => return Err(failure),
         }
     }
-    Ok(AttemptResult::Settled {
-        evidence_id: digest(&receipts)?,
-    })
+    if let Some((next_attempt_at_ms, anchor_ms)) = deferred {
+        return Ok(AttemptResult::DeferMintQuiescence {
+            next_attempt_at_ms,
+            anchor_ms,
+        });
+    }
+    let evidence_id = digest(&receipts)?;
+    if watch_targets.is_empty() {
+        Ok(AttemptResult::Settled { evidence_id })
+    } else {
+        Ok(AttemptResult::SettledWithLateMintWatch {
+            evidence_id,
+            watch: LateMintWatchHandoff {
+                targets: watch_targets,
+                initial_delay_ms: context.schedule.watch_initial_delay_ms,
+                horizon_ms: context.schedule.watch_horizon_ms,
+            },
+        })
+    }
+}
+
+struct RetireRequest<'a> {
+    owner: &'a SubjectId,
+    target: &'a CredentialTarget,
+    effect_key: Option<&'a DerivedOpKey>,
+    qualified: Option<&'a SecretValue>,
+    mint_quiescence: Option<MintQuiescence>,
+}
+
+enum RetireOutcome {
+    Receipt {
+        receipt: String,
+        watch: Option<LateMintWatchTarget>,
+    },
+    Defer {
+        next_attempt_at_ms: i64,
+        anchor_ms: Option<i64>,
+    },
 }
 
 mod reauthorization;
@@ -181,21 +309,44 @@ impl CredentialRetirement<'_> {
         effect_key: Option<&DerivedOpKey>,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<String, CredentialFailure> {
-        self.retire_with(owner, target, effect_key, None, is_current)
-            .await
+        match self
+            .retire_with(
+                RetireRequest {
+                    owner,
+                    target,
+                    effect_key,
+                    qualified: None,
+                    mint_quiescence: None,
+                },
+                &NoQuiescenceClock,
+                is_current,
+            )
+            .await?
+        {
+            RetireOutcome::Receipt { receipt, .. } => Ok(receipt),
+            RetireOutcome::Defer { .. } => {
+                unreachable!("quiescence deferral requires mint_quiescence")
+            }
+        }
     }
 
     /// Retire one target, sending with a reauthorization-qualified token
     /// when one was admitted under the live claim.
     async fn retire_with(
         &self,
-        owner: &SubjectId,
-        target: &CredentialTarget,
-        effect_key: Option<&DerivedOpKey>,
-        qualified: Option<&SecretValue>,
+        request: RetireRequest<'_>,
+        clock: &dyn QuiescenceClock,
         is_current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<String, CredentialFailure> {
+    ) -> Result<RetireOutcome, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Permanent, Retry};
+
+        let RetireRequest {
+            owner,
+            target,
+            effect_key,
+            qualified,
+            mint_quiescence,
+        } = request;
 
         let provider_identity = match target {
             CredentialTarget::Mint {
@@ -243,246 +394,92 @@ impl CredentialRetirement<'_> {
         if !is_current() {
             return Err(CustodyLost);
         }
-        let proof = match self.settlement {
-            CredentialSettlement::Receipts => match target {
-                CredentialTarget::Mint {
-                    mint_op_id,
-                    request_digest,
-                    ..
+        let (proof, watch) = match self.settlement {
+            CredentialSettlement::Receipts => (
+                match target {
+                    CredentialTarget::Mint {
+                        mint_op_id,
+                        request_digest,
+                        ..
+                    } => {
+                        if matches!(mint_op_id.as_str(), "." | "..") {
+                            return Err(Permanent(AttemptError::InvalidPayload));
+                        }
+                        let receipt = self
+                            .issuer
+                            .retirement_receipt(mint_op_id, owner, request_digest, grant.expose())
+                            .await
+                            .map_err(issuer_failure)?
+                            .ok_or(Retry(AttemptError::ProofUnavailable))?;
+                        serde_json::to_vec(&(provider_identity, receipt))
+                            .map_err(|_| Permanent(AttemptError::InvalidPayload))?
+                    }
+                    CredentialTarget::Key {
+                        provider_key_id, ..
+                    } => {
+                        let receipt = self
+                            .exact_keys
+                            .ok_or(Retry(AttemptError::ProofUnavailable))?
+                            .revoke_with_receipt(
+                                owner,
+                                provider_identity,
+                                provider_key_id,
+                                &grant,
+                                effect_key,
+                                is_current,
+                            )
+                            .await?;
+                        if receipt.provider_identity != *provider_identity
+                            || receipt.owner != *owner
+                            || receipt.key_id != *provider_key_id
+                        {
+                            return Err(Permanent(AttemptError::AuthorityMismatch));
+                        }
+                        if receipt.disposition == ExactKeyDisposition::Pending {
+                            return Err(Retry(AttemptError::ProofUnavailable));
+                        }
+                        if !valid_provider_key_id(&receipt.receipt_id) || receipt.revision == 0 {
+                            return Err(Permanent(AttemptError::AuthorityMismatch));
+                        }
+                        serde_json::to_vec(&receipt)
+                            .map_err(|_| Permanent(AttemptError::InvalidPayload))?
+                    }
+                },
+                None,
+            ),
+            CredentialSettlement::DirectRevocation => match self
+                .revoke_directly(
+                    DirectContext {
+                        owner,
+                        provider_identity,
+                        target,
+                        grant: &grant,
+                        mint_quiescence,
+                    },
+                    clock,
+                    is_current,
+                )
+                .await?
+            {
+                DirectOutcome::Proof { bytes, watch } => (bytes, watch),
+                DirectOutcome::Defer {
+                    next_attempt_at_ms,
+                    anchor_ms,
                 } => {
-                    if matches!(mint_op_id.as_str(), "." | "..") {
-                        return Err(Permanent(AttemptError::InvalidPayload));
-                    }
-                    let receipt = self
-                        .issuer
-                        .retirement_receipt(mint_op_id, owner, request_digest, grant.expose())
-                        .await
-                        .map_err(issuer_failure)?
-                        .ok_or(Retry(AttemptError::ProofUnavailable))?;
-                    serde_json::to_vec(&(provider_identity, receipt))
-                        .map_err(|_| Permanent(AttemptError::InvalidPayload))?
-                }
-                CredentialTarget::Key {
-                    provider_key_id, ..
-                } => {
-                    let receipt = self
-                        .exact_keys
-                        .ok_or(Retry(AttemptError::ProofUnavailable))?
-                        .revoke_with_receipt(
-                            owner,
-                            provider_identity,
-                            provider_key_id,
-                            &grant,
-                            effect_key,
-                            is_current,
-                        )
-                        .await?;
-                    if receipt.provider_identity != *provider_identity
-                        || receipt.owner != *owner
-                        || receipt.key_id != *provider_key_id
-                    {
-                        return Err(Permanent(AttemptError::AuthorityMismatch));
-                    }
-                    if receipt.disposition == ExactKeyDisposition::Pending {
-                        return Err(Retry(AttemptError::ProofUnavailable));
-                    }
-                    if !valid_provider_key_id(&receipt.receipt_id) || receipt.revision == 0 {
-                        return Err(Permanent(AttemptError::AuthorityMismatch));
-                    }
-                    serde_json::to_vec(&receipt)
-                        .map_err(|_| Permanent(AttemptError::InvalidPayload))?
+                    return Ok(RetireOutcome::Defer {
+                        next_attempt_at_ms,
+                        anchor_ms,
+                    });
                 }
             },
-            CredentialSettlement::DirectRevocation => {
-                self.revoke_directly(owner, provider_identity, target, &grant, is_current)
-                    .await?
-            }
         };
         if !is_current() {
             return Err(CustodyLost);
         }
-        Ok(format!("{:x}", Sha256::digest(proof)))
-    }
-
-    /// Revoke the exact issued keys under the owner's grant, then prove from
-    /// the owner's complete active key listing that none remains.
-    async fn revoke_directly(
-        &self,
-        owner: &SubjectId,
-        provider_identity: &str,
-        target: &CredentialTarget,
-        grant: &SecretValue,
-        is_current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<Vec<u8>, CredentialFailure> {
-        use CredentialFailure::Permanent;
-
-        let proof = match target {
-            CredentialTarget::Mint {
-                mint_op_id,
-                request_digest,
-                ..
-            } => {
-                // The issuer names a minted key `cma:{deployment}:{operation}`,
-                // so only a valid credential identifier can name one.
-                if matches!(mint_op_id.as_str(), "." | "..")
-                    || mint_op_id.len() > MAX_CREDENTIAL_ID_BYTES
-                    || !valid_provider_key_id(mint_op_id)
-                {
-                    return Err(Permanent(AttemptError::InvalidPayload));
-                }
-                let revoked = self.revoke_issued(mint_op_id, grant, is_current).await?;
-                serde_json::to_vec(&(
-                    "direct_revocation",
-                    provider_identity,
-                    owner,
-                    mint_op_id,
-                    request_digest,
-                    revoked,
-                ))
-            }
-            CredentialTarget::Key {
-                provider_key_id, ..
-            } => {
-                let disposition = self.revoke_key(provider_key_id, grant, is_current).await?;
-                serde_json::to_vec(&(
-                    "direct_revocation",
-                    provider_identity,
-                    owner,
-                    provider_key_id,
-                    disposition,
-                ))
-            }
-        };
-        proof.map_err(|_| Permanent(AttemptError::InvalidPayload))
-    }
-
-    /// Delete every active key the original mint issued. A key that is already
-    /// gone answers 404; the final listing decides.
-    async fn revoke_issued(
-        &self,
-        operation: &str,
-        grant: &SecretValue,
-        is_current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<Vec<String>, CredentialFailure> {
-        use CredentialFailure::{CustodyLost, Retry};
-
-        let issued = self.issued_by(operation, grant).await?;
-        for key in &issued {
-            if !is_current() {
-                return Err(CustodyLost);
-            }
-            match self.issuer.revoke(key, grant.expose()).await {
-                Ok(()) | Err(KeyIssuerError::Refused(404)) => {}
-                Err(error) => return Err(issuer_failure(error)),
-            }
-        }
-        if !is_current() {
-            return Err(CustodyLost);
-        }
-        if !self.issued_by(operation, grant).await?.is_empty() {
-            return Err(Retry(AttemptError::Unavailable));
-        }
-        Ok(issued)
-    }
-
-    /// Delete one exact key, then settle only from the owner's raw inventory.
-    async fn revoke_key(
-        &self,
-        key: &str,
-        grant: &SecretValue,
-        is_current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<DirectDisposition, CredentialFailure> {
-        use CredentialFailure::{CustodyLost, Retry};
-
-        let disposition = match self.issuer.revoke(key, grant.expose()).await {
-            Ok(()) => DirectDisposition::Revoked,
-            // A replay after the original deletion, or a key the provider no
-            // longer holds active for this owner.
-            Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
-            Err(error) => return Err(issuer_failure(error)),
-        };
-        if !is_current() {
-            return Err(CustodyLost);
-        }
-        // Whatever DELETE answered, only the owner's complete raw inventory
-        // proves the exact ID absent or inactive. A rename cannot hide it.
-        let active = self
-            .issuer
-            .owner_has_active_key(key, grant.expose())
-            .await
-            .map_err(listing_failure)?;
-        if active {
-            return Err(Retry(AttemptError::Unavailable));
-        }
-        Ok(disposition)
-    }
-
-    /// The sorted provider key IDs of the owner's active keys named by this mint.
-    async fn issued_by(
-        &self,
-        operation: &str,
-        grant: &SecretValue,
-    ) -> Result<Vec<String>, CredentialFailure> {
-        let mut issued: Vec<String> = self
-            .owned_keys(grant)
-            .await?
-            .into_iter()
-            .filter(|owned| owned.credential_id == operation)
-            .map(|owned| owned.id)
-            .collect();
-        issued.sort();
-        issued.dedup();
-        Ok(issued)
-    }
-
-    async fn owned_keys(&self, grant: &SecretValue) -> Result<Vec<OwnedKey>, CredentialFailure> {
-        self.issuer
-            .owned_keys(grant.expose())
-            .await
-            .map_err(listing_failure)
-    }
-}
-
-/// The issuer's credential identifier bound, which names minted keys.
-const MAX_CREDENTIAL_ID_BYTES: usize = 128;
-
-fn is_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-/// A listing that cannot be read completely proves nothing about absence.
-fn listing_failure(error: ProviderKeyListingError) -> CredentialFailure {
-    use CredentialFailure::{Permanent, Retry};
-
-    match error {
-        ProviderKeyListingError::Request(error) => match error.status().map(|s| s.as_u16()) {
-            Some(401) => Retry(AttemptError::ReauthorizationRequired),
-            None | Some(408 | 429 | 500..=599) => Retry(AttemptError::Unavailable),
-            Some(_) => Permanent(AttemptError::AuthorityMismatch),
-        },
-        ProviderKeyListingError::TooManyBytes { .. }
-        | ProviderKeyListingError::TooManyRows { .. }
-        | ProviderKeyListingError::InvalidJson(_) => Retry(AttemptError::ProofUnavailable),
-    }
-}
-
-fn issuer_failure(error: KeyIssuerError) -> CredentialFailure {
-    use CredentialFailure::{Permanent, Retry};
-
-    match error {
-        KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599) => {
-            Retry(AttemptError::Unavailable)
-        }
-        KeyIssuerError::Refused(401) => Retry(AttemptError::ReauthorizationRequired),
-        KeyIssuerError::InvalidCredentialId | KeyIssuerError::EmptyGrant => {
-            Permanent(AttemptError::InvalidPayload)
-        }
-        KeyIssuerError::UnexpectedAuthority
-        | KeyIssuerError::ServiceNotGranted(_)
-        | KeyIssuerError::Refused(_) => Permanent(AttemptError::AuthorityMismatch),
+        Ok(RetireOutcome::Receipt {
+            receipt: format!("{:x}", Sha256::digest(proof)),
+            watch,
+        })
     }
 }
 

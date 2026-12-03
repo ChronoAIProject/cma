@@ -247,6 +247,14 @@ async fn pass(
             Ok(None) => {}
         }
     })
+    .await?;
+    super::late_mint_patrol::run_pass(
+        deps,
+        scope.buckets,
+        scope.member_instance_id,
+        &bucket_is_current,
+        now_ms,
+    )
     .await
 }
 
@@ -320,7 +328,7 @@ async fn attempt(
     }
     let finished = clock();
     let result = match result {
-        Ok(result) => result,
+        Ok(result) => result.clamp_retry_due(finished.saturating_add(1)),
         Err(Failure::Retry(error)) => retry_at(finished, row.attempts, error),
         Err(Failure::Permanent(error)) => AttemptResult::DeadLetter { error },
         Err(Failure::CustodyLost) => return Ok(None),

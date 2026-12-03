@@ -308,7 +308,9 @@ impl OutboxDebtStore {
             }
         }
         let (result, fields) = match outcome {
-            AttemptResult::Settled { .. } if claim.settlement_blocked || claim.home.is_some() => {
+            AttemptResult::Settled { .. } | AttemptResult::SettledWithLateMintWatch { .. }
+                if claim.settlement_blocked || claim.home.is_some() =>
+            {
                 return Err(WriterError::Invalid(
                     "debt requires qualified settlement evidence",
                 ));
@@ -336,16 +338,18 @@ impl OutboxDebtStore {
                         .map_err(|_| WriterError::Invalid("home group finality BSON"))?}},
                 )
             }
-            AttemptResult::Settled { evidence_id } => {
-                nonempty(&evidence_id)?;
-                if evidence_id.len() > 256 {
-                    return Err(WriterError::Invalid("settlement evidence id"));
-                }
-                (
-                    SETTLED,
-                    doc! {"settlement": {"at_ms": now_ms, "evidence_id": evidence_id}},
-                )
-            }
+            AttemptResult::Settled { evidence_id } => (
+                SETTLED,
+                super::late_mint_watch::settled_with_watch_fields(&evidence_id, None, now_ms)?,
+            ),
+            AttemptResult::SettledWithLateMintWatch { evidence_id, watch } => (
+                SETTLED,
+                super::late_mint_watch::settled_with_watch_fields(
+                    &evidence_id,
+                    Some(&watch),
+                    now_ms,
+                )?,
+            ),
             // The eligible due time stays; a successor re-reads and qualifies.
             AttemptResult::Readmit { admission } => {
                 let admission = super::reauthorization::encode_admission(&admission)?;
@@ -363,7 +367,7 @@ impl OutboxDebtStore {
                 let hold = doc! {"reason": error.as_str(), "at_ms": now_ms};
                 (PENDING, doc! {"last_error": error.as_str(), "hold": hold})
             }
-            AttemptResult::Retry { .. }
+            AttemptResult::Retry { .. } | AttemptResult::DeferMintQuiescence { .. }
                 if claim.revision == i64::MAX as u64 || attempts == i64::MAX - 1 =>
             {
                 (
@@ -382,6 +386,22 @@ impl OutboxDebtStore {
                     PENDING,
                     doc! {"next_attempt_at_ms": next_attempt_at_ms, "last_error": error.as_str()},
                 )
+            }
+            AttemptResult::DeferMintQuiescence {
+                next_attempt_at_ms,
+                anchor_ms,
+            } => {
+                if next_attempt_at_ms <= now_ms {
+                    return Err(WriterError::Invalid("retry due time"));
+                }
+                let mut fields = doc! {
+                    "next_attempt_at_ms": next_attempt_at_ms,
+                    "last_error": AttemptError::Unavailable.as_str(),
+                };
+                if let Some(anchor_ms) = anchor_ms {
+                    fields.insert("pending_activated_at_ms", anchor_ms);
+                }
+                (PENDING, fields)
             }
             AttemptResult::DeadLetter { error } => (
                 OutboxStatus::DeadLetter,

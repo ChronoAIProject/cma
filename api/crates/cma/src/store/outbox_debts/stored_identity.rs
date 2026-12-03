@@ -38,6 +38,8 @@ pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> 
         return Err(WriterError::Invalid("stored debt envelope"));
     }
     integer(row, "created_at_ms")?;
+    optional_integer(row, "mint_dispatched_at_ms")?;
+    optional_integer(row, "pending_activated_at_ms")?;
     integer(row, "next_attempt_at_ms")?;
     status(row)?;
     Ok(())

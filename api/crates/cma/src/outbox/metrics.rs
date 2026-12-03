@@ -75,6 +75,10 @@ pub(super) fn claim_completed(
     );
 }
 
+pub(super) fn late_mint_watch_completed(outcome: &'static str) {
+    metrics::counter!("cma_outbox_late_mint_watch_total", "outcome" => outcome).increment(1);
+}
+
 #[cfg(test)]
 #[path = "metrics_tests.rs"]
 mod tests;
