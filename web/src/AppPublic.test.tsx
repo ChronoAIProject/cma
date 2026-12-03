@@ -207,6 +207,7 @@ it.each(
         'cma:task-viewer': 'unseen-cma-identity',
         'cma:agent-draft-owner': 'unseen-cma-identity',
         'cma:preparation-draft-owner': 'unseen-cma-identity',
+        'cma:recovery-owner-notice': 'null',
       });
       if (path === '/' && !visitor) {
         expect(screen.getByRole('textbox', { name: 'Your task' })).toHaveValue('');
