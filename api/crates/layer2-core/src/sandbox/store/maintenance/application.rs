@@ -93,7 +93,7 @@ pub fn apply_image_rotation(
     }
     if current.requires_retained_runtime_transition()
         || !image_rotation_required(current, &request.expected_runtime_version)
-        || !crate::sandbox::runtime_update_agents_are_idle(agents)
+        || !crate::sandbox::runtime_update::runtime_update_agents_are_idle_for(current, agents)
         || current.runtime_update_request().is_none_or(|update| {
             update.completed_at.is_some()
                 || update.target_version != request.expected_runtime_version

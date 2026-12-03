@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::custom_runtime::test_support::{custom, pause, queue, request};
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
+use crate::sandbox::AgentStatus;
 
 fn admission(current: &Sandbox, issued_at: i64) -> SandboxCustomRuntimeMigrationAdmission {
     let migration = request(current, 'b', "migration");

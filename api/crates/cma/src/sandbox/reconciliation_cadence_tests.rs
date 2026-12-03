@@ -25,6 +25,222 @@ fn spawn(reconciler: SandboxReconciler) -> (watch::Sender<bool>, tokio::task::Jo
 }
 
 #[tokio::test(start_paused = true)]
+async fn startup_pass_under_contention_returns_its_slot_and_later_passes_share_the_budget() {
+    let (store, reconciler) = setup(1, Duration::ZERO).await;
+    let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
+    let reconciler = reconciler
+        .with_background_work(work.clone())
+        .reserve_startup_attempt()
+        .unwrap();
+    let optional = BackgroundWork::new(
+        shared.clone(),
+        "fixture_optional",
+        Duration::from_secs(60),
+        Duration::ZERO,
+    );
+    let release = Arc::new(Notify::new());
+    let released = release.clone();
+    let occupied = tokio::spawn(async move {
+        optional
+            .run(|| async {
+                released.notified().await;
+                Ok(())
+            })
+            .await
+    });
+    settle().await;
+    let foreground = shared.foreground();
+    let (stop, scheduler) = spawn(reconciler);
+    settle().await;
+    assert_eq!(store.keys("authority"), ["start"]);
+
+    drop(foreground);
+    let capacity_probe = BackgroundWork::new(
+        shared.clone(),
+        "fixture_capacity_probe",
+        Duration::from_secs(1),
+        Duration::ZERO,
+    );
+    assert_eq!(
+        capacity_probe.run(|| async { Ok(()) }).await.unwrap(),
+        Some(())
+    );
+
+    let _foreground = shared.foreground();
+    tokio::time::advance(Duration::from_secs(15)).await;
+    settle().await;
+    assert_eq!(store.keys("authority"), ["start"]);
+    assert!(work.next_run_at() > Instant::now());
+    release.notify_one();
+    assert_eq!(occupied.await.unwrap().unwrap(), Some(()));
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+fn publish_startup_placement(router: &crate::agent_manager::shard_router::ShardRouter) {
+    use layer2_core::agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    };
+
+    let now = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: "fixture".into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "https://example.invalid".into(),
+                        expires_at_ms: 30_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 8,
+                    }],
+                },
+                sample_started_at: now,
+                valid_until: now + Duration::from_secs(30),
+            }),
+            now,
+        )
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_pass_waits_for_placement_under_shared_contention() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+
+    let (_, mut reconciler) = setup(1, Duration::ZERO).await;
+    let (router, routing) = DispatchRouting::standalone("fixture".into());
+    reconciler.routing = Some(routing);
+    let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
+    let reconciler = reconciler
+        .with_background_work(work.clone())
+        .reserve_startup_attempt()
+        .unwrap();
+    let optional = BackgroundWork::new(
+        shared.clone(),
+        "fixture_optional",
+        Duration::from_secs(60),
+        Duration::ZERO,
+    );
+    let occupied =
+        tokio::spawn(async move { optional.run(std::future::pending::<Result<(), _>>).await });
+    settle().await;
+    let _foreground = shared.foreground();
+    let (stop, scheduler) = spawn(reconciler);
+    settle().await;
+    assert_eq!(work.next_run_at(), Instant::now());
+
+    publish_startup_placement(&router);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    // The in-memory fixture has no binding publisher. The admitted pass reaches
+    // that error and schedules the failure backoff, which exceeds the busy retry.
+    assert!(work.next_run_at() >= Instant::now() + Duration::from_millis(1500));
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+    occupied.abort();
+    assert!(occupied.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_startup_placement_cannot_renew_the_global_claim() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+
+    let (store, mut reconciler) = setup(1, Duration::ZERO).await;
+    let (router, routing) = DispatchRouting::standalone("fixture".into());
+    reconciler.routing = Some(routing);
+    publish_startup_placement(&router);
+    let startup_placement = reconciler.current_placement().unwrap();
+    router.drain();
+
+    let (_stop, signal) = watch::channel(false);
+    let _ = reconciler
+        .run_due_supervised(SystemTime::now(), &signal, Some(startup_placement))
+        .await
+        .unwrap();
+    assert!(store.keys("global_claim").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_startup_placement_queues_once_on_the_shared_semaphore() {
+    let (store, mut reconciler) = setup(1, Duration::ZERO).await;
+    let (router, routing) =
+        crate::agent_manager::shard_router::DispatchRouting::standalone("fixture".into());
+    reconciler.routing = Some(routing);
+    let shared = BackgroundBudget::new();
+    let work = work(shared.clone());
+    let (stop, scheduler) = spawn(
+        reconciler
+            .with_background_work(work.clone())
+            .reserve_startup_attempt()
+            .unwrap(),
+    );
+    settle().await;
+    assert!(store.keys("authority").is_empty());
+    assert!(
+        shared.reserve(1).is_none(),
+        "waiting for eligible placement"
+    );
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    settle().await;
+    assert!(store.keys("authority").is_empty());
+    assert!(shared.reserve(1).is_some(), "startup slot must be returned");
+
+    let mut occupied = Vec::new();
+    for _ in 0..2 {
+        let (release, held) = tokio::sync::oneshot::channel();
+        let optional = BackgroundWork::new(
+            shared.clone(),
+            "fixture_optional",
+            Duration::from_secs(60),
+            Duration::ZERO,
+        );
+        let attempt = tokio::spawn(async move {
+            optional
+                .run(|| async {
+                    held.await.unwrap();
+                    Ok(())
+                })
+                .await
+        });
+        occupied.push((release, attempt));
+    }
+    settle().await;
+    let _foreground = shared.foreground();
+    publish_startup_placement(&router);
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        settle().await;
+        assert!(store.keys("global_claim").is_empty(), "both slots are held");
+    }
+    let (release, attempt) = occupied.pop().unwrap();
+    release.send(()).unwrap();
+    assert_eq!(attempt.await.unwrap().unwrap(), Some(()));
+    settle().await;
+    assert_eq!(store.keys("global_claim"), ["fixture"]);
+
+    tokio::time::advance(Duration::from_secs(15)).await;
+    settle().await;
+    assert_eq!(store.keys("global_claim"), ["fixture"]);
+    assert!(
+        work.next_run_at() > Instant::now(),
+        "ordinary pass was deferred"
+    );
+    let (release, attempt) = occupied.pop().unwrap();
+    release.send(()).unwrap();
+    assert_eq!(attempt.await.unwrap().unwrap(), Some(()));
+    stop.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn budget_denial_resumes_at_work_deadline_while_disabled_mode_keeps_its_tick() {
     for enabled in [false, true] {
         let shared = BackgroundBudget::new();

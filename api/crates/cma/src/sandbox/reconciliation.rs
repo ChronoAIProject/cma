@@ -78,6 +78,7 @@ pub(crate) struct SandboxReconciler {
     platform_spend: Option<Arc<dyn platform::PlatformSpendSweep>>,
     platform_schedule: platform::PlatformSpendSchedule,
     background_work: crate::background::BackgroundWork,
+    startup_work: Option<crate::background::BackgroundWork>,
     resume_background: bool,
     runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
@@ -120,6 +121,7 @@ impl SandboxReconciler {
                 Duration::from_secs(30),
                 Duration::from_secs(15),
             ),
+            startup_work: None,
             resume_background: false,
             runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
@@ -130,6 +132,15 @@ impl SandboxReconciler {
     pub(crate) fn with_background_work(mut self, work: crate::background::BackgroundWork) -> Self {
         self.background_work = work;
         self
+    }
+
+    pub(crate) fn reserve_startup_attempt(mut self) -> Result<Self, String> {
+        self.startup_work = Some(
+            self.background_work
+                .reserve_startup_attempt()
+                .ok_or("cannot reserve the first Sandbox reconciliation attempt")?,
+        );
+        Ok(self)
     }
 
     pub(crate) fn with_dispatch_routing(
