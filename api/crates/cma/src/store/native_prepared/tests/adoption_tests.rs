@@ -109,10 +109,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
         unreachable!()
     };
-    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW).await.unwrap()
-    else {
-        panic!("fresh")
-    };
+    let parent = admit_retained_prepared_parent(&store, request).await;
     let (_, profile) = actual_profiles(&plan);
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "prepared");
     candidate.profile = profile;
@@ -255,4 +252,72 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
             .is_none()
     );
     client.database(&name).drop().await.unwrap();
+}
+
+// A parent admitted before atomic child transfer can still have its original
+// Prepared Workspace and Agent adopted by separate admissions.
+pub(super) async fn admit_retained_prepared_parent(
+    store: &MongoSandboxStore,
+    request: SandboxAdmission,
+) -> Sandbox {
+    use crate::store::sandbox_admission::atomic_create::{
+        create_admission_context, insert_create_with_guard,
+    };
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use mongodb::bson::DateTime;
+
+    let mut parent = request.sandbox;
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let claim = super::super::claim_ready(store, &mut parent, NOW, &mut session).await;
+    let Ok(super::super::ClaimOutcome::Claimed {
+        warm_receiver_fence,
+    }) = claim
+    else {
+        panic!("expected a fresh retained Prepared parent");
+    };
+    let admitted_at = DateTime::now();
+    let context =
+        create_admission_context(store, &parent, true, Some(warm_receiver_fence), admitted_at)
+            .unwrap();
+    let event = SandboxEvent {
+        sandbox_id: parent.id.clone(),
+        seq: 1,
+        appended_at: request.event_at,
+        kind: SandboxEventKind::Created,
+    };
+    let row = crate::store::sandboxes::admitted_sandbox_document(
+        &parent,
+        event.seq,
+        &request.name,
+        &request.admission_fingerprint,
+    )
+    .unwrap();
+    assert!(insert_create_with_guard(
+        store,
+        &mut session,
+        &parent,
+        &context,
+        row,
+        Some(warm_receiver_fence),
+        admitted_at.timestamp_millis(),
+    )
+    .await
+    .is_ok());
+    store
+        .sandbox_events
+        .insert_one(crate::store::sandbox_events::event_document(&event).unwrap())
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert!(
+        crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
+            .await
+            .is_ok()
+    );
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    store.get_sandbox(&parent.id).await.unwrap().unwrap()
 }

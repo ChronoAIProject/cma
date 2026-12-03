@@ -269,10 +269,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .unwrap();
     open_ready_fixture::install_admission_routing(&store);
     let admission = admission(&store, &plan, "proof-owner", "proof-claim").await;
-    let SandboxAdmissionResult::Created(parent) = admit_at(&store, admission, NOW).await.unwrap()
-    else {
-        panic!("fresh");
-    };
+    let parent = super::adoption_tests::admit_retained_prepared_parent(&store, admission).await;
     assert_eq!(parent.id, record.payload.id);
     let value = store
         .native_prepared
