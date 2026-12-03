@@ -2,11 +2,15 @@ use super::*;
 use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 
+pub(in crate::sandbox::worker_tests) type AfterClaimDeletion =
+    Box<dyn Fn(NativePoolClaim) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 pub(super) struct HomeDebt {
     rows: Collection<Document>,
     key: String,
     provider: InMemoryHostedBackend,
     runtime: Option<Arc<dyn HostedBackend>>,
+    after_claim_deletion: Option<AfterClaimDeletion>,
 }
 
 impl HomeDebt {
@@ -49,6 +53,7 @@ impl Pools {
         rows: Collection<Document>,
         key: String,
         provider: InMemoryHostedBackend,
+        after_claim_deletion: Option<AfterClaimDeletion>,
     ) {
         assert!(self
             .outbox_debt
@@ -57,6 +62,7 @@ impl Pools {
                 key,
                 provider,
                 runtime: None,
+                after_claim_deletion,
             })
             .is_ok());
     }
@@ -75,8 +81,27 @@ impl Pools {
                 key,
                 provider,
                 runtime: Some(runtime),
+                after_claim_deletion: None,
             })
             .is_ok());
+    }
+
+    // The provider can assign the member and create its PVC after Create loses
+    // its response and before the control plane has observed the assignment.
+    pub(in crate::sandbox::worker_tests) fn assign_unpublished_member(&self) -> NativePoolClaim {
+        let mut stored = self.claim.lock().unwrap();
+        let claim = stored
+            .as_mut()
+            .expect("the provider accepted the original Claim");
+        let member = claim
+            .sandbox_name
+            .get_or_insert_with(|| "warm-member".into());
+        assert_eq!(member.as_str(), "warm-member");
+        let mut disk = self.disk.lock().unwrap();
+        let original = attachment_for_claim(claim);
+        assert!(disk.as_ref().is_none_or(|existing| existing == &original));
+        *disk = Some(original);
+        claim.clone()
     }
 
     pub(super) fn plan_outbox_cleanup(
@@ -130,8 +155,12 @@ impl Pools {
     ) -> layer3_adapter::Result<()> {
         debt.require_live_checkpoint(plan).await;
         assert_eq!(self.plan_outbox_cleanup(plan)?, *plan);
-        let removed_claim = self.claim.lock().unwrap().take().is_some();
-        if removed_claim {
+        let removed_claim = self.claim.lock().unwrap().take();
+        if let Some(claim) = removed_claim {
+            assert_eq!(plan.claim.as_ref(), Some(&claim));
+            if let Some(after_deletion) = &debt.after_claim_deletion {
+                after_deletion(claim).await;
+            }
             self.lose("remove-claim")?;
         }
         assert!(self.claim.lock().unwrap().is_none());

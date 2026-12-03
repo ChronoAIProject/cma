@@ -1,5 +1,15 @@
 use super::*;
 
+use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
+use crate::sandbox::worker_tests::{
+    execution_tests::k1_cold::ColdFixture,
+    native_suspension_tests::runtime_image as fenced_runtime_image,
+};
+use crate::store::MongoSandboxStore;
+
+#[path = "native_pool_lifecycle_tests/retirement.rs"]
+mod retirement;
+
 #[tokio::test]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
@@ -51,46 +61,52 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
     assert!(pools.failures.lock().unwrap().is_empty());
 }
 
+fn fenced_native_pool_worker(
+    fixture: &ColdFixture,
+    store: &Arc<MongoSandboxStore>,
+    pools: &Arc<Pools>,
+    context: &OperationContext,
+    image: &str,
+    home_policy: layer3_adapter::HomeVolumePolicy,
+) -> Arc<SandboxWorker> {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = image.into();
+    spec.deployment.image.labels.extend([
+        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+        ("dev.chrono.cma.home-layout".into(), "2".into()),
+    ]);
+    let adapter = Arc::new(
+        CodexAdapter::with_backend(
+            Backend {
+                pools: pools.clone(),
+                backend: fixture.harness.backend.clone(),
+            },
+            spec,
+        )
+        .with_home_volumes(pools.clone()),
+    );
+    SandboxWorker::new(
+        fixture.harness.worker_dependencies(
+            store.clone(),
+            adapter,
+            fixture.harness.credentials.clone(),
+        ),
+        SandboxWorkerConfig::new(
+            &context.lease.owner_member,
+            "test",
+            image,
+            fixture.harness.policy.clone(),
+        )
+        .with_home_policy(Some(home_policy))
+        .with_native_create_retry(true),
+    )
+}
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_retirement_recovers_unpublished_claim_and_disk_then_cleans_before_home_release() {
     for interruption in ["claim", "observe", "adopt"] {
-        let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = harness.create().await;
-        let pools = pools(&harness, &[interruption, "cleanup"]);
-        let now = start_time(&created);
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now)
-            .await
-            .unwrap();
-        assert!(harness.stored(&created.id).await.runtime.is_none());
-        harness
-            .service
-            .delete(
-                &caller("owner", [Capability::DeleteOwnSandbox]),
-                &created.id,
-            )
-            .await
-            .unwrap();
-        for step in 1..12 {
-            worker(&harness, pools.clone())
-                .run_one(&created.id, now + Duration::from_secs(step * 31))
-                .await
-                .unwrap();
-            if harness.stored(&created.id).await.status == SandboxStatus::Retired {
-                break;
-            }
-        }
-        let retired = harness.stored(&created.id).await;
-        assert_eq!(retired.status, SandboxStatus::Retired, "{interruption}");
-        let home = retired.lifecycle.home.unwrap();
-        assert!(home.released && home.native_pool.unwrap().cleaned);
-        assert!(pools.claim.lock().unwrap().is_none());
-        assert!(pools.disk.lock().unwrap().is_none());
-        assert!(!harness
-            .actions
-            .snapshot()
-            .iter()
-            .any(|v| v.starts_with("mint:")));
+        retirement::exercise(interruption).await;
     }
 }
 
