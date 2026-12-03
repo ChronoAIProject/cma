@@ -311,13 +311,13 @@ mod retirement_funding;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn non_cohort_user_creates_pauses_and_resumes_with_enabled_funding_adapter() {
-    use super::native_suspension_tests::FencedNativeFixture;
+    use super::native_suspension_tests::{runtime_image, FencedNativeFixture};
 
     let funding = crate::sandbox::funding::excluded_funding();
     let fixture = FencedNativeFixture::new()
         .await
         .with_funding(funding.clone());
-    let created = fixture.create().await;
+    let created = fixture.create_without_bootstrap_agents().await;
     let id = &created.id;
     let image = runtime_image();
     assert_eq!(

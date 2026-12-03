@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::profiles::store::SandboxProfileStore;
+use layer2_core::profiles::store::{SandboxProfileStore, WorkspaceProfileStore};
 
 pub(super) fn bounds() -> ProfileCapacityBounds {
     ProfileCapacityBounds {
@@ -12,6 +12,13 @@ pub(super) fn bounds() -> ProfileCapacityBounds {
 
 pub(super) async fn seed_workspace_profile(
     profiles: &InMemoryProfileStore,
+    index: u16,
+) -> WorkspaceProfileRef {
+    seed_empty_workspace_profile(profiles, index).await
+}
+
+pub(super) async fn seed_empty_workspace_profile(
+    profiles: &dyn WorkspaceProfileStore,
     index: u16,
 ) -> WorkspaceProfileRef {
     let id = WorkspaceProfileId(format!("wkp_worker_{index}"));

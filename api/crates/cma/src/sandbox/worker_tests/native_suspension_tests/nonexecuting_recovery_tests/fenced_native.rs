@@ -123,7 +123,28 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
+        self.admit_create(self.provider.harness.create().await)
+            .await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn create_without_bootstrap_agents(
+        &self,
+    ) -> Sandbox {
         let mut sandbox = self.provider.harness.create().await;
+        let profiles = MongoProfileStore::open(self.database.client(), self.database.name())
+            .await
+            .unwrap();
+        sandbox.profile.content.workspace_profiles =
+            vec![seed_empty_workspace_profile(&profiles, 0).await];
+        sandbox.profile.digest =
+            layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+        self.admit_create(sandbox).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn admit_create(
+        &self,
+        mut sandbox: Sandbox,
+    ) -> Sandbox {
         let key =
             ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
         sandbox.credential.source = SandboxCredentialSource::Provided {
