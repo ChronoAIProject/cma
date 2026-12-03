@@ -37,6 +37,13 @@ pub(super) async fn fenced_reopen_with_provider(
     active.credential.source = SandboxCredentialSource::Provided { key_sha256 };
     active.profile.always_on = Some(false);
     let native = fixture::NativeFixture::new(&mut active).await;
+    let now = SystemTime::now();
+    let opened_at = if inactivity {
+        now - Duration::from_secs(901)
+    } else {
+        now
+    };
+    active.last_activity_at = rfc3339_at(opened_at);
     store.install_sandbox_admission_routing_fixture().unwrap();
     store.create_sandbox(active.clone()).await.unwrap();
     let custody =
@@ -53,12 +60,6 @@ pub(super) async fn fenced_reopen_with_provider(
         })
         .await
         .unwrap();
-    let now = SystemTime::now();
-    let opened_at = if inactivity {
-        now - Duration::from_secs(901)
-    } else {
-        now
-    };
     let mut agent = lifecycle_queue_tests::ready_agent(&active, opened_at);
     agent.conversation.conversation_id = Some(uuid::Uuid::new_v4().to_string());
     agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;

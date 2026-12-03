@@ -123,7 +123,9 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
     router
         .replace_membership(&membership.borrow(), Instant::now())
         .unwrap();
-    let worker = fixture.worker_for_routing(&image, holder, execution.clone(), dispatch.clone());
+    let custody = Arc::new(execution.create_credential_custody_fixture().await);
+    let worker =
+        fixture.worker_for_routing(&image, holder, execution.clone(), custody, dispatch.clone());
     worker.install_lifecycle_renewal(ownership.clone()).unwrap();
     let resume_pause = Arc::new(RetirementProbePause::default());
     *fixture.backend().resume_dispatch_pause.lock().unwrap() = Some(resume_pause.clone());

@@ -180,6 +180,7 @@ impl FencedNativeFixture {
             image,
             holder,
             self.store.clone(),
+            self.custody.clone(),
             DispatchRouting::fixture(),
         )
     }
@@ -189,6 +190,7 @@ impl FencedNativeFixture {
         image: &str,
         holder: &str,
         store: Arc<MongoSandboxStore>,
+        custody: Arc<MongoSandboxCredentialStore>,
         routing: DispatchRouting,
     ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
@@ -216,13 +218,13 @@ impl FencedNativeFixture {
                     worker: Arc::downgrade(&worker),
                     store: store.clone(),
                     managed_credentials: None,
-                    credential_store: self.custody.clone(),
+                    credential_store: custody.clone(),
                     image_update: NativeImageUpdate::new(
                         store.clone(),
                         adapter,
                         Arc::new(NoopFundingAdapter),
                         credentials,
-                        self.custody.clone(),
+                        custody,
                         "test".into(),
                     ),
                 },
