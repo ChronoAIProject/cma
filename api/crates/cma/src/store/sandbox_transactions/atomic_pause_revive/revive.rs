@@ -181,18 +181,6 @@ impl MongoSandboxStore {
             {
                 return Err(corrupt("retained reopen Agent lineage changed".into()));
             }
-            let mut output_streams = BTreeMap::new();
-            for (row, agent) in rows.iter().zip(&agents) {
-                let output = crate::store::agent_conversation_store::checkpoint::read(row)
-                    .map_err(ApplyError::Domain)?
-                    .filter(|checkpoint| checkpoint.matches(agent))
-                    .and_then(|checkpoint| checkpoint.output);
-                if let Some(output) = output {
-                    let stream = uuid::Uuid::parse_str(&output.stream_id)
-                        .map_err(|error| corrupt(error.to_string()))?;
-                    output_streams.insert(agent.id.clone(), stream);
-                }
-            }
             let (mutation, tombstones, attachments) = verify(CurrentRevivePublication {
                 lease: bson::deserialize_from_document(
                     row.get_document("op_lease")
@@ -203,7 +191,6 @@ impl MongoSandboxStore {
                 sandbox: current.clone(),
                 agents: agents.clone(),
                 credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)?,
-                output_streams,
                 runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
                     sandbox_id: id.to_owned(),

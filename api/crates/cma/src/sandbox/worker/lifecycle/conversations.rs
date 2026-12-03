@@ -482,9 +482,7 @@ mod tests {
                 accepted.outcomes()[0].0.last_seq,
                 agent.conversation.last_seq
             );
-            let identity = accepted
-                .attachment_identity(&agent.id, Some(uuid::Uuid::from_u128(1)))
-                .unwrap();
+            let identity = accepted.attachment_identity(&agent.id).unwrap();
             assert_eq!(identity.runtime, handle);
             assert_eq!(
                 identity.conversation_id.0.as_ref(),

@@ -9,7 +9,6 @@ use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Bson, Document};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 #[path = "atomic_pause_revive/admission.rs"]
 mod admission;
@@ -159,7 +158,6 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(crate) credential_renewal: Option<u64>,
-    pub(crate) output_streams: BTreeMap<layer2_core::AgentId, uuid::Uuid>,
 }
 
 enum RetainedPermit {

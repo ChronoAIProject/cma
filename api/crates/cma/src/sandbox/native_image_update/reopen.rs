@@ -92,7 +92,7 @@ impl NativeImageUpdate {
                         .filter_map(|change| {
                             let id = &change.agent.id;
                             verified
-                                .attachment_identity(id, current.output_streams.get(id).copied())
+                                .attachment_identity(id)
                                 .map(|identity| (id.clone(), identity))
                         })
                         .collect();

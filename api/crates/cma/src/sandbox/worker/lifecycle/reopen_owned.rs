@@ -357,17 +357,14 @@ mod tests {
         );
         assert_eq!(outcome, &receipt.receipt.agents[0]);
         assert!(verified.acknowledged_tombstones().is_empty());
-        let stream = uuid::Uuid::from_u128(1);
-        let attachment = verified
-            .attachment_identity(&agent.id, Some(stream))
-            .unwrap();
+        let attachment = verified.attachment_identity(&agent.id).unwrap();
         assert_eq!(attachment.runtime, runtime);
         assert_eq!(attachment.slot, slot);
         assert_eq!(attachment.authority_fence, receipt.authority_fence);
         assert_eq!(attachment.boot_id, current.runtime.boot_id);
         assert_eq!(attachment.rt_op_id, receipt.receipt.rt_op_id);
         assert_eq!(attachment.conversation_id.0.as_ref(), original);
-        assert_eq!(attachment.stream_id, Some(stream));
+        assert_eq!(attachment.stream_id, None);
 
         assert!(admit()
             .dispatched_fixture(runtime.clone(), receipt.clone())
