@@ -3,6 +3,7 @@ use std::{future::Future, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
 use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -66,12 +67,20 @@ pub struct CreateAllocationRollback {
     pub write_fence: u64,
     pub action_key: String,
     pub original_runtime: Option<RuntimeHandle>,
+    pub native_claim: Option<Box<CreateAllocationClaim>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateAllocationClaim {
+    pub request: NativePoolClaimRequest,
+    pub recorded: Option<NativePoolClaim>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordedAllocationPost {
     pub post: AllocationPost,
     pub object: Option<AllocationObject>,
+    pub claim_cleanup: Option<NativePoolCleanup>,
     pub refused: bool,
 }
 
@@ -80,6 +89,10 @@ pub struct RecordedAllocationPost {
 pub struct CreateAllocationFinality {
     pub(crate) rollback: CreateAllocationRollback,
     pub(crate) controller: Option<AllocationObject>,
+    pub(crate) claim: Option<AllocationObject>,
+    pub(crate) claim_list_version: Option<String>,
+    pub(crate) claim_compute_inventory: Option<(String, String)>,
+    pub(crate) claim_cleanup: Option<NativePoolCleanup>,
     pub(crate) controller_list_version: String,
     pub(crate) pod_list_version: String,
 }
@@ -91,6 +104,23 @@ impl CreateAllocationFinality {
 
     pub fn controller(&self) -> Option<&AllocationObject> {
         self.controller.as_ref()
+    }
+
+    pub fn claim(&self) -> Option<&AllocationObject> {
+        self.claim.as_ref()
+    }
+
+    pub fn claim_list_version(&self) -> Option<&str> {
+        self.claim_list_version.as_deref()
+    }
+
+    pub fn claim_compute_inventory(&self) -> Option<(&str, &str)> {
+        let (controllers, pods) = self.claim_compute_inventory.as_ref()?;
+        Some((controllers, pods))
+    }
+
+    pub fn claim_cleanup(&self) -> Option<&NativePoolCleanup> {
+        self.claim_cleanup.as_ref()
     }
 
     pub fn inventory_versions(&self) -> (&str, &str) {
@@ -107,6 +137,15 @@ pub trait AllocationRollbackJournal: AllocationDispatchJournal {
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
     ) -> Result<Option<RecordedAllocationPost>>;
+
+    async fn checkpoint_claim_cleanup(
+        &self,
+        _rollback: &CreateAllocationRollback,
+        _post: &RecordedAllocationPost,
+        _cleanup: &NativePoolCleanup,
+    ) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[async_trait::async_trait]

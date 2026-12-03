@@ -4,7 +4,7 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
 use layer2_core::sandbox::AgentStatus;
 #[path = "native_suspension_tests/binding_authority_api.rs"]
-mod api;
+pub(super) mod api;
 mod backend;
 mod binding_retirement_tests;
 mod command_revive;

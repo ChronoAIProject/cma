@@ -181,6 +181,16 @@ pub(super) fn managed_desktop_creation_release(
     })
 }
 
+#[cfg(test)]
+impl SandboxWorker {
+    pub(in crate::sandbox) fn check_cold_bootstrap_credential_for_test(
+        sandbox: &Sandbox,
+        material: CredentialMaterial,
+    ) -> Result<(), PhaseBError> {
+        bootstrap_credential(sandbox, material).map(|_| ())
+    }
+}
+
 impl SandboxWorker {
     /// Complete Phase B after the allocation and the issuer return their durable results.
     pub(in crate::sandbox) async fn execute_cold_bootstrap(

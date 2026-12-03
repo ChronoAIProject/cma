@@ -220,6 +220,12 @@ impl SandboxAdapter for CodexAdapter {
             .provision_runtime_receipted(request, operation_id)
             .await
     }
+    async fn supports_journaled_create(
+        &self,
+        request: &crate::RuntimeProvisionRequest,
+    ) -> Result<bool> {
+        self.hosted.supports_journaled_create(request).await
+    }
     async fn finalize_create_allocation(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,

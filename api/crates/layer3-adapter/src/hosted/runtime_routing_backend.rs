@@ -203,16 +203,14 @@ super::super::adapter::routing_hosted_backend! {
     }
 
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
-        let selected = self.allocation_provider(&request).await?;
-        self.select(selected)?.provision(request).await
+        self.allocation_backend(&request).await?.provision(request).await
     }
     async fn provision_with_home(
         &self,
         request: ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<RuntimeHandle> {
-        let selected = self.allocation_provider(&request).await?;
-        self.select(selected)?
+        self.allocation_backend(&request).await?
             .provision_with_home(request, home)
             .await
     }
@@ -285,6 +283,16 @@ super::super::adapter::routing_hosted_backend! {
         self.select(selected)?
             .provision_receipted(request, op, digest)
             .await
+    }
+    async fn supports_journaled_create(&self, request: &ProviderSandboxRequest) -> Result<bool> {
+        self.routing.require_allocation_image(&request.image.uri)?;
+        let identity = crate::hosted::provider_request_identity(request)?;
+        let Some(provider) = self.routing.preview(
+            &identity.sandbox_id, identity.generation, self.allocate_agent_sandbox,
+        ).await? else {
+            return Ok(false);
+        };
+        self.select(provider)?.supports_journaled_create(request).await
     }
     async fn finalize_create_allocation(
         &self,

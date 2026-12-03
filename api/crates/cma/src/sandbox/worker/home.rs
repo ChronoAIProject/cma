@@ -20,13 +20,61 @@ impl SandboxWorker {
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
-        mut parent: Sandbox,
+        parent: Sandbox,
     ) -> Result<(), PhaseBError> {
         if parent.runtime.is_some() {
             return Ok(());
         }
+        require_sandbox_provider_placement(ctx)?;
+        let use_journal = store
+            .has_journaled_cold_allocation(ctx)
+            .await
+            .map_err(|_| retry(ctx))?;
+        let try_journal = if use_journal {
+            true
+        } else {
+            let request = self.cold_provision_request(ctx, &parent).await?;
+            self.dependencies
+                .adapter
+                .supports_journaled_create(&request)
+                .await
+                .map_err(|error| provider_failure(ctx, error))?
+        };
+        let journaled = if try_journal {
+            match store.begin_journaled_cold_create_allocation(ctx).await {
+                Ok(TransitionOutcome::Applied) => true,
+                Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => {
+                    confirm_allocation_dispatch(store, ctx).await?;
+                    false
+                }
+                Err(_) => return Err(retry(ctx)),
+            }
+        } else {
+            confirm_allocation_dispatch(store, ctx).await?;
+            false
+        };
+        if journaled {
+            let (allocation, journal) = store
+                .create_allocation_journal(ctx)
+                .map_err(|error| provider_failure(ctx, error))?;
+            return layer3_adapter::create_allocation::with_allocation_dispatch(
+                allocation,
+                journal,
+                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true)),
+            )
+            .await;
+        }
+        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false)).await
+    }
+
+    async fn bind_dispatched_cold_runtime(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        mut parent: Sandbox,
+        journaled: bool,
+    ) -> Result<(), PhaseBError> {
         let started = Instant::now();
-        confirm_allocation_dispatch(store, ctx).await?;
         if parent.work.execution.is_none() {
             parent.work.execution = Some(self.config.execution);
             save_progress(store, ctx, &mut parent, None).await?;
@@ -137,7 +185,11 @@ impl SandboxWorker {
                     PhaseBError::Fatal
                 }
             })?;
-        confirm_allocation_dispatch(store, ctx).await?;
+        if journaled {
+            confirmed_dispatch(ctx, store.begin_journaled_cold_create_allocation(ctx).await)?;
+        } else {
+            confirm_allocation_dispatch(store, ctx).await?;
+        }
         require_sandbox_provider_placement(ctx)?;
         let handle = adapter
             .provision_runtime(&request)

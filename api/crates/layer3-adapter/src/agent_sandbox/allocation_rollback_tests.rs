@@ -15,15 +15,25 @@ use crate::create_allocation::{
 };
 
 #[derive(Default)]
-struct Journal {
-    closed: std::sync::atomic::AtomicBool,
+pub(in crate::agent_sandbox) struct Journal {
+    pub(in crate::agent_sandbox) closed: std::sync::atomic::AtomicBool,
     record: Mutex<Option<RecordedAllocationPost>>,
+    pub(in crate::agent_sandbox) claim: Mutex<Option<RecordedAllocationPost>>,
+}
+
+impl Journal {
+    fn records(&self, resource: AllocationResource) -> &Mutex<Option<RecordedAllocationPost>> {
+        match resource {
+            AllocationResource::Sandbox => &self.record,
+            AllocationResource::Claim => &self.claim,
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl AllocationDispatchJournal for Journal {
     async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(AllocationSend::Closed);
         }
@@ -38,13 +48,14 @@ impl AllocationDispatchJournal for Journal {
         *record = Some(RecordedAllocationPost {
             post: post.clone(),
             object: None,
+            claim_cleanup: None,
             refused: false,
         });
         Ok(AllocationSend::Send)
     }
 
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         let record = record.as_mut().unwrap();
         assert_eq!(record.post, *post);
         if let Some(existing) = &record.object {
@@ -55,7 +66,7 @@ impl AllocationDispatchJournal for Journal {
         Ok(())
     }
     async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
-        let mut record = self.record.lock().unwrap();
+        let mut record = self.records(post.resource).lock().unwrap();
         let record = record.as_mut().unwrap();
         assert_eq!(&record.post, post);
         assert!(record.object.is_none());
@@ -71,14 +82,34 @@ impl AllocationRollbackJournal for Journal {
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
     ) -> Result<Option<RecordedAllocationPost>> {
-        Ok(self.record.lock().unwrap().clone().filter(|record| {
-            self.closed.load(std::sync::atomic::Ordering::SeqCst)
-                && rollback.owner_member == "successor"
-                && rollback.owner_epoch == 2
-                && rollback.write_fence == 2
-                && record.post.allocation == rollback.allocation
-                && record.post.resource == resource
-        }))
+        Ok(self
+            .records(resource)
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|record| {
+                self.closed.load(std::sync::atomic::Ordering::SeqCst)
+                    && rollback.owner_member == "successor"
+                    && rollback.owner_epoch == 2
+                    && rollback.write_fence == 2
+                    && record.post.allocation == rollback.allocation
+                    && record.post.resource == resource
+            }))
+    }
+    async fn checkpoint_claim_cleanup(
+        &self,
+        rollback: &CreateAllocationRollback,
+        post: &RecordedAllocationPost,
+        cleanup: &crate::agent_sandbox::NativePoolCleanup,
+    ) -> Result<bool> {
+        assert_eq!(
+            self.fenced_post(rollback, AllocationResource::Claim)
+                .await?
+                .as_ref(),
+            Some(post)
+        );
+        self.claim.lock().unwrap().as_mut().unwrap().claim_cleanup = Some(cleanup.clone());
+        Ok(true)
     }
 }
 
@@ -108,6 +139,8 @@ async fn provider_response(
     use std::sync::atomic::Ordering::SeqCst;
 
     const SANDBOXES: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
+    const CLAIMS: &str =
+        "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxclaims";
     const PODS: &str = "/api/v1/namespaces/cma-test/pods";
     let (head, body) = request.into_parts();
     provider.calls.lock().unwrap().push(head.method.clone());
@@ -174,6 +207,16 @@ async fn provider_response(
                 "metadata":{"resourceVersion":"11"},"items":items}),
             ))
         }
+        Method::GET if path == CLAIMS => Ok(response(
+            200,
+            json!({"apiVersion":"extensions.agents.x-k8s.io/v1beta1",
+                "kind":"SandboxClaimList","metadata":{"resourceVersion":"13"},"items":[]}),
+        )),
+        Method::GET if path.starts_with(CLAIMS) => Ok(response(
+            404,
+            json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                "reason":"NotFound","code":404,"message":"absent"}),
+        )),
         Method::GET if path == PODS => {
             let items = if provider.surviving_pod.load(SeqCst) {
                 vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
@@ -254,6 +297,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
         write_fence: 2,
         action_key: "fence-fixture".into(),
         original_runtime: None,
+        native_claim: None,
     };
 
     assert!(client
@@ -386,6 +430,7 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         write_fence: 2,
         action_key: "fence-fixture".into(),
         original_runtime: None,
+        native_claim: None,
     };
     let proof = client
         .finalize_create_allocation(&rollback, journal.as_ref())
@@ -400,3 +445,5 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         [Method::POST, Method::GET, Method::GET, Method::GET]
     );
 }
+
+include!("allocation_rollback_claim_tests.rs");

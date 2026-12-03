@@ -291,7 +291,7 @@ pub(super) fn pool_name(digest: &str) -> String {
     format!("cma-pool-{}", &digest[..48])
 }
 
-pub(super) fn claim(
+pub(in crate::agent_sandbox) fn claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
 ) -> Result<DynamicObject> {

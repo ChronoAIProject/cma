@@ -116,31 +116,42 @@ impl AgentSandboxClient {
     pub async fn create(&self, request: &ProviderSandboxRequest) -> Result<RuntimeHandle> {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_ok()
+        {
+            let key = request
+                .metadata
+                .get(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+                .ok_or_else(|| rejected("journaled Create lacks an admitted allocation key"))?;
+            let identity = crate::hosted::provider_request_identity(request)?;
+            model::allocation_sandbox_id(key, &identity.sandbox_id)?;
+            let post = super::allocation_dispatch::recorded_post(
+                &identity.sandbox_id,
+                identity.generation,
+                &self.scope,
+                crate::create_allocation::AllocationResource::Sandbox,
+                &desired,
+            )?
+            .ok_or_else(|| rejected("journaled Create lacks dispatch authority"))?;
+            let object = super::allocation_dispatch::create(
+                &self.sandboxes,
+                &desired,
+                post,
+                async |desired| {
+                    super::allocation_dispatch::send_once(&self.sandboxes, desired).await
+                },
+                |actual, desired| self.matches(actual, desired),
+            )
+            .await?;
+            return handle(&object);
+        }
         if let Some(key) = request
             .metadata
             .get(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
         {
             let identity = crate::hosted::provider_request_identity(request)?;
             model::allocation_sandbox_id(key, &identity.sandbox_id)?;
-            if let Some(post) = super::allocation_dispatch::recorded_post(
-                &identity.sandbox_id,
-                identity.generation,
-                &self.scope,
-                crate::create_allocation::AllocationResource::Sandbox,
-                &desired,
-            )? {
-                let object = super::allocation_dispatch::create(
-                    &self.sandboxes,
-                    &desired,
-                    post,
-                    async |desired| {
-                        super::allocation_dispatch::send_once(&self.sandboxes, desired).await
-                    },
-                    |actual, desired| self.matches(actual, desired),
-                )
-                .await?;
-                return handle(&object);
-            }
         }
         let object = match self.sandboxes.get_opt(&name).await.map_err(api_error)? {
             Some(object) => object,

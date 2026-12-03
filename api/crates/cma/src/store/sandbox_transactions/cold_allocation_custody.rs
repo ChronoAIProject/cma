@@ -1,6 +1,6 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_admission::atomic_create::{
-    cold_allocation_dispatch, cold_allocation_dispatch_forms,
+    cold_allocation_dispatch, cold_allocation_dispatch_forms, journaled_cold_allocation_dispatch,
 };
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
@@ -36,6 +36,49 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
         Ok(self.read_unbound_cold_allocation(ctx).await? == Some(ColdAllocation::Recorded))
+    }
+
+    pub(crate) async fn has_journaled_cold_allocation(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        self.confirm_journaled_create(ctx, doc! {}).await
+    }
+
+    pub(crate) async fn confirm_unsent_journaled_create(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        if ctx.lease.phase != OpExecPhase::FencingRollback {
+            return Ok(false);
+        }
+        self.confirm_journaled_create(ctx, doc! {"$expr": {"$and": [
+            {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
+            {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+            {"$in": [{"$type": "$record.lifecycle.home.native_pool.claim"}, ["missing", "null"]]},
+        ]}}).await
+    }
+
+    async fn confirm_journaled_create(
+        &self,
+        ctx: &OperationContext,
+        proof: Document,
+    ) -> Result<bool, SandboxStoreError> {
+        let marker = journaled_cold_allocation_dispatch(ctx)?;
+        let phase = sandbox_phase_filter("provisioning", ctx, ctx.lease.phase, true)?;
+        Ok(self
+            .sandboxes
+            .find_one(doc! {"$and": [
+                phase,
+                proof,
+                {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
+            ]})
+            .projection(doc! {"_id": 1})
+            .read_concern(ReadConcern::linearizable())
+            .max_time(std::time::Duration::from_secs(2))
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .is_some())
     }
 
     async fn read_unbound_cold_allocation(

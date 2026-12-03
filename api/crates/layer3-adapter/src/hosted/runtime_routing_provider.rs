@@ -7,6 +7,16 @@ pub trait RuntimeRoutingStore: Send + Sync {
         Ok(())
     }
 
+    /// Inspect the currently eligible route without recording a new selection.
+    async fn preview(
+        &self,
+        _sandbox: &str,
+        _generation: u64,
+        _default_new: bool,
+    ) -> Result<Option<bool>> {
+        Ok(None)
+    }
+
     async fn select(&self, sandbox: &str, generation: u64, default_new: bool) -> Result<bool>;
 }
 
@@ -70,6 +80,24 @@ impl RuntimeBackends {
             )
             .await
     }
+    pub(super) async fn allocation_backend(
+        &self,
+        request: &ProviderSandboxRequest,
+    ) -> Result<&dyn HostedBackend> {
+        let selected = self.allocation_provider(request).await?;
+        let backend = self.select(selected)?;
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_ok()
+            && !backend.supports_journaled_create(request).await?
+        {
+            return Err(AdapterError::Rejected(
+                "recorded runtime route does not support journaled Create".into(),
+            ));
+        }
+        Ok(backend)
+    }
+
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
         self.select(handle.0.starts_with("agent-sandbox:"))
     }

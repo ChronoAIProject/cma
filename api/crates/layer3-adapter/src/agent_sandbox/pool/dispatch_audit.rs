@@ -11,8 +11,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    super::api_error, admission::DispatchOutcome, model, rejected, NativePoolAdmissionFence,
-    Result, API_VERSION, OWNER_LABEL,
+    super::{allocation_dispatch, api_error},
+    admission::DispatchOutcome,
+    model, rejected, NativePoolAdmissionFence, Result, API_VERSION, OWNER_LABEL,
 };
 
 pub const DISPATCH_MARKER_ANNOTATION: &str = "cma/native-dispatch-marker";
@@ -276,6 +277,23 @@ impl DispatchOutcome {
         api: &Api<DynamicObject>,
         desired: &DynamicObject,
     ) -> Result<kube::Result<DynamicObject>> {
+        self.create_with_replay_policy(api, desired, false).await
+    }
+
+    pub(super) async fn create_once(
+        &mut self,
+        api: &Api<DynamicObject>,
+        desired: &DynamicObject,
+    ) -> Result<kube::Result<DynamicObject>> {
+        self.create_with_replay_policy(api, desired, true).await
+    }
+
+    async fn create_with_replay_policy(
+        &mut self,
+        api: &Api<DynamicObject>,
+        desired: &DynamicObject,
+        single_send: bool,
+    ) -> Result<kube::Result<DynamicObject>> {
         let params = PostParams::default();
         let response = if let Some(audit) = self.audit.as_mut() {
             let bytes = serde_json::to_vec(desired)
@@ -284,7 +302,14 @@ impl DispatchOutcome {
                 .create(&params, bytes)
                 .map_err(|_| rejected("native pool create cannot be built"))?;
             request.extensions_mut().insert("create");
+            if single_send {
+                request
+                    .extensions_mut()
+                    .insert(allocation_dispatch::SingleCreateDispatch);
+            }
             audit.send(api, &desired.name_any(), request, None).await
+        } else if single_send {
+            allocation_dispatch::send_once(api, desired).await
         } else {
             Ok(api.create(&params, desired).await)
         };

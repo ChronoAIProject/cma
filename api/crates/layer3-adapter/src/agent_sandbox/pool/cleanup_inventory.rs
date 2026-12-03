@@ -199,6 +199,13 @@ impl AgentSandboxPools {
     }
 
     pub(super) async fn cleanup_pods_absent(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup_pod_absence_version(original).await.map(|_| ())
+    }
+
+    pub(super) async fn cleanup_pod_absence_version(
+        &self,
+        original: &NativePoolCleanup,
+    ) -> Result<String> {
         let claim_name = match &original.claim {
             Some(claim) => claim.name.clone(),
             // Cold members take the Claim name, even if the Claim disappeared
@@ -220,7 +227,8 @@ impl AgentSandboxPools {
             .map(|name| pods::name_hash(name))
             .collect();
         let mut live_members = None;
-        for pod in complete(&self.pods).await? {
+        let (pods, version) = complete_with_version(&self.pods).await?;
+        for pod in pods {
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("native cleanup Pod is outside its namespace"));
             }
@@ -305,7 +313,7 @@ impl AgentSandboxPools {
                 );
             }
         }
-        Ok(())
+        Ok(version)
     }
 }
 
