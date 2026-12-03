@@ -1,5 +1,8 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::store::MongoProfileStore;
+use layer2_core::profiles::store::SandboxProfileStore;
+use layer2_core::profiles::SandboxProfileSnapshot;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::store::SandboxLifecycleCommandResult;
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
@@ -12,10 +15,29 @@ impl SandboxWorker {
         let mut fixture = FencedNativeFixture::new().await;
         let image = runtime_image();
         let different_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-        let created = fixture.create().await;
+        let created = create_with_empty_bootstrap_roster(&fixture).await;
+        let bootstrap = fixture
+            .context(&created.id)
+            .await
+            .keys()
+            .bootstrap_workspace_id(0);
         let active = fixture
             .drive(&created.id, SandboxStatus::Active, &image)
             .await;
+        let published_workspace = fixture
+            .store
+            .get_workspace(&bootstrap)
+            .await
+            .unwrap()
+            .unwrap();
+        let pinned = &active.profile.content.workspace_profiles[0];
+        assert_eq!(published_workspace.profile.id, pinned.id);
+        assert_eq!(published_workspace.profile.revision, pinned.revision);
+        assert!(published_workspace
+            .profile
+            .content
+            .agent_profiles
+            .is_empty());
         let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
         let store = fixture.store.as_ref().clone().with_released_runtime(source);
         let command = store.prepare_shared_revive_command(&agent, &active).await;
@@ -215,6 +237,34 @@ impl SandboxWorker {
         fixture.finish().await;
         (reviving, paused)
     }
+}
+
+async fn create_with_empty_bootstrap_roster(fixture: &FencedNativeFixture) -> Sandbox {
+    let database = fixture.database();
+    let profiles = MongoProfileStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let workspace = seed_empty_workspace_profile(&profiles, 0).await;
+    let profile = seed_sandbox_profile_with_capacity(
+        &profiles,
+        SandboxProfileId("sbp_command_revive".into()),
+        vec![],
+        vec![workspace],
+        layer3_adapter::SandboxCapacity {
+            cpu_millis: 1_000,
+            memory_mib: 2_048,
+        },
+        None,
+    )
+    .await;
+    let revision = profiles
+        .sandbox_profile_revision(&profile.id, profile.revision)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut sandbox = fixture.provider.harness.create().await;
+    sandbox.profile = SandboxProfileSnapshot::from(&revision);
+    fixture.admit_create(sandbox).await
 }
 
 fn check_claim(admitted: &OperationContext, claim: &OperationContext) {
