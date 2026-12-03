@@ -189,6 +189,7 @@ async fn delete_owned(
         },
     )
     .await?;
+    super::sender_stop::delete(state, definition, expected_version).await?;
     if channel_id.is_none() {
         tracing::info!(
             record = %crate::telemetry::channel_hash(definition.record_id.as_str()),

@@ -49,6 +49,7 @@ pub(crate) async fn serve(
     service_auth.bearer().await?;
     let (records, creator_auth, browser) =
         crate::serve_storage::compose(&config, service_auth.clone()).await?;
+    let sender_stop = crate::serve_storage::sender_stop(&config, &records).await?;
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
     let metrics = telemetry::install()?;
     let (providers, runtime_switch_worker) =
@@ -67,6 +68,7 @@ pub(crate) async fn serve(
         observers.index.clone(),
     );
     crate::channels::profile_revision::configure(&config, &mut state)?;
+    state.sender_stop = sender_stop;
     state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;
     let telegram = Arc::new(telegram::TelegramClient::production(
@@ -414,6 +416,8 @@ pub(crate) async fn serve(
     let snapshot_log =
         listener::publish_effective_config(&state, &listener, metrics.address(), true, true);
     let side_messages = delivery_engine.side_messages_if(config.event_side_messages_enabled);
+    let tools_router_state =
+        tools::ToolsRouterState::with_sender_stop(tools_state, state.sender_stop.clone());
     let router = router_with_state(state)
         .merge(drain_control.router(replicas.enabled))
         .merge(replica_routes)
@@ -423,7 +427,10 @@ pub(crate) async fn serve(
             resource_connections,
         ))
         .merge(http::connection_browser::router(connections))
-        .merge(http::tools::gateway_router(tools_state, side_messages))
+        .merge(http::tools::gateway_router(
+            tools_router_state,
+            side_messages,
+        ))
         .layer(RequestBodyLimitLayer::new(REQUEST_BODY_LIMIT_BYTES))
         .layer(CatchPanicLayer::custom(http::problems::panic_response));
     let router = public_routes::mount(router, browser, console, request_audit);
