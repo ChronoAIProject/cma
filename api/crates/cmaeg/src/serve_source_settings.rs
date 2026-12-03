@@ -112,9 +112,6 @@ pub(super) async fn configure(
     );
     state.native_discord_conversation_history_enabled = true;
     state.native_discord_reactions_enabled = true;
-    state.native_discord_rich_content_enabled = config.native_discord.rich_content_enabled;
-    state.native_discord_forwards_enabled = config.native_discord.forwards_enabled;
-    state.native_discord = crate::discord::selection::Selection::new(&config.native_discord);
     state.native_discord_admission_enabled = config.routing.admission_enabled;
     Ok(whatsapp_forms_ready)
 }
@@ -189,7 +186,6 @@ pub(super) fn native_typing(
         state.native_whatsapp_admission_enabled && state.native_whatsapp_writes_enabled,
         state.native_discord_admission_enabled
             && state.native_discord_writes_enabled
-            && config.native_discord.enabled
             && config.routing.recovery_enabled,
     ))))
 }

@@ -413,22 +413,14 @@ A graduated gate that startup validation ties to another gate defaults on only
 while that prerequisite is effectively on:
 
 - `CMAEG_ROUTED_ADMISSION_ENABLED`, `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`,
-  `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED` and `CMAEG_NATIVE_DISCORD_ENABLED`
-  follow `CMAEG_ROUTED_RECOVERY_ENABLED`.
-- `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`,
-  `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED` and
-  `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED` follow both
-  `CMAEG_NATIVE_DISCORD_ENABLED` and `CMAEG_ROUTED_RECOVERY_ENABLED`.
+  and `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED` follow
+  `CMAEG_ROUTED_RECOVERY_ENABLED`.
 
 Setting a prerequisite to `false` therefore also turns off its unset dependents
 instead of failing startup. An explicit `true` on a dependent is validated as
 before. The graduated gates are:
 
 - `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`
-- `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`
-- `CMAEG_NATIVE_DISCORD_ENABLED`
-- `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
-- `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED`
 - `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
@@ -5272,10 +5264,9 @@ or credential revocation prevents replay, and consumer credentials must still
 match that snapshot. Application code must durably admit this launch once and
 recover its existing routing plan rather than create a new plan on retry.
 
-`CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED` is a separate writer gate, a
-[graduated gate](#graduated-rollout-gates) defaulting to true with the native runtime, for descriptive sticker, embed and poll intake. When enabled, newly captured human
-MESSAGE_CREATE bodies can retain a version-1 `content_projection` alongside the
-unchanged dispatch. The reader checks its exact message/channel/author identities
+Native Discord intake can retain descriptive stickers, embeds and polls in a
+version-1 `content_projection` alongside the original human MESSAGE_CREATE
+dispatch. The reader checks its exact message/channel/author identities
 and canonical bounded facts, then projects those facts into ordinary Message text
 after sender/chat/group admission. Embed author/provider labels remain untrusted
 content attribution; they never replace the message actor. No media locator,
@@ -5292,15 +5283,10 @@ even if they carry an edited timestamp. Admitted text/attachment edits still use
 the original retained routing and actor, and do not adopt updated rich metadata.
 
 Old bodies without `content_projection` retain legacy normalization and digests.
-Same-message replay restores the existing inbox before consulting the writer gate
-or a redelivered body. Retained projections are read with the gate off. Because
-older readers deny unknown inbox-body fields, deploy these compatible readers and
-drain every predecessor before enabling the writer; retain compatible readers
-until all such snapshots expire. Turning the writer off does not permit binary
-rollback across this reader boundary. Authenticated capability discovery reports
-`native_discord_rich_content_enabled`; this is configuration, not platform delivery
-verification. See native Discord rich content (maintainer guidance)
-for the provider contract and limits.
+Same-message replay restores the existing inbox before examining a redelivered
+body. Rollback targets must read the retained version-1 shape until those inbox
+records expire. Authenticated capabilities report
+`native_discord_rich_content_enabled` when the native runtime is available.
 
 The native inbox dispatcher uses a durable-only admission entry point. Missing
 routing, unsupported delivery and oversized stored payloads are refused before
@@ -5314,18 +5300,14 @@ admission and stored source bytes. Transient failures stay pending, and elapsed
 reply authority is recorded as expired without renewing it or erasing retained
 intake data. Routed execution recovery continues independently after admission.
 
-Native runtime activation is separate from authoring: `CMAEG_NATIVE_DISCORD_ENABLED`
-and `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED` are [graduated gate](#graduated-rollout-gates)s that default to true
-while routed recovery is on, and `CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS` defaults
-to empty. The implemented worker
-supports explicit canaries or bounded automatic discovery of eligible native
-sources, with at most 64 selections per process. Explicit canaries must also be
-selected for routed recovery; discovery requires native runtime and routed
-recovery and works with an empty static list. Each source must retain its original
-ready public channel identity and an explicit routing snapshot. With native
-runtime disabled, or with both discovery disabled and no canaries, no native
-worker, scanner or Discord request starts. Pausing new routed admission preserves
-recovery and makes the public auto-activation capability false.
+The native runtime discovers eligible sources from the sealed channel index,
+with at most 64 selections per process. `CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS`
+defaults to an empty list. Explicit selections must also be selected for routed
+recovery. Every source needs its original ready public channel identity, an
+explicit routing snapshot, and current source and provider authority. Discovery
+requires the durable recovery runtime and works with an empty explicit list.
+Pausing new routed admission preserves recovery and makes the public
+auto-activation capability false.
 Each supervised attempt reacquires its fenced lease and stored Resume checkpoint.
 Retryable disconnects back off and preserve Discord's Gateway and discovery REST
 cooldowns; terminal authentication/configuration errors wait for a changed source
@@ -6106,17 +6088,15 @@ Telegram destination is not verified. See album delivery (maintainer guidance).
 
 ### Native Discord forwarded snapshots
 
-`CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED` (a [graduated gate](#graduated-rollout-gates), default `true` with the
-native runtime) independently controls new
-`forward_projection` v1 issuance. The exact supplied FORWARD reference and one
-snapshot produce bounded descriptive text/media counts. Original authors are not
-provided by Discord; the outer forwarder and current channel/thread remain the
-only actor and conversation authority. Legacy inbox bodies and rich-content v1
-bytes retain their existing behavior. Gate-off/restart recovery reads the retained
-projection; changed snapshot/reference retries cannot replace custody. Optional
-`native_discord_forwards_enabled` reports configured issuance through authenticated
-capabilities and both SDKs. See native Discord forwards (maintainer guidance)
-for reader-first rollout, bounds and explicit omissions.
+Native intake can retain a version-1 `forward_projection` for a verified FORWARD
+reference with one snapshot. The supplied snapshot produces bounded descriptive
+text and media counts. Original authors are absent from Discord's snapshot.
+The outer forwarder and current channel or thread retain actor and conversation
+authority. Legacy inbox bodies and rich-content v1 bytes retain their existing
+behavior. Recovery reads the retained projection. A retry with changed facts
+cannot replace custody. Authenticated capabilities report
+`native_discord_forwards_enabled` when the native runtime is available.
+Rollback targets must read the retained version-1 shape.
 
 ### Received native Lark stickers
 

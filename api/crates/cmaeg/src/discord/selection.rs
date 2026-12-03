@@ -1,5 +1,4 @@
 //! Bounded runtime selection shared by discovery, native admission and owner views.
-use crate::NativeDiscordConfig;
 use std::{
     collections::BTreeSet,
     sync::{Arc, RwLock},
@@ -14,15 +13,18 @@ pub struct Selection {
     status: super::status::StatusRegistry,
 }
 impl Selection {
-    pub fn new(config: &NativeDiscordConfig) -> Self {
+    pub fn discovering(records: BTreeSet<String>) -> Self {
         Self {
-            enabled: config.enabled,
-            discovery: config.enabled && config.discovery_enabled,
-            records: Arc::new(RwLock::new(if config.enabled {
-                config.records.clone()
-            } else {
-                BTreeSet::new()
-            })),
+            discovery: true,
+            ..Self::explicit(records)
+        }
+    }
+
+    pub fn explicit(records: BTreeSet<String>) -> Self {
+        Self {
+            enabled: true,
+            discovery: false,
+            records: Arc::new(RwLock::new(records)),
             status: Default::default(),
         }
     }

@@ -126,14 +126,18 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         );
         assert_eq!(row("settings", "CMAEG_STT_API_KEY")["value"], "[REDACTED]");
         assert_eq!(row("settings", "CMAEG_MASTER_KEYS")["via"], "secret_file");
-        assert_eq!(
-            row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["source"],
-            "default"
-        );
-        assert_eq!(
-            row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["value"],
-            false
-        );
+        for retired in [
+            "CMAEG_NATIVE_DISCORD_ENABLED",
+            "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
+            "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
+            "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
+        ] {
+            assert!(snapshot["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|setting| setting["name"] != retired));
+        }
         let source = if trace_on == "true" { "env" } else { "default" };
         let runtime_switch_source = row("settings", RUNTIME_SWITCH_SOURCE);
         assert_eq!(runtime_switch_source["value"], "environment");

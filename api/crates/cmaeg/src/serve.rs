@@ -392,18 +392,24 @@ pub(crate) async fn serve(
             state.readiness.clone(),
         )
     });
-    let native_discord = crate::discord::lifecycle::Worker::start(
-        &config.native_discord,
-        state.native_discord.clone(),
-        (*state.records).clone(),
-        state.master_keys.clone(),
-        ingress.clone(),
-        state.readiness.clone(),
-        replica_runtime
-            .as_ref()
-            .map(|runtime| runtime.partitions.membership()),
-    )
-    .map_err(|_| std::io::Error::other("native Discord runtime configuration is invalid"))?;
+    let native_discord = state
+        .native_discord
+        .discovery_enabled()
+        .then(|| {
+            crate::discord::lifecycle::Worker::start(
+                &config.native_discord,
+                state.native_discord.clone(),
+                (*state.records).clone(),
+                state.master_keys.clone(),
+                ingress.clone(),
+                state.readiness.clone(),
+                replica_runtime
+                    .as_ref()
+                    .map(|runtime| runtime.partitions.membership()),
+            )
+        })
+        .transpose()
+        .map_err(|_| std::io::Error::other("native Discord runtime configuration is invalid"))?;
     listener::announce(&listener, metrics.address(), ephemeral)?;
     tracing::info!(bind = %config.listen, "CMAEG listening");
     let (shutdown_started, shutdown_signal) = oneshot::channel();

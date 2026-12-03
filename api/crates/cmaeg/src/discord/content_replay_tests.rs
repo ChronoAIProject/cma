@@ -259,6 +259,7 @@ async fn rich_metadata_updates_do_not_start_turns_and_edits_keep_original_consum
 #[tokio::test]
 async fn legacy_refused_rich_only_message_cannot_gain_admission_from_writer_activation() {
     let mut f = Setup::new(true).await;
+    Arc::get_mut(&mut f.journal).unwrap().api.rich_content = false;
     f.message(|raw| {
         raw["content"] = "".into();
         raw["sticker_items"] = sticker();
