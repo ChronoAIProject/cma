@@ -13,14 +13,9 @@ async fn renewed_snapshot_reconciles_lost_commit_acknowledgement_after_expiry() 
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
-    seed(&store).await;
+    let parent = seed_ordinary_provisioning_sandbox(&store, Kind::Sandbox.id()).await;
     let mut original = store
-        .claim_sandbox_work(
-            &SandboxId(Kind::Sandbox.id().into()),
-            "original",
-            at(0),
-            at(2),
-        )
+        .claim_sandbox_work(&parent.id, "original", at(0), at(2))
         .await
         .unwrap()
         .unwrap();
