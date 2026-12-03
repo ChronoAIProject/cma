@@ -20,6 +20,7 @@ pub(super) mod admission;
 mod binding_diagnostics;
 mod effects;
 mod failure;
+mod lifecycle_renewal;
 mod membership;
 mod records;
 mod renewal_batch;
