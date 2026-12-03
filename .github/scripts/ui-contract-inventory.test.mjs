@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, dirname } from "node:path";
+import { join, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -414,22 +414,47 @@ test("shared fixture discovery and execution reject missing, disabled and skippe
   )) {
     const { report, status } = browserReport(config, false);
     assert.equal(status, 0);
-    const count = browserCoordinates(config).size;
+    const coordinates = browserCoordinates(config);
+    const count = coordinates.size;
     assert.equal(verifyBrowserReport(report, { root, config }), count);
+    const fullyRegisteredSpecs = new Set(
+      contracts.browserSuites
+        .filter((suite) => suite.config === config)
+        .map((suite) => suite.spec),
+    );
+    const registeredFiles = [...coordinates.keys()].map(
+      (key) => JSON.parse(key)[2],
+    );
     const discovered = [];
+    let sharedCase;
     function collect(suite) {
       for (const spec of suite.specs ?? [])
         for (const run of spec.tests) discovered.push(run);
       for (const child of suite.suites ?? []) collect(child);
     }
-    for (const suite of report.suites) collect(suite);
-    assert.equal(discovered.length, count);
+    for (const suite of report.suites) {
+      const start = discovered.length;
+      collect(suite);
+      const file = relative(
+        root,
+        resolve(report.config.rootDir, suite.file),
+      ).replaceAll("\\", "/");
+      if (fullyRegisteredSpecs.has(file)) {
+        assert.equal(
+          discovered.length - start,
+          registeredFiles.filter((registered) => registered === file).length,
+          `Discovered cases must match the shared suite for ${file}`,
+        );
+        sharedCase ??= { suite, run: discovered[start] };
+      }
+    }
     for (const run of discovered) run.results = [{ status: "passed" }];
     assert.equal(
       verifyBrowserReport(report, { root, config, run: true }),
       count,
     );
-    const [first] = discovered;
+    assert.ok(sharedCase?.run, "Discovery must include a shared fixture case");
+    const { suite, run: first } = sharedCase;
     first.results = [];
     assert.throws(
       () => verifyBrowserReport(report, { root, config, run: true }),
@@ -446,7 +471,7 @@ test("shared fixture discovery and execution reject missing, disabled and skippe
       /Disabled contract case/,
     );
     first.expectedStatus = "passed";
-    report.suites.pop();
+    report.suites.splice(report.suites.indexOf(suite), 1);
     assert.throws(
       () => verifyBrowserReport(report, { root, config }),
       /Missing contract case/,
