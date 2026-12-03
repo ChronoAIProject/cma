@@ -35,7 +35,7 @@ pub(super) async fn enroll_startup_access(
         authority_fence: claim.lease.op_fence,
     };
     let binding = tools
-        .resolve_numbered_open(&runtime, &open)
+        .resolve_numbered(&runtime, &open)
         .await
         .unwrap()
         .expect("the live initial StartAgent may enroll its exact Open");
