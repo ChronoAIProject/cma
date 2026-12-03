@@ -58,6 +58,14 @@ impl MongoAgentAccessToolSource {
                 )
                 .await?
                 .is_none()
+                && !self
+                    .reopened_attachment_in(
+                        &snapshot.resource.lineage,
+                        &record.request,
+                        record.fence,
+                        session,
+                    )
+                    .await?
             {
                 return Err(Error::Refused);
             }
