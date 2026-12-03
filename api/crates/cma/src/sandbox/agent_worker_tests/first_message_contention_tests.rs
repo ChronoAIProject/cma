@@ -63,7 +63,7 @@ pub(in crate::sandbox) mod scoped_startup {
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Phase};
     use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
+        Confirmed, ExecError, OperationContext, Outcome, RollbackCause,
     };
     use crate::store::agent_ownership::MongoAgentOwnership;
     use layer2_core::agent_ownership::{
@@ -149,7 +149,7 @@ pub(in crate::sandbox) mod scoped_startup {
             &self,
             _: &AgentStartupClaim,
             _: &OperationContext,
-            _: &QuiescenceProof,
+            _: &crate::store::startup_open::StartupRollbackProof,
             _: RollbackCause,
             _: &(dyn Fn() -> bool + Sync),
         ) -> Result<Confirmed<()>, SandboxStoreError> {

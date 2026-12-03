@@ -57,14 +57,7 @@ impl WorktreeAddFailureEvidence {
         if self.operation_id != operation_id {
             return false;
         }
-        // The recorded add receipt used length-prefixed UTF-8 fields in this order.
-        let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.add.v1\0");
-        for field in [workspace_name, &worktree.name, &worktree.base_commit] {
-            digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
-            digest.update(field.as_bytes());
-        }
-        self.request_sha256 == format!("{:x}", digest.finalize())
+        self.request_sha256 == worktree_add_digest(workspace_name, worktree)
     }
 
     fn matches_recorded_worktree(&self, worktree: &Worktree) -> bool {
@@ -93,6 +86,14 @@ pub struct AgentWorktreeRecoveryMutation {
     pub workspace: Workspace,
 }
 
+fn recovery_startup_id(agent: &Agent, requester: &SubjectId, operation_id: &str) -> String {
+    crate::DeterministicKeyTree::ingress_scope_key(
+        requester.as_str(),
+        "recover_agent_worktree",
+        &format!("{}:{operation_id}", agent.id),
+    )
+}
+
 fn valid_operation(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -106,6 +107,33 @@ fn is_indeterminate_checkout(failure: &TypedFailure) -> bool {
         && failure
             .detail
             .starts_with("runtime_mutation_outcome_unknown: ")
+        || is_numbered_checkout_failure(failure)
+}
+
+fn is_numbered_checkout_failure(failure: &TypedFailure) -> bool {
+    failure.class == "agent_runtime_rejected"
+        && failure
+            .detail
+            .starts_with("agent_worktree_checkout_retained: ")
+}
+
+/// Fingerprint the disputed checkout using the Worktree recovery receipt format.
+pub fn worktree_add_cleanup_debt(workspace: &Workspace, worktree: &Worktree) -> AgentCleanupDebt {
+    AgentCleanupDebt::worktree(
+        format!("worktree:{}:{}:add:v1", workspace.name, worktree.name),
+        worktree_add_digest(&workspace.name, worktree),
+    )
+}
+
+fn worktree_add_digest(workspace_name: &str, worktree: &Worktree) -> String {
+    // The recorded add receipt used length-prefixed UTF-8 fields in this order.
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.worktree.add.v1\0");
+    for field in [workspace_name, &worktree.name, &worktree.base_commit] {
+        digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
+        digest.update(field.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 pub(super) fn exact_recorded_worktree_debt(debt: &AgentCleanupDebt, worktree: &Worktree) -> bool {
@@ -120,6 +148,17 @@ impl Agent {
             .worktree_recoveries
             .first()
             .map_or(&self.worktree_id, |attempt| &attempt.original_worktree.id)
+    }
+
+    /// Match the numbered startup admitted for the most recent replacement Worktree.
+    pub fn is_worktree_recovery_startup(&self, lease: &ActiveOpLease) -> bool {
+        lease.op_kind == MajorOpKind::StartAgent
+            && self.work.worktree_recoveries.last().is_some_and(|attempt| {
+                self.worktree_id == attempt.successor_worktree_id
+                    && lease.originating_fence() > attempt.original_next_fence
+                    && lease.op_id
+                        == recovery_startup_id(self, &attempt.requested_by, &attempt.operation_id)
+            })
     }
 
     pub fn validate_worktree_recoveries(&self) -> Result<(), SandboxModelError> {
@@ -225,7 +264,12 @@ pub fn plan_agent_worktree_recovery(
         && agent.conversation.queued_messages.is_empty()
         && agent.conversation.observations.is_empty()
         && agent.work.receipts.is_empty()
-        && agent.work.resolved_skills.is_none()
+        && (agent.work.resolved_skills.is_none()
+            || (agent.operation_fence() > 0
+                && agent
+                    .failure
+                    .as_ref()
+                    .is_some_and(is_numbered_checkout_failure)))
         && agent.work.warm_conversation_id.is_none()
         && agent.work.live_skills.is_empty()
         && agent
@@ -370,11 +414,7 @@ pub fn plan_agent_worktree_recovery(
         .and_then(|seconds| seconds.checked_mul(1000))
         .and_then(|millis| i64::try_from(millis).ok())
         .ok_or(Error::WorktreeRecoveryConflict)?;
-    let start_id = crate::DeterministicKeyTree::ingress_scope_key(
-        caller.subject.as_str(),
-        "recover_agent_worktree",
-        &format!("{}:{operation_id}", agent.id),
-    );
+    let start_id = recovery_startup_id(agent, &caller.subject, operation_id);
     let mut startup = ActiveOpLease::successor(
         None,
         start_id,

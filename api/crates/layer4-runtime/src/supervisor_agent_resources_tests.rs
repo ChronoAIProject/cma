@@ -392,6 +392,7 @@ pub(crate) mod v4_slots {
             home_adoption: None,
             worktree_identity: None,
             worktree_stage_attempt: 0,
+            checkout_refusal: None,
             registration: None,
             conversation: None,
             writer: None,
@@ -464,6 +465,10 @@ pub(crate) mod v4_slots {
             b"created\n"
         );
         fixture.stop(2).await;
+    }
+
+    mod checkout_refusal_tests {
+        include!("supervisor_worktree_checkout_refusal_tests.rs");
     }
 
     mod worktree_successor_tests {

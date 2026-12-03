@@ -1,14 +1,13 @@
-use std::fs::OpenOptions;
-use std::io::{Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-use std::path::{Path, PathBuf};
-
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_source::trash::OwnedPath;
 use layer3_adapter::wire::v4::{PreparedAgentResources, WorktreeTarget};
 use layer3_adapter::{AgentSlot, ConversationId};
 use serde::{Deserialize, Serialize};
+use std::fs::OpenOptions;
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 
 const MAX_SLOT_RECORD: u64 = 16 * 1024;
 
@@ -26,6 +25,8 @@ pub(in crate::supervisor) struct SlotBinding {
     pub worktree_identity: Option<DirectoryIdentity>,
     #[serde(default)]
     pub worktree_stage_attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_refusal: Option<super::super::agent_resources::CheckoutRefusal>,
     pub registration: Option<(PathBuf, DirectoryIdentity)>,
     pub conversation: Option<ConversationId>,
     pub writer: Option<SlotWriter>,
@@ -100,6 +101,7 @@ impl SlotBinding {
             && self.resources == previous.resources
             && self.worktree_identity == previous.worktree_identity
             && self.worktree_stage_attempt == previous.worktree_stage_attempt
+            && self.checkout_refusal == previous.checkout_refusal
             && self.home_identity == previous.home_identity
             && self.home_plan_digest == previous.home_plan_digest
             && self.registration == previous.registration

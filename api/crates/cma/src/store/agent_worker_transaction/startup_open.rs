@@ -1,3 +1,6 @@
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, QuiescenceProof, RollbackConfirmation,
+};
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
@@ -39,6 +42,93 @@ impl StartupSkillFailure {
             detail: detail.into(),
         }
     }
+}
+
+pub(crate) enum StartupRollbackProof {
+    Purged(QuiescenceProof),
+    Worktree(StartupWorktreeRefusal),
+}
+
+impl RollbackConfirmation for StartupRollbackProof {
+    fn matches(&self, context: &OperationContext) -> bool {
+        match self {
+            Self::Purged(proof) => proof.matches(context),
+            Self::Worktree(refusal) => refusal.matches(context),
+        }
+    }
+}
+
+pub(crate) const WORKTREE_REFUSAL: &str = "startup_worktree_refusal";
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StartupWorktreeRefusal {
+    pub(crate) effect_key: String,
+    pub(crate) request_sha256: String,
+    pub(crate) detail: String,
+    pub(crate) observed_on_purge: bool,
+}
+
+impl StartupWorktreeRefusal {
+    pub(crate) fn matches(&self, context: &OperationContext) -> bool {
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        context.lease.op_kind == MajorOpKind::StartAgent
+            && context.lease.phase == OpExecPhase::FencingRollback
+            && self.effect_key
+                == context
+                    .keys()
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+            && self.request_sha256.len() == 64
+            && self
+                .request_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            && !self.detail.is_empty()
+    }
+
+    pub(crate) fn failure(&self) -> TypedFailure {
+        TypedFailure {
+            class: "agent_runtime_rejected".into(),
+            detail: format!("agent_worktree_checkout_retained: {}", self.detail),
+        }
+    }
+}
+
+/// The command keeps its original admission identity across a Worktree replacement.
+pub(in crate::store) fn startup_command_operation(
+    row: &Document,
+    agent: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<Document, SandboxStoreError> {
+    let keys = if agent.is_worktree_recovery_startup(lease) {
+        let origin = row
+            .get_document("startup_command_origin")
+            .map_err(invalid_command_origin)?;
+        let operation = origin.get_str("op_id").map_err(invalid_command_origin)?;
+        let fence = origin
+            .get_i64("originating_fence")
+            .map_err(invalid_command_origin)?;
+        let fence = u64::try_from(fence).map_err(invalid_command_origin)?;
+        if operation.is_empty() || fence == 0 || fence >= lease.originating_fence() {
+            return Err(invalid_command_origin("invalid recovered startup identity"));
+        }
+        let keys = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, fence);
+        return Ok(doc! {
+            "op_id": operation,
+            "admission_key": keys.supervisor_operation_key("open_agent_complete").as_str(),
+        });
+    } else {
+        lease.effect_keys(agent.id.as_str())
+    };
+    Ok(doc! {
+        "op_id": &lease.op_id,
+        "admission_key": keys.supervisor_operation_key("open_agent_complete").as_str(),
+    })
+}
+
+fn invalid_command_origin(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(format!("Invalid startup command origin: {error}"))
 }
 
 pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {

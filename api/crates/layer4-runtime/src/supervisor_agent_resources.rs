@@ -7,8 +7,18 @@ use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
 use layer3_adapter::wire::v4::{
     AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, OpenAgentCompletePayload,
-    OpenAgentCompleteReceipt, PreparedAgentResources, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
+    OpenAgentCompleteReceipt, PreparedAgentResources,
 };
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::supervisor) struct CheckoutRefusal {
+    pub authority_fence: u64,
+    pub detail: String,
+}
+
+#[path = "supervisor_agent_slot_purge.rs"]
+mod slot_purge;
 
 impl Supervisor {
     pub(crate) async fn validate_open_agent_receipt(
@@ -94,65 +104,6 @@ impl Supervisor {
         }))
     }
 
-    pub(crate) async fn purge_agent_slot_effect(
-        &self,
-        permit: &MutationPermit,
-        _started: bool,
-        request: PurgeAgentSlotPayload,
-    ) -> Fenced<PurgeAgentSlotReceipt> {
-        let workspace = slot_workspace(permit, &request.slot)?;
-        let binding = SlotBinding::read(&self.config, &request.slot)?;
-        if let Some(binding) = &binding {
-            binding.require_workspace(workspace)?;
-            if request
-                .worktree
-                .as_ref()
-                .is_some_and(|target| target != &binding.worktree)
-            {
-                return Err(invalid_slot_record());
-            }
-        } else if let Some(target) = &request.worktree {
-            crate::paths::safe_component(&target.workspace, "workspace name")?;
-            crate::paths::safe_component(&target.name, "worktree name")?;
-            let path =
-                crate::worktree::expected_path(&self.config.home, &target.workspace, &target.name);
-            if DirectoryIdentity::inspect(&path)?.is_some() {
-                return Err(invalid_slot_record());
-            }
-        }
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
-        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
-            return Ok(Err(refusal));
-        }
-        if let Some(mut binding) = binding {
-            binding.writer = None;
-            if let Err(refusal) = self
-                .trash_slot_artifacts(permit, &request.rt_op_id, binding)
-                .await?
-            {
-                return Ok(Err(refusal));
-            }
-        } else if DirectoryIdentity::inspect(&self.config.agent_home(request.slot.as_str()))?
-            .is_some()
-        {
-            return Err(invalid_slot_record());
-        }
-        tracing::info!(
-            event = "agent_slot_operation",
-            action = "purge",
-            boot = self.boot_id,
-            slot = request.slot.as_str(),
-            rt_op_id = request.rt_op_id,
-            live_processes = 0,
-        );
-        Ok(Ok(PurgeAgentSlotReceipt {
-            rt_op_id: request.rt_op_id,
-            slot: request.slot,
-        }))
-    }
-
     pub(crate) async fn open_agent_complete_effect(
         &self,
         permit: &MutationPermit,
@@ -233,7 +184,8 @@ impl Supervisor {
             &request.worktree.workspace,
             &request.worktree.name,
         );
-        let mut binding = match SlotBinding::read(&self.config, &request.agent_id)? {
+        let prior = SlotBinding::read(&self.config, &request.agent_id)?;
+        let mut binding = match prior {
             Some(binding)
                 if binding.operation == operation
                     && binding.workspace == *workspace
@@ -241,8 +193,18 @@ impl Supervisor {
             {
                 binding
             }
-            Some(_) => return Err(invalid_slot_record()),
-            None => {
+            prior => {
+                if let Some(previous) = &prior {
+                    if previous.workspace != *workspace
+                        || previous.worktree.workspace != request.worktree.workspace
+                        || previous.worktree == request.worktree
+                        || previous.checkout_refusal.as_ref().is_none_or(|failure| {
+                            permit.accepted_fence() <= failure.authority_fence
+                        })
+                    {
+                        return Err(invalid_slot_record());
+                    }
+                }
                 if DirectoryIdentity::inspect(&home)?.is_some()
                     || DirectoryIdentity::inspect(&worktree)?.is_some()
                 {
@@ -272,6 +234,7 @@ impl Supervisor {
                     home_adoption: None,
                     worktree_identity: None,
                     worktree_stage_attempt: 0,
+                    checkout_refusal: None,
                     registration: None,
                     conversation: None,
                     writer: None,
@@ -282,10 +245,57 @@ impl Supervisor {
                 binding
             }
         };
+        if let Some(refusal) = &binding.checkout_refusal {
+            return Err(RuntimeError::rejected(
+                "agent_worktree_checkout_retained",
+                refusal.detail.clone(),
+            ));
+        }
         if binding.registration.is_none() {
-            binding = match self.prepare_worktree_stage(permit, binding).await? {
-                Ok(binding) => binding,
-                Err(refusal) => return Ok(Err(refusal)),
+            binding = match self.prepare_worktree_stage(permit, binding.clone()).await {
+                Ok(Ok(binding)) => binding,
+                Ok(Err(refusal)) => return Ok(Err(refusal)),
+                Err(error) if error.code == "worktree_add_indeterminate" && !error.retryable => {
+                    let config = self.config.clone();
+                    let refusal = CheckoutRefusal {
+                        authority_fence: permit.accepted_fence(),
+                        detail: error.detail.clone(),
+                    };
+                    let retained = self
+                        .mutations
+                        .mutation_ledger()?
+                        .publish_mutation(permit, move || {
+                            let mut current = SlotBinding::read(&config, &binding.slot)?
+                                .ok_or_else(invalid_slot_record)?;
+                            if current.operation != binding.operation
+                                || current.workspace != binding.workspace
+                                || current.worktree != binding.worktree
+                                || current.registration.is_some()
+                                || current.home_identity.is_some()
+                                || current.home_adoption.is_some()
+                                || current.conversation.is_some()
+                                || current.writer.is_some()
+                                || DirectoryIdentity::inspect(
+                                    &config.agent_home(current.slot.as_str()),
+                                )?
+                                .is_some()
+                            {
+                                return Err(invalid_slot_record());
+                            }
+                            // Keep this evidence across a lost response or runtime restart.
+                            current.checkout_refusal = Some(refusal);
+                            current.write(&config)
+                        })
+                        .await?;
+                    return match retained {
+                        Ok(()) => Err(RuntimeError::rejected(
+                            "agent_worktree_checkout_retained",
+                            error.detail,
+                        )),
+                        Err(refusal) => Ok(Err(refusal)),
+                    };
+                }
+                Err(error) => return Err(error),
             };
         }
         if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {

@@ -1,4 +1,4 @@
-//! Publish the terminal result of a proven Agent startup purge.
+//! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
 use cma_am_mongo_primitives::guarded::{
@@ -12,8 +12,8 @@ use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Documen
 
 use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, QuiescenceEvidence, QuiescenceProof,
-    QuiescenceTarget, RollbackCause,
+    Confirmed, OperationContext, OperationResource, QuiescenceEvidence, QuiescenceTarget,
+    RollbackCause, RollbackConfirmation,
 };
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
 use crate::store::agent_worker_transaction::{
@@ -23,7 +23,9 @@ use crate::store::agents::read_agent;
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
-use crate::store::startup_open::{RESOLVED_SKILLS, SKILL_FAILURE};
+use crate::store::startup_open::{
+    StartupRollbackProof, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxStore;
 
@@ -36,6 +38,7 @@ mod projection;
 mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
+mod worktree_refusal;
 use projection::{unavailable, ApplyError, FailedProjection};
 #[cfg(test)]
 use reservation::binding;
@@ -50,6 +53,7 @@ pub(crate) struct MongoAgentStartupCustody {
 pub(crate) struct ReservedPurge {
     pub(crate) authority_fence: u64,
     pub(crate) provenance: MutationProvenance,
+    pub(crate) open_payload_sha256: Option<String>,
 }
 
 impl MongoAgentStartupCustody {
@@ -176,7 +180,7 @@ impl Rollback<'_> {
 
 struct Failure<'a> {
     rollback: Rollback<'a>,
-    proof: &'a QuiescenceProof,
+    proof: &'a StartupRollbackProof,
     cause: RollbackCause,
     appended_at: String,
 }
@@ -248,11 +252,10 @@ impl Failure<'_> {
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
-        let reservation = self.rollback.bind_open_pin(&row, reservation)?;
-        if row.get_document("startup_purge_reservation").ok() != Some(&reservation) {
+        let mut reservation = self.rollback.bind_open_pin(&row, reservation)?;
+        if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
             return Ok(Confirmed::Superseded);
         }
-        filter.insert("startup_purge_reservation", &reservation);
         let current = read_agent(&row)?;
         if !self
             .rollback
@@ -262,8 +265,7 @@ impl Failure<'_> {
         {
             return Ok(Confirmed::Superseded);
         }
-        self.rollback
-            .check_startup_command(store, scope, &row, &current)
+        self.check_startup_command(store, scope, &row, &current)
             .await?;
         let projection = FailedProjection::new(&current, &claim.worktree, self, &reservation)?;
         let witness = projection.witness(self, &reservation)?;
@@ -285,26 +287,11 @@ impl Failure<'_> {
             .publish_agent(store, scope, &row, &current, context, &witness)
             .await?;
         projection
-            .remove_worktree(store, scope, &claim.worktree)
+            .publish_worktree(store, scope, &claim.worktree)
             .await?;
         let event = projection.append_event(store, scope).await?;
-        if let Some(command) = &claim.first_command {
-            store
-                .settle_startup_failure(
-                    scope.session(),
-                    fence,
-                    command,
-                    claim.first_command_hold.as_deref(),
-                    &projection.command_failure,
-                )
-                .await
-                .map_err(ApplyError::command)?;
-        } else if claim.first_command_hold.is_some() {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Startup hold has no original command",
-            )
-            .into());
-        }
+        self.settle_command(store, scope, fence, &projection)
+            .await?;
         Ok(transition_with_fence_where(
             &store.agents, scope.session(), id, fence, "failed",
             doc! {WITNESS: &witness, "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
@@ -316,7 +303,7 @@ impl Failure<'_> {
                     "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
                     "op_lease.phase": "", "op_lease.admitted_fence": "",
                     "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
-                    (RESOLVED_SKILLS): "", (SKILL_FAILURE): "",
+                    (RESOLVED_SKILLS): "", (SKILL_FAILURE): "", (WORKTREE_REFUSAL): "",
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },
@@ -355,16 +342,23 @@ impl MongoAgentStartupCustody {
             .reserve(&self.store, &mut scope, &reservation)
             .await;
         let session = scope.release();
-        if !matches!(result, Ok(TransitionOutcome::Applied)) || !scope_is_current() {
+        let (transition, open_payload_sha256) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                return Err(error.into_store());
+            }
+        };
+        if transition != TransitionOutcome::Applied || !scope_is_current() {
             session.abort_guarded().await.map_err(unavailable)?;
-            result.map_err(ApplyError::into_store)?;
             return Ok(None);
         }
         match commit_transaction(session).await {
-            CommitOutcome::Committed if scope_is_current() => rollback
-                .purge_plan()
-                .map(Some)
-                .map_err(ApplyError::into_store),
+            CommitOutcome::Committed if scope_is_current() => {
+                let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
+                plan.open_payload_sha256 = open_payload_sha256;
+                Ok(Some(plan))
+            }
             CommitOutcome::Committed => Ok(None),
             CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
             CommitOutcome::Unknown(_) => Err(SandboxStoreError::Unavailable(
@@ -378,7 +372,7 @@ impl MongoAgentStartupCustody {
         &self,
         claim: &AgentStartupClaim,
         context: &OperationContext,
-        proof: &QuiescenceProof,
+        proof: &StartupRollbackProof,
         cause: RollbackCause,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
@@ -401,19 +395,9 @@ impl MongoAgentStartupCustody {
             .rollback
             .reservation()
             .map_err(ApplyError::into_store)?;
-        let QuiescenceEvidence::AgentSlot {
-            authority_fence, ..
-        } = proof.observation()
-        else {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Missing Agent slot Purge proof",
-            ));
-        };
-        if reservation.get_i64("authority_fence").ok() != i64::try_from(*authority_fence).ok() {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Purge proof does not match reservation",
-            ));
-        }
+        failure
+            .validate_proof(&reservation)
+            .map_err(ApplyError::into_store)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
             let mut session = self

@@ -83,8 +83,8 @@ mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
 pub mod work_retry;
 pub use agent_worktree_recovery::{
-    plan_agent_worktree_recovery, AgentWorktreeRecovery, AgentWorktreeRecoveryContext,
-    AgentWorktreeRecoveryMutation,
+    plan_agent_worktree_recovery, worktree_add_cleanup_debt, AgentWorktreeRecovery,
+    AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
 };
 mod background_checkpoint;
 pub mod binding;

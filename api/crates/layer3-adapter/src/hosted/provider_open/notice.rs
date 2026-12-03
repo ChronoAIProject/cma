@@ -33,7 +33,7 @@ impl ProviderHostedControlTransport {
                 self.mutation_http(&endpoint, url, body, None)
             })
             .await?;
-        if let Some(failure) = decode_mutation_failure(status, &bytes, false) {
+        if let Some(failure) = decode_mutation_failure(status, &bytes, false, None) {
             return Err(failure);
         }
         let operation = &request.request.rt_op_id;

@@ -123,18 +123,18 @@ pub(crate) enum QuiescenceEvidence {
 pub(crate) struct QuiescenceProof(QuiescenceEvidence);
 
 pub(crate) trait RollbackConfirmation {
-    fn proof(&self) -> &QuiescenceProof;
+    fn matches(&self, context: &OperationContext) -> bool;
 }
 
 impl RollbackConfirmation for QuiescenceProof {
-    fn proof(&self) -> &QuiescenceProof {
-        self
+    fn matches(&self, context: &OperationContext) -> bool {
+        QuiescenceProof::matches(self, context)
     }
 }
 
 impl<T> RollbackConfirmation for (QuiescenceProof, T) {
-    fn proof(&self) -> &QuiescenceProof {
-        &self.0
+    fn matches(&self, context: &OperationContext) -> bool {
+        self.0.matches(context)
     }
 }
 
@@ -402,7 +402,7 @@ impl<'a> FencedTimeoutGuard<'a> {
             tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
-        if !confirmed.proof().matches(&rollback) {
+        if !confirmed.matches(&rollback) {
             return Err(ExecError::MismatchedProof);
         }
         let terminal = outcome(commit_r(confirmed, cause).await?, Outcome::RolledBack);

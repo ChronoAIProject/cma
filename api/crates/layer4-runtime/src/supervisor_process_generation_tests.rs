@@ -147,7 +147,6 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
     use layer3_adapter::wire::v4::{
         OpenAgentCompleteResponse, PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH,
     };
-
     let fixture = Supervisor::slot_fixture().await;
     let config = &fixture.supervisor.config;
     let request = fixture.open(1, 'a', "1");
@@ -224,6 +223,7 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         }),
         worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
         worktree_stage_attempt: 0,
+        checkout_refusal: None,
         registration: None,
         conversation: None,
         writer: None,
@@ -276,7 +276,6 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
     };
     use crate::supervisor::agent_validation::inspect_staged_worktree;
     use layer3_adapter::wire::v4::{PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH};
-
     let fixture = Supervisor::slot_fixture().await;
     let config = &fixture.supervisor.config;
     let request = fixture.open(1, 'a', "1");
@@ -326,6 +325,7 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
         home_adoption: None,
         worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
         worktree_stage_attempt: 0,
+        checkout_refusal: None,
         registration: Some((
             registration.clone(),
             DirectoryIdentity::inspect(&registration).unwrap().unwrap(),

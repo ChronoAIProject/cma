@@ -38,33 +38,18 @@ pub(crate) struct AgentOperationClaim {
 pub(crate) struct AgentPurgePlan {
     pub(crate) authority_fence: u64,
     pub(crate) provenance: MutationProvenance,
+    pub(crate) open_payload_sha256: Option<String>,
 }
 
 #[derive(Debug)]
 pub(crate) enum AgentOpenError {
     Effect(PhaseBError),
     StartupHold,
+    Worktree(crate::store::startup_open::StartupWorktreeRefusal),
     Skill(crate::store::startup_open::StartupSkillFailure),
     Write(SandboxStoreError),
     StaleFence,
     Superseded,
-}
-
-impl From<PhaseBError> for AgentOpenError {
-    fn from(error: PhaseBError) -> Self {
-        Self::Effect(error)
-    }
-}
-
-impl From<SandboxStoreError> for AgentOpenError {
-    fn from(error: SandboxStoreError) -> Self {
-        match error {
-            SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
-                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
-            }
-            _ => PhaseBError::Fatal.into(),
-        }
-    }
 }
 
 /// Only a reply that matches the admitted open can reach Ready publication.
@@ -309,6 +294,7 @@ impl AgentOperationClaim {
                     .is_some_and(|claim| claim.lease.lease_until_ms > clock())
         };
         let persistence = registered.startup_writes.scope(startup, &may_act);
+        use crate::store::startup_open::StartupRollbackProof;
         let timeout = FencedTimeoutGuard::new(persistence.as_ref(), &clock);
         let published = OnceLock::new();
         let outcome = timeout.run(
@@ -330,6 +316,10 @@ impl AgentOperationClaim {
                     Err(AgentOpenError::Effect(error)) => Err(error),
                     Err(AgentOpenError::Skill(failure)) => {
                         persistence.observe_startup_skill_failure(failure);
+                        Err(PhaseBError::Fatal)
+                    }
+                    Err(AgentOpenError::Worktree(refusal)) => {
+                        persistence.observe_worktree_refusal(refusal);
                         Err(PhaseBError::Fatal)
                     }
                     Err(AgentOpenError::StartupHold) => {
@@ -368,6 +358,9 @@ impl AgentOperationClaim {
                         return Ok(None);
                     };
                     let _ = rollback_watch.set(tracked);
+                }
+                if let Some(refusal) = persistence.read_worktree_refusal(rollback).await? {
+                    return Ok(Some(StartupRollbackProof::Worktree(refusal)));
                 }
                 let tracked = rollback_watch.get().unwrap_or(&executing_watch);
                 let purged = tokio::select! {

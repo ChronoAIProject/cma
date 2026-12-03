@@ -420,11 +420,9 @@ pub(in crate::store) async fn release_matches(
     agent: &Agent,
     lease: &ActiveOpLease,
     expected: &AdmissionReceipt,
+    expected_operation: &Document,
     session: &mut ClientSession,
 ) -> Result<bool, GuardedWriteError> {
-    let key = lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
     let fence = i64::try_from(lease.op_fence).map_err(|error| invalid(error.to_string()))?;
     let Some(row) = store
         .agent_commands
@@ -436,9 +434,8 @@ pub(in crate::store) async fn release_matches(
     else {
         return Ok(false);
     };
-    let expected_operation = doc! {"op_id": &lease.op_id, "admission_key": key.as_str()};
     Ok(
-        row.get_document("startup_operation").ok() == Some(&expected_operation)
+        row.get_document("startup_operation").ok() == Some(expected_operation)
             && row.get_i64("startup_release_fence").ok() == Some(fence)
             && matches!(
                 row.get_str("status"),
