@@ -32,13 +32,14 @@ import {
 } from './PublisherCommandScope';
 import { prepareTriggerDraftSave, prepareWizardSave } from './saveDraft';
 import { useTriggerCreateRecovery } from './useTriggerCreateRecovery';
-import type { TriggerSavePlan } from '../state/triggerCreateRecovery';
+import type { TriggerCreateBinding, TriggerSavePlan } from '../state/triggerCreateRecovery';
 
 export function TriggerWizard({
   client,
   owner,
   commandKey = 'new',
   document,
+  binding,
   initialStep = 0,
   onChange,
   onPublished,
@@ -50,6 +51,7 @@ export function TriggerWizard({
   readonly owner: string;
   readonly commandKey?: string;
   readonly document?: TriggerDocument;
+  readonly binding?: TriggerCreateBinding;
   readonly initialStep?: number;
   readonly onChange: (document: TriggerDocument) => void;
   readonly onPublished: (document: TriggerDocument) => void;
@@ -88,7 +90,7 @@ export function TriggerWizard({
     updateContent,
     navigationPrompt,
     discardDraft,
-  } = useWizardForm(owner, document, profiles, sources.length, recovery.plan);
+  } = useWizardForm(owner, document, profiles, sources.length, recovery.plan, binding);
   useLayoutEffect(() => {
     registerDiscard?.(discardDraft);
     return () => registerDiscard?.(undefined);
@@ -166,6 +168,7 @@ export function TriggerWizard({
       key: commandKey,
       intents: commandScope?.wizard,
       restored: recovery.restored,
+      onSettled: recovery.settled,
       onProgress: ({ document: saved, sourceSaved }) => {
         onChange(saved);
         if (sourceSaved) setSourceDraft(emptySourceDraft);

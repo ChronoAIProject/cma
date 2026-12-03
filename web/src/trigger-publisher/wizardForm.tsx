@@ -5,6 +5,7 @@ import { triggerContent } from '../api-client/trigger-authoring/types';
 import { object, text } from '../api-client/schema';
 import type { TriggerContent, TriggerDocument } from '@cma/client';
 import { createDraftsStore } from '../state/drafts';
+import { newTriggerDraftScope, type TriggerCreateBinding } from '../state/triggerCreateRecovery';
 import { formDraftDefaults, useFormDraft } from '../ui/forms/useFormDraft';
 import { setFormIssues, structuredResolver, triggerFormStep } from '../ui/forms/structuredResolver';
 import { validationResult, type FormIssue } from '../ui/forms/structuredValidation';
@@ -75,18 +76,26 @@ export function useWizardForm(
   profiles: SelectedProfiles,
   count: number,
   recovery?: WizardValues,
+  binding?: TriggerCreateBinding,
 ) {
   const [store] = useState(() => createDraftsStore(owner));
+  const [newRoute] = useState(() => binding !== undefined || document === undefined);
   // The original server revision identifies the draft even while a retained
   // multi-operation save is still reconciling its response.
-  const [scope, setScope] = useState(
-    () => `trigger:${document?.id ?? 'new'}:${document?.draft_version ?? 0}`,
+  const [scope, setScope] = useState(() =>
+    newRoute
+      ? newTriggerDraftScope
+      : `trigger:${document?.id ?? 'new'}:${document?.draft_version ?? 0}`,
   );
   const [initial] = useState<WizardValues>(() => ({
     content: document?.draft ?? blankContent(),
     source: emptySourceDraft,
   }));
-  const [restored] = useState(() => recovery ?? formDraftDefaults(store, scope, initial, parse));
+  const [restored] = useState(() => {
+    if (recovery) return recovery;
+    if (binding && binding.draftVersion !== document?.draft_version) return initial;
+    return formDraftDefaults(store, scope, initial, parse);
+  });
   const form = useForm<WizardValues>({
     defaultValues: initial,
 
@@ -195,7 +204,7 @@ export function useWizardForm(
     flushSync(() => {
       form.reset({ content: document.draft, source: emptySourceDraft });
       draft.clearDraft();
-      setScope(`trigger:${document.id}:${document.draft_version}`);
+      if (!newRoute) setScope(`trigger:${document.id}:${document.draft_version}`);
     });
   }
 

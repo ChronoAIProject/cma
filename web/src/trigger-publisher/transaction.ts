@@ -59,6 +59,7 @@ export function usePublisherCommand<Result, Progress = never>(
     readonly owner: string;
     readonly onProgress: (progress: Progress) => void;
     readonly restored?: PublisherRequest<Result, Progress>;
+    readonly onSettled?: (key: string) => void;
   },
 ) {
   const { subject, epoch, enabled, session } = useResourceAuthority();
@@ -91,10 +92,14 @@ export function usePublisherCommand<Result, Progress = never>(
     };
   }, [scope]);
 
-  const settle = (intent: PublisherIntent<Result, Progress>) => {
+  const settle = (
+    intent: PublisherIntent<Result, Progress>,
+    outcome: { result: Result } | { failure: PublisherFailure },
+  ) => {
     try {
-      intent.settle?.();
+      intent.settle?.(outcome);
       intents.write(key, undefined);
+      retention?.onSettled?.(intent.key);
       return true;
     } catch {
       console.warn('Could not clear Trigger command recovery from tab storage.');
@@ -118,12 +123,12 @@ export function usePublisherCommand<Result, Progress = never>(
         ([401, 403, 429].includes(error.status) || error.code === 'idempotency_key_reused');
       const failure = blockedBeforeReceipt ? interrupted : publisherFailure(error);
       if (failure.uncertain) intents.write(key, { ...intent, failure });
-      else if (settle(intent)) setRejected({ scope, failure });
+      else if (settle(intent, { failure })) setRejected({ scope, failure });
       onFailure?.(failure);
       return;
     }
     if (!isCurrent()) return;
-    if (settle(intent)) onSuccess(result);
+    if (settle(intent, { result })) onSuccess(result);
   };
   // An earlier view or authorization may have sent the request before it was
   // cancelled. Its owner must explicitly retry the original operation.

@@ -22,6 +22,8 @@ import { AVAILABILITY } from './model';
 import { TriggerWizard } from './TriggerWizard';
 import { newTriggerIntent } from './wizardForm';
 import { requestNavigation } from '../routing/navigationGuard';
+import { clearTriggerCreateBinding } from '../state/triggerCreateRecovery';
+import { loadTriggerCreate } from './useTriggerCreateRecovery';
 import './Publisher.css';
 import '../profiles/Profiles.css';
 
@@ -73,13 +75,18 @@ function PublisherEditor({
   const [reload, setReload] = useState(0);
   const [listReload, setListReload] = useState(0);
   const [newVersion, setNewVersion] = useState(0);
+  const [binding, setBinding] = useState(() =>
+    triggerId === undefined ? loadTriggerCreate(owner)?.binding : undefined,
+  );
+  const [bindingFailure, setBindingFailure] = useState(false);
   const discard = useRef<(() => void) | undefined>(undefined);
-  const [initialStep, setInitialStep] = useState(arrivalStep);
+  const [initialStep, setInitialStep] = useState(binding?.step ?? arrivalStep);
   const [locked, setLocked] = useState(false);
+  const documentId = triggerId ?? binding?.id;
   const detail = usePublisherRead(
     client,
-    ['detail', owner, triggerId ?? null, reload],
-    triggerId === undefined ? undefined : (signal) => client.triggers.read(triggerId, { signal }),
+    ['detail', owner, documentId ?? null, reload],
+    documentId === undefined ? undefined : (signal) => client.triggers.read(documentId, { signal }),
   );
   const list = usePublisherPages(
     client,
@@ -87,7 +94,7 @@ function PublisherEditor({
     (cursor, signal) => client.triggers.list({ cursor, signal }),
     (item) => item.id,
   );
-  const requestKey = JSON.stringify([detail.authorityKey, owner, triggerId, reload]);
+  const requestKey = JSON.stringify([detail.authorityKey, owner, documentId, reload]);
   const listKey = JSON.stringify([detail.authorityKey, owner, listReload]);
   const localItems = detail.active && edits?.key === listKey ? edits.items : [];
   const items = [
@@ -99,7 +106,7 @@ function PublisherEditor({
   // A new draft has no detail read. Rechecking the session must not remount
   // the wizard and move focus back to its first step.
   const loading =
-    triggerId !== undefined && (!detail.active || (document === undefined && !detail.failed));
+    documentId !== undefined && (!detail.active || (document === undefined && !detail.failed));
   const listLoading = list.loading;
   const listFailure = list.failed;
   const failure = document === undefined && detail.failed;
@@ -128,7 +135,19 @@ function PublisherEditor({
           },
     );
   };
-  const selectedId = document?.id ?? triggerId ?? '';
+  const releaseBinding = () => {
+    try {
+      clearTriggerCreateBinding(owner);
+      setBinding(undefined);
+      setBindingFailure(false);
+      return true;
+    } catch {
+      console.warn('Could not clear the saved Trigger association from tab storage.');
+      setBindingFailure(true);
+      return false;
+    }
+  };
+  const selectedId = document?.id ?? documentId ?? '';
   const selected = items.find((item) => item.id === selectedId) ?? document;
   const currentTitle =
     selected?.draft.presentation.title ?? (selectedId === '' ? 'New Trigger' : 'Trigger');
@@ -159,6 +178,7 @@ function PublisherEditor({
                 else
                   requestNavigation({ url: window.location.href, state: newTriggerIntent }, () => {
                     discard.current?.();
+                    if (!releaseBinding()) return;
                     setReadResult(undefined);
                     setNewVersion((value) => value + 1);
                     setInitialStep(0);
@@ -170,6 +190,11 @@ function PublisherEditor({
           }
         />
       </div>
+      {bindingFailure && (
+        <Alert tone="error">
+          Tab storage could not be cleared. Try starting a new Trigger again.
+        </Alert>
+      )}
       <div className="trigger-publisher__body">
         <nav className="trigger-rail" aria-label="Your Triggers">
           <label className="trigger-rail__mobile">
@@ -288,6 +313,7 @@ function PublisherEditor({
                 owner={owner}
                 commandKey={triggerId === undefined ? 'new' : `trigger:${triggerId}`}
                 document={document}
+                binding={binding}
                 initialStep={initialStep}
                 onChange={updateDocument}
                 onLock={setLocked}
@@ -296,11 +322,13 @@ function PublisherEditor({
                 }}
                 onSaved={(value, savedStep) => {
                   if (triggerId === undefined) {
+                    releaseBinding();
                     onFirstSave(value.id, savedStep);
                     onNavigate({ kind: 'trigger', triggerId: value.id });
                   }
                 }}
                 onPublished={(value) => {
+                  if (triggerId === undefined) releaseBinding();
                   updateDocument(value);
                   onNavigate({ kind: 'trigger_embed', triggerId: value.id });
                 }}

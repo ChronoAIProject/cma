@@ -168,7 +168,7 @@ it('stores the pending source before the first Save draft changes route', async 
   expect(fixture.triggers.publish).not.toHaveBeenCalled();
 });
 
-it('replays the same create and source append when the append response is lost before reload', async () => {
+it('replays just the source append when its response is lost after a confirmed create', async () => {
   const user = userEvent.setup();
   const fixture = publisherFixture();
   const navigate = vi.fn();
@@ -197,16 +197,64 @@ it('replays the same create and source append when the append response is lost b
   await user.click(retry);
   await screen.findByText('plc_readme');
 
-  expect(create).toHaveBeenCalledTimes(2);
-  const [firstCreate, replayCreate] = create.mock.calls;
-  expect(replayCreate?.[0]).toEqual(firstCreate?.[0]);
-  expect(replayCreate?.[1].idempotencyKey).toBe(firstCreate?.[1].idempotencyKey);
+  expect(create).toHaveBeenCalledOnce();
   expect(append).toHaveBeenCalledTimes(2);
   const [firstAppend, replayAppend] = append.mock.calls;
   expect(replayAppend?.slice(0, 2)).toEqual(firstAppend?.slice(0, 2));
   expect(replayAppend?.[2].idempotencyKey).toBe(firstAppend?.[2].idempotencyKey);
   expect(navigate).not.toHaveBeenCalled();
 });
+
+it.each(['Add source URL', 'Save draft', 'Publish revision 1'])(
+  'continues on the created Trigger after %s is refused and the page reloads',
+  async (action) => {
+    const user = userEvent.setup();
+    const fixture = publisherFixture();
+    const navigate = vi.fn();
+    const page = () => (
+      <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />
+    );
+    const publish = action === 'Publish revision 1';
+    const refused = publish ? fixture.triggers.publish : fixture.triggers.createPlacement;
+    refused.mockRejectedValueOnce(new ApiError(422, 'Step refused'));
+    const first = render(page());
+    await next(user);
+    await next(user);
+    await user.type(screen.getByRole('textbox', { name: 'title' }), 'Retain created Trigger');
+    await next(user);
+    await user.type(label(), source.label);
+    await user.type(url(), source.source_url);
+    if (publish) {
+      await next(user);
+      await confirm(user);
+    } else await user.click(button(action));
+    await screen.findByText('Step refused');
+    expect(fixture.triggers.create).toHaveBeenCalledOnce();
+    first.unmount();
+
+    render(page());
+    const step = await screen.findByRole('heading', {
+      name: /^(What it opens|Where it lives|Publish)$/,
+    });
+    if (step.textContent === 'What it opens') {
+      await next(user);
+      await next(user);
+      expect(screen.getByRole('textbox', { name: 'title' })).toHaveValue('Retain created Trigger');
+      await next(user);
+      if (publish) await next(user);
+    }
+    if (publish) await confirm(user);
+    else {
+      expect(label()).toHaveValue(source.label);
+      await user.click(button(action));
+    }
+
+    await waitFor(() => expect(refused).toHaveBeenCalledTimes(2));
+    expect(fixture.triggers.create).toHaveBeenCalledOnce();
+    expect(refused.mock.calls[1]?.[0]).toBe(draft.id);
+    if (publish) expect(fixture.triggers.createPlacement).toHaveBeenCalledOnce();
+  },
+);
 
 it('recovers a first publish after reload while its create is still pending', async () => {
   const user = userEvent.setup();

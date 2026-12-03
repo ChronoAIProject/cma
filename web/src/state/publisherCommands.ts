@@ -17,7 +17,7 @@ export type PublisherOperation<Result, Progress = never> = (
 export interface PublisherRequest<Result, Progress> {
   readonly operation: PublisherOperation<Result, Progress>;
   readonly key: string;
-  readonly settle?: () => void;
+  readonly settle?: (outcome: { result: Result } | { failure: PublisherFailure }) => void;
 }
 
 export interface PublisherIntent<Result, Progress> extends PublisherRequest<Result, Progress> {
