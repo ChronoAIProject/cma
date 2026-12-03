@@ -211,6 +211,9 @@ impl NativeImageUpdate {
                     )));
                 }
                 Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
+                Ok(Err(PhaseBError::RetainedRuntimeUnverified)) => {
+                    return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
+                }
                 Ok(Err(
                     PhaseBError::RetryAfter(_)
                     | PhaseBError::RetryNativeHomeAt { .. }
