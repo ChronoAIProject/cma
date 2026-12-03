@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::store::SandboxStore;
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
     HomeVolumeStore,
@@ -15,7 +16,7 @@ pub(super) fn home_policy() -> HomeVolumePolicy {
 }
 
 pub(super) struct Homes {
-    authority: Arc<InMemorySandboxStore>,
+    authority: Arc<dyn SandboxStore>,
     backend: InMemoryHostedBackend,
     scope: layer3_adapter::HomeVolumeScope,
     disks: Mutex<BTreeMap<String, HomeVolumeAttachment>>,
@@ -31,17 +32,22 @@ impl Homes {
         self.disks.lock().unwrap().clear();
     }
     pub(super) fn new(harness: &Harness) -> Arc<Self> {
-        Self::for_cluster(harness, "local")
+        Self::for_authority(harness.store.clone(), harness.backend.clone(), "local")
     }
-    fn for_cluster(harness: &Harness, cluster: &str) -> Arc<Self> {
+
+    fn for_authority(
+        authority: Arc<dyn SandboxStore>,
+        backend: InMemoryHostedBackend,
+        cluster: &str,
+    ) -> Arc<Self> {
         Arc::new(Self {
             scope: layer3_adapter::HomeVolumeScope::from_authority(
                 "kubernetes-pvc-v1",
                 &[cluster, "runtime", "deployment"],
             )
             .unwrap(),
-            authority: harness.store.clone(),
-            backend: harness.backend.clone(),
+            authority,
+            backend,
             disks: Mutex::new(BTreeMap::new()),
             prepare_calls: AtomicUsize::new(0),
             lose_response: AtomicBool::new(false),
