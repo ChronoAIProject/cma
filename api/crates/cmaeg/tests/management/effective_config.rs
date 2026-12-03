@@ -6,6 +6,7 @@ const PREFIX: &str =
     r#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#;
 const CANARY: &str = "fixture-private-setting-canary";
 const RUNTIME_SWITCH_SOURCE: &str = "CMAEG_RUNTIME_SWITCH_SOURCE";
+const RETIRED_RECOVERY: &str = "CMAEG_ROUTED_RECOVERY_ENABLED";
 const AUTHORITY_BACKOFF: &str = "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED";
 
 #[tokio::test]
@@ -72,7 +73,7 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         command
             .env("RUST_LOG", "off")
             .env("CMAEG_NYXID_TURN_TRACE_ENABLED", trace_on)
-            .env("CMAEG_ROUTED_RECOVERY_ENABLED", "false")
+            .env(RETIRED_RECOVERY, "false")
             .env("CMAEG_STT_API_KEY", CANARY)
             .env_remove("CMAEG_STT_URL")
             .env("CMAEG_ACK_TEXT", CANARY);
@@ -132,8 +133,13 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         );
         assert_eq!(
             row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["value"],
-            false
+            true
         );
+        assert!(snapshot["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|setting| setting["name"] != RETIRED_RECOVERY));
         let source = if trace_on == "true" { "env" } else { "default" };
         let runtime_switch_source = row("settings", RUNTIME_SWITCH_SOURCE);
         assert_eq!(runtime_switch_source["value"], "environment");

@@ -34,7 +34,8 @@ pub struct DiscordApi {
     pub(super) fixture_gateway: Option<Url>,
     pub(super) thread_metadata: bool,
     pub(super) message_events: bool,
-    pub(super) quoted_context: bool,
+    #[cfg(test)]
+    pub(super) legacy_quote_writer: bool,
     pub(super) rich_content: bool,
     pub(super) forwards: bool,
     pub(super) reactions: bool,
@@ -80,7 +81,8 @@ impl DiscordApi {
             fixture_gateway: None,
             thread_metadata: false,
             message_events: false,
-            quoted_context: false,
+            #[cfg(test)]
+            legacy_quote_writer: false,
             rich_content: false,
             forwards: false,
             reactions: false,
@@ -92,10 +94,6 @@ impl DiscordApi {
     }
     pub(super) fn with_reactions(mut self, enabled: bool) -> Self {
         self.reactions = enabled;
-        self
-    }
-    pub(super) fn with_quoted_context(mut self, enabled: bool) -> Self {
-        self.quoted_context = enabled;
         self
     }
     pub(super) fn with_forwards(mut self, enabled: bool) -> Self {

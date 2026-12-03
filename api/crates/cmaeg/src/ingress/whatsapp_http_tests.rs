@@ -351,9 +351,6 @@ async fn native_whatsapp_signed_group_ingress_applies_original_participant_and_g
 async fn signed_whatsapp_quote_batch_conflicts_before_any_admission() {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut setup = Setup::at(now).await;
-    Arc::get_mut(setup.state.routed.as_mut().unwrap())
-        .unwrap()
-        .quoted_context_enabled = true;
     let app = setup.http();
     let mut one = current(text("wamid.quote", "hello"));
     one["context"] = json!({"id":"wamid.parent","from":"16505551234"});
