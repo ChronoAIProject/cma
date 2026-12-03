@@ -9,7 +9,6 @@ import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import './test/connectedAccounts';
-import { currentService } from './test/services';
 
 const session = {
   authenticated: true,
@@ -26,9 +25,22 @@ function show() {
     </AuthContextProvider>,
   );
 }
+function mainContent() {
+  return within(screen.getByRole('main'));
+}
+function channelSettings() {
+  return within(mainContent().getByRole('group', { name: 'Channel settings' }));
+}
+function applicationNavigation() {
+  return within(screen.getByRole('complementary', { name: 'Application navigation' }));
+}
+function currentService() {
+  return applicationNavigation()
+    .getByRole('button', { name: /^Service: / })
+    .getAttribute('aria-label');
+}
 function portalOption(name: 'Agent Manager' | 'Event Gateway') {
-  const navigation = within(screen.getByRole('complementary', { name: 'Application navigation' }));
-  fireEvent.click(navigation.getByRole('button', { name: /^Service: / }));
+  fireEvent.click(applicationNavigation().getByRole('button', { name: /^Service: / }));
   const menu = within(screen.getByRole('menu', { name: 'CMA services' }));
   return menu.getByRole('menuitemradio', { name });
 }
@@ -56,7 +68,7 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   // Settle the fixture reads before querying the shell. Polling the retained
   // portals during mocked responses repeats accessibility work on busy workers.
   await renderAgentRoute(show);
-  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const composer = await mainContent().findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Retain this Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => {
@@ -70,20 +82,27 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   const gatewayMain = screen.getByRole('main');
   const workspace = within(channelWorkspace);
   fireEvent.click(workspace.getByRole('button', { name: 'New channel' }));
-  const editor = screen.getByLabelText('Channel name');
+  const editor = channelSettings().getByLabelText('Channel name');
   const form = within(editor.closest('form')!);
   fireEvent.change(editor, { target: { value: 'Retained channel' } });
-  fireEvent.change(form.getByLabelText('Model', { exact: true }), {
+  const model = within(form.getByRole('group', { name: 'Model and behavior' }));
+  fireEvent.change(model.getByLabelText('Model', { exact: true }), {
     target: { value: 'gpt-6.2-sol' },
   });
-  fireEvent.change(form.getByLabelText('Provider agent key'), {
+  const credentials = within(form.getByRole('group', { name: 'Agent provider credentials' }));
+  fireEvent.change(credentials.getByLabelText('Provider agent key'), {
     target: { value: 'test-only-credential' },
   });
-  fireEvent.change(form.getByLabelText('NyxID issuer'), {
+  const connection = within(form.getByRole('group', { name: 'NyxID connection' }));
+  fireEvent.change(connection.getByLabelText('NyxID issuer'), {
     target: { value: 'https://nyxid.example.test' },
   });
-  fireEvent.change(form.getByLabelText('Signing key ID'), { target: { value: 'fixture-key' } });
-  fireEvent.change(form.getByLabelText('Route IDs 1'), { target: { value: 'fixture-route' } });
+  fireEvent.change(connection.getByLabelText('Signing key ID'), {
+    target: { value: 'fixture-key' },
+  });
+  fireEvent.change(connection.getByLabelText('Route IDs 1'), {
+    target: { value: 'fixture-route' },
+  });
   const submit = form.getByRole('button', { name: 'Create channel' });
   expect(submit).toBeEnabled();
   await act(async () => fireEvent.click(submit));
@@ -97,14 +116,14 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(gatewayMain).toBeInTheDocument();
   expect(screen.queryAllByRole('main')).not.toContain(gatewayMain);
-  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
+  expect(mainContent().getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Retain this Agent draft');
   await act(async () => rejectWrite(new TypeError('Gateway response interrupted')));
   fireEvent.click(portalOption('Event Gateway'));
   expect(screen.getByRole('main')).toBe(gatewayMain);
-  expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
+  expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toHaveValue('Retained channel');
-  const retry = await screen.findByRole('button', { name: 'Retry same request' });
+  const retry = await mainContent().findByRole('button', { name: 'Retry same request' });
   expect(retry).toBeEnabled();
   await act(async () => {
     fireEvent.click(retry);
@@ -130,10 +149,14 @@ it('discards retained private service drafts when the global account signs out',
       name: 'New channel',
     }),
   );
-  const editor = screen.getByRole('textbox', { name: 'Channel name' });
+  const editor = channelSettings().getByRole('textbox', { name: 'Channel name' });
   fireEvent.change(editor, { target: { value: 'private draft' } });
-  fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+  fireEvent.click(applicationNavigation().getByRole('button', { name: /account menu/i }));
+  fireEvent.click(
+    within(screen.getByRole('menu', { name: 'Account' })).getByRole('menuitem', {
+      name: 'Sign out',
+    }),
+  );
   await waitFor(() => expect(editor).not.toBeInTheDocument());
 });
 
@@ -166,7 +189,7 @@ async function openChannelDraft(value: string) {
       name: 'New channel',
     }),
   );
-  const editor = screen.getByRole('textbox', { name: 'Channel name' });
+  const editor = channelSettings().getByRole('textbox', { name: 'Channel name' });
   fireEvent.change(editor, { target: { value } });
   return editor;
 }
@@ -202,7 +225,7 @@ it('mounts the Gateway once its owner is known, so resolving sign-in keeps an op
   expect(editor).toBeInTheDocument();
   expect(editor).not.toBeVisible();
   await identity.answer(identity.owner('mock-subject'));
-  expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
+  expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toHaveValue('kept draft');
 });
 
@@ -258,7 +281,7 @@ it('keeps a Gateway editor through an identity outage and discards it for anothe
   identity.recheck();
   await identity.answer(identity.owner('mock-subject'));
   await rechecked(before);
-  expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
+  expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toBeVisible();
   expect(editor).toHaveValue('outage draft');
 
@@ -310,7 +333,7 @@ for (const failure of ['unavailable', 'network'] as const) {
     );
     await identity.answer(identity.owner('first-subject'));
     const editor = await openChannelDraft('first account draft');
-    const channels = screen.getByRole('region', { name: 'Channels' });
+    const channels = applicationNavigation().getByRole('region', { name: 'Channels' });
 
     // Another tab signs in as someone else, and the Gateway cannot confirm its
     // session when this tab learns of it.
@@ -329,7 +352,7 @@ for (const failure of ['unavailable', 'network'] as const) {
     hiddenFromSecond();
     await rechecked(before);
     hiddenFromSecond();
-    const retry = await screen.findByRole('button', { name: 'Try again' });
+    const retry = await mainContent().findByRole('button', { name: 'Try again' });
     expect(retry).toBeVisible();
 
     // Once the Gateway answers, the second account gets its own page.
@@ -394,7 +417,7 @@ it('closes the narrow Gateway drawer after choosing New channel while keeping it
         },
       ),
     );
-    expect(screen.getByRole('textbox', { name: 'Channel name' })).toBeVisible();
+    expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Show navigation' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'New channel' })).not.toBeInTheDocument();
   } finally {
@@ -431,7 +454,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
       </AuthContextProvider>,
     ),
   );
-  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const composer = await mainContent().findByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Keep my Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => fireEvent.click(gateway));
@@ -440,10 +463,10 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
       name: 'New channel',
     }),
   );
-  const channelDraft = screen.getByRole('textbox', { name: 'Channel name' });
+  const channelDraft = channelSettings().getByRole('textbox', { name: 'Channel name' });
   fireEvent.change(channelDraft, { target: { value: 'Retained channel configuration' } });
   const gatewayNavigation = () =>
-    within(screen.getByRole('navigation', { name: 'Event Gateway navigation' }));
+    within(applicationNavigation().getByRole('navigation', { name: 'Event Gateway navigation' }));
   const openConsumers = gatewayNavigation().getByRole('button', { name: 'Consumers' });
   fireEvent.click(openConsumers);
   const draftPrompt = () => screen.findByRole('dialog', { name: 'Leave without saving?' });
@@ -472,17 +495,17 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
     fireEvent.click(consumer);
     await import('./bots/BotPage');
   });
-  expect(await screen.findByRole('heading', { name: bot.name })).toBeVisible();
+  expect(await mainContent().findByRole('heading', { name: bot.name })).toBeVisible();
   expect(window.location.pathname).toBe('/bots/' + bot.bot_id);
   expect(currentService()).toBe('Service: Event Gateway');
   fireEvent.click(channels);
-  expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(channelDraft);
+  expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBe(channelDraft);
   expect(channelDraft).toHaveValue('Retained channel configuration');
   fireEvent.click(portalOption('Agent Manager'));
   fireEvent.click(
     within(await draftPrompt()).getByRole('button', { name: 'Leave without saving' }),
   );
   expect(window.location.pathname).toBe('/agents/agt_1');
-  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
+  expect(mainContent().getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Keep my Agent draft');
 }, 15_000);
