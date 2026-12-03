@@ -185,6 +185,7 @@ impl ImageUpdateReopenCompanions<'_> {
 
 pub(super) fn attachment_fields(
     ctx: &OperationContext,
+    rows: &[Document],
     current: &[Agent],
     changes: &ImageUpdateReopenChanges,
 ) -> Result<BTreeMap<AgentId, Document>, ApplyError> {
@@ -194,9 +195,12 @@ pub(super) fn attachment_fields(
     changes.attachments.iter().map(|(id, proof)| {
         let agent = changes.agents.iter().find(|change| &change.agent.id == id)
             .map(|change| &change.agent).ok_or_else(conflict)?;
-        let child_lease = current.iter().find(|agent| &agent.id == id)
-            .and_then(Agent::operation_lease)
+        let (row, previous) = rows
+            .iter()
+            .zip(current)
+            .find(|(_, previous)| &previous.id == id)
             .ok_or_else(conflict)?;
+        let child_lease = previous.operation_lease().ok_or_else(conflict)?;
         if child_lease.op_kind != MajorOpKind::UpdateSandboxImage
             || child_lease.op_id != ctx.lease.op_id
             || agent.status != AgentStatus::Ready
@@ -210,6 +214,10 @@ pub(super) fn attachment_fields(
         {
             return Err(conflict());
         }
+        let stream_id = crate::store::agent_conversation_store::checkpoint::reopened_stream(
+            row, previous, agent, generation,
+        )
+        .map_err(ApplyError::Domain)?;
         Ok((id.clone(), doc! {
             "version": 1_i64,
             "runtime_id": &proof.runtime.0,
@@ -219,7 +227,7 @@ pub(super) fn attachment_fields(
             "authority_fence": super::signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
             "conversation_id": proof.conversation_id.0.as_ref(),
             "conversation_generation": generation_bson,
-            "stream_id": proof.stream_id.map(|stream| stream.to_string()),
+            "stream_id": stream_id,
         }))
     }).collect()
 }

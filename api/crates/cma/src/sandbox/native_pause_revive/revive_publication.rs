@@ -68,10 +68,9 @@ impl RetainedReviveBatch {
                         .agents
                         .iter()
                         .filter_map(|agent| {
-                            let prior_stream = current.output_streams.get(&agent.id).copied();
                             reopen
                                 .verified
-                                .attachment_identity(&agent.id, prior_stream)
+                                .attachment_identity(&agent.id)
                                 .map(|identity| (agent.id.clone(), identity))
                         })
                         .collect();

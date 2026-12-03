@@ -39,7 +39,6 @@ pub(crate) struct ImageUpdatePublication<'a> {
 pub(crate) struct ImageUpdateReopenSnapshot {
     pub(crate) sandbox: Sandbox,
     pub(crate) agents: Vec<Agent>,
-    pub(crate) output_streams: BTreeMap<AgentId, uuid::Uuid>,
 }
 
 pub(crate) struct ImageUpdateReopenChanges {
@@ -292,28 +291,16 @@ impl MongoSandboxStore {
             .map(read_agent)
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
-        let mut output_streams = BTreeMap::new();
-        for (row, agent) in rows.iter().zip(&agents) {
-            if agent.sandbox_id != sandbox.id
+        if agents.iter().any(|agent| {
+            agent.sandbox_id != sandbox.id
                 || agent.owner != sandbox.owner
                 || agent.status != AgentStatus::Paused
-            {
-                return Err(conflict());
-            }
-            if let Some(output) = crate::store::agent_conversation_store::checkpoint::read(row)
-                .map_err(ApplyError::Domain)?
-                .filter(|position| position.matches(agent))
-                .and_then(|position| position.output)
-            {
-                let stream = uuid::Uuid::parse_str(&output.stream_id)
-                    .map_err(|error| corrupt(error.to_string()))?;
-                output_streams.insert(agent.id.clone(), stream);
-            }
+        }) {
+            return Err(conflict());
         }
         let mut changes = verify(ImageUpdateReopenSnapshot {
             sandbox: sandbox.clone(),
             agents: agents.clone(),
-            output_streams,
         })
         .map_err(ApplyError::Domain)?;
         if changes.agents.len() != agents.len()
@@ -321,7 +308,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let attachments = attachment_fields(ctx, &agents, &changes)?;
+        let attachments = attachment_fields(ctx, &rows, &agents, &changes)?;
         let outcomes = changes
             .agents
             .iter()
