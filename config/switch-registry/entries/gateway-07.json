@@ -106,7 +106,7 @@
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "retired",
-      "removed_revision": "aea7361e627076bae9429432fc97d80dbbf5f40d",
+      "removed_revision": "dcd7d22dae453458c67d72289c886b51acb58430",
       "removal_issue": 4836,
       "test_sites": [{"path": "api/crates/cmaeg/src/config/graduated_observed.rs", "symbol": "RETIRED_CONTRACT_WRITES", "issue": 4836, "reason": "validation_only"}]
     },
