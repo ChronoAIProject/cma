@@ -3,6 +3,7 @@ on:
   workflow_call: {}
 permissions:
   contents: "read"
+  actions: "read"
 # Each job prepares its own checkout and dependencies. Jobs that run browser
 # contracts also repeat the production build and the pinned browser install
 # they consume; every other step runs exactly once, in exactly one job. The
@@ -65,12 +66,6 @@ jobs:
         name: "Type check"
         run: "npm run typecheck"
       -
-        name: "Tests and critical Agent browser coverage"
-        run: >-
-          npm run test -- --coverage.enabled --coverage.reporter=text-summary
-          --coverage.include=src/auth/context.tsx
-          --coverage.include=src/agent/transport/projection.ts
-      -
         name: "Anonymous readiness proxy regressions"
         timeout-minutes: 5
         working-directory: "."
@@ -90,10 +85,16 @@ jobs:
           ruby .github/scripts/web-build-contract.rb
         working-directory: "."
     timeout-minutes: 60
-  web-journeys:
-    name: "Web browser: harness and journeys"
+  web-units:
+    name: "Web units (${{ matrix.shard }}/4)"
     runs-on: "ubuntu-latest"
     defaults: *web_defaults
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - *web_checkout
       - *web_node
@@ -101,190 +102,45 @@ jobs:
       - *web_restore_npm_cache
       - *web_install
       -
-        name: "Production build"
+        name: "Run complete Web unit shard"
         env:
-          CHRONO_BUILD_SHA: "${{ github.sha }}"
-          CHRONO_BUILD_ARTIFACT: "promotable"
-        run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
+          SHARD: "${{ matrix.shard }}"
+        run: 'node scripts/ci-unit.mjs shard "$SHARD"'
       -
-        name: "Typecheck every harness entry point"
-        working-directory: "web"
-        run: "npm run e2e:typecheck"
-      -
-        name: "Fail-closed fixtures and cleanup mechanics"
-        working-directory: "web"
-        run: "npm run test -- e2e/environment.test.ts e2e/owner-mechanics.test.ts"
-      - &web_install_browser
-        name: "Install pinned local browser"
-        id: browser_install
-        timeout-minutes: 10
-        working-directory: "web"
-        env:
-          DEBUG: "pw:install"
-        run: |
-          node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
-          node --test ../.github/scripts/install-contract-video.test.mjs
-          node ../.github/scripts/install-contract-video.mjs
-      -
-        name: "Owner timing browser fixtures"
-        timeout-minutes: 5
-        run: 'CMA_TEST_CHROME="${CMA_E2E_BROWSER_PATH:?}" npm run e2e:owner-timing:test'
-      -
-        name: "Local browser guard mechanics"
-        working-directory: "web"
-        run: |
-          node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs ../.github/scripts/ui-primitives-ci.test.mjs ../.github/scripts/operations-effective-config-ci.test.mjs
-          npm run e2e:mechanics
-      -
-        name: "Fetch the UI contract inventory base"
-        if: "github.event.pull_request.base.sha != ''"
-        timeout-minutes: 2
-        env:
-          CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
-        run: git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"
-      -
-        name: "UI contract inventory integrity"
-        timeout-minutes: 5
-        env:
-          CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
-        run: "node --test ../.github/scripts/ui-contract-inventory.test.mjs"
-      -
-        name: "Local compiled connection journeys"
-        timeout-minutes: 5
-        run: "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts"
-      -
-        name: "CSS collisions"
-        run: "npm run check:css"
-      -
-        name: "Computed styles"
-        timeout-minutes: 5
-        run: "npm run check:styles"
-      -
-        name: "Compiled web build identity"
-        timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
-        run: "npx playwright test --config e2e/build-identity.config.ts"
-      -
-        name: "Desktop and conversation browser layout"
-        timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
-        run: "npx playwright test --config e2e/desktop-conversation.config.ts"
-      -
-        name: "Local row menu pointer and keyboard contracts"
-        id: row_menu
-        timeout-minutes: 5
-        env:
-          CMA_ROW_MENU_EVIDENCE_DIR: "${{ runner.temp }}/cma-row-menu"
-        run: "node node_modules/playwright/cli.js test --config e2e/tree-row-menu.config.ts"
-      -
-        name: "Row menu failure evidence"
-        if: "failure() && steps.row_menu.outcome == 'failure'"
+        name: "Upload Web unit shard report"
+        if: "!cancelled()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
-          name: "row-menu-failure"
-          path: "${{ runner.temp }}/cma-row-menu"
-          retention-days: 1
-      -
-        name: "Local UI primitive contracts"
-        id: ui_primitives
-        timeout-minutes: 5
-        env:
-          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts"
-      -
-        name: "Local shared action contracts"
-        timeout-minutes: 5
-        env:
-          CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
-      -
-        name: "Component catalogue browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/component-catalogue.config.ts"
-      -
-        name: "Form foundation browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/form-foundation.config.ts"
-      -
-        name: "Query authority browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/authorized-query.config.ts"
-      -
-        name: "Structured validation browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/structured-validation.config.ts"
-      -
-        name: "Menu motion browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-02.config.ts"
-      -
-        name: "Nested Popover browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-03.config.ts"
-      -
-        name: "Tabs and Tooltip browser contracts"
-        timeout-minutes: 5
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/tabs-tooltip-followup.config.ts"
-      -
-        name: "UI primitive failure evidence"
-        if: "failure() && steps.ui_primitives.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "ui-primitives-failure"
-          path: "${{ runner.temp }}/cma-ui-primitives"
-          retention-days: 1
-      -
-        name: "Local channel setup validation"
-        id: channel_setup
-        timeout-minutes: 5
-        env:
-          CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${{ runner.temp }}/cma-channel-setup"
-        run: "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts"
-      -
-        name: "Channel setup failure evidence"
-        if: "failure() && steps.channel_setup.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "channel-setup-failure"
-          path: "${{ runner.temp }}/cma-channel-setup"
-          retention-days: 1
-      -
-        name: "Local channel authoring contracts"
-        id: channel_authoring
-        timeout-minutes: 5
-        shell: bash
-        env:
-          CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${{ runner.temp }}/cma-channel-authoring"
-        run: |
-          node node_modules/playwright/cli.js test --config e2e/hmac-channel.config.ts
-          node node_modules/playwright/cli.js test --config e2e/wh-eg-authoring.config.ts
-      -
-        name: "Channel authoring failure evidence"
-        if: "failure() && steps.channel_authoring.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "channel-authoring-failure"
-          path: "${{ runner.temp }}/cma-channel-authoring"
-          retention-days: 1
-      -
-        name: "Local credential recovery contracts"
-        id: credential_setup
-        timeout-minutes: 5
-        env:
-          CMA_CREDENTIAL_EVIDENCE_DIR: "${{ runner.temp }}/cma-credential-setup"
-        run: "node node_modules/playwright/cli.js test --config e2e/credential-setup-ci.config.ts"
-      -
-        name: "Credential recovery failure evidence"
-        if: "failure() && steps.credential_setup.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "credential-recovery-failure"
-          path: "${{ runner.temp }}/cma-credential-setup"
-          retention-days: 1
+          name: "web-unit-report-${{ github.run_attempt }}-shard-${{ matrix.shard }}"
+          path: "${{ runner.temp }}/web-unit-report/"
+          if-no-files-found: "error"
+          retention-days: 7
+  web-critical-coverage:
+    name: "Web critical coverage"
+    runs-on: "ubuntu-latest"
+    defaults: *web_defaults
     timeout-minutes: 60
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      - *web_install
+      -
+        name: "Measure critical Web coverage"
+        run: "node scripts/ci-unit.mjs coverage"
+      -
+        name: "Upload critical Web coverage report"
+        if: "!cancelled()"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "web-unit-report-${{ github.run_attempt }}-coverage"
+          path: "${{ runner.temp }}/web-unit-report/"
+          if-no-files-found: "error"
+          retention-days: 7
+  web-journeys:
+    name: "Web browser: harness and journeys"
+    uses: "./.github/workflows/ci-web-journeys.yml"
   web-lifecycle:
     name: "Web browser: lifecycle and recovery"
     runs-on: "ubuntu-latest"
@@ -419,7 +275,18 @@ jobs:
           CHRONO_BUILD_SHA: "${{ github.sha }}"
           CHRONO_BUILD_ARTIFACT: "promotable"
         run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
-      - *web_install_browser
+      - &web_install_browser
+        name: "Install pinned local browser"
+        id: browser_install
+        timeout-minutes: 10
+        working-directory: "web"
+        env:
+          DEBUG: "pw:install"
+        run: |
+          node --test ../.github/scripts/install-contract-browser.test.mjs
+          node ../.github/scripts/install-contract-browser.mjs
+          node --test ../.github/scripts/install-contract-video.test.mjs
+          node ../.github/scripts/install-contract-video.mjs
       -
         name: "Local identity refresh recovery contracts"
         id: auth_refresh
@@ -595,6 +462,8 @@ jobs:
     if: "always()"
     needs:
       - "web"
+      - "web-units"
+      - "web-critical-coverage"
       - "web-journeys"
       - "web-lifecycle"
       - "web-design"
@@ -606,7 +475,16 @@ jobs:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
+        name: "Download Web unit and coverage reports"
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-unit-jobs.json"
+          gh run download "$GITHUB_RUN_ID" --pattern 'web-unit-report-*' --dir "$RUNNER_TEMP/web-unit-reports"
+      -
         name: "Require every Web job to succeed"
+        if: "always()"
         env:
           NEEDS: "${{ toJSON(needs) }}"
         run: "python3 -B .github/scripts/ci_tracks/web_result.py"

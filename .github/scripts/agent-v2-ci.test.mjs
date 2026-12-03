@@ -122,7 +122,7 @@ function verify(workflow, suite) {
 test("Web runs every local Agent v2 and Usage shard with independent deadlines", () => {
   verify(workflow, config);
   assert.match(
-    workflowText,
+    readFileSync(new URL("../workflows/ci-web-journeys.yml", import.meta.url), "utf8"),
     /node --test \.\.\/\.github\/scripts\/agent-v2-ci\.test\.mjs/,
   );
 });
