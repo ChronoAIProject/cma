@@ -285,8 +285,21 @@ export function BotCreate({
                 </Button>
                 Complete a channel connection there, then refresh this list.
               </p>
-              <Button onClick={choices.reload}>Refresh Event Gateway connections</Button>
-              {choices.error === undefined ? null : <p role="alert">{choices.error}</p>}
+              <Button aria-disabled={choices.refreshing || undefined} onClick={choices.reload}>
+                Refresh Event Gateway connections
+              </Button>
+              <AsyncStatus as="span" live="polite" className="bots__refresh-status">
+                {choices.refreshing
+                  ? 'Refreshing Event Gateway connections…'
+                  : choices.refreshed
+                    ? 'Event Gateway connections refreshed.'
+                    : null}
+              </AsyncStatus>
+              {choices.error === undefined || choices.refreshing ? null : (
+                <AsyncStatus as="p" live="assertive">
+                  {choices.error}
+                </AsyncStatus>
+              )}
               {choices.value?.length === 0 ? (
                 <p>No ready connections. Complete channel setup in Event Gateway first.</p>
               ) : null}

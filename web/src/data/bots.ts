@@ -6,6 +6,7 @@ import { clearObservedRetryFloor, rememberRetryFloor, waitForRetryFloor } from '
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
 import { resourceScopeId } from './sourceIdentity';
+import { useLocalActionMutation } from './localActionMutation';
 
 function botKey(viewer: string, epoch: number, client: BotClient) {
   // A replacement client must revalidate even when the viewer and route are the same.
@@ -27,6 +28,7 @@ function useBotQuery<T>(
   authority: QueryAuthority,
   queryKey: readonly unknown[],
   read: (signal: AbortSignal) => Promise<T>,
+  singleAttempt = false,
 ) {
   const cache = useQueryClient();
   const retryScope = hashKey(queryKey);
@@ -66,13 +68,20 @@ function useBotQuery<T>(
         }
       }),
     staleTime: 10_000,
+    ...(singleAttempt ? { retry: false } : {}),
     refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',
   });
   const data = authority.ready ? query.data : undefined;
   const denial = data?.denial;
   const error = authority.ready ? (query.error ?? denial) : undefined;
-  return {
+  const canRefresh = () => authority.canRead() && focusManager.isFocused();
+  const refresh = async () => {
+    if (!canRefresh()) return false;
+    const result = await query.refetch({ cancelRefetch: false });
+    return authority.canRead() && result.isSuccess && result.data.denial === undefined;
+  };
+  const state = {
     value: data?.value,
     error: error === undefined ? undefined : problem(error),
     fresh:
@@ -82,11 +91,9 @@ function useBotQuery<T>(
       !query.isFetching &&
       denial === undefined,
     denial,
-    reload: () => {
-      if (authority.canRead() && focusManager.isFocused())
-        void query.refetch({ cancelRefetch: false });
-    },
+    reload: () => void refresh(),
   };
+  return { state, canRefresh, refresh };
 }
 
 export function useBots(viewer: string, client: BotClient, after: string | undefined) {
@@ -95,7 +102,7 @@ export function useBots(viewer: string, client: BotClient, after: string | undef
     authority,
     botKeys.list(botKey(viewer, authority.epoch, client), after),
     (signal) => client.bots.list({ after, limit: 50, timeoutMs: readDeadline, signal }),
-  );
+  ).state;
 }
 
 export function useBot(viewer: string, client: BotClient, id: string) {
@@ -103,7 +110,7 @@ export function useBot(viewer: string, client: BotClient, id: string) {
   const authority = useContext(QueryIdentity);
   const scope = botKey(viewer, authority.epoch, client);
   const queryKey = botKeys.detail(scope, id);
-  const current = useBotQuery(authority, queryKey, (signal) =>
+  const { state: current } = useBotQuery(authority, queryKey, (signal) =>
     client.bots.get(id, { timeoutMs: readDeadline, signal }),
   );
   return {
@@ -124,9 +131,26 @@ export function useBot(viewer: string, client: BotClient, id: string) {
 
 export function useBotConnections(viewer: string, client: BotClient) {
   const authority = useContext(QueryIdentity);
-  return useBotQuery(
+  const key = botKeys.connections(botKey(viewer, authority.epoch, client));
+  const { state, canRefresh, refresh } = useBotQuery(
     authority,
-    botKeys.connections(botKey(viewer, authority.epoch, client)),
+    key,
     (signal) => client.bots.connections({ timeoutMs: readDeadline, signal }),
+    // Each response should settle the refresh. Polling still revalidates the list.
+    true,
   );
+  const action = useLocalActionMutation<boolean>([
+    ...key,
+    resourceScopeId(authority.sessionSignal),
+  ]);
+  const refreshing = authority.ready && action.isPending;
+  return {
+    ...state,
+    refreshing,
+    refreshed: authority.ready && action.data === true && state.error === undefined,
+    fresh: state.fresh && !refreshing,
+    reload: () => {
+      if (!refreshing && canRefresh()) action.run(refresh);
+    },
+  };
 }
