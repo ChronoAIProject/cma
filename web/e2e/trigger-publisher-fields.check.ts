@@ -167,6 +167,17 @@ for (const width of [390, 1600]) {
       await expect(page.getByRole('heading', { name: 'When someone clicks again' })).toBeFocused();
       await next.press('Enter');
       await expect(page.getByRole('heading', { name: 'What it says' })).toBeFocused();
+      await next.press('Enter');
+      await expectFieldError(
+        page.getByRole('textbox', { name: 'title', exact: true }),
+        'Enter a title of 1 to 120 bytes.',
+      );
+      const dividers = await page
+        .getByRole('list', { name: 'Publishing steps' })
+        .locator('.trigger-steps__number')
+        .evaluateAll((numbers) => numbers.map((number) => number.getBoundingClientRect().bottom));
+      expect(dividers).toHaveLength(5);
+      expect(Math.max(...dividers) - Math.min(...dividers)).toBeLessThan(1);
       await page.getByRole('textbox', { name: 'title', exact: true }).fill('Project notes');
       await page.getByRole('button', { name: 'Add quick message' }).click();
       const message = page.getByRole('group', { name: 'Quick message 1' });
