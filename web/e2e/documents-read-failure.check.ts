@@ -37,11 +37,13 @@ for (const width of [390, 1600]) {
         const heading = page.getByRole('heading', { name: 'Document unavailable' });
         const alert = page.getByRole('alert');
         await expect(heading).toBeVisible();
+        await expect(page).toHaveTitle('Document unavailable · CMA');
         await expect(alert).toContainText('Check the link or ask the sender for access.');
         await expect(alert).not.toContainText(diagnostic);
         await expect(page.getByRole('button', { name: 'Comments', exact: true })).toHaveCount(0);
         await page.getByRole('button', { name: 'Reload latest' }).click();
         await expect(heading).toBeVisible();
+        await expect(page).toHaveTitle('Document unavailable · CMA');
         await expectErrorLayout(page, theme);
         await page.screenshot({
           path: info.outputPath(`${width}-${theme}-missing.png`),
@@ -50,6 +52,11 @@ for (const width of [390, 1600]) {
 
         await page.getByRole('button', { name: 'Back to artifacts' }).click();
         await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
+        await expect(page).toHaveTitle('Artifacts · CMA');
+        await page.goBack();
+        await expect(page).toHaveTitle('Document unavailable · CMA');
+        await page.goForward();
+        await expect(page).toHaveTitle('Artifacts · CMA');
         expect(fixture.writes).toEqual([]);
       });
 
@@ -70,6 +77,7 @@ for (const width of [390, 1600]) {
         const alert = page.getByRole('alert');
         const comments = page.getByRole('button', { name: 'Comments', exact: true });
         await expect(page.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+        await expect(page).toHaveTitle('Document unavailable · CMA');
         await expect(alert).toContainText('Try again in a moment.');
         await expect(alert).not.toContainText(diagnostic);
         await expect(comments).toHaveCount(0);
@@ -86,6 +94,7 @@ for (const width of [390, 1600]) {
         await expect(page.getByRole('textbox', { name: 'Document content' })).toContainText(
           'Product brief',
         );
+        await expect(page).toHaveTitle('Product brief · CMA');
         await expect(alert).toHaveCount(0);
         await comments.click();
         await expect(page.getByRole('region', { name: 'Document comments' })).toBeVisible();

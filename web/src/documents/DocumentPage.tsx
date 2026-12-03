@@ -15,6 +15,7 @@ import { DocumentCanvas } from './DocumentCanvas';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { focusTarget } from '../ui/focus';
+import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { DocumentComments } from './DocumentComments';
 import { DocumentDiscardDialog } from './DocumentDiscardDialog';
 import { DocumentTitle, documentTitleError } from './DocumentTitle';
@@ -68,6 +69,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const editorRetained = !revoked && loadedSnapshot?.authority === detail.authority;
   const loaded =
     detail.enabled && loadedSnapshot?.generation === detail.generation ? loadedSnapshot : undefined;
+  const pendingTitle = error ? 'Document unavailable' : 'Opening document';
+  useDocumentTitle(loaded?.document.title ?? pendingTitle, 'task');
   const pageRoot = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
@@ -293,7 +296,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               onSave={save}
             />
           ) : (
-            <h1>{error ? 'Document unavailable' : 'Opening document'}</h1>
+            <h1>{pendingTitle}</h1>
           )}
         </div>
         {loaded ? (
