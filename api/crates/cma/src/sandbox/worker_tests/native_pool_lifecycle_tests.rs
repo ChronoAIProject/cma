@@ -158,74 +158,143 @@ async fn claim_created_after_deletion_loses_database_cas_and_is_reconciled_witho
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
-    let h = Harness::new(Vec::new(), 0, Duration::ZERO).await;
-    let created = h.create().await;
-    let first = pools(&h, &["status"]);
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
+
+    let fixture = Arc::new(ColdFixture::open(Vec::new(), None).await);
+    let original_context = fixture.context.clone();
+    let first = pools_with_store(Arc::new(fixture.mongo.store.clone()), &["status"]);
     let mut policy = home_tests::home_policy();
     policy.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
     policy.template_name.clear();
     policy.template_generation.clear();
-    let config = |holder| {
-        SandboxWorkerConfig::new(holder, "test", runtime_image(), h.policy.clone())
-            .with_home_policy(Some(policy.clone()))
+    let build_worker = |fixture: &ColdFixture| {
+        let image = crate::sandbox::worker_tests::native_suspension_tests::runtime_image();
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri.clone_from(&image);
+        let adapter = Arc::new(
+            CodexAdapter::with_backend(
+                Backend {
+                    pools: first.clone(),
+                    backend: fixture.harness.backend.clone(),
+                },
+                spec,
+            )
+            .with_home_volumes(first.clone()),
+        );
+        SandboxWorker::new(
+            fixture.harness.worker_dependencies(
+                Arc::new(fixture.mongo.store.clone()),
+                adapter,
+                fixture.harness.credentials.clone(),
+            ),
+            SandboxWorkerConfig::new(
+                &fixture.context.lease.owner_member,
+                "test",
+                image,
+                fixture.harness.policy.clone(),
+            )
+            .with_home_policy(Some(policy.clone())),
+        )
     };
-    let worker = worker_with_config(&h, first.clone(), config("first"));
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let task = tokio::spawn(async move { worker.run_one(&id, now).await });
-    tokio::time::timeout(Duration::from_secs(5), first.entered.notified())
-        .await
-        .expect("provider did not reach runtime status");
-    let original = h.stored(&created.id).await;
+    let worker = build_worker(&fixture);
+    let mut task = tokio::spawn({
+        let fixture = fixture.clone();
+        async move { fixture.execute(&worker).await.map(|_| ()) }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            _ = first.entered.notified() => {},
+            result = &mut task => panic!("Create exited before runtime status: {result:?}"),
+        }
+    })
+    .await
+    .expect("provider did not reach runtime status");
+    let original = fixture.read().await;
     assert!(original.runtime.is_none());
     let home = original.lifecycle.home.as_ref().unwrap();
     assert!(home.receipt.as_ref().unwrap().native_authority.is_some());
-    let runtimes = h.backend.inventory().await.unwrap();
+    let runtimes = fixture.harness.backend.inventory().await.unwrap();
     assert_eq!(runtimes.len(), 1);
-    let lease = original.work.lease.as_ref().unwrap();
+    assert_eq!(original.operation_lease(), Some(&original_context.lease));
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    let successor = worker_with_config(&h, first.clone(), config("successor"));
-    let takeover = stamp_time(&lease.expires_at);
-    assert!(successor.run_one(&created.id, takeover).await.unwrap());
-    let recovered = h.stored(&created.id).await;
+    let mut fixture = Arc::try_unwrap(fixture).ok().unwrap();
+    let phases = fixture.mongo.store.sandbox_phases("provisioning");
+    let now = phases.server_time_ms().await.unwrap();
+    let delay = original_context
+        .lease
+        .lease_until_ms
+        .saturating_sub(now)
+        .max(0);
+    tokio::time::sleep(Duration::from_millis(u64::try_from(delay).unwrap() + 5)).await;
+    let previous = fixture
+        .mongo
+        .store
+        .read_admitted_sandbox_operation(
+            &original_context.sandbox_id,
+            layer2_core::sandbox_shard_id(original_context.resource_id()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(previous.lease, original_context.lease);
+    let Confirmed::Applied(successor) = phases
+        .claim_expired_operation(&previous, "successor", previous.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("expired native Create was not transferred");
+    };
+    assert_eq!(successor.lease.op_id, original_context.lease.op_id);
+    assert_eq!(
+        successor.lease.originating_fence(),
+        original_context.lease.originating_fence()
+    );
+    assert!(successor.lease.op_fence > original_context.lease.op_fence);
+    fixture.context = fixture.stage_execution_lease(&successor).await;
+    let worker = build_worker(&fixture);
+    let receipt = fixture.execute(&worker).await.unwrap();
+    let recovered = fixture.read().await;
     assert_eq!(recovered.lifecycle.home.as_ref(), Some(home));
     assert_eq!(
         recovered.runtime.as_ref().unwrap().runtime_id,
         runtimes[0].handle.as_str()
     );
-    assert!(recovered.work.next_fence > original.work.next_fence);
-    use layer2_core::sandbox::store::SandboxWorkerStore as _;
-    let stale_authority = h
-        .store
-        .renew_sandbox_authority(
-            &original,
-            &rfc3339_at(takeover),
-            &rfc3339_at(takeover + Duration::from_secs(5)),
-        )
-        .await
-        .unwrap();
-    assert!(
-        stale_authority.is_none(),
-        "replaced claim must lose renewal authority"
+    assert_eq!(recovered.operation_lease(), Some(&fixture.context.lease));
+    assert_eq!(
+        phases
+            .renew_operation_lease(&original_context, phases.server_time_ms().await.unwrap())
+            .await
+            .unwrap(),
+        Confirmed::StaleFence,
+        "replaced claim must lose renewal authority",
     );
-    assert_eq!(h.stored(&created.id).await, recovered);
-    assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
-    let mut now = takeover;
-    for _ in 0..5 {
-        if h.stored(&created.id).await.status == SandboxStatus::Active {
-            break;
-        }
-        now += Duration::from_secs(1);
-        successor.run_one(&created.id, now).await.unwrap();
-    }
-    let active = h.stored(&created.id).await;
+    assert_eq!(fixture.read().await, recovered);
+    assert_eq!(fixture.harness.backend.inventory().await.unwrap(), runtimes);
+    assert_eq!(
+        fixture
+            .mongo
+            .store
+            .commit_cold_create(
+                &fixture.context,
+                &fixture.custody,
+                receipt,
+                &layer2_core::now_rfc3339()
+            )
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+    let active = fixture.read().await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(active.lifecycle.home, recovered.lifecycle.home);
     assert_eq!(active.runtime, recovered.runtime);
-    assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
+    assert_eq!(fixture.harness.backend.inventory().await.unwrap(), runtimes);
+    fixture.mongo.drop_database().await;
 }
 
 pub(super) async fn hold_runtime_status(pools: &Pools) {
