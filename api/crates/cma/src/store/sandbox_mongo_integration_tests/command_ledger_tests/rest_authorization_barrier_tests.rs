@@ -18,6 +18,16 @@ const UNCERTAIN: &[&str] = &[
     "UnknownTransactionCommitResult",
 ];
 
+/// Barrier failures, their code and labels, the request body, and the typed
+/// problem it must get (`None`: the original receipt replays).
+type Case<'a> = (
+    usize,
+    i32,
+    &'a [&'a str],
+    &'a str,
+    Option<(StatusCode, &'a str)>,
+);
+
 /// The barrier commands this client sent, and the codes of those that failed.
 #[derive(Default)]
 struct Barriers {
@@ -140,8 +150,7 @@ async fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_
         StatusCode::SERVICE_UNAVAILABLE,
         "resource_access_unavailable",
     );
-    // (barrier failures, code, labels, request body, expected outcome)
-    let cases: [(usize, i32, &[&str], &str, Option<(StatusCode, &str)>); 6] = [
+    let cases: [Case; 6] = [
         // Authorization recovers, then idempotency refuses the changed body.
         (
             1,
