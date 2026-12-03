@@ -122,7 +122,6 @@ export function useLifecycleIntent(
     let phase: string | undefined;
     let phaseStartedAt = Date.now();
     let retryDelay = 500;
-    let previousObservation: AgentLifecycleOperationView | undefined;
     const gate = readGate(client, JSON.stringify(['lifecycle', scope, receipt.id]));
     const poll = async () => {
       inFlight = true;
@@ -143,8 +142,7 @@ export function useLifecycleIntent(
           phaseStartedAt = Date.now();
         }
         interruption.current = undefined;
-        recordPreparationObservation(value, previousObservation);
-        previousObservation = value;
+        recordPreparationObservation(value, client, owner);
         setOperation(value);
         observedWait.current =
           version === submitVersion.current &&
@@ -175,7 +173,6 @@ export function useLifecycleIntent(
           // Lost access or identity invalidates the visible observation, but
           // never erases the retained command or submits a replacement.
           setOperation(undefined);
-          previousObservation = undefined;
           setConnection(undefined);
           if (
             boundAgentId !== undefined &&
