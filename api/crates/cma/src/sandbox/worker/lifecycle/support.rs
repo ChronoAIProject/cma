@@ -178,7 +178,9 @@ pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
         PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. } => {
             AdapterError::Unavailable("provider scope temporarily unavailable".into()).into()
         }
-        PhaseBError::Fatal => AdapterError::Rejected("provider scope refused".into()).into(),
+        PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry => {
+            AdapterError::Rejected("provider scope refused".into()).into()
+        }
     }
 }
 

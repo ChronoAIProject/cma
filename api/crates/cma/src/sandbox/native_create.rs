@@ -185,8 +185,7 @@ impl SandboxWorker {
             return Err(PhaseBError::CustodyLost);
         }
         let authority = material.authority.clone();
-        let credential = super::initial_runtime::bootstrap_credential(&current, material)
-            .map_err(|error| provider_failure(ctx, error))?;
+        let credential = super::initial_runtime::bootstrap_credential(&current, material)?;
         let request = crate::sandbox::native_prepared::prepared_create_request(
             &current,
             &lineage.reserved,

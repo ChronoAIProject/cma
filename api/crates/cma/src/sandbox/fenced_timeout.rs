@@ -244,6 +244,18 @@ impl QuiescenceProof {
 pub(crate) enum RollbackCause {
     Deadline,
     EffectRefused,
+    CreateCredentialExpiry,
+}
+
+impl RollbackCause {
+    pub(crate) fn applies_to(self, ctx: &OperationContext) -> bool {
+        self != Self::CreateCredentialExpiry
+            || (ctx.resource == OperationResource::Sandbox
+                && matches!(
+                    ctx.lease.op_kind,
+                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+                ))
+    }
 }
 
 #[derive(Debug)]
@@ -254,6 +266,7 @@ pub(crate) enum PhaseBError {
         class: Option<&'static str>,
     },
     Fatal,
+    CreateCredentialExpiry,
     CustodyLost,
 }
 
@@ -374,6 +387,9 @@ impl<'a> FencedTimeoutGuard<'a> {
                             native_retry_published(class);
                         }
                         return Ok(outcome(result, Outcome::RetryScheduled));
+                    }
+                    Ok(Err(PhaseBError::CreateCredentialExpiry)) if within_budget => {
+                        Some(RollbackCause::CreateCredentialExpiry)
                     }
                     Ok(Err(PhaseBError::Fatal)) if within_budget => {
                         Some(RollbackCause::EffectRefused)

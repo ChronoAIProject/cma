@@ -104,5 +104,10 @@ pub(in crate::store::agent_log_segments::startup_failure) fn startup_failure(
         (RollbackCause::Deadline, Some(_)) => {
             return Err(invalid("Deadline rollback has an Agent skill refusal"))
         }
+        (RollbackCause::CreateCredentialExpiry, _) => {
+            return Err(invalid(
+                "Sandbox credential expiry cannot roll back Agent startup",
+            ))
+        }
     })
 }
