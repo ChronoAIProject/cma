@@ -42,14 +42,20 @@ for (const width of [390, 1600]) {
       const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
       await expect(permissions).toHaveText('Guarded');
       await reasoning.focus();
+      await page.keyboard.press('Tab');
+      await expect(permissions).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
       await page.keyboard.down('Enter');
       await expect(reasoning).toBeFocused();
       await expect(reasoning).toHaveAttribute('aria-expanded', 'false');
       await page.keyboard.up('Enter');
       const choices = page.getByRole('listbox', { name: 'Reasoning effort' }).getByRole('option');
       await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
-      await choices.last().press('Enter');
-      await expect(reasoning).toBeFocused();
+      await page.keyboard.press('End');
+      await expect(choices.last()).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(permissions).toBeFocused();
       await expect(reasoning).toHaveText('Very high');
 
       await next.press('Enter');

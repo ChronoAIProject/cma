@@ -1,3 +1,4 @@
+import { useObjectRef } from 'react-aria/useObjectRef';
 import { Autocomplete } from 'react-aria-components/Autocomplete';
 import { Input as SearchInput } from 'react-aria-components/Input';
 import { TextField } from 'react-aria-components/TextField';
@@ -21,6 +22,7 @@ import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
 import { PickerPopup } from './PickerPopup';
 import { usePresenceExiting } from './Presence';
+import { focusElement } from './focus/focusElement';
 import type { FieldBinding } from './forms/FormField';
 import './Button.css';
 import './Input.css';
@@ -80,6 +82,8 @@ export function Picker<Value extends string>({
   anchorRef,
 }: PickerProps<Value>) {
   const ownerExiting = usePresenceExiting();
+  const trigger = useObjectRef(anchorRef);
+  const popup = useRef<HTMLDivElement>(null);
   const chosen = options.find((option) => option.value === value);
   const invalidField = field ? field['aria-invalid'] : invalid || undefined;
   const visibleValue = chosen?.label ?? unknownValueLabel;
@@ -138,6 +142,18 @@ export function Picker<Value extends string>({
       validationBehavior="aria"
       value={value}
       {...disabledOptions}
+      onOpenChange={(open) => {
+        const button = trigger.current;
+        if (
+          !open &&
+          !ownerExiting &&
+          button &&
+          popup.current?.contains(button.ownerDocument.activeElement)
+        ) {
+          // Hand focus back before removing the options so the next key starts at the trigger.
+          focusElement(button, { preventScroll: true });
+        }
+      }}
       onChange={(key) => {
         if (ownerExiting) return;
         const option = options.find(({ value }) => value === key);
@@ -145,7 +161,7 @@ export function Picker<Value extends string>({
       }}
     >
       <SelectButton
-        ref={anchorRef}
+        ref={trigger}
         id={field ? field.id : id}
         aria-describedby={field ? field['aria-describedby'] : describedBy}
         render={(domProps) => (
@@ -160,7 +176,7 @@ export function Picker<Value extends string>({
         <span className="picker__value">{visibleValue ?? ''}</span>
         <IconChevronDownOutline14 className="picker__caret" />
       </SelectButton>
-      <PickerPopup>
+      <PickerPopup popupRef={popup}>
         {searchable ? (
           <PickerSearch label={label} options={options}>
             {choices}
