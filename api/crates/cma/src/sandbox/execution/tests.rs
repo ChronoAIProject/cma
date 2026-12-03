@@ -33,6 +33,7 @@ impl Execution {
                 })
             }
             Some(PhaseBError::Fatal) => Err(PhaseBError::Fatal),
+            Some(PhaseBError::CreateCredentialExpiry) => Err(PhaseBError::CreateCredentialExpiry),
             Some(PhaseBError::CustodyLost) => Err(PhaseBError::CustodyLost),
         }
     }
