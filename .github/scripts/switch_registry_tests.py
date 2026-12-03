@@ -9,8 +9,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from switch_registry.activation_tests import check_environment_default_risks
 from switch_registry.legacy_scope_tests import check_legacy_callback_scope
-from switch_registry.schema import CATALOG
+from switch_registry.schema import CATALOG, SCHEMA_VERSION
 from switch_registry_scan import main
 
 SCHEMA = Path(__file__).resolve().parents[2] / CATALOG / "schema.json"
@@ -61,6 +62,9 @@ def row(key, path, symbol, **updates):
 
 
 class SwitchRegistryTests(unittest.TestCase):
+    def test_environment_default_risks(self):
+        check_environment_default_risks(self)
+
     def test_legacy_callback_scope_rejects_downstream_mutations(self):
         check_legacy_callback_scope(self, RUST)
 
@@ -89,7 +93,11 @@ class SwitchRegistryTests(unittest.TestCase):
         self.write(
             CATALOG / "index.json",
             json.dumps(
-                {"schema_version": 1, "registry_version": 1, "entries": "entries"}
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "registry_version": 1,
+                    "entries": "entries",
+                }
             ),
         )
         self.rows = [
