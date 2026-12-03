@@ -58,10 +58,9 @@ async fn service_access_revives_with_new_authority_and_preserves_existing_conver
     let mut expected_services = initial["allowed_service_ids"].as_array().unwrap().clone();
     expected_services.push(serde_json::json!("provider-github-id"));
     expected_services.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
-    assert_eq!(
-        fresh["allowed_service_ids"],
-        serde_json::json!(expected_services)
-    );
+    let mut actual_services = fresh["allowed_service_ids"].as_array().unwrap().clone();
+    actual_services.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    assert_eq!(actual_services, expected_services);
     let current = revived.credential.current.as_ref().unwrap();
     assert!(current.generation > granted.credential.key_generation);
     assert_ne!(

@@ -14,7 +14,6 @@ use layer3_adapter::{
     AgentHomeRequest,
 };
 
-use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
 
 use super::native_suspension_tests::{runtime_image as fenced_runtime_image, FencedNativeFixture};
@@ -71,25 +70,24 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         paused.lifecycle.suspended_runtime.as_deref(),
         active.runtime.as_ref()
     );
-    let parked_events = fixture
-        .store
-        .sandbox_events(&active.id, 0, 100)
-        .await
-        .unwrap();
-    let parked: Vec<_> = parked_events
-        .iter()
-        .filter_map(|event| match &event.kind {
-            SandboxEventKind::AgentStatusChanged {
-                agent_id,
-                to: AgentStatus::Paused,
-                ..
-            } => Some(agent_id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(parked.len(), 2);
     for before in [&first, &second] {
-        assert!(parked.contains(&&before.id));
+        let logs = fixture
+            .store
+            .agent_log(&before.id, before.conversation.last_seq, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(
+                    entry.kind,
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Ready,
+                        to: AgentStatus::Paused
+                    }
+                ))
+                .count(),
+            1
+        );
         let after = fixture.store.get_agent(&before.id).await.unwrap().unwrap();
         assert_eq!(after.status, AgentStatus::Paused);
         assert_eq!(after.worktree_id, before.worktree_id);
@@ -239,35 +237,6 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> layer2_core::sand
     creation_revival::workspace_for(agent, now)
 }
 mod service_access;
-
-pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<SandboxWorker> {
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
-    SandboxReconciler::new(
-        harness.store.clone(),
-        adapter.clone(),
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now)
-    .await
-    .unwrap();
-    let registry = Arc::new(LiveAgentRegistry::default());
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: registry.clone(),
-        },
-        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone()),
-    )
-}
 
 pub(super) async fn prepare_agent(
     harness: &Harness,

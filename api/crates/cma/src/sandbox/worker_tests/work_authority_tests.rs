@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::workspace_worker::WorkspaceWorkerConfig;
-use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
+use layer2_core::sandbox::store::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
 
 mod workspace;
 

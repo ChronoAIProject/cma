@@ -269,7 +269,7 @@ pub(super) async fn exercise(interruption: &'static str) {
                     .finish_claim(
                         &claim,
                         AttemptResult::Retry {
-                            next_attempt_at_ms: now,
+                            next_attempt_at_ms: now + 100,
                             error
                         },
                         now
@@ -285,6 +285,7 @@ pub(super) async fn exercise(interruption: &'static str) {
                     .unwrap(),
                 RetirementPublication::Pending
             );
+            tokio::time::sleep(Duration::from_millis(100)).await;
         } else {
             assert_eq!(
                 outbox

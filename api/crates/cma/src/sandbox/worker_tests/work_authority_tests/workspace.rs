@@ -25,52 +25,9 @@ enum PausePoint {
     BeforeReply,
 }
 
-struct PreparedWorkspace {
-    workspace: Workspace,
-    parent: Sandbox,
-    homes: Arc<home_tests::Homes>,
-    database: Database,
-    store: Arc<MongoSandboxStore>,
-}
-
-impl PreparedWorkspace {
-    async fn read(&self) -> Workspace {
-        self.store
-            .get_workspace(&self.workspace.id)
-            .await
-            .unwrap()
-            .unwrap()
-    }
-
-    async fn peer(&self) -> Arc<MongoSandboxStore> {
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-        let client = Client::with_uri_str(&uri).await.unwrap();
-        Arc::new(
-            MongoSandboxStore::open(&client, self.database.name())
-                .await
-                .unwrap(),
-        )
-    }
-
-    fn assert_runtime(&self, request: &InitializeWorkspaceRequest) {
-        let binding = self.parent.runtime.as_ref().unwrap();
-        let home_identity = self
-            .parent
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .attachment()
-            .unwrap()
-            .identity()
-            .unwrap();
-        let runtime = &request.provenance.as_ref().unwrap().runtime;
-        assert_eq!(runtime.sandbox_id, self.parent.id.as_str());
-        assert_eq!(runtime.generation, binding.provision_generation.unwrap());
-        assert_eq!(runtime.boot_id, binding.boot_id.as_deref().unwrap());
-        assert_eq!(runtime.home_identity, home_identity);
-    }
-}
+#[path = "workspace/fixture.rs"]
+mod fixture;
+use fixture::PreparedWorkspace;
 
 #[derive(Default)]
 struct PreparationProbe {
@@ -155,13 +112,13 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
     tokio::time::timeout(Duration::from_secs(5), probe.entered.notified())
         .await
         .expect("workspace initializer did not reach the reply boundary");
-    let claimed = fixture.read().await;
+    let claimed = fixture.read_claim().await;
     let (initial_operation, origin_fence) =
         fixture.store.workspace_operation(&claimed).await.unwrap();
     let initial = claimed.work.lease.as_ref().unwrap();
     let held_for = Duration::from_secs(21);
     let renewed = tokio::select! {
-        () = tokio::time::sleep(held_for) => fixture.read().await,
+        () = tokio::time::sleep(held_for) => fixture.read_claim().await,
         early = &mut running => panic!("Workspace preparation stopped before its held reply: {early:?}"),
     };
     let (extended_operation, extended_origin) =
@@ -251,7 +208,7 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         .expect("workspace initializer did not reach the dispatch boundary");
     let (handle, original) = probe.blocked_dispatch.lock().unwrap().take().unwrap();
     fixture.assert_runtime(&original);
-    let first_claim = fixture.read().await;
+    let first_claim = fixture.read_claim().await;
     let (admitted, originating_fence) = fixture
         .store
         .workspace_operation(&first_claim)
@@ -282,7 +239,7 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
     .expect("successor did not reach the reply boundary");
     let takeover_at = tokio::time::Instant::now();
     assert!(takeover_at - fault_at <= Duration::from_secs(WORK_LEASE_SECONDS));
-    let claimed = fixture.read().await;
+    let claimed = fixture.read_claim().await;
     assert_eq!(claimed.status, WorkspaceStatus::Preparing);
     let (current, origin_after_takeover) = peer.workspace_operation(&claimed).await.unwrap();
     assert_eq!(current.owner_member, "owner-b");

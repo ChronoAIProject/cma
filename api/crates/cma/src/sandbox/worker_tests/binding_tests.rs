@@ -18,107 +18,11 @@ use layer2_core::sandbox::{
     AgentService, AgentStatus, FixedSandboxCredentialPrerequisite, WorkspaceService,
     WorkspaceStatus, WorktreeStatus,
 };
-use layer2_core::CoreError;
 use layer3_adapter::wire::{v4::RuntimeIdentity, FencedRequest};
 use layer3_adapter::RuntimeCredential;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-struct BindingCustody(Arc<MemoryCredentials>, Arc<InMemorySandboxStore>);
-#[async_trait::async_trait]
-impl BindingCredentialCustody for BindingCustody {
-    async fn retain(
-        &self,
-        _: &SandboxId,
-        _: &SubjectId,
-        _: &[ServiceId],
-        _: &ProvidedCredential,
-    ) -> Result<(), CoreError> {
-        unreachable!()
-    }
-    async fn retain_binding(
-        &self,
-        binding: &ProviderBinding,
-        key: &ProvidedCredential,
-    ) -> Result<(), CoreError> {
-        binding.require_credential_admission(key)?;
-        let material = crate::sandbox::ManagedSandboxCredentials::binding_material(binding, key)?;
-        self.0.restore(material);
-        Ok(())
-    }
-    async fn rotate_binding(
-        &self,
-        binding: &ProviderBinding,
-        key: &ProvidedCredential,
-    ) -> Result<ProviderBinding, CoreError> {
-        let next = binding.rotate_credential(key.sha256(), layer2_core::now_rfc3339())?;
-        let sandbox = self
-            .1
-            .get_sandbox(&binding.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut material = crate::sandbox::ManagedSandboxCredentials::binding_material(&next, key)?;
-        material.authority.generation = sandbox.credential.next_generation().unwrap();
-        let updated = next.admit_credential_delivery(&sandbox, material.authority.clone())?;
-        self.0.restore(material);
-        self.1
-            .save_sandbox(sandbox.revision, updated)
-            .await
-            .unwrap();
-        self.1
-            .save_binding(Some(binding.revision), next.clone())
-            .await
-            .unwrap();
-        Ok(next)
-    }
-    async fn forget_binding(
-        &self,
-        binding: &ProviderBinding,
-        id: &SandboxId,
-    ) -> Result<(), CoreError> {
-        binding.require_credential_retirement(id)?;
-        self.0
-            .forget(id, 1)
-            .await
-            .map_err(|error| CoreError::RuntimeUnavailable(error.to_string()))
-    }
-}
-pub(super) fn service(h: &Harness, profiles: Arc<InMemoryProfileStore>) -> Arc<BindingService> {
-    let prerequisite = Arc::new(FixedSandboxCredentialPrerequisite::SetupRequired);
-    BindingService::new(
-        h.store.clone(),
-        BindingResources {
-            sandboxes: SandboxService::new(
-                h.store.clone(),
-                profiles.clone(),
-                h.policy.clone(),
-                prerequisite.clone(),
-            ),
-            workspaces: WorkspaceService::new(h.store.clone(), profiles.clone())
-                .with_connections(prerequisite.clone()),
-            agents: AgentService::new(
-                h.store.clone(),
-                profiles,
-                h.registry.clone(),
-                crate::sandbox::runtime_capabilities(h.adapter.capabilities()),
-            )
-            .with_connections(prerequisite),
-        },
-        Arc::new(BindingCustody(h.credentials.clone(), h.store.clone())),
-        BindingPolicy {
-            provider: AgentProvider::default(),
-            supported_model_api: "responses".into(),
-            bounds: ProfileCapacityBounds {
-                min_cpu_millis: 250,
-                max_cpu_millis: 8000,
-                min_memory_mib: 512,
-                max_memory_mib: 16384,
-            },
-            sandbox: Arc::new(h.policy.clone()),
-        },
-    )
-}
 fn request(method: &str, path: &str, body: Option<Value>) -> Request<Body> {
     let mut request = Request::builder()
         .method(method)

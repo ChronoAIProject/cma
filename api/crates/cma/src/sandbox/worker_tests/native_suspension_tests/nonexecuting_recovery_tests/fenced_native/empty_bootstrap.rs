@@ -17,7 +17,7 @@ impl FencedNativeFixture {
                 id: id.clone(),
                 owner: sandbox.owner.clone(),
                 name: "Pause replay bootstrap".into(),
-                description: "Bootstrap workspace for the Pause and Revive self.".into(),
+                description: "Bootstrap workspace for the Pause and Revive fixture.".into(),
                 visibility: ProfileVisibility::Private,
                 forked_from: None,
                 uses_count: 0,

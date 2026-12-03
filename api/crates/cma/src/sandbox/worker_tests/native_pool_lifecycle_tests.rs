@@ -39,8 +39,8 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
         fixture.context = context.clone();
         let outcome = fixture.execute(&worker).await;
         assert!(
-            matches!(outcome, Err(PhaseBError::RetryAfter(_))),
-            "{stage}"
+            matches!(outcome, Err(PhaseBError::RetryNativeHomeAt { .. })),
+            "{stage}: {outcome:?}"
         );
         assert_eq!(pools.calls.lock().unwrap().last().copied(), Some(stage));
 
