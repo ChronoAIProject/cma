@@ -1,16 +1,29 @@
-//! Input admission authorizes before it consults idempotency. A transient
-//! failure of the authorization snapshot's opening barrier is retried, so a
+//! Input admission authorizes, then revalidates the same authority at its final
+//! fence, before it consults idempotency. A transient failure of either
+//! authorization snapshot's opening barrier is retried, so a
 //! changed body still gets the typed 422 replay refusal and the same body
 //! replays the original receipt; a permanent or exhausted failure is the typed
 //! 503. None of them changes the durable command, order or operation records.
-use super::rest_receipt_recovery_tests::{router, send, Commands};
+//!
+//! Each test runs its async body on a joined, test-owned thread with an
+//! explicit stack and its own current-thread runtime: the Input router and
+//! request futures exceed the default 2 MiB test-thread stack, and the process
+//! test stack (`RUST_MIN_STACK`) stays unchanged.
+use super::rest_receipt_recovery_tests::{
+    on_input_test_thread, router, router_with_access, send, Commands,
+};
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use axum::http::StatusCode;
+use layer2_core::resource_access::{
+    PersonalAgentInventoryFence, PersonalAgentOrphanFence, ResourceAccessSnapshot,
+    ResourceAccessStore, ResourceAccessStoreError, ResourceShare, ResourceShareStore,
+    ResourceTarget, ShareMutation, ShareMutationReceipt,
+};
 use mongodb::error::ErrorKind;
 use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 const TRANSIENT: &[&str] = &["TransientTransactionError"];
 const UNCERTAIN: &[&str] = &[
@@ -29,10 +42,16 @@ type Case<'a> = (
 );
 
 /// The barrier commands this client sent, and the codes of those that failed.
+/// `armed` marks the moment the final-fence failpoint is armed: every barrier
+/// remembers whether it started before or after it.
 #[derive(Default)]
 struct Barriers {
     sent: Mutex<HashSet<i32>>,
     failed: Mutex<Vec<i32>>,
+    armed: AtomicBool,
+    started_armed: Mutex<HashMap<i32, bool>>,
+    before_arm: AtomicUsize,
+    failed_armed: Mutex<Vec<bool>>,
 }
 
 /// A client bound to the application database as production binds it, so
@@ -48,7 +67,16 @@ async fn production_client(name: &str, app: &str, barriers: &Arc<Barriers>) -> C
         CommandEvent::Started(event)
             if matches!(event.command.get("aggregate"), Some(Bson::Int32(1))) =>
         {
+            let armed = barriers.armed.load(Ordering::SeqCst);
+            if !armed {
+                barriers.before_arm.fetch_add(1, Ordering::SeqCst);
+            }
             barriers.sent.lock().unwrap().insert(event.request_id);
+            barriers
+                .started_armed
+                .lock()
+                .unwrap()
+                .insert(event.request_id, armed);
         }
         CommandEvent::Failed(event)
             if barriers.sent.lock().unwrap().contains(&event.request_id) =>
@@ -58,6 +86,8 @@ async fn production_client(name: &str, app: &str, barriers: &Arc<Barriers>) -> C
                 _ => -1,
             };
             barriers.failed.lock().unwrap().push(code);
+            let armed = barriers.started_armed.lock().unwrap()[&event.request_id];
+            barriers.failed_armed.lock().unwrap().push(armed);
         }
         _ => {}
     }));
@@ -111,14 +141,24 @@ async fn durable(store: &MongoSandboxStore, client: &Client, name: &str) -> [Vec
     ]
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
-async fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_outcomes() {
-    let (admin, name) = database("rest_authorization_barrier").await;
+/// A ready Agent behind a production-bound client, and its command ledger.
+struct InputFixture {
+    admin: Client,
+    name: String,
+    app: String,
+    barriers: Arc<Barriers>,
+    client: Client,
+    store: Arc<MongoSandboxStore>,
+    agent: Agent,
+    commands: Arc<Commands>,
+}
+
+async fn input_fixture(prefix: &str) -> InputFixture {
+    let (admin, name) = database(prefix).await;
     let app = format!("input-barrier-{}", uuid::Uuid::new_v4());
     let barriers = Arc::new(Barriers::default());
     let client = production_client(&name, &app, &barriers).await;
-    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent, parent) = Box::pin(fixture(&name, &client)).await;
     store
         .create_workspace(ready_workspace(
             &parent,
@@ -138,9 +178,38 @@ async fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_
         unavailable: AtomicBool::new(false),
         reserves: AtomicU64::new(0),
     });
-    let router = router(&client, &name, commands.clone()).await;
+    InputFixture {
+        admin,
+        name,
+        app,
+        barriers,
+        client,
+        store,
+        agent,
+        commands,
+    }
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_outcomes() {
+    on_input_test_thread("input-authorization-barrier", initial_authorization_barrier);
+}
+
+async fn initial_authorization_barrier() {
+    let InputFixture {
+        admin,
+        name,
+        app,
+        barriers,
+        client,
+        store,
+        agent,
+        commands,
+    } = Box::pin(input_fixture("rest_authorization_barrier")).await;
+    let router = Box::pin(router(&client, &name, commands.clone())).await;
     let body = r#"{"text":"Inspect this."}"#;
-    let accepted = send(&router, &agent, body).await;
+    let accepted = Box::pin(send(&router, &agent, body)).await;
     assert_eq!(accepted, (StatusCode::ACCEPTED, json!({"queued":true})));
     let recorded = durable(&store, &client, &name).await;
     assert!(recorded.iter().all(|rows| rows.len() == 1), "{recorded:?}");
@@ -189,7 +258,7 @@ async fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_
         let case = format!("{failures} x code {code} {labels:?}");
         barriers.failed.lock().unwrap().clear();
         fail_barriers(&admin, &app, failures, code, labels).await;
-        let (status, problem): (StatusCode, Value) = send(&router, &agent, request).await;
+        let (status, problem): (StatusCode, Value) = Box::pin(send(&router, &agent, request)).await;
         clear_failpoint(&admin).await;
         match expected {
             Some((expected_status, expected_code)) => {
@@ -203,6 +272,311 @@ async fn input_authorization_barrier_failures_keep_typed_replay_and_unavailable_
             *barriers.failed.lock().unwrap(),
             vec![code; failures],
             "{case}"
+        );
+        assert_eq!(durable(&store, &client, &name).await, recorded, "{case}");
+        assert_eq!(commands.reserves.load(Ordering::SeqCst), 1, "{case}");
+    }
+    admin.database(&name).drop().await.unwrap();
+    client.shutdown().await;
+    admin.shutdown().await;
+}
+
+/// The read of a request whose barrier the final-fence seam fails: initial
+/// authorization is the first snapshot read and the final revalidation fence
+/// (`AgentCommandService::fence`) the second. The test checks the count.
+const FINAL_FENCE_READ: usize = 2;
+
+/// The Input router's authorization store with one test seam: when armed, it
+/// arms the barrier failpoint immediately before the request's final fence
+/// read, after initial authorization has passed. Every read delegates.
+struct FinalFenceAccess {
+    inner: Arc<MongoSandboxStore>,
+    admin: Client,
+    app: String,
+    barriers: Arc<Barriers>,
+    reads: AtomicUsize,
+    arm: Mutex<Option<(usize, i32, &'static [&'static str])>>,
+}
+
+impl FinalFenceAccess {
+    /// Count this request's reads from zero and arm `failures` at its fence.
+    fn arm(&self, failure: Option<(usize, i32, &'static [&'static str])>) {
+        self.reads.store(0, Ordering::SeqCst);
+        *self.arm.lock().unwrap() = failure;
+    }
+}
+
+#[async_trait::async_trait]
+impl ResourceAccessStore for FinalFenceAccess {
+    async fn personal_agent_page_fence(
+        &self,
+        agents: &[Agent],
+    ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::personal_agent_page_fence(&self.inner, agents)
+            .await
+    }
+    async fn personal_agent_orphan_fence(
+        &self,
+        agents: &[Agent],
+    ) -> Result<Option<PersonalAgentOrphanFence>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::personal_agent_orphan_fence(&self.inner, agents)
+            .await
+    }
+    async fn organization_agent_page_fence(
+        &self,
+        agents: &[Agent],
+    ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::organization_agent_page_fence(
+            &self.inner,
+            agents,
+        )
+        .await
+    }
+    async fn personal_agent_inventory_fence(
+        &self,
+        agents: &[Agent],
+        parents: &[ResourceTarget],
+    ) -> Result<Option<PersonalAgentInventoryFence>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::personal_agent_inventory_fence(
+            &self.inner,
+            agents,
+            parents,
+        )
+        .await
+    }
+    async fn agent_observation_snapshots(
+        &self,
+        agents: &[AgentId],
+    ) -> Result<
+        Vec<Result<ResourceAccessSnapshot, ResourceAccessStoreError>>,
+        ResourceAccessStoreError,
+    > {
+        <MongoSandboxStore as ResourceAccessStore>::agent_observation_snapshots(&self.inner, agents)
+            .await
+    }
+    async fn organization_sandboxes(
+        &self,
+        organization: &SubjectId,
+        query: &layer2_core::sandbox::OwnerSandboxQuery,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::organization_sandboxes(
+            &self.inner,
+            organization,
+            query,
+        )
+        .await
+    }
+    async fn shared_sandboxes(
+        &self,
+        recipient: &SubjectId,
+        organizations: &[SubjectId],
+        query: &layer2_core::sandbox::OwnerSandboxQuery,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::shared_sandboxes(
+            &self.inner,
+            recipient,
+            organizations,
+            query,
+        )
+        .await
+    }
+    async fn organization_agents(
+        &self,
+        organization: &SubjectId,
+        query: &layer2_core::sandbox::AgentListQuery,
+        page: &layer2_core::sandbox::store::PageRequest,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::organization_agents(
+            &self.inner,
+            organization,
+            query,
+            page,
+        )
+        .await
+    }
+    async fn resource_access_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        if self.reads.fetch_add(1, Ordering::SeqCst) + 1 == FINAL_FENCE_READ {
+            let failure = self.arm.lock().unwrap().take();
+            if let Some((times, code, labels)) = failure {
+                self.barriers.armed.store(true, Ordering::SeqCst);
+                fail_barriers(&self.admin, &self.app, times, code, labels).await;
+            }
+        }
+        <MongoSandboxStore as ResourceAccessStore>::resource_access_snapshot(&self.inner, target)
+            .await
+    }
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::resource_access_observation_snapshot(
+            &self.inner,
+            target,
+        )
+        .await
+    }
+    async fn agent_projection_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::agent_projection_snapshot(&self.inner, target)
+            .await
+    }
+    async fn confirm_agent_projection_orphan(
+        &self,
+        agent: &Agent,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::confirm_agent_projection_orphan(
+            &self.inner,
+            agent,
+        )
+        .await
+    }
+    async fn resource_access_snapshots(
+        &self,
+        targets: &[ResourceTarget],
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceAccessStore>::resource_access_snapshots(&self.inner, targets)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ResourceShareStore for FinalFenceAccess {
+    async fn share_mutation_receipt(
+        &self,
+        operation_id: &str,
+    ) -> Result<Option<ShareMutationReceipt>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceShareStore>::share_mutation_receipt(&self.inner, operation_id)
+            .await
+    }
+    async fn mutate_share(
+        &self,
+        request: ShareMutation,
+    ) -> Result<ShareMutationReceipt, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceShareStore>::mutate_share(&self.inner, request).await
+    }
+    async fn resource_share(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceShare>, ResourceAccessStoreError> {
+        <MongoSandboxStore as ResourceShareStore>::resource_share(&self.inner, id).await
+    }
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+fn input_final_revalidation_fence_barrier_failures_keep_typed_outcomes() {
+    on_input_test_thread(
+        "input-final-fence-barrier",
+        final_revalidation_fence_barrier,
+    );
+}
+
+async fn final_revalidation_fence_barrier() {
+    let InputFixture {
+        admin,
+        name,
+        app,
+        barriers,
+        client,
+        store,
+        agent,
+        commands,
+    } = Box::pin(input_fixture("rest_final_fence_barrier")).await;
+    let access = Arc::new(FinalFenceAccess {
+        inner: store.clone(),
+        admin: admin.clone(),
+        app: app.clone(),
+        barriers: barriers.clone(),
+        reads: AtomicUsize::new(0),
+        arm: Mutex::new(None),
+    });
+    let router = Box::pin(router_with_access(
+        &client,
+        &name,
+        commands.clone(),
+        access.clone(),
+    ))
+    .await;
+    let body = r#"{"text":"Inspect this."}"#;
+    let accepted = Box::pin(send(&router, &agent, body)).await;
+    assert_eq!(accepted, (StatusCode::ACCEPTED, json!({"queued":true})));
+    let recorded = durable(&store, &client, &name).await;
+    assert!(recorded.iter().all(|rows| rows.len() == 1), "{recorded:?}");
+    // An unfailed replay reads authority exactly twice: initial authorization,
+    // then the final revalidation fence, which the seam therefore targets.
+    access.arm(None);
+    assert_eq!(Box::pin(send(&router, &agent, body)).await, accepted);
+    assert_eq!(access.reads.load(Ordering::SeqCst), FINAL_FENCE_READ);
+
+    let changed = r#"{"text":"Different command"}"#;
+    let replay_refused = (StatusCode::UNPROCESSABLE_ENTITY, "idempotency_key_reused");
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "resource_access_unavailable",
+    );
+    let cases: [Case<'static>; 5] = [
+        // The final fence recovers, then idempotency refuses the changed body.
+        (1, 246, TRANSIENT, changed, Some(replay_refused)),
+        // The final fence recovers within the budget, then the receipt replays.
+        (TRANSACTION_ATTEMPTS - 1, 112, TRANSIENT, body, None),
+        // An exhausted, permanent or uncertain final fence is the typed 503.
+        (
+            TRANSACTION_ATTEMPTS,
+            246,
+            TRANSIENT,
+            changed,
+            Some(unavailable),
+        ),
+        (1, 2, &[], body, Some(unavailable)),
+        (1, 50, UNCERTAIN, body, Some(unavailable)),
+    ];
+    for (failures, code, labels, request, expected) in cases {
+        let case = format!("final fence: {failures} x code {code} {labels:?}");
+        barriers.failed.lock().unwrap().clear();
+        barriers.failed_armed.lock().unwrap().clear();
+        barriers.armed.store(false, Ordering::SeqCst);
+        barriers.before_arm.store(0, Ordering::SeqCst);
+        access.arm(Some((failures, code, labels)));
+        let (status, problem): (StatusCode, Value) = Box::pin(send(&router, &agent, request)).await;
+        clear_failpoint(&admin).await;
+        assert!(
+            access.arm.lock().unwrap().is_none(),
+            "{case}: the final fence read ran"
+        );
+        match expected {
+            Some((expected_status, expected_code)) => {
+                assert_eq!(status, expected_status, "{case}: {problem}");
+                assert_eq!(problem["code"], expected_code, "{case}");
+            }
+            None => assert_eq!((status, problem), accepted, "{case}"),
+        }
+        // Initial authorization opened its one barrier and passed before the
+        // failpoint was armed; exactly the injected failures then hit barriers
+        // opened after it, at the final revalidation fence.
+        assert_eq!(barriers.before_arm.load(Ordering::SeqCst), 1, "{case}");
+        assert_eq!(
+            access.reads.load(Ordering::SeqCst),
+            FINAL_FENCE_READ,
+            "{case}"
+        );
+        assert_eq!(
+            *barriers.failed.lock().unwrap(),
+            vec![code; failures],
+            "{case}"
+        );
+        assert!(
+            barriers
+                .failed_armed
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|armed| *armed),
+            "{case}: a failure hit a barrier opened before the final fence"
         );
         assert_eq!(durable(&store, &client, &name).await, recorded, "{case}");
         assert_eq!(commands.reserves.load(Ordering::SeqCst), 1, "{case}");

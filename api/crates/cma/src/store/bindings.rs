@@ -50,6 +50,8 @@ mod existing_tests;
 #[cfg(test)]
 mod mongo_tests;
 #[cfg(test)]
+pub(super) use association_tests::attach as attach_association_fixture;
+#[cfg(test)]
 pub(super) use mongo_tests::insert_retained_binding_fixture;
 #[cfg(test)]
 mod operator_stop_tests;
