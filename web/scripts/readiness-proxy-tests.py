@@ -111,6 +111,12 @@ server {
         if ($arg_state = unknown) { return 409 '{"code":"authorization_changed"}'; }
         return 200 '{"code":"cancelled"}';
     }
+    location ~ ^/api/v1/triggers/public/[^/]+/badge\\.svg$ {
+        default_type image/svg+xml;
+        add_header Referrer-Policy no-referrer always;
+        add_header Content-Security-Policy "default-src 'none'" always;
+        return 200 '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"></svg>';
+    }
     location = /auth/session {
         return 401 '{"code":"authentication_required"}';
     }
@@ -340,6 +346,24 @@ server {
                     status, headers, _ = self.post("POST", prefix + suffix, size)
                     self.assertEqual(status, 413)
                     self.assertEqual(headers["referrer-policy"], ["no-referrer"])
+
+    def test_public_trigger_badge_has_only_no_referrer(self):
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for badge, theme in [("pub_fixture", "auto"), ("pub_missing", "dark")]:
+                path = f"{prefix}/triggers/public/{badge}/badge.svg?theme={theme}"
+                with self.subTest(path=path):
+                    status, headers, body = self.request(
+                        "GET", path, headers={"Referer": "https://example.test/embed"}
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers["referrer-policy"], ["no-referrer"])
+                    self.assertEqual(headers["content-type"], "image/svg+xml")
+                    self.assertEqual(headers["content-security-policy"], "default-src 'none'")
+                    self.assertTrue(body.startswith(b"<svg"))
+        self.assertEqual(
+            self.get("/api/v1/triggers/public/pub_fixture")[1]["referrer-policy"],
+            ["strict-origin-when-cross-origin"],
+        )
 
     def test_monitor_rejects_malformed_or_incomplete_assertions(self):
         for body in [b"{", b"null", b"[]", b'{}', b'{"status":"ready"}']:
