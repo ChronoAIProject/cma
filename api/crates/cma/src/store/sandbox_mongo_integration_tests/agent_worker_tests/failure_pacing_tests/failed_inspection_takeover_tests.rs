@@ -1,6 +1,9 @@
 use super::*;
 use layer2_core::agent_ownership::{OwnershipError, WorkScope, PROTOCOL_VERSION};
-use layer2_core::sandbox::{lifecycle::MajorOpKind, AgentEffect};
+use layer2_core::sandbox::{
+    agent_capacity_recovery::state::OriginalOpenReceipt, lifecycle::MajorOpKind,
+    store::AgentStartupReady,
+};
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
@@ -28,7 +31,34 @@ async fn observe_takeover(
     let client = Client::with_uri_str(uri).await.unwrap();
     let name = format!("inspection_takeover_{}", uuid::Uuid::new_v4().simple());
     let standalone = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = ready_conversation_fixture(&standalone, "inspection").await;
+    let agent = ready_conversation_fixture(&standalone, "inspection").await;
+    let row = standalone
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let ready = row.get_document("startup_ready_receipt").unwrap();
+    let proof: AgentStartupReady =
+        mongodb::bson::deserialize_from_document(ready.get_document("proof").unwrap().clone())
+            .unwrap();
+    assert_eq!(proof.agent_id, agent.id);
+    assert_eq!(
+        agent.conversation.conversation_id.as_deref(),
+        Some(proof.conversation_id.as_str())
+    );
+    assert_eq!(
+        agent.conversation.runtime_generation,
+        Some(proof.runtime_generation)
+    );
+    let expected_open = OriginalOpenReceipt::from_startup(
+        ready.get_str("operation_id").unwrap().to_owned(),
+        u64::try_from(ready.get_i64("originating_fence").unwrap()).unwrap(),
+        &proof,
+        agent.ready_at.clone().unwrap(),
+    )
+    .expect("numbered Ready publication must identify the original Open");
+    assert_eq!(agent.work.original_open.as_ref(), Some(&expected_open));
     let workspace = standalone
         .get_workspace(&agent.workspace_id)
         .await
@@ -48,25 +78,6 @@ async fn observe_takeover(
         .await
         .unwrap();
     let home = bind_runtime(&standalone, &agent, HANDLE).await;
-    let sandbox = standalone
-        .get_sandbox(&agent.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let open = layer3_adapter::AgentOpenRequest::new(
-        format!("agent:{}:open:v1", agent.id),
-        crate::sandbox::runtime_options(&agent, &sandbox, &worktree),
-        None,
-    );
-    let receipt = agent
-        .work
-        .receipts
-        .iter_mut()
-        .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
-        .unwrap();
-    assert_eq!(receipt.operation_id, open.operation_id);
-    receipt.request_sha256 = open.request_sha256;
-    replace_agent_fixture(&standalone, &agent).await;
     let crash_after_close = refusal == "after_close";
     let runtime = Runtime::start(if crash_after_close { "auth" } else { refusal }).await;
     let confirmations = usize::from(refusal == "confirm_ambiguous");
@@ -134,6 +145,7 @@ async fn observe_takeover(
     }
     assert_eq!(parked.work.attempts, before.work.attempts);
     assert_eq!(parked.work.receipts, before.work.receipts);
+    assert_eq!(parked.work.original_open.as_ref(), Some(&expected_open));
     assert_eq!(parked.conversation, before.conversation);
     assert_eq!(parked.status, before.status);
     let field = crate::store::agent_inspection_park::FIELD;
