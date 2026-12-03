@@ -269,13 +269,15 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     );
 
     let backend = StartupCrashes::default();
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let worker = |member: &str| {
-        harness.worker_with_adapter(
+        harness.worker_with_runtime_image(
             member,
             Arc::new(
                 CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default())
                     .with_home_volumes(Arc::new(InstallationHome(attachment.clone()))),
             ),
+            &image,
         )
     };
     let sandboxes = database.collection::<Document>("sandboxes");
