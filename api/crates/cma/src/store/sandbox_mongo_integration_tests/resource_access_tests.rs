@@ -1,3 +1,5 @@
+#[path = "resource_access_tests/access_snapshot_barrier_tests.rs"]
+mod access_snapshot_barrier_tests;
 #[path = "resource_access_tests/access_snapshot_session.rs"]
 mod access_snapshot_session;
 #[path = "resource_access_tests/artifacts.rs"]
