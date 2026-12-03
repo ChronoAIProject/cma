@@ -111,3 +111,85 @@ async fn http_drain_refuses_bad_auth_and_payload_then_accepts_retries() {
 }
 
 use std::future::IntoFuture;
+
+#[tokio::test]
+async fn v2_drain_binds_private_peer_body_path_and_nonce_before_readiness_changes() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let (control, readiness) = setup();
+    let router = control.router(true);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let v2 = |origin, path, body, issued| {
+        super::super::operator_auth::ticket(&control.keys, origin, path, body, issued).unwrap()
+    };
+    let token = v2("https://fixture.invalid", PATH, b"", now);
+    let send = |peer: &str, token: Option<String>, body: &'static str| {
+        let mut request = Request::post(PATH)
+            .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+            .header("x-forwarded-for", "127.0.0.1");
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        router
+            .clone()
+            .oneshot(request.body(Body::from(body)).unwrap())
+    };
+    for (peer, token, body) in [
+        ("10.1.2.3:42000", None, ""),
+        ("10.1.2.3:42000", Some(token.clone()), "tampered"),
+        ("192.0.2.1:42000", Some(token.clone()), ""),
+        (
+            "10.1.2.3:42000",
+            Some(v2("https://other.invalid", PATH, b"", now)),
+            "",
+        ),
+        (
+            "10.1.2.3:42000",
+            Some(v2("https://fixture.invalid", PATH, b"", now - 26)),
+            "",
+        ),
+        (
+            "10.1.2.3:42000",
+            Some(v2(
+                "https://fixture.invalid",
+                super::super::operator_http::PATH,
+                b"",
+                now,
+            )),
+            "",
+        ),
+        (
+            "10.1.2.3:42000",
+            Some(ticket(&control.keys, 8090, "https://fixture.invalid", now).unwrap()),
+            "",
+        ),
+    ] {
+        assert_eq!(
+            send(peer, token, body).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(readiness.report().ready);
+    }
+    assert_eq!(
+        send("10.1.2.3:42000", Some(token.clone()), "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(!readiness.report().ready);
+    assert_eq!(
+        send("10.1.2.3:42000", Some(token), "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for peer in ["127.0.0.1:42000", "[fd00::2]:42000"] {
+        let token = v2("https://fixture.invalid", PATH, b"", now);
+        assert_eq!(
+            send(peer, Some(token), "").await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+}

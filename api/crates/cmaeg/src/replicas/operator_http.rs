@@ -1,4 +1,4 @@
-//! Master-key loopback operations; no downstream transport authority.
+//! Master-key operator requests; no downstream transport authority.
 use super::{
     unresolved::{Failure, Operator, Request},
     Error,
@@ -15,6 +15,9 @@ use cmaeg_core::seal::{open_connection, seal_connection, MasterKeyRing};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, sync::Arc};
+
+#[cfg(test)]
+pub(crate) use super::operator_auth::ticket as ticket_v2;
 
 pub(crate) const PATH: &str = "/internal/replicas/unresolved";
 const PURPOSE: &str = "cmaeg_replica_operator_v1";
@@ -40,9 +43,14 @@ struct Ticket {
 #[derive(Clone)]
 struct Control {
     operator: Operator,
+    auth: Authorization,
+}
+#[derive(Clone)]
+struct Authorization {
     keys: Arc<MasterKeyRing>,
     deployment: String,
     port: u16,
+    v2: super::operator_auth::Verifier,
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -80,20 +88,23 @@ pub(crate) fn router(
 ) -> Router {
     Router::new().route(PATH, post(handle)).with_state(Control {
         operator,
-        keys,
-        deployment: digest(origin.as_bytes()),
-        port,
+        auth: Authorization {
+            v2: super::operator_auth::Verifier::new(keys.clone(), origin),
+            keys,
+            deployment: digest(origin.as_bytes()),
+            port,
+        },
     })
 }
-async fn handle(
-    State(control): State<Control>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let authorized = || -> Option<u8> {
-        if !peer.ip().is_loopback() || body.len() > 8192 {
+impl Authorization {
+    fn authorize(
+        &self,
+        peer: SocketAddr,
+        headers: &HeaderMap,
+        body: &[u8],
+        now: i64,
+    ) -> Option<u8> {
+        if body.len() > 8192 {
             return None;
         }
         let raw = headers
@@ -101,20 +112,35 @@ async fn handle(
             .to_str()
             .ok()?
             .strip_prefix("Bearer ")?;
-        let opened = open_connection(&control.keys, PURPOSE, raw.as_bytes()).ok()?;
+        if let Some(kid) = self.v2.authorize(peer, raw, PATH, body, now) {
+            return Some(kid);
+        }
+        if !peer.ip().is_loopback() {
+            return None;
+        }
+        let opened = open_connection(&self.keys, PURPOSE, raw.as_bytes()).ok()?;
         let t: Ticket = serde_json::from_slice(&opened.payload).ok()?;
         (t.purpose == PURPOSE
-            && t.deployment == control.deployment
-            && t.port == control.port
+            && t.deployment == self.deployment
+            && t.port == self.port
             && t.path == PATH
             && t.method == "POST"
-            && t.body == digest(&body)
+            && t.body == digest(body)
             && t.issued_at <= now
-            && t.expires_at == t.issued_at + 25
+            && Some(t.expires_at) == t.issued_at.checked_add(25)
             && t.expires_at > now)
             .then_some(opened.kid)
-    };
-    let Some(authority_key_id) = authorized() else {
+    }
+}
+
+async fn handle(
+    State(control): State<Control>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let Some(authority_key_id) = control.auth.authorize(peer, &headers, &body, now) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let Ok(command) = serde_json::from_slice::<Command>(&body) else {
@@ -153,3 +179,7 @@ async fn handle(
             .into_response(),
     }
 }
+
+#[cfg(test)]
+#[path = "operator_http_tests.rs"]
+mod tests;

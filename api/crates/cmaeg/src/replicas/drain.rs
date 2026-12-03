@@ -1,4 +1,4 @@
-//! Authenticated loopback drain. Repeating it can never restore readiness.
+//! Authenticated replica drain. Repeating it can never restore readiness.
 use crate::turns::TurnTracker;
 use axum::{
     body::Bytes,
@@ -24,6 +24,7 @@ pub(crate) struct Control {
     requested: watch::Sender<bool>,
     port: u16,
     deployment: String,
+    v2: super::operator_auth::Verifier,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +48,7 @@ impl Control {
     ) -> Self {
         let (requested, _) = watch::channel(false);
         Self {
+            v2: super::operator_auth::Verifier::new(keys.clone(), origin),
             keys,
             tracker,
             requested,
@@ -124,11 +126,13 @@ async fn request(
     else {
         return StatusCode::UNAUTHORIZED;
     };
-    if !control.authorize(
-        peer,
-        ticket,
-        time::OffsetDateTime::now_utc().unix_timestamp(),
-    ) {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    if control
+        .v2
+        .authorize(peer, ticket, PATH, &body, now)
+        .is_none()
+        && !control.authorize(peer, ticket, now)
+    {
         return StatusCode::UNAUTHORIZED;
     }
     if !body.is_empty() {
