@@ -49,6 +49,7 @@ export function BotPage({
         </section>
       ) : (
         <BotNew
+          key={viewer}
           client={client}
           viewer={viewer}
           viewerLabel={viewerLabel}

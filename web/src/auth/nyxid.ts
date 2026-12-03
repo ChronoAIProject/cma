@@ -24,6 +24,7 @@ import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
 import { publishSignOutNotice } from './signOutNotice';
 
@@ -197,8 +198,10 @@ export function createNyxidAuthProvider(): AuthProvider {
   // Whether the control plane last said it implements silent sign-in. An older
   // one would refuse the request, so the client never assumes it.
   let silentSignInOffered = false;
+  let setupGeneration = handoffGeneration();
   return {
     async current(signal?: AbortSignal): Promise<AuthState> {
+      setupGeneration = handoffGeneration();
       silentSignInOffered = false;
       let response: Response;
       const timeout = AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
@@ -307,7 +310,6 @@ export function createNyxidAuthProvider(): AuthProvider {
       // A navigation, not a fetch: the provider needs to run its own redirects
       // and may show a login page, neither of which survives XHR.
       const target = signInPath(returnTo, options);
-      retainFatherDraftForSignIn();
       window.location.assign(target);
     },
 
@@ -359,20 +361,22 @@ export function createNyxidAuthProvider(): AuthProvider {
     },
 
     signInSilently(): boolean {
-      if (!silentSignInOffered) return false;
+      if (!silentSignInOffered || setupGeneration !== handoffGeneration()) return false;
       const returnTo = silentReturnTarget(window.location);
-      if (returnTo === undefined) {
-        // An oversized setup stays at its original URL and in tab storage.
-        remember(() => {
-          retainFatherDraftForSignIn();
+      const botSetup = window.location.pathname === '/bots/new';
+      if (
+        botSetup &&
+        !remember(() => {
+          retainFatherDraftForSignIn(setupGeneration);
           return true;
-        });
+        })
+      )
         return false;
-      }
+      if (returnTo === undefined) return false;
       // A provider can return the tab still anonymous. Claim the single attempt
       // before navigation so that returning here cannot start a redirect loop.
       if (!recordSilentSignInAttempt(true)) return false;
-      const target = new URL(signInPath(returnTo), window.location.origin);
+      const target = new URL(signInPath(botSetup ? '/bots/new' : returnTo), window.location.origin);
       target.searchParams.set('prompt', 'none');
       // Replace: the anonymous page was never somewhere the person chose to
       // be, so Back should not return to it.

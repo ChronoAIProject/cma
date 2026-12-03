@@ -4,7 +4,6 @@ import { BotManagement, canManageBots } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
-import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
@@ -200,10 +199,7 @@ function Consumers({
       <SignInLanding
         as="div"
         legalTerms={state.legalTerms}
-        onSignIn={async () => {
-          retainFatherDraftForSignIn();
-          await signIn(routePath(route));
-        }}
+        onSignIn={() => signIn(routePath(route))}
       />
     );
   return (

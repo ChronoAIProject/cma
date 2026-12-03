@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CreationClient } from '../create/client';
 import type { AgentProfileContent, ProfileEditorClient } from '../profiles/client';
 import type { AppRoute } from '../routing/routes';
+import { handoffGeneration } from '../state/verifiedHandoff';
 import { BotCreate, type CreationIntent } from './BotCreate';
 import { BotFatherProfile } from './BotFatherProfile';
 import { clearFatherDraft, readFatherDraft } from './fatherDraft';
@@ -31,7 +32,12 @@ export function BotNew({
     try {
       // An accepted owner-bound request takes precedence over another incoming suggestion.
       const receipt = readFatherReceipt(viewer);
-      return { receipt, draft: receipt?.draft ?? readFatherDraft(), error: undefined };
+      return {
+        receipt,
+        draft: receipt?.draft ?? readFatherDraft(viewer),
+        generation: handoffGeneration(),
+        error: undefined,
+      };
     } catch {
       return {
         error: 'Bot Father setup could not be read. Check the setup link and browser storage.',
@@ -78,7 +84,7 @@ export function BotNew({
         if (route.kind === 'bot') {
           try {
             clearFatherReceipt(viewer);
-            clearFatherDraft();
+            if (initial.generation !== undefined) clearFatherDraft(initial.generation);
           } catch {
             // A confirmed Bot must remain successful even if optional draft cleanup fails.
           }

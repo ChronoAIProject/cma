@@ -14,15 +14,13 @@ import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
-import { retainDocumentShareForSignIn, retainDocumentShareOwner } from '../state/documentShare';
+import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
-import { retainTaskViewer } from '../create/taskIdentity';
-import { retainAgentDraftOwner } from '../agent/draftIdentity';
-import { clearAgentTransport } from '../agent/transport/journal';
-import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { clearPersistedOnSignOut, retainPersistedOwner, tabStorage } from '../state/persisted';
+import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
+import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -59,29 +57,6 @@ function serverRetryFloor(state: AuthState): number {
     delay <= MAX_RETRY_DELAY_MS
     ? delay
     : 0;
-}
-
-function retainSignedInTab(owner: string) {
-  retainAgentDraftOwner(owner);
-  retainPersistedOwner(owner);
-  retainDocumentShareOwner(owner);
-  retainPreparationDraftOwner(owner);
-  retainTaskViewer(owner);
-}
-
-function clearSignedOutTab() {
-  releaseNavigationGuard();
-  retainDocumentShareOwner();
-  clearPersistedOnSignOut();
-  retainTaskViewer();
-  retainAgentDraftOwner();
-  retainPreparationDraftOwner();
-  clearNewChannelDraft();
-  try {
-    clearAgentTransport(tabStorage());
-  } catch {
-    // A storage failure must not keep the protected view mounted.
-  }
 }
 
 function hasNewSignOut(previous: string | null): boolean {
@@ -216,9 +191,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             retryNotBefore = performance.now() + serverRetryFloor(next);
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
             if (next.status === 'authenticated') {
-              retainSignedInTab(next.user.id);
+              retainVerifiedTabOwner(next.user.id);
             } else if (next.status === 'anonymous') {
-              retainDocumentShareOwner();
+              suspendVerifiedHandoffOwner();
               releaseNavigationGuard();
               // A lapsed session hides the composer until the owner is verified again.
               // Explicit sign-out and a different verified owner clear the saved Agent draft.
@@ -363,6 +338,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     };
   }, [provider, allowSessionReads]);
 
+  const signInGeneration = handoffGeneration();
   const signIn = useCallback(
     async (returnTo?: string, options?: SignInOptions) => {
       const resume = suspendRecoveryRef.current();
@@ -376,7 +352,11 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           returnTo = routePath(current);
         }
         if (current.kind === 'document') {
-          retainDocumentShareForSignIn(current.documentId);
+          retainDocumentShareForSignIn(current.documentId, signInGeneration);
+          returnTo = routePath(current);
+        }
+        if (state.status === 'anonymous' && current.kind === 'bot_new') {
+          retainFatherDraftForSignIn(signInGeneration);
           returnTo = routePath(current);
         }
         await provider.signIn(returnTo, options);
@@ -386,9 +366,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (next.status === 'authenticated') {
           signedOut.current = false;
           setExplicitlySignedOut(false);
-          retainSignedInTab(next.user.id);
+          retainVerifiedTabOwner(next.user.id);
         } else if (next.status === 'anonymous') {
-          retainDocumentShareOwner();
+          suspendVerifiedHandoffOwner();
           retainPreparationDraftOwner();
         }
         allowSessionReads(next.status === 'authenticated');
@@ -404,7 +384,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (version === currentRead.current) resume(next);
       }
     },
-    [provider, allowSessionReads],
+    [provider, allowSessionReads, signInGeneration, state.status],
   );
 
   const signOut = useCallback(
