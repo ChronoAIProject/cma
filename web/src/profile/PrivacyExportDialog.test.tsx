@@ -77,6 +77,138 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  {
+    status: 409,
+    code: 'privacy_export_source_changed',
+    message: 'Wait for the turn to finish, then retry',
+  },
+  {
+    status: 503,
+    code: 'privacy_export_source_unavailable',
+    message: 'Try again later',
+  },
+])("clears the previous Agent's $code alert when selection changes", async (failure) => {
+  const fetchExport = vi
+    .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+    .mockResolvedValueOnce(
+      inventory(
+        [
+          { id: 'agt_first', title: 'First Agent' },
+          { id: 'agt_second', title: 'Second Agent' },
+        ],
+        null,
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        { status: failure.status, code: failure.code, detail: 'The source cannot be exported.' },
+        { status: failure.status },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        { status: 403, code: 'privacy_export_denied', detail: 'Export access was denied.' },
+        { status: 403 },
+      ),
+    )
+    .mockRejectedValue(new Error('Unexpected export request'));
+  vi.stubGlobal('fetch', fetchExport);
+  const actor = userEvent.setup();
+  render(<PrivacyExportDialog owner={owner} onClose={vi.fn()} />);
+  await screen.findByRole('option', { name: 'First Agent' });
+  const select = screen.getByRole('combobox', { name: 'Agent' });
+  const button = screen.getByRole('button', { name: 'Download conversation' });
+
+  await actor.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
+  expect(screen.getByRole('alert')).toHaveTextContent(failure.code);
+  expect(select).toHaveValue('agt_first');
+  expect(fetchExport.mock.calls.map(([url]) => url)).toEqual([
+    inventoryPath,
+    `${inventoryPath}/agents/agt_first/transcript?limit=32`,
+  ]);
+
+  await actor.selectOptions(select, 'agt_second');
+  expect(select).toHaveValue('agt_second');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(button).toBeEnabled();
+  expect(fetchExport).toHaveBeenCalledTimes(2);
+
+  await actor.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('privacy_export_denied');
+  expect(fetchExport.mock.calls[2]?.[0]).toBe(
+    `${inventoryPath}/agents/agt_second/transcript?limit=32`,
+  );
+  await actor.selectOptions(select, 'agt_first');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(fetchExport).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  { location: 'on the same inventory page', paginated: false },
+  { location: 'across inventory pages', paginated: true },
+])(
+  'distinguishes same-title Agents $location by visible and accessible ID',
+  async ({ paginated }) => {
+    const title = 'QA Weekly Review';
+    const first = { id: 'agt_07', title };
+    const second = { id: 'agt_28', title };
+    const firstPage = paginated
+      ? Array.from({ length: 20 }, (_, i) => ({
+          id: `agt_${String(i + 1).padStart(2, '0')}`,
+          title: i === 6 ? title : `Agent ${i + 1}`,
+        }))
+      : [first, second];
+    const fetchExport = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(inventory(firstPage, paginated ? 'agt_20' : null));
+    if (paginated) fetchExport.mockResolvedValueOnce(inventory([second], null));
+    fetchExport.mockResolvedValueOnce(
+      Response.json(
+        {
+          status: 503,
+          code: 'privacy_export_source_unavailable',
+          detail: 'The source is unavailable.',
+        },
+        { status: 503 },
+      ),
+    );
+    fetchExport.mockRejectedValue(new Error('Unexpected export request'));
+    vi.stubGlobal('fetch', fetchExport);
+    const actor = userEvent.setup();
+    render(<PrivacyExportDialog owner={owner} onClose={vi.fn()} />);
+    await screen.findAllByRole('option');
+    const select = screen.getByRole('combobox', { name: 'Agent' });
+    await actor.selectOptions(select, first.id);
+
+    if (paginated) {
+      await actor.click(screen.getByRole('button', { name: 'More Agents' }));
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(21));
+      expect(select).toHaveFocus();
+      expect(fetchExport.mock.calls[1]?.[0]).toBe(continuationPath);
+    }
+    expect(select).toHaveValue(first.id);
+    for (const { id } of [first, second]) {
+      const option = screen.getByRole('option', { name: `${title} (${id})` });
+      expect(option).toHaveTextContent(`${title} (${id})`);
+      expect(option).toHaveValue(id);
+    }
+
+    await actor.selectOptions(
+      select,
+      screen.getByRole('option', { name: `${title} (${second.id})` }),
+    );
+    expect(select).toHaveValue(second.id);
+    expect(fetchExport).toHaveBeenCalledTimes(paginated ? 2 : 1);
+    await actor.click(screen.getByRole('button', { name: 'Download conversation' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('privacy_export_source_unavailable');
+    expect(fetchExport.mock.calls.at(-1)?.[0]).toBe(
+      `${inventoryPath}/agents/${second.id}/transcript?limit=32`,
+    );
+  },
+);
+
 it('retries the failed continuation explicitly and makes the next page selectable', async () => {
   const fetchInventory = mockInventoryRetry().mockResolvedValueOnce(secondInventoryPage());
   const clickDownload = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
