@@ -1242,9 +1242,12 @@ async fn revive_timeout_fences_before_failing_wake_command() {
         .unwrap()
         .unwrap();
     let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
-    let (starting, startup) = store
+    let (mut starting, startup) = store
         .seed_retained_starting_agent_fixture(&current, &at)
         .await;
+    starting.hydrate_operation_lease(Some(
+        mongodb::bson::deserialize_from_document(startup.clone()).unwrap(),
+    ));
     let starting_rows = client.database(&database).collection::<Document>("agents");
     let starting_filter = doc! {"_id": starting.id.as_str()};
     starting_rows
