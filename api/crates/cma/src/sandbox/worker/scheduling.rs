@@ -204,6 +204,7 @@ impl SandboxWorker {
         }) {
             return Ok(false);
         }
+        #[cfg(test)]
         super::diagnostics::executing();
         Ok(!matches!(
             work.execute_claimed(self, &claim, now).await?,
