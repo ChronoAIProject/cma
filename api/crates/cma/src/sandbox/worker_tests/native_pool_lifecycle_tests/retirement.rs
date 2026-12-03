@@ -313,17 +313,18 @@ pub(super) async fn exercise(interruption: &'static str) {
             ));
         }
     }
-    let provider_calls = pools.calls.lock().unwrap();
-    let cleanup_calls: Vec<_> = provider_calls
-        .iter()
-        .copied()
-        .filter(|call| matches!(*call, "remove-claim" | "remove-pvc" | "cleanup"))
-        .collect();
-    assert_eq!(
-        cleanup_calls,
-        ["remove-claim", "remove-pvc", "cleanup", "cleanup"]
-    );
-    drop(provider_calls);
+    {
+        let provider_calls = pools.calls.lock().unwrap();
+        let cleanup_calls: Vec<_> = provider_calls
+            .iter()
+            .copied()
+            .filter(|call| matches!(*call, "remove-claim" | "remove-pvc" | "cleanup"))
+            .collect();
+        assert_eq!(
+            cleanup_calls,
+            ["remove-claim", "remove-pvc", "cleanup", "cleanup"]
+        );
+    }
     let retired = fixture.read().await;
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert!(retired.runtime.is_none());
