@@ -194,6 +194,16 @@ async fn observe_takeover(
         home.clone(),
     );
     let healthy = ready_conversation_fixture(&standalone, "healthy").await;
+    // An idle Ready Agent has no scheduled work. Admit a non-parked Stop
+    // so the discovery page still has a positive control.
+    standalone
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&healthy),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::rfc3339_at(SystemTime::now()),
+        })
+        .await
+        .unwrap();
     for _ in 0..3 {
         let due = second
             .due_agent_work(&layer2_core::rfc3339_at(SystemTime::now()), 10)
