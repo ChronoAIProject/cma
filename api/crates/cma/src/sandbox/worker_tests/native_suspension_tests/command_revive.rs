@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
-use layer2_core::sandbox::store::{SandboxLifecycleCommandResult, SandboxStore};
+use layer2_core::sandbox::store::SandboxLifecycleCommandResult;
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
 use mongodb::bson::{self, doc, Document};
 
