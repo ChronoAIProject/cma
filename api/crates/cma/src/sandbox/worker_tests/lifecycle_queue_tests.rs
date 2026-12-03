@@ -41,7 +41,7 @@ impl QueuedRevive {
     async fn new(text: &str) -> Self {
         let mut fixture = FencedNativeFixture::new().await;
         let image = native_fixture_image();
-        let created = fixture.create().await;
+        let created = fixture.create_with_empty_bootstrap_roster().await;
         let active = fixture
             .drive(&created.id, SandboxStatus::Active, &image)
             .await;
