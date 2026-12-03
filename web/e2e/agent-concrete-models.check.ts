@@ -62,6 +62,7 @@ for (const theme of ['light', 'dark']) {
           const summary = composer.getByRole('button', { name: /^Agent settings:/ });
           const chip = composer.getByRole('button', { name: /^Model and reasoning effort:/ });
           const card = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+          const positioner = page.locator('.popover-positioner').filter({ has: card });
           const model = card.getByRole('button', { name: 'Model', exact: true });
           const menu = page.getByRole('menu', { name: 'Model', exact: true });
           const apply = composer.getByRole('button', { name: 'Apply settings', exact: true });
@@ -69,6 +70,8 @@ for (const theme of ['light', 'dark']) {
           await expect(summary).toHaveText(`${initialLabel} · High`);
           await expect(chip).toHaveText(`${initialLabel} High`);
           await chip.click();
+          await expect(card).toBeInViewport({ ratio: 1 });
+          await expect(positioner).not.toHaveCSS('box-shadow', 'none');
           await model.click();
           const current = menu.getByRole('menuitemradio', { checked: true });
           await expect(current).toContainText(initialLabel);
