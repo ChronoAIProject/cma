@@ -74,10 +74,13 @@ export function CommandMenu({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<Element | null>(null);
+  const [routeHandoff, setRouteHandoff] = useState(false);
   useInsertionEffect(() => {
     if (open) opener.current = document.activeElement;
   }, [open]);
-  if (!open) return null;
+  if (open && routeHandoff) setRouteHandoff(false);
+  // Ordinary dismissal keeps the shared Modal's inert exit frame.
+  if (!open && routeHandoff) return null;
 
   return (
     <Modal open={open} onClose={onClose} title="Command menu" headless placement="command-menu">
@@ -88,7 +91,10 @@ export function CommandMenu({
           if (command.navigates) {
             // Finish focus restoration before a lazy destination starts watching
             // for user focus changes. React Aria's later restoration then yields.
-            flushSync(onClose);
+            flushSync(() => {
+              setRouteHandoff(true);
+              onClose();
+            });
             if (focusLostToDocument() && opener.current instanceof HTMLElement)
               focusTarget(opener.current, { preventScroll: true });
           } else onClose();

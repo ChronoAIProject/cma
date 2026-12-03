@@ -81,7 +81,7 @@ export function ShellCommandMenu({
     [navigation, navigate, onOpenEnvironments, onNewAgent, canOpenTriggers, canOpenOperations],
   );
   if (!enabled || !opened) return null;
-  // The dialog unmounts on close, releasing focus before the route command runs.
+  // The menu owns route handoff; ordinary dismissal keeps the shared exit motion.
   return (
     <RouteContentBoundary
       resetKey="command-menu"

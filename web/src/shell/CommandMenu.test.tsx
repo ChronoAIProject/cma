@@ -250,6 +250,39 @@ describe('CommandMenu', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('reopens after route handoff without replaying the command or retaining its query', async () => {
+    const run = vi.fn();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Search</button>
+          <CommandMenu
+            open={open}
+            onClose={() => setOpen(false)}
+            commands={[{ id: 'route', label: 'Destination', group: 'Go to', navigates: true, run }]}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const actor = userEvent.setup();
+    const opener = screen.getByRole('button', { name: 'Search' });
+    await actor.click(opener);
+    await actor.type(screen.getByRole('combobox'), 'Destination{Enter}');
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await actor.click(opener);
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    await actor.keyboard('{Escape}');
+    expect(run).toHaveBeenCalledOnce();
+    await waitFor(() => expect(opener).toHaveFocus());
+    await actor.click(opener);
+    await actor.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('draws nothing while closed', () => {
     render(<CommandMenu open={false} onClose={vi.fn()} commands={commands()} />);
     expect(screen.queryByRole('dialog')).toBeNull();
