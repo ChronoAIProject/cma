@@ -277,7 +277,7 @@ impl DurableAgentUpdateRecorder {
                 )?,
                 None => FoldedConversationUpdate::Quiet(recovered.clone()),
             };
-            let (next_agent, mut next_assembly, logs, turn_closed) = match folded {
+            let (mut next_agent, mut next_assembly, logs, turn_closed) = match folded {
                 FoldedConversationUpdate::Quiet(next) => (current.clone(), next, Vec::new(), false),
                 FoldedConversationUpdate::Changed(change) => (
                     change.agent,
@@ -286,6 +286,18 @@ impl DurableAgentUpdateRecorder {
                     change.turn_closed,
                 ),
             };
+            if identity_terminal
+                && turn_closed
+                && update.is_some_and(|update| {
+                    matches!(
+                        update.effect(),
+                        layer3_adapter::ConversationUpdate::TurnEndedForPrompt { .. }
+                    )
+                })
+            {
+                self.prune_completed_queued_message(&current, &mut next_agent, &logs)
+                    .await?;
+            }
             let fragment = update.as_ref().and_then(|update| {
                 live::accepted_fragment(
                     &current,

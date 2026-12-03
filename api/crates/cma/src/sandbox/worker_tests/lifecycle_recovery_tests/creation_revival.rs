@@ -1,36 +1,32 @@
 use super::*;
 use crate::sandbox::agent_skills::AgentSkillResolver;
 use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
-use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
-use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
-use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
+use crate::sandbox::agent_worker::AgentWorker;
 use crate::sandbox::worker_tests::native_suspension_tests::{
     runtime_image as native_fixture_image, FencedNativeFixture,
 };
-use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
-use crate::store::MongoSandboxStore;
-use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::profiles::{WorkspaceProfileContent, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionStore, AgentControlStore, AgentControlTarget, AgentStopRequest,
     WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore, WorkspaceStore,
 };
 use layer2_core::sandbox::{
-    AgentOrigin, FirstMessageDelivery, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState,
+    AgentOrigin, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_agents() {
-    // This scenario retains several complete generations across its awaits.
-    // Keep the test's aggregate future off the small default test-thread stack.
+    // Heap-pin the multi-generation fixture to fit the default test-thread stack.
     Box::pin(paused_create_scenario()).await;
 }
 
 async fn paused_create_scenario() {
     let mut fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
     fixture.runtime_observations().record_credential_requests();
+    fixture
+        .runtime_observations()
+        .record_receiver_observations();
     let created = fixture.create().await;
     let now = start_time(&created);
     let image = native_fixture_image();
@@ -77,6 +73,7 @@ async fn paused_create_scenario() {
         .creation()
         .agent
         .clone();
+    let first = first_command::pending(&fixture, &new_agent).await;
     let mut cancelled_request = request.clone();
     cancelled_request.agent_id = layer2_core::AgentId::generate();
     cancelled_request.worktree_id = layer2_core::WorktreeId::generate();
@@ -115,8 +112,9 @@ async fn paused_create_scenario() {
         fixture.store.get_agent(&new_agent.id).await.unwrap(),
         Some(new_agent.clone())
     );
-    let agent_worker =
-        retained_agent_worker(&fixture, &image, Arc::new(EmptyAgentSkillResolver)).await;
+    let retained =
+        retained_worker::retained_worker(&fixture, &image, Arc::new(EmptyAgentSkillResolver)).await;
+    let agent_worker = &retained.worker;
     agent_worker
         .run_one(&new_agent.id, revive_at)
         .await
@@ -127,6 +125,16 @@ async fn paused_create_scenario() {
             .await
             .unwrap();
     }
+    assert_eq!(
+        fixture
+            .store
+            .get_agent(&cancelled.id)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(stopping)
+    );
+    assert_eq!(fixture.stored(&active.id).await, reviving);
     assert!(fixture
         .store
         .get_agent(&new_agent.id)
@@ -220,16 +228,12 @@ async fn paused_create_scenario() {
             .await
             .unwrap()
             .unwrap();
-        if observed
-            .conversation
-            .first_message
-            .as_ref()
-            .is_some_and(|message| message.state == FirstMessageDelivery::WriteConfirmed)
-        {
+        if observed.status == AgentStatus::Ready {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    first_command::dispatch(&fixture, &retained, &revived, &workspace, &new_agent, first).await;
     let started = fixture
         .store
         .get_agent(&new_agent.id)
@@ -241,9 +245,7 @@ async fn paused_create_scenario() {
         .operation_lease()
         .is_none_or(|lease| lease.op_kind != MajorOpKind::StartAgent));
     assert!(started.work.cleanup_debt.is_empty());
-    let message = started.conversation.first_message.as_ref().unwrap();
-    assert_eq!(message.state, FirstMessageDelivery::WriteConfirmed);
-    assert_eq!(message.attempt, 1);
+    assert!(started.conversation.first_message.is_none());
     assert_eq!(
         fixture
             .store
@@ -261,70 +263,19 @@ async fn paused_create_scenario() {
     fixture.finish().await;
 }
 
-pub(super) const RETAINED_AGENT_MEMBER: &str = "retained-agent-fixture";
+pub(super) use retained_worker::RETAINED_AGENT_MEMBER;
+
+mod first_command;
+mod retained_worker;
 
 pub(super) async fn retained_agent_worker(
     fixture: &FencedNativeFixture,
     image: &str,
     skills: Arc<dyn AgentSkillResolver>,
 ) -> Arc<AgentWorker> {
-    let database = fixture.database();
-    let store = Arc::new(
-        MongoSandboxStore::open(database.client(), database.name())
-            .await
-            .unwrap()
-            .enable_agent_ownership(RETAINED_AGENT_MEMBER.into())
-            .await
-            .unwrap(),
-    );
-    let ownership = store.agent_ownership.as_ref().unwrap().clone();
-    let coordinator = OwnershipCoordinator::register(
-        ownership.clone(),
-        Member {
-            instance_id: RETAINED_AGENT_MEMBER.into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://retained-agent-fixture.invalid".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 8,
-        },
-    )
-    .await
-    .unwrap();
-    let registry = Arc::new(LiveAgentRegistry::default());
-    registry.install_ownership(coordinator.clone());
-    let mut config = AgentWorkerConfig::new(RETAINED_AGENT_MEMBER, "test")
-        .with_ownership(Some(coordinator))
-        .with_parent_readiness(store.agent_parent_ready.clone());
-    config.retry_delay = Duration::from_secs(1);
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: fixture.adapter(image),
-            skills,
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry.clone()),
-            registry,
-        },
-        config,
-    );
-    worker
-        .install_scoped_operations(
-            ScopedAgentOperations {
-                controls: worker.mongo_controls(store.clone()),
-                connections: worker.scoped_connections(store.clone()),
-            },
-            AgentStartupWrites::new(
-                database.client().clone(),
-                database.collection("agents"),
-                Arc::new(MongoAgentStartupCustody::new(store)),
-                ownership,
-            ),
-            CodexConfig::default(),
-        )
-        .unwrap();
-    worker
+    retained_worker::retained_worker(fixture, image, skills)
+        .await
+        .worker
 }
 
 pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
