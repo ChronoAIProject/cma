@@ -3,7 +3,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
-use crate::sandbox::funding::NoopFundingAdapter;
+use crate::sandbox::funding::{NoopFundingAdapter, SandboxFundingAdapter};
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
@@ -31,6 +31,7 @@ pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
     managed: Option<RoutedCredentialProvider>,
+    funding: Arc<dyn SandboxFundingAdapter>,
 }
 
 impl FencedNativeFixture {
@@ -105,6 +106,7 @@ impl FencedNativeFixture {
             store,
             custody,
             managed: None,
+            funding: Arc::new(NoopFundingAdapter),
         }
     }
 
@@ -112,6 +114,14 @@ impl FencedNativeFixture {
         let mut fixture = Self::new_with_commands(commands).await;
         fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
         fixture
+    }
+
+    pub(in crate::sandbox::worker_tests) fn with_funding(
+        mut self,
+        funding: Arc<dyn SandboxFundingAdapter>,
+    ) -> Self {
+        self.funding = funding;
+        self
     }
 
     pub(in crate::sandbox::worker_tests) fn credential_custody(
@@ -135,7 +145,10 @@ impl FencedNativeFixture {
             .await
     }
 
-    async fn admit_create(&self, mut sandbox: Sandbox) -> Sandbox {
+    pub(in crate::sandbox::worker_tests) async fn admit_create(
+        &self,
+        mut sandbox: Sandbox,
+    ) -> Sandbox {
         let material = if self.managed.is_none() {
             let key =
                 ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
@@ -216,9 +229,10 @@ impl FencedNativeFixture {
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
             .with_home_policy(Some(self.provider.home_policy()));
         config.retry_delay = self.provider.retry_delay;
-        let worker = SandboxWorker::new(
+        let worker = SandboxWorker::new_with_funding(
             harness.worker_dependencies(self.store.clone(), adapter.clone(), credentials.clone()),
             config,
+            self.funding.clone(),
         );
         let receiver = DurableSandboxReceiverCustody::new(
             Arc::new(MongoOperationGrant {
@@ -239,7 +253,7 @@ impl FencedNativeFixture {
                     image_update: NativeImageUpdate::new(
                         self.store.clone(),
                         adapter,
-                        Arc::new(NoopFundingAdapter),
+                        self.funding.clone(),
                         credentials,
                         self.custody.clone(),
                         "test".into(),

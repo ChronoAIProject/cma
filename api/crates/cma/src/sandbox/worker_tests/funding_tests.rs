@@ -33,25 +33,6 @@ impl SandboxFundingAdapter for Funding {
         Ok(0)
     }
 }
-pub(super) fn worker_with_funding(
-    h: &Harness,
-    funding: Arc<dyn SandboxFundingAdapter>,
-) -> Arc<SandboxWorker> {
-    let dependencies = SandboxWorkerDependencies {
-        store: h.store.clone(),
-        adapter: h.adapter.clone(),
-        credentials: h.credentials.clone(),
-        workspaces: Arc::new(WorkspaceRecorder {
-            actions: h.actions.clone(),
-        }),
-        registry: h.registry.clone(),
-    };
-    let mut config =
-        SandboxWorkerConfig::new("funding-test", "test", runtime_image(), h.policy.clone());
-    config.retry_delay = Duration::from_secs(5);
-    SandboxWorker::new_with_funding(dependencies, config, funding)
-}
-
 pub(super) mod mongo {
     use super::*;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -328,65 +309,67 @@ async fn retirement_funding_replays_frozen_evidence_after_local_ack_write_failur
 mod retirement_funding;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn non_cohort_user_creates_pauses_and_resumes_with_enabled_funding_adapter() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(3600)).await;
-    let created = h.create().await;
-    let now = start_time(&created);
+    use super::native_suspension_tests::{runtime_image, FencedNativeFixture};
+
     let funding = crate::sandbox::funding::excluded_funding();
-    let worker = worker_with_funding(&h, funding.clone());
-    for _ in 0..20 {
-        worker.run_one(&created.id, now).await.unwrap();
-        if h.stored(&created.id).await.status == SandboxStatus::Active {
-            break;
-        }
-    }
-    let active = h.stored(&created.id).await;
+    let fixture = FencedNativeFixture::new()
+        .await
+        .with_funding(funding.clone());
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let id = &created.id;
+    let image = runtime_image();
+    assert_eq!(
+        created.operation_lease().unwrap().op_kind,
+        MajorOpKind::ProvisionSandbox
+    );
+    let active = fixture.drive(id, SandboxStatus::Active, &image).await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert!(active.failure.is_none());
     assert!(active.runtime.is_some());
-    let home = active.lifecycle.home.clone();
-    let pause_at = now + Duration::from_secs(10);
-    h.store
+    let home = active.lifecycle.home.as_deref().unwrap();
+    assert!(home.attachment().is_some());
+    fixture
+        .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
+            id.clone(),
             active.owner.clone(),
-            rfc3339_at(pause_at),
+            layer2_core::now_rfc3339(),
             None,
         ))
         .await
         .unwrap();
-    for _ in 0..20 {
-        worker.run_one(&active.id, pause_at).await.unwrap();
-        if h.stored(&active.id).await.status == SandboxStatus::Paused {
-            break;
-        }
-    }
-    assert_eq!(h.stored(&active.id).await.status, SandboxStatus::Paused);
-    let revive_at = pause_at + Duration::from_secs(10);
-    h.store
+    assert_eq!(
+        fixture.stored(id).await.operation_lease().unwrap().op_kind,
+        MajorOpKind::PauseSandbox
+    );
+    let paused = fixture.drive(id, SandboxStatus::Paused, &image).await;
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert_eq!(paused.lifecycle.home.as_deref(), Some(home));
+    fixture
+        .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            active.id.clone(),
+            id.clone(),
             active.owner.clone(),
-            rfc3339_at(revive_at),
+            layer2_core::now_rfc3339(),
             SandboxReviveCause::ExplicitRequest,
         ))
         .await
         .unwrap();
-    let restarted = worker_with_funding(&h, funding.clone());
-    for _ in 0..20 {
-        restarted.run_one(&active.id, revive_at).await.unwrap();
-        if h.stored(&active.id).await.status == SandboxStatus::Active {
-            break;
-        }
-    }
-    let resumed = h.stored(&active.id).await;
+    assert_eq!(
+        fixture.stored(id).await.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
+    let resumed = fixture.drive(id, SandboxStatus::Active, &image).await;
     assert_eq!(resumed.status, SandboxStatus::Active);
     assert!(resumed.failure.is_none());
     assert!(resumed.runtime.is_some());
-    assert_eq!(resumed.lifecycle.home, home);
-    assert_eq!(funding.renew_due(revive_at).await.unwrap(), 0);
-    let events = h.store.sandbox_events(&active.id, 0, 100).await.unwrap();
+    assert_eq!(resumed.lifecycle.home.as_deref(), Some(home));
+    assert_eq!(funding.renew_due(SystemTime::now()).await.unwrap(), 0);
+    let events = fixture.store.sandbox_events(id, 0, 100).await.unwrap();
     assert!(!events
         .iter()
         .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
+    fixture.finish().await;
 }

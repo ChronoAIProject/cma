@@ -111,6 +111,7 @@ async fn c5_delete_active_and_paused_unbind_once() {
 async fn c5b_delete_during_starting_fences_late_open() {
     use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::agent_worker_tests::lifecycle_mongo::assert_delayed_open_superseded;
     use mongodb::bson::Document;
 
     let fixture = ScopedDeleteFixture::new().await;
@@ -124,7 +125,7 @@ async fn c5b_delete_during_starting_fences_late_open() {
         .backend
         .pause_open_agent_complete_reply(&harness.runtime, open_key.as_str());
     let candidate = fixture.candidate(&agent.id).await;
-    let opening = fixture.run(&candidate);
+    let opening = fixture.try_run(&candidate);
     tokio::pin!(opening);
     let commands = fixture.database.collection::<Document>("agent_commands");
     let command_filter = doc! {"agent_id": agent.id.as_str()};
@@ -164,7 +165,9 @@ async fn c5b_delete_during_starting_fences_late_open() {
         assert!(fixture.row(&agent.id).await.contains_key("agent_delete_finality"));
 
         release.send(()).expect("the opened reply must still be held");
-        assert_eq!(opening.await, ScheduleOutcome::Idle);
+        // Terminal Delete may revoke the held startup's execution authority
+        // before the stale operation observes its superseding fence.
+        assert_delayed_open_superseded(opening.await.map(Some));
         assert_eq!(harness.stored(&agent.id).await, deleted);
         assert!(deleted.conversation.conversation_id.is_none());
         assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
