@@ -1,0 +1,103 @@
+import { expect, test } from '@playwright/test';
+import { gatewaySession, channelCapabilities } from '../build/fixtures/eventGateway';
+import { LocalStartup } from './agent-startup-fixtures';
+
+for (const activation of ['keyboard', 'pointer'] as const) {
+  test(`LOCAL route commands release focus without waiting for exit motion (${activation})`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalStartup();
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v1/documents?*', (route) =>
+      route.fulfill({ json: { items: [], next: null } }),
+    );
+    await page.goto('/docs');
+    await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeVisible();
+    // Hold exit motion to prove it cannot gate the route command. Ordinary
+    // dismissal still uses the shared modal animation.
+    await page.addStyleTag({
+      content: '.react-aria-ModalOverlay[data-exiting] { animation-duration: 60s !important; }',
+    });
+    await page.keyboard.press('Control+k');
+    const field = page.getByRole('combobox', { name: 'Search commands' });
+    await expect(field).toBeFocused();
+    await field.fill('Artifacts');
+    if (activation === 'keyboard') await field.press('Enter');
+    else await page.getByRole('option', { name: /Artifacts/ }).click();
+    await expect(page).toHaveURL('/artifacts', { timeout: 1500 });
+    await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeFocused();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeFocused();
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  });
+}
+
+for (const fails of [false, true]) {
+  test(`LOCAL cold Gateway command retains the page and handles module failure=${String(fails)}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalStartup();
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v1/telemetry/browser', (route) => route.fulfill({ status: 204 }));
+    await page.route('**/api/event-gateway/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({
+        json: path.endsWith('/auth/session')
+          ? gatewaySession
+          : path.endsWith('/channel-capabilities')
+            ? channelCapabilities
+            : { items: [], next_cursor: null },
+      });
+    });
+    let failNext = fails;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requested!: () => void;
+    const request = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    await page.route(
+      /\/(?:assets\/EventGatewayPortal-[^/]+\.js|src\/services\/EventGatewayPortal\.tsx)(?:\?.*)?$/,
+      async (route) => {
+        requested();
+        await pending;
+        if (failNext) {
+          failNext = false;
+          await route.abort('failed');
+        } else await route.continue();
+      },
+    );
+    await page.goto('/docs');
+    const docs = page.getByRole('heading', { name: 'Docs', exact: true });
+    await expect(docs).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const field = page.getByRole('combobox', { name: 'Search commands' });
+    await expect(field).toBeFocused();
+    await field.fill('Gateway');
+    try {
+      await field.press('Enter');
+      await request;
+      await expect(docs).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
+    } finally {
+      release();
+    }
+    if (fails) {
+      await expect(page.getByRole('heading', { name: 'This page couldn’t open' })).toBeVisible();
+      await page.getByRole('button', { name: 'Reload page' }).press('Enter');
+      await expect(page.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+    } else {
+      await expect(page.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+    }
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+  });
+}

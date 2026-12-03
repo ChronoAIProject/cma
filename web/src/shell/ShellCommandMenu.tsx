@@ -1,5 +1,6 @@
-import { useCallback, useContext, useMemo, useState } from 'react';
-import type { AppRoute } from '../routing/routes';
+import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { isBotRoute, type AppRoute } from '../routing/routes';
+import { EventGatewayPortal, Operations } from '../ConsolePages';
 import { lazyRoute } from '../routing/lazyRoute';
 import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import { setAppearance } from '../theme/appearance';
@@ -11,6 +12,11 @@ import { SidebarContext } from './sidebarContext';
 const CommandMenu = lazyRoute(() =>
   import('./CommandMenu').then((module) => ({ default: module.CommandMenu })),
 );
+
+function commandRouteModule(route: AppRoute) {
+  if (route.kind === 'operations') return Operations;
+  if (route.kind === 'event_gateway' || isBotRoute(route)) return EventGatewayPortal;
+}
 
 /**
  * The console's command menu: its ⌘K shortcut and its entries, built from
@@ -39,10 +45,19 @@ export function ShellCommandMenu({
   readonly canOpenOperations: boolean;
 }) {
   const sidebar = useContext(SidebarContext);
+  useEffect(() => {
+    // Opening global navigation is intent to cross services. Prepare the shared
+    // Gateway shell alongside the menu; no route data is read until navigation.
+    if (open && enabled) EventGatewayPortal.preload();
+  }, [open, enabled]);
   const navigate = useCallback(
     (route: AppRoute) => {
       sidebar?.onNavigate?.();
-      onNavigate(route);
+      const module = commandRouteModule(route);
+      // Cold destinations retain the current page while importing. A loaded
+      // destination can commit in this event without an extra scheduling frame.
+      if (module && !module.isLoaded()) startTransition(() => onNavigate(route));
+      else onNavigate(route);
     },
     [onNavigate, sidebar],
   );
@@ -55,6 +70,7 @@ export function ShellCommandMenu({
       shellCommands({
         items: navigation.status === 'ready' ? navigation.items : [],
         onNavigate: navigate,
+        onPrepareNavigate: (route) => commandRouteModule(route)?.preload(),
         onOpenEnvironments,
         onNewAgent,
         canOpenTriggers,
@@ -64,7 +80,7 @@ export function ShellCommandMenu({
     [navigation, navigate, onOpenEnvironments, onNewAgent, canOpenTriggers, canOpenOperations],
   );
   if (!enabled || !opened) return null;
-  // Keep the loaded menu mounted so it can restore focus and run a route command after exit.
+  // The dialog unmounts on close, releasing focus before the route command runs.
   return (
     <RouteContentBoundary
       resetKey="command-menu"

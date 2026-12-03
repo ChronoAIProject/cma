@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandMenu, filterCommands, type Command } from './CommandMenu';
 import { useCommandShortcut } from './useCommandShortcut';
@@ -176,6 +176,50 @@ describe('CommandMenu', () => {
     await userEvent.keyboard('{Enter}');
     expect(run).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes the dialog and runs a route command exactly once', async () => {
+    const run = vi.fn();
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <CommandMenu
+          open={open}
+          onClose={() => setOpen(false)}
+          commands={[{ id: 'route', label: 'Destination', group: 'Go to', navigates: true, run }]}
+        />
+      );
+    }
+    render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+    );
+    await userEvent.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('prepares a matching search destination without activating it', async () => {
+    const prepare = vi.fn();
+    const run = vi.fn();
+    render(
+      <CommandMenu
+        open
+        onClose={vi.fn()}
+        commands={[{ id: 'route', label: 'Destination', group: 'Go to', prepare, run }]}
+      />,
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search commands' }), 'Destination');
+    expect(prepare).toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    prepare.mockClear();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search commands' }), ' missing');
+    prepare.mockClear();
+    await userEvent.keyboard('{Enter}');
+    expect(prepare).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('draws nothing while closed', () => {

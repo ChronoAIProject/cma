@@ -6,11 +6,33 @@ export class RouteModuleLoadError extends Error {
   }
 }
 
-export const lazyRoute: typeof lazy = (load) =>
-  lazy(async () => {
+type RouteComponent = Awaited<ReturnType<Parameters<typeof lazy>[0]>>['default'];
+
+export function lazyRoute<T extends RouteComponent>(load: () => Promise<{ default: T }>) {
+  let loaded = false;
+  let initialized = false;
+  let pending: Promise<{ default: T }> | undefined;
+  const loadModule = async () => {
     try {
-      return await load();
+      const module = await load();
+      loaded = true;
+      return module;
     } catch (error) {
       throw new RouteModuleLoadError(error);
     }
+  };
+  const prepare = () => (pending ??= loadModule());
+  const component = lazy(() => {
+    initialized = true;
+    return prepare();
   });
+  return Object.assign(component, {
+    isLoaded: () => initialized && loaded,
+    preload: () => {
+      // Keep a failed preparation for the route boundary to expose on arrival.
+      void prepare().catch(() => {
+        console.warn('A route module could not be prepared.');
+      });
+    },
+  });
+}

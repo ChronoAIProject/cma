@@ -21,6 +21,7 @@ import type { NavigationSandbox } from './navigation';
 export interface ShellCommandOptions {
   readonly items: readonly NavigationSandbox[];
   readonly onNavigate: (route: AppRoute) => void;
+  readonly onPrepareNavigate?: (route: AppRoute) => void;
   readonly onOpenEnvironments: () => void;
   /** Present only when New agent can be used right now. */
   readonly onNewAgent?: () => void;
@@ -38,6 +39,7 @@ export interface ShellCommandOptions {
 export function shellCommands({
   items,
   onNavigate,
+  onPrepareNavigate,
   onOpenEnvironments,
   onNewAgent,
   canOpenTriggers,
@@ -103,6 +105,7 @@ export function shellCommands({
     label,
     icon: <IconRightUpOutline16 />,
     navigates: true,
+    prepare: () => onPrepareNavigate?.(route),
     run: () => onNavigate(route),
   });
   const actions: Command[] = [

@@ -21,3 +21,9 @@ export const AgentSurface = lazyRoute(() =>
 export const SharedAgent = lazyRoute(() =>
   import('./agent/AgentRoutes').then((module) => ({ default: module.SharedAgent })),
 );
+
+export const EventGatewayPortal = lazyRoute(() =>
+  import('./services/EventGatewayPortal').then((module) => ({
+    default: module.EventGatewayPortal,
+  })),
+);

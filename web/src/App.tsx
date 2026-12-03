@@ -1,5 +1,6 @@
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
+import { EventGatewayPortal } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { BrandLoading } from './landing/LandingCharacter';
@@ -51,11 +52,6 @@ const QueryDevtools =
   import.meta.env.DEV && import.meta.env.MODE !== 'fixtures'
     ? lazy(() => import('./data/QueryDevtools'))
     : null;
-const EventGatewayPortal = lazyRoute(() =>
-  import('./services/EventGatewayPortal').then((module) => ({
-    default: module.EventGatewayPortal,
-  })),
-);
 
 export function App() {
   const browserRouter = useAppRouter();
@@ -281,25 +277,27 @@ function AppContent({
           />
         </ServiceBody>
       ) : null}
-      {visitedGateway ? (
-        identity.status === 'checking' ? (
+      {/* A mounted boundary lets command transitions retain the current page
+          while the first Gateway module loads, without a timed fallback reveal. */}
+      <RouteContentBoundary
+        resetKey={routePath(gatewayRoute)}
+        visible={service === 'event-gateway'}
+        fallback={
           <ServiceBody visible={service === 'event-gateway'}>
             <main className="service-page" data-layout="workspace">
-              <ShellLoading label="Signing you in" />
+              <ShellLoading label="Loading Event Gateway" />
             </main>
           </ServiceBody>
-        ) : (
-          <RouteContentBoundary
-            resetKey={routePath(gatewayRoute)}
-            visible={service === 'event-gateway'}
-            fallback={
-              <ServiceBody visible={service === 'event-gateway'}>
-                <main className="service-page" data-layout="workspace">
-                  <ShellLoading label="Loading Event Gateway" />
-                </main>
-              </ServiceBody>
-            }
-          >
+        }
+      >
+        {visitedGateway ? (
+          identity.status === 'checking' ? (
+            <ServiceBody visible={service === 'event-gateway'}>
+              <main className="service-page" data-layout="workspace">
+                <ShellLoading label="Signing you in" />
+              </main>
+            </ServiceBody>
+          ) : (
             <EventGatewayPortal
               key={`event-gateway:${portalOwner.generation}`}
               visible={service === 'event-gateway'}
@@ -307,9 +305,9 @@ function AppContent({
               onNavigate={navigateService}
               {...sidebar}
             />
-          </RouteContentBoundary>
-        )
-      ) : null}
+          )
+        ) : null}
+      </RouteContentBoundary>
     </div>
   );
   return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
