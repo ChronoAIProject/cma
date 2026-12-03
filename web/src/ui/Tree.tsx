@@ -62,6 +62,8 @@ export function Tree({
             }
           }}
           selectionMode="single"
+          // Navigation owns selection. Escape belongs to the enclosing drawer or menu.
+          escapeKeyBehavior="none"
           selectedKeys={selectedKey === undefined ? [] : [selectedKey]}
           render={(tree, { state, isEmpty }) => (
             <TreeRoot
