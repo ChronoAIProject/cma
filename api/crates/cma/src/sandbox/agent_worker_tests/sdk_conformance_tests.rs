@@ -245,6 +245,65 @@ pub(super) async fn command_worker_for_startup<S: FixtureStore>(
     v2_tests::command_worker_for_live_registry(harness, context, holder)
 }
 
+pub(in crate::sandbox) fn command_worker_for_retained_startup(
+    store: Arc<crate::store::MongoSandboxStore>,
+    registry: Arc<LiveAgentRegistry>,
+    sandbox: &Sandbox,
+    workspace: &Workspace,
+    agent: &Agent,
+    holder: &str,
+) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
+    use layer2_core::resource_access::ResourceAccessService;
+    use layer2_core::sandbox::agent_io::AgentCommandWorker;
+    use layer2_core::sandbox::{AgentService, FixedSandboxCredentialPrerequisite};
+
+    let profiles = Arc::new(InMemoryProfileStore::default());
+    let defaults = PlatformDefaults {
+        sandbox_profile: SandboxProfileRef::new(
+            sandbox.profile.id.clone(),
+            sandbox.profile.revision,
+        ),
+        workspace_profile: WorkspaceProfileRef::new(
+            workspace.profile.id.clone(),
+            workspace.profile.revision,
+        ),
+        agent_profile: AgentProfileRef::new(agent.profile.id.clone(), agent.profile.revision),
+    };
+    let context = AgentContextService::new(
+        SandboxService::new(
+            store.clone(),
+            profiles.clone(),
+            SandboxPolicy::default(),
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+        ),
+        WorkspaceService::new(store.clone(), profiles.clone()),
+        AgentService::new(
+            store.clone(),
+            profiles.clone(),
+            registry.clone(),
+            agent.capabilities.clone(),
+        ),
+        profiles,
+        Arc::new(defaults),
+    );
+    let authority = Arc::new(v2_tests::Authority(agent.owner.clone()));
+    let operations = AgentOperationService::new(store.clone(), registry);
+    let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
+    AgentCommandWorker::new(
+        store.clone(),
+        Arc::new(crate::commands::ResourceCommandExecution {
+            source_guard: None,
+            authority,
+            access,
+            store,
+            operations,
+            context,
+        }),
+        holder.into(),
+    )
+    .unwrap()
+}
+
 async fn conversation_router_with_probe<S: FixtureStore>(
     harness: &Harness<S>,
     probe: Option<Arc<runtime_tests::RuntimeProbe>>,

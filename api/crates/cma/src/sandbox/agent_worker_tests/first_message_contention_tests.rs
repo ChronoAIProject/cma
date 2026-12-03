@@ -3,6 +3,7 @@ use super::*;
 use mongodb::bson::doc;
 use mongodb::Client;
 
+pub(in crate::sandbox) use super::sdk_conformance_tests::command_worker_for_retained_startup;
 use crate::store::MongoSandboxStore;
 
 #[tokio::test]
