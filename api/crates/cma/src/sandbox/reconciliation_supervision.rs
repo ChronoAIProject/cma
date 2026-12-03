@@ -120,10 +120,10 @@ impl SandboxReconciler {
                                         // Busy/yield/backoff timing comes from BackgroundWork;
                                         // shutdown still drains its bounded durable operation.
                                         if let Some(startup) = startup {
-                                            reconciler.run_first_batch(startup, child_shutdown).await
+                                            Box::pin(reconciler.run_first_batch(startup, child_shutdown)).await
                                         } else {
                                             BatchOutcome::Finished(reconciler.background_work.run_resumable(|| {
-                                                reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, None)
+                                                Box::pin(reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, None))
                                             }).await)
                                         }
                                     });
@@ -170,11 +170,12 @@ impl SandboxReconciler {
         if self.routing.is_some() && placement.is_none() {
             return BatchOutcome::StartupPlacementLost;
         }
-        let run = || self.run_due_supervised(SystemTime::now(), &shutdown, placement);
-        BatchOutcome::Finished(match permit {
-            Some(permit) => work.run_resumable_with_permit(permit, run).await,
-            None => work.run_resumable(run).await,
-        })
+        BatchOutcome::Finished(
+            work.run_resumable_with_permit(permit, || {
+                Box::pin(self.run_due_supervised(SystemTime::now(), &shutdown, placement))
+            })
+            .await,
+        )
     }
 
     async fn wait_for_placement_loss(&self) {

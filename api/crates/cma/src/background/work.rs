@@ -82,14 +82,13 @@ impl BackgroundWork {
 
     pub(crate) async fn run_resumable_with_permit<F>(
         &self,
-        permit: OwnedSemaphorePermit,
+        permit: Option<OwnedSemaphorePermit>,
         operation: impl FnOnce() -> F,
     ) -> Result<Option<bool>, SandboxStoreError>
     where
         F: Future<Output = Result<bool, SandboxStoreError>>,
     {
-        self.run_with(operation, |complete| *complete, Some(permit))
-            .await
+        self.run_with(operation, |complete| *complete, permit).await
     }
 
     async fn run_with<T, F>(

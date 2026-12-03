@@ -283,7 +283,7 @@ impl SandboxReconciler {
             let routed_binding_page = view.is_some() && current.phase == Phase::Authority;
             let fence = *orphan_fence;
             let step = async {
-                let run = current.step(self, now, view.as_deref(), fence, shutdown);
+                let run = Box::pin(current.step(self, now, view.as_deref(), fence, shutdown));
                 match (view.as_ref(), fence) {
                     (Some(view), Some(fence)) => {
                         PLACEMENT

@@ -200,9 +200,12 @@ impl Sweep {
                         // discovery. It carries no effect or placement authority.
                         reconciler.store.wake_sandbox_executor();
                     }
-                    let page = reconciler
-                        .scoped_binding_page(view, self.scoped_binding_cursor.as_ref(), shutdown)
-                        .await?;
+                    let page = Box::pin(reconciler.scoped_binding_page(
+                        view,
+                        self.scoped_binding_cursor.as_ref(),
+                        shutdown,
+                    ))
+                    .await?;
                     match page {
                         StartupPage::Settled { next } => {
                             let complete = next.is_none();
