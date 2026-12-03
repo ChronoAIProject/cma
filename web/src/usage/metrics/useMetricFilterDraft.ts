@@ -1,7 +1,7 @@
 import { focusTarget } from '../../ui/focus';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { metricQuery, type Selection } from './model';
-import { syncedRangeValue } from './CustomRangeFields';
+import { invalidLocalBoundary, syncedRangeValue } from './CustomRangeFields';
 
 export type DraftUpdater = Selection | ((current: Selection) => Selection);
 
@@ -41,7 +41,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const [stored, setStored] = useState<{
     selection: Selection;
     draft: Selection;
-    error?: { message: string };
+    error?: { message?: string; field?: 'from' | 'to' };
   }>(initial);
   const sameFilters = sameFilterSelection(stored.selection, selection);
   if (!sameFilters) setStored(initial);
@@ -59,7 +59,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const errorId = useId();
   useLayoutEffect(() => {
     // Attach the description before moving focus so assistive technology can read it.
-    if (error) focusTarget(fromInput.current);
+    if (error) focusTarget(error.field === 'to' ? toInput.current : fromInput.current);
   }, [error]);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);
@@ -79,7 +79,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
           draft: value,
           error:
             sameFilterSelection(previous.selection, selection) &&
-            previous.error &&
+            previous.error?.message &&
             rangeError(value, admin)
               ? previous.error
               : undefined,
@@ -108,7 +108,11 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
 
   const validate = useCallback(
     (value: Selection) => {
-      const message = rangeError(value, admin);
+      const field =
+        value.range === 'custom'
+          ? (['from', 'to'] as const).find((boundary) => invalidLocalBoundary(value[boundary]))
+          : undefined;
+      const message = field ? '' : rangeError(value, admin);
       setStored((previous) => {
         const current = sameFilterSelection(previous.selection, selection)
           ? { ...previous.draft, sort: selection.sort, order: selection.order }
@@ -118,10 +122,10 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
         return {
           selection,
           draft: nextDraft,
-          error: message ? { message } : undefined,
+          error: field ? { field } : message ? { message } : undefined,
         };
       });
-      return !message;
+      return !field && !message;
     },
     [admin, selection],
   );
@@ -133,7 +137,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   return {
     draft,
     error: error?.message,
-    errorId: error ? errorId : undefined,
+    errorId: error?.message ? errorId : undefined,
     fromInput,
     toInput,
     changed,
