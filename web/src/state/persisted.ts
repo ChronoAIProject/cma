@@ -16,6 +16,7 @@ export function browserStorage(): Storage {
 export const firstOpen = -1;
 const ownedKey = /^cma:[a-z][a-z0-9-]*:user:/;
 export const agentShareHandoffPrefix = 'cma:agent-share:';
+export const documentShareHandoffPrefix = 'cma:document-share:';
 const openStores = new Map<() => void, string>();
 let cleanupPending = false;
 
@@ -39,6 +40,7 @@ function clearSessionRecords() {
         key !== null &&
         (ownedKey.test(key) ||
           key.startsWith(agentShareHandoffPrefix) ||
+          key.startsWith(documentShareHandoffPrefix) ||
           key.startsWith('cma.connection.') ||
           key.startsWith('cma.connection-recovery.v1.') ||
           key === 'cma.connection-same-tab.v1' ||

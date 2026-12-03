@@ -26,7 +26,7 @@ import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { downloadDocumentDraft } from './documentDownload';
 import * as documentLimits from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
-import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
+import { useDocumentShareToken } from './shareToken';
 import { ownsSavedDocument } from './savedExport';
 import { savedDocumentExportEnabled } from './savedExportFeature';
 import { useSavedDocumentExport } from './useSavedDocumentExport';
@@ -47,7 +47,8 @@ export function DocumentPage(props: DocumentPageProps) {
   return <DocumentPageContent key={`${props.viewer}/${props.id}`} {...props} />;
 }
 function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPageProps) {
-  const [shareToken] = useState(() => readDocumentShareToken(id));
+  const share = useDocumentShareToken(id, viewer);
+  const shareToken = share?.token;
   const [loadedSnapshot, setLoaded] = useState<Loaded>();
   const [revoked, setRevoked] = useState(false);
   const [error, setError] = useState<string>();
@@ -56,7 +57,14 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
   const [editorVersion, setEditorVersion] = useState(0);
-  const detail = useDocumentDetail(client, id, viewer, shareToken, revision, !revoked);
+  const detail = useDocumentDetail(
+    client,
+    id,
+    viewer,
+    shareToken,
+    revision,
+    share !== undefined && !revoked,
+  );
   const editorRetained = !revoked && loadedSnapshot?.authority === detail.authority;
   const loaded =
     detail.enabled && loadedSnapshot?.generation === detail.generation ? loadedSnapshot : undefined;
@@ -121,9 +129,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     keys: ['save'],
     fallbackRef: owner && !preview && !conflict ? titleInput : error ? reloadButton : backButton,
   });
-  useEffect(() => {
-    retainDocumentShareToken(id);
-  }, [id]);
   const { data: detailValue, error: detailError, generation: detailGeneration } = detail;
   const [lastRead, setLastRead] = useState({ detailValue, detailError, detailGeneration });
   if (

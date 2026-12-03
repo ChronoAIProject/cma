@@ -8,22 +8,21 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
-import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
-import { retainDocumentShareToken } from '../documents/shareToken';
+import { retainDocumentShareForSignIn, retainDocumentShareOwner } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainTaskViewer } from '../create/taskIdentity';
 import { retainAgentDraftOwner } from '../agent/draftIdentity';
 import { clearAgentTransport } from '../agent/transport/journal';
-import { tabStorage } from '../state/persisted';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
+import { clearPersistedOnSignOut, retainPersistedOwner, tabStorage } from '../state/persisted';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -31,12 +30,6 @@ import {
   readSignOutNotice,
   SIGN_OUT_NOTICE_KEY,
 } from './signOutNotice';
-
-/**
- * Wires an AuthProvider into React. Components consume `useAuth()` and never
- * reference a concrete provider, so the mock and the real NyxID adapter are
- * interchangeable without touching a single consumer.
- */
 
 interface AuthContextValue {
   readonly state: AuthState;
@@ -68,8 +61,17 @@ function serverRetryFloor(state: AuthState): number {
     : 0;
 }
 
+function retainSignedInTab(owner: string) {
+  retainAgentDraftOwner(owner);
+  retainPersistedOwner(owner);
+  retainDocumentShareOwner(owner);
+  retainPreparationDraftOwner(owner);
+  retainTaskViewer(owner);
+}
+
 function clearSignedOutTab() {
   releaseNavigationGuard();
+  retainDocumentShareOwner();
   clearPersistedOnSignOut();
   retainTaskViewer();
   retainAgentDraftOwner();
@@ -214,10 +216,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             retryNotBefore = performance.now() + serverRetryFloor(next);
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
             if (next.status === 'authenticated') {
-              retainAgentDraftOwner(next.user.id);
-              retainPersistedOwner(next.user.id);
-              retainPreparationDraftOwner(next.user.id);
+              retainSignedInTab(next.user.id);
             } else if (next.status === 'anonymous') {
+              retainDocumentShareOwner();
               releaseNavigationGuard();
               // A lapsed session hides the composer until the owner is verified again.
               // Explicit sign-out and a different verified owner clear the saved Agent draft.
@@ -242,7 +243,6 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
               }, SILENT_SIGN_IN_TIMEOUT_MS);
               return;
             }
-            if (next.status === 'authenticated') retainTaskViewer(next.user.id);
             allowSessionReads(next.status === 'authenticated');
             if (
               next.status === 'error' &&
@@ -376,7 +376,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           returnTo = routePath(current);
         }
         if (current.kind === 'document') {
-          retainDocumentShareToken(current.documentId, true);
+          retainDocumentShareForSignIn(current.documentId);
           returnTo = routePath(current);
         }
         await provider.signIn(returnTo, options);
@@ -386,11 +386,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         if (next.status === 'authenticated') {
           signedOut.current = false;
           setExplicitlySignedOut(false);
-          retainTaskViewer(next.user.id);
-          retainAgentDraftOwner(next.user.id);
-          retainPersistedOwner(next.user.id);
-          retainPreparationDraftOwner(next.user.id);
+          retainSignedInTab(next.user.id);
         } else if (next.status === 'anonymous') {
+          retainDocumentShareOwner();
           retainPreparationDraftOwner();
         }
         allowSessionReads(next.status === 'authenticated');
