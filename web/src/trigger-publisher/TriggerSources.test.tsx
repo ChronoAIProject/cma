@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { draft, publisherFixture } from './fixtures';
@@ -10,6 +10,9 @@ import { TriggerPublisherPage } from './TriggerPublisherPage';
 import { PublisherCommandProvider } from './PublisherCommandScope';
 import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { TriggerWizard } from './TriggerWizard';
+import { clearPersistedOnSignOut } from '../state/persisted';
+
+afterEach(clearPersistedOnSignOut);
 
 const initial = { ...draft, draft: { ...draft.draft, target: blankContent().target } };
 const source = { label: 'Release  notes', source_url: 'https://example.org/release?view=1#intro' };
@@ -163,6 +166,87 @@ it('stores the pending source before the first Save draft changes route', async 
     [draft.id, source, expect.anything()],
   ]);
   expect(fixture.triggers.publish).not.toHaveBeenCalled();
+});
+
+it('replays the same create and source append when the append response is lost before reload', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture();
+  const navigate = vi.fn();
+  const page = () => (
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />
+  );
+  const create = vi.spyOn(fixture.client.triggers, 'create');
+  const append = vi.spyOn(fixture.client.triggers, 'createPlacement');
+  append.mockRejectedValueOnce(new ApiError(503, 'Uncertain'));
+  const first = render(page());
+  await next(user);
+  await next(user);
+  await user.type(screen.getByRole('textbox', { name: 'title' }), 'Draft with source');
+  await next(user);
+  await user.type(label(), source.label);
+  await user.type(url(), source.source_url);
+  await user.click(button('Add source URL'));
+  await screen.findByRole('button', { name: 'Retry original request' });
+  first.unmount();
+
+  render(page());
+  const retry = await screen.findByRole('button', { name: 'Retry original request' });
+  expect(append).toHaveBeenCalledOnce();
+  expect(label()).toHaveValue(source.label);
+  expect(button('Add source URL')).toBeDisabled();
+  await user.click(retry);
+  await screen.findByText('plc_readme');
+
+  expect(create).toHaveBeenCalledTimes(2);
+  const [firstCreate, replayCreate] = create.mock.calls;
+  expect(replayCreate?.[0]).toEqual(firstCreate?.[0]);
+  expect(replayCreate?.[1].idempotencyKey).toBe(firstCreate?.[1].idempotencyKey);
+  expect(append).toHaveBeenCalledTimes(2);
+  const [firstAppend, replayAppend] = append.mock.calls;
+  expect(replayAppend?.slice(0, 2)).toEqual(firstAppend?.slice(0, 2));
+  expect(replayAppend?.[2].idempotencyKey).toBe(firstAppend?.[2].idempotencyKey);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it('recovers a first publish after reload while its create is still pending', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture();
+  const navigate = vi.fn();
+  const page = () => (
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={navigate} />
+  );
+  const create = vi.spyOn(fixture.client.triggers, 'create');
+  create.mockImplementationOnce(
+    async (_body, { signal }) =>
+      new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+  );
+  const first = render(page());
+  await next(user);
+  await next(user);
+  await user.type(screen.getByRole('textbox', { name: 'title' }), 'Publish after reload');
+  await next(user);
+  await next(user);
+  await confirm(user);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  first.unmount();
+
+  render(page());
+  const retry = await screen.findByRole('button', { name: 'Retry original request' });
+  expect(create).toHaveBeenCalledOnce();
+  expect(fixture.triggers.publish).not.toHaveBeenCalled();
+  await user.click(retry);
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith({
+      kind: 'trigger_embed',
+      triggerId: draft.id,
+    }),
+  );
+  const [original, replay] = create.mock.calls;
+  expect(replay?.[0]).toEqual(original?.[0]);
+  expect(replay?.[1].idempotencyKey).toBe(original?.[1].idempotencyKey);
+  expect(fixture.triggers.publish).toHaveBeenCalledOnce();
 });
 
 it('retries the original source after publishing access is restored and the editor remounts', async () => {
