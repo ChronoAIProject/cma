@@ -199,10 +199,18 @@ def check_repository(root):
             dependency, local = resolve_dependency(
                 alias, spec, inherited, manifest, api, documents,
             )
+            self_dev_dependency = (
+                section == "dev-dependencies"
+                and dependency == name
+                and isinstance(spec, dict)
+                and spec.get("path") == "."
+                and local == manifest
+            )
             if dependency in members:
                 if local is not None and local != members[dependency]:
                     raise ValueError(f"{manifest}: {alias} does not point to workspace member {dependency}")
-                graph[name].add(dependency)
+                if not self_dev_dependency:
+                    graph[name].add(dependency)
             context = f"{manifest.relative_to(api)} [{section}] {name} -> {dependency}"
             if alias != dependency:
                 context += f" (alias {alias})"
@@ -214,9 +222,9 @@ def check_repository(root):
                 continue
             if local is not None and dependency not in members and not is_cmaeg(dependency):
                 errors.append(f"{context}: local dependency must be a workspace member")
-            # Dev/test-support and optional edges obey the same downward allowlist.
+            # Other dev/test-support and optional edges obey the downward allowlist.
             internal = dependency in members or local is not None or is_cmaeg(dependency)
-            if internal and dependency not in ALLOW.get(name, set()):
+            if internal and not self_dev_dependency and dependency not in ALLOW.get(name, set()):
                 errors.append(f"{context}: dependency is not allowed by the tier rule")
             if (dependency in FORBIDDEN.get(name, set())
                     or dependency.startswith(FORBIDDEN_PREFIXES.get(name, ()))):
