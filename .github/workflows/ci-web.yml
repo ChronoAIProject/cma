@@ -380,15 +380,23 @@ jobs:
           path: "${{ runner.temp }}/cma-artifacts-settings-focus"
           retention-days: 1
       -
-        name: "Local New agent request isolation"
+        name: "Local New agent request isolation (1/2)"
         id: new_agent_request
         timeout-minutes: 5
         env:
-          CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: "${{ runner.temp }}/cma-new-agent-request"
-        run: "node node_modules/playwright/cli.js test --config e2e/new-agent-request.config.ts"
+          CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: "${{ runner.temp }}/cma-new-agent-request/first"
+        run: "node node_modules/playwright/cli.js test --config e2e/new-agent-request.config.ts --shard=1/2"
+      -
+        name: "Local New agent request isolation (2/2)"
+        id: new_agent_request_second
+        if: "!cancelled() && (steps.new_agent_request.outcome == 'success' || steps.new_agent_request.outcome == 'failure')"
+        timeout-minutes: 5
+        env:
+          CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: "${{ runner.temp }}/cma-new-agent-request/second"
+        run: "node node_modules/playwright/cli.js test --config e2e/new-agent-request.config.ts --shard=2/2"
       -
         name: "New agent request failure evidence"
-        if: "failure() && steps.new_agent_request.outcome == 'failure'"
+        if: "failure() && (steps.new_agent_request.outcome == 'failure' || steps.new_agent_request_second.outcome == 'failure')"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
           name: "new-agent-request-failure"
