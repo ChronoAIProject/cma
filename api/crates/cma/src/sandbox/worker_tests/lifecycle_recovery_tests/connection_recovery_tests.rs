@@ -377,7 +377,7 @@ async fn drive_reopen_receipt(
         opened.operation_id,
         lease
             .effect_keys(admitted.id.as_str())
-            .supervisor_operation_key("revive.reopen_batch")
+            .supervisor_operation_key("revive.restore_reopen_batch")
             .as_str()
     );
     assert!(physical.credential_delivered);
