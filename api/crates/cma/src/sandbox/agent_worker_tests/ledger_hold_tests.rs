@@ -423,15 +423,24 @@ pub(super) async fn receiver_adapter<S: FixtureStore>(
 }
 
 pub(super) async fn scoped_receiver() -> (ScopedDeleteFixture, Arc<ReceiverBackend>) {
+    scoped_receiver_with_home(false).await
+}
+
+pub(super) async fn scoped_receiver_with_home(
+    native_pool_home: bool,
+) -> (ScopedDeleteFixture, Arc<ReceiverBackend>) {
     let captured = Arc::new(std::sync::OnceLock::new());
-    let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new({
-        let captured = captured.clone();
-        move |backend| {
-            let receiver = Arc::new(ReceiverBackend::new(backend));
-            assert!(captured.set(receiver.clone()).is_ok());
-            receiver
-        }
-    })))
+    let fixture = ScopedDeleteFixture::with_runtime_home(
+        Some(Box::new({
+            let captured = captured.clone();
+            move |backend| {
+                let receiver = Arc::new(ReceiverBackend::new(backend));
+                assert!(captured.set(receiver.clone()).is_ok());
+                receiver
+            }
+        })),
+        native_pool_home,
+    )
     .await;
     (
         fixture,
