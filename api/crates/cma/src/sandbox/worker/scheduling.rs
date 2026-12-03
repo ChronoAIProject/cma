@@ -150,18 +150,18 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
 }
 
 impl SandboxWorker {
-    #[cfg(test)]
-    pub(super) async fn run_fixture_operation(
+    pub(in crate::sandbox) async fn run_scoped_operation(
         &self,
         id: &SandboxId,
         routing: &DispatchRouting,
         now: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<bool, SandboxStoreError> {
         let work = self
             .scoped_operations
             .get()
             .ok_or(SandboxStoreError::InvalidTransaction(
-                "Sandbox fixture operations are unregistered",
+                "Sandbox scoped operations are unregistered",
             ))?;
         let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
             return Ok(false);
@@ -189,6 +189,13 @@ impl SandboxWorker {
             ));
         }
         if !placement_accepts(routing, &candidate) {
+            return Ok(false);
+        }
+        if expected_operation.is_some_and(|expected| {
+            claim.context.lease.op_id != expected
+                || claim.context.lease.phase
+                    != layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
+        }) {
             return Ok(false);
         }
         super::diagnostics::executing();

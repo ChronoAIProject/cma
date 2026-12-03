@@ -264,13 +264,18 @@ impl MongoSandboxStore {
                     return Err(conflict());
                 }
             }
-            let operation_id =
+            let operation_id = if matches!(authority, LifecycleAdmission::LostRevive(_)) {
+                expected.runtime_loss_operation_id(
+                    expected.revision.checked_add(1).ok_or_else(conflict)?,
+                )
+            } else {
                 DeterministicKeyTree::new(expected.id.as_str(), "lifecycle", expected.revision)
                     .supervisor_operation_key(match kind {
                         MajorOpKind::PauseSandbox => "pause.admit",
                         _ => "revive.admit",
                     })
-                    .to_string();
+                    .to_string()
+            };
             Some(
                 self.retained_successor(&row, kind, &operation_id, member, None)
                     .await?,

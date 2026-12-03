@@ -36,6 +36,11 @@ impl SandboxReconciler {
         if !current() {
             return Ok(false);
         }
+        if sandbox.status == SandboxStatus::Reviving && sandbox.runtime.is_none() {
+            return self
+                .reconcile_dispatched_revive(scope, sandbox, current)
+                .await;
+        }
         if sandbox.status == SandboxStatus::Paused {
             bound_store_step(
                 STORE_STEP,

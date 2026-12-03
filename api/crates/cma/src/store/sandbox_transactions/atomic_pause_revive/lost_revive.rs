@@ -1,27 +1,71 @@
+use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, doc, Document};
+use mongodb::options::ReadConcern;
 
-use super::super::{corrupt, ReviveBatchDispatch};
+use super::super::{corrupt, db_unavailable, ReviveBatchDispatch};
 
 pub(super) fn can_recover(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Paused
         && sandbox.runtime.is_none()
         && sandbox.in_flight_operation().is_none()
         && sandbox.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::ReviveSandbox
-                && lease.phase == OpExecPhase::FencingRollback
-                && lease
-                    .op_id
-                    .strip_prefix(&format!("runtime-loss:{}:", sandbox.id))
-                    .is_some_and(|revision| {
-                        revision
-                            .parse::<u64>()
-                            .is_ok_and(|revision| revision < sandbox.revision)
-                    })
+            lease.phase == OpExecPhase::FencingRollback && automatic_revive(sandbox, lease)
         })
+}
+
+fn automatic_revive(sandbox: &Sandbox, lease: &ActiveOpLease) -> bool {
+    lease.op_kind == MajorOpKind::ReviveSandbox
+        && lease.op_id.rsplit_once(':').is_some_and(|(_, revision)| {
+            revision.parse::<u64>().is_ok_and(|revision| {
+                revision <= sandbox.revision
+                    && lease.op_id == sandbox.runtime_loss_operation_id(revision)
+            })
+        })
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn dispatched_revive_rollback_due(
+        &self,
+        sandbox: &Sandbox,
+        lease: &ActiveOpLease,
+    ) -> Result<bool, SandboxStoreError> {
+        if sandbox.status != SandboxStatus::Reviving
+            || sandbox.runtime.is_some()
+            || sandbox.in_flight_operation() != Some(lease)
+            || !automatic_revive(sandbox, lease)
+        {
+            return Ok(false);
+        }
+        let revision =
+            signed(sandbox.revision, "Sandbox revision").map_err(SandboxStoreError::Corrupt)?;
+        let fence = signed(lease.op_fence, "Sandbox fence").map_err(SandboxStoreError::Corrupt)?;
+        Ok(self
+            .sandboxes
+            .find_one(doc! {
+                "_id": sandbox.id.as_str(),
+                "revision": revision,
+                "status": SandboxStatus::Reviving.as_str(),
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": fence,
+                "op_revive_dispatch": { "$type": "object" },
+                "$or": [
+                    doc! { "op_lease.phase": "fencing_rollback" },
+                    doc! { "op_lease.phase": "executing", "$expr": {
+                        "$lte": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }]
+                    }},
+                ],
+            })
+            .projection(doc! { "_id": 1 })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(db_unavailable)?
+            .is_some())
+    }
 }
 
 /// The terminal Op 7 write records the abandoned dispatch and advances the
