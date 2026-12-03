@@ -1,4 +1,8 @@
-use super::{renewal_diagnostics::RenewalDiagnostic, *};
+use super::{
+    renewal_diagnostics::RenewalDiagnostic,
+    renewal_retry::{retry_renewal, AttemptError, AttemptOutcome},
+    *,
+};
 use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
@@ -78,22 +82,6 @@ enum Attempt {
     PartialMatch,
 }
 
-enum AttemptError {
-    Domain(OwnershipError),
-    Driver(mongodb::error::Error),
-}
-
-enum AttemptOutcome {
-    Finished(RenewalBatch),
-    Retry(mongodb::error::Error),
-}
-
-impl From<mongodb::error::Error> for AttemptError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Driver(error)
-    }
-}
-
 impl MongoAgentOwnership {
     pub(super) async fn renew_owner_batch(
         &self,
@@ -125,41 +113,31 @@ impl MongoAgentOwnership {
         diagnostic: &mut RenewalDiagnostic<'_>,
         deadline: Instant,
     ) -> Result<RenewalBatch, OwnershipError> {
-        let mut delay = Duration::from_millis(5);
-        loop {
-            diagnostic.phase("member_admission");
-            let permit = self
-                .admit_member_write(set.instance, deadline, "renew_batch")
-                .await
-                .map_err(unavailable)?;
-            diagnostic.phase("start_session");
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .inspect_err(|error| diagnostic.driver_error(error))
-                .map_err(unavailable)?;
-            let aborted = match with_member_permit(
-                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                self.batch_transaction(set, diagnostic, &mut session),
-            )
-            .await?
-            {
-                AttemptOutcome::Finished(result) => return Ok(result),
-                AttemptOutcome::Retry(error) => error,
-            };
-            let conflict = is_write_conflict(&aborted);
-            metrics::counter!("cma_agent_ownership_batch_retry_total", "write_conflict" => conflict.to_string()).increment(1);
-            tracing::debug!(
-                write_conflict = conflict,
-                "Agent ownership renewal batch aborted and will retry"
-            );
-            diagnostic.phase("retry_backoff");
-            let backoff = Instant::now();
-            tokio::time::sleep(delay).await;
-            diagnostic.backoff_completed(backoff.elapsed());
-            delay = (delay * 2).min(Duration::from_millis(50));
-        }
+        retry_renewal(
+            diagnostic,
+            async |diagnostic| {
+                diagnostic.phase("member_admission");
+                let permit = self
+                    .admit_member_write(set.instance, deadline, "renew_batch")
+                    .await
+                    .map_err(unavailable)?;
+                diagnostic.phase("start_session");
+                let mut session = self.client.start_session().await
+                    .inspect_err(|error| diagnostic.driver_error(error))
+                    .map_err(unavailable)?;
+                with_member_permit(
+                    permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+                    self.batch_transaction(set, diagnostic, &mut session),
+                ).await
+            },
+            |diagnostic, aborted| {
+                let conflict = is_write_conflict(aborted);
+                metrics::counter!("cma_agent_ownership_batch_retry_total", "write_conflict" => conflict.to_string()).increment(1);
+                tracing::debug!(write_conflict = conflict, "Agent ownership renewal batch aborted and will retry");
+                diagnostic.phase("retry_backoff");
+            },
+            |diagnostic, elapsed| diagnostic.backoff_completed(elapsed),
+        ).await
     }
 
     async fn batch_transaction(
@@ -167,7 +145,7 @@ impl MongoAgentOwnership {
         set: &RenewalSet<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
-    ) -> Result<AttemptOutcome, OwnershipError> {
+    ) -> Result<AttemptOutcome<RenewalBatch>, OwnershipError> {
         diagnostic.start_attempt();
         diagnostic.phase("start_transaction");
         let attempt = match start_transaction(session).await {
