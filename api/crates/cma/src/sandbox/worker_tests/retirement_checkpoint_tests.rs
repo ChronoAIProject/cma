@@ -141,17 +141,103 @@ pub(super) async fn retirement_across_restart_preserves_history_without_snapshot
     database.drop().await.unwrap();
 }
 
+struct CheckpointHomeStore(layer3_adapter::HomeVolumeAttachment);
+
+#[async_trait::async_trait]
+impl layer3_adapter::HomeVolumeStore for CheckpointHomeStore {
+    fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
+        self.0.request.scope.clone()
+    }
+
+    async fn inventory(&self) -> layer3_adapter::Result<Vec<layer3_adapter::HomeVolumeAttachment>> {
+        Ok(vec![self.0.clone()])
+    }
+
+    async fn prepare(
+        &self,
+        request: &layer3_adapter::HomeVolumeRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::HomeVolumeReceipt> {
+        assert_eq!(*request, self.0.request);
+        Ok(self.0.receipt.clone())
+    }
+
+    async fn verify(
+        &self,
+        attachment: &layer3_adapter::HomeVolumeAttachment,
+    ) -> layer3_adapter::Result<()> {
+        assert_eq!(attachment, &self.0);
+        Ok(())
+    }
+
+    async fn remove(
+        &self,
+        _: &layer3_adapter::HomeVolumeRequest,
+        _: Option<&layer3_adapter::HomeVolumeReceipt>,
+    ) -> layer3_adapter::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn unavailable_runtime_observations_preserve_historical_retirement_authority() {
     use crate::sandbox::reconciliation::SandboxReconciler;
+    use crate::sandbox::runtime_mapping::sandbox_spec;
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
+    use layer3_adapter::{
+        HomeVolumeReceipt, HomeVolumeScope, RuntimeProvisionRequest, SandboxAdapter,
+    };
 
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let store = Arc::new(store);
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
+    let mut active = harness.create().await;
+    let mut home = SandboxHome::reserve(&active.id, home_tests::home_policy()).unwrap();
+    home.request.scope = Some(
+        HomeVolumeScope::from_authority("kubernetes-pvc-v1", &["local", "runtime", "test"])
+            .unwrap(),
+    );
+    home.bind(HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "original-disk".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    let homes = Arc::new(CheckpointHomeStore(home.attachment().unwrap()));
+    active.lifecycle.home = Some(Box::new(home));
+    let mut config = CodexSandboxSpec::default();
+    config.deployment.image.uri = runtime_image();
+    let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+        CodexAdapter::with_backend(harness.backend.clone(), config.clone())
+            .with_home_volumes(homes.clone()),
+    );
+    let handle = adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(
+            1,
+            sandbox_spec(&active, "test").unwrap(),
+        ))
+        .await
+        .unwrap();
     let retirement_at = SystemTime::now();
-    let agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
-    harness.store.create_agent(agent.clone()).await.unwrap();
+    let at = rfc3339_at(retirement_at);
+    active.runtime = Some(RuntimeBinding {
+        runtime_id: handle.0.clone(),
+        runtime_version: runtime_image(),
+        boot_id: Some(adapter.runtime_status(&handle).await.unwrap().boot_id),
+        provision_generation: Some(1),
+        bound_at: at.clone(),
+    });
+    active.lifecycle.runtime_generation_high_water = 1;
+    active.status = SandboxStatus::Active;
+    active.work.settle(at.clone());
+    active.updated_at = at;
+    active.validate().unwrap();
+    store.create_sandbox(active.clone()).await.unwrap();
+    let mut agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
+    agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;
+    store.create_agent(agent.clone()).await.unwrap();
     let lease = ActiveOpLease::successor(
         active.operation_lease(),
         format!("retire:{}", active.id),
@@ -164,22 +250,25 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     retiring
         .begin_retirement(rfc3339_at(retirement_at), lease)
         .unwrap();
-    harness
-        .store
+    store
         .save_sandbox(active.revision, retiring.clone())
         .await
         .unwrap();
+    let retiring = store.get_sandbox(&active.id).await.unwrap().unwrap();
 
     // An empty stale scan followed by the actual runtime must preserve authority.
-    let stale = Arc::new(CodexAdapter::with_backend(
-        super::reconciliation_tests::InventoryProbe::new(
-            harness.backend.clone(),
-            vec![Ok(Vec::new())],
-        ),
-        CodexSandboxSpec::default(),
-    ));
+    let stale = Arc::new(
+        CodexAdapter::with_backend(
+            super::reconciliation_tests::InventoryProbe::new(
+                harness.backend.clone(),
+                vec![Ok(Vec::new())],
+            ),
+            config.clone(),
+        )
+        .with_home_volumes(homes.clone()),
+    );
     SandboxReconciler::new(
-        harness.store.clone(),
+        store.clone(),
         stale,
         Arc::new(harness.policy.clone()),
         "test".into(),
@@ -187,26 +276,32 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     .initialize(retirement_at)
     .await
     .unwrap();
-    assert_eq!(harness.stored(&active.id).await, retiring);
     assert_eq!(
-        harness.store.get_agent(&agent.id).await.unwrap(),
+        store.get_sandbox(&active.id).await.unwrap().unwrap(),
+        retiring
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
         Some(agent.clone())
     );
 
     let runtime = RuntimeHandle(retiring.runtime.as_ref().unwrap().runtime_id.clone());
-    harness.adapter.teardown(&runtime).await.unwrap();
+    adapter.teardown(&runtime).await.unwrap();
     // The startup inventory itself is global evidence: its failure still stops startup.
-    let global = Arc::new(CodexAdapter::with_backend(
-        super::reconciliation_tests::InventoryProbe::new(
-            harness.backend.clone(),
-            vec![Err(layer3_adapter::AdapterError::Unavailable(
-                "inventory unavailable".into(),
-            ))],
-        ),
-        CodexSandboxSpec::default(),
-    ));
+    let global = Arc::new(
+        CodexAdapter::with_backend(
+            super::reconciliation_tests::InventoryProbe::new(
+                harness.backend.clone(),
+                vec![Err(layer3_adapter::AdapterError::Unavailable(
+                    "inventory unavailable".into(),
+                ))],
+            ),
+            config.clone(),
+        )
+        .with_home_volumes(homes.clone()),
+    );
     assert!(SandboxReconciler::new(
-        harness.store.clone(),
+        store.clone(),
         global,
         Arc::new(harness.policy.clone()),
         "test".into()
@@ -214,23 +309,29 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     .initialize(retirement_at)
     .await
     .is_err());
-    assert_eq!(harness.stored(&active.id).await, retiring);
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap().unwrap(),
+        retiring
+    );
     // A per-Sandbox final loss observation that is unavailable defers only this
     // binding (#3187). Without fresh absence evidence nothing is settled.
-    let unavailable = Arc::new(CodexAdapter::with_backend(
-        super::reconciliation_tests::InventoryProbe::new(
-            harness.backend.clone(),
-            vec![
-                Ok(Vec::new()),
-                Err(layer3_adapter::AdapterError::Unavailable(
-                    "inventory unavailable".into(),
-                )),
-            ],
-        ),
-        CodexSandboxSpec::default(),
-    ));
+    let unavailable = Arc::new(
+        CodexAdapter::with_backend(
+            super::reconciliation_tests::InventoryProbe::new(
+                harness.backend.clone(),
+                vec![
+                    Ok(Vec::new()),
+                    Err(layer3_adapter::AdapterError::Unavailable(
+                        "inventory unavailable".into(),
+                    )),
+                ],
+            ),
+            config,
+        )
+        .with_home_volumes(homes),
+    );
     SandboxReconciler::new(
-        harness.store.clone(),
+        store.clone(),
         unavailable,
         Arc::new(harness.policy.clone()),
         "test".into(),
@@ -238,11 +339,12 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     .initialize(retirement_at)
     .await
     .unwrap();
-    assert_eq!(harness.stored(&active.id).await, retiring);
     assert_eq!(
-        harness.store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
+        store.get_sandbox(&active.id).await.unwrap().unwrap(),
+        retiring
     );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    database.drop().await.unwrap();
 }
 
 pub(super) async fn settle_single_retirement_home(
