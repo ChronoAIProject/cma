@@ -118,6 +118,7 @@ pub(super) mod mongo {
             fixture.launch_readiness_sample(&bind, &inventory_addr.to_string(), "isolated");
         let http = http();
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
+        println!("readyz_gate_sample elapsed_us={}", first.as_micros());
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
         profile::assert_no_startup_ddl(&fixture.db, launched, first_response).await;
@@ -180,6 +181,7 @@ pub(super) mod mongo {
             process.try_wait().unwrap().is_none(),
             "production cma exited before shutdown"
         );
+        println!("readyz_production_child_alive_before_shutdown");
         process.kill().await.unwrap();
         surface.abort();
         assert!(surface.await.unwrap_err().is_cancelled());

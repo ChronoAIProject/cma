@@ -266,6 +266,17 @@ fn command(
     cli
 }
 
+async fn migration_opcounters(db: &Database) -> Document {
+    db.client()
+        .database("admin")
+        .run_command(doc! {"serverStatus": 1})
+        .await
+        .unwrap()
+        .get_document("opcounters")
+        .unwrap()
+        .clone()
+}
+
 async fn run<T: serde::de::DeserializeOwned>(command: &mut tokio::process::Command) -> T {
     let output = command.output().await.unwrap();
     assert!(
@@ -328,7 +339,10 @@ impl Fixture {
         let ledger = self.db.collection::<Document>(atomic_lifecycle::LEDGER);
         let completion = doc! {"_id":format!("completed:{}", startup_schema::ID)};
         let original = ledger.find_one(completion.clone()).await.unwrap().unwrap();
-        if let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") {
+        let migration_witness = if let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") {
+            let Some(expected_source) = option_env!("CHRONO_BUILD_SHA") else {
+                panic!("production migration receipts require a stamped CMA test binary");
+            };
             let uri = self.migration_uri.as_str();
             let plan: serde_json::Value = run(command(&binary, &self.db, Some(uri), true)
                 .args(["--migration-plan", startup_schema::ID]))
@@ -357,6 +371,15 @@ impl Fixture {
             MongoRuntimeRouting::prepare_predecessor_routes(&self.db, "fixture")
                 .await
                 .unwrap();
+            let route_count = self
+                .db
+                .collection::<Document>("runtime_backend_routes")
+                .count_documents(doc! {"backend": "opensandbox"})
+                .await
+                .unwrap();
+            assert_eq!(route_count, u64::from(sandbox_count));
+            let before = migration_opcounters(&self.db).await;
+            let migration_started = Instant::now();
             let result: serde_json::Value =
                 run(command(&binary, &self.db, Some(uri), true).args([
                     "--migration-apply",
@@ -365,6 +388,17 @@ impl Fixture {
                     &image,
                 ]))
                 .await;
+            let elapsed_us = migration_started.elapsed().as_micros();
+            let after = migration_opcounters(&self.db).await;
+            println!(
+                "readyz_native_migration_counters {}",
+                serde_json::json!({
+                    "elapsed_us": elapsed_us,
+                    "predecessor_routes": route_count,
+                    "before": before,
+                    "after": after,
+                }),
+            );
             assert_eq!(result["outcome"], "prepared");
             let status: serde_json::Value = run(command(&binary, &self.db, Some(uri), true)
                 .args(["--migration-status", startup_schema::ID]))
@@ -372,6 +406,12 @@ impl Fixture {
             assert_eq!(status["deployment_prepared"], true);
             assert_eq!(status["latest_attempt"]["outcome"], "completed");
             assert!(status["pending_effect"].is_null());
+            assert_eq!(status["completed"], true);
+            assert_eq!(status["latest_attempt"]["source"], expected_source);
+            assert_eq!(status["latest_attempt"]["image"], image);
+            let checksum = plan["checksum"].as_str().unwrap();
+            assert_eq!(status["checksum"], checksum);
+            Some((checksum.to_owned(), expected_source))
         } else {
             MongoRuntimeRouting::prepare_predecessor_routes(&self.db, "fixture")
                 .await
@@ -379,7 +419,8 @@ impl Fixture {
             Box::pin(startup_schema::provision_fixture(&self.migration_db, true))
                 .await
                 .unwrap();
-        }
+            None
+        };
         assert_eq!(ledger.find_one(completion).await.unwrap(), Some(original));
         let routes = self.db.collection::<Document>("runtime_backend_routes");
         let marker = doc! {"_id": "provider-routing-initialized:fixture"};
@@ -391,5 +432,11 @@ impl Fixture {
                 .unwrap(),
             u64::from(sandbox_count)
         );
+        if let Some((checksum, source)) = migration_witness {
+            println!(
+                "readyz_production_migration_applied migration={} checksum={checksum} source={source} routes={sandbox_count}",
+                startup_schema::ID,
+            );
+        }
     }
 }
