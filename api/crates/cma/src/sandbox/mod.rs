@@ -156,6 +156,11 @@ pub(crate) mod legacy_credentials;
 
 #[cfg(test)]
 pub(crate) mod binding_lifecycle_test_support {
+    use std::sync::Arc;
+
+    use super::agent_worker::support::effects::ScopedAgentOperations;
+    use crate::store::MongoSandboxStore;
+
     pub(crate) use super::agent_skills::EmptyAgentSkillResolver;
     pub(crate) use super::agent_worker::{
         AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, ConnectionSweep,
@@ -172,6 +177,22 @@ pub(crate) mod binding_lifecycle_test_support {
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,
     };
+
+    pub(crate) fn install_mongo_agent_operations(
+        worker: &Arc<AgentWorker>,
+        store: &Arc<MongoSandboxStore>,
+    ) {
+        worker
+            .install_scoped_operations(
+                ScopedAgentOperations {
+                    controls: worker.mongo_controls(store.clone()),
+                    connections: worker.scoped_connections(store.clone()),
+                },
+                store.scoped_agent_startup_writes().unwrap(),
+                layer3_adapter::codex::CodexConfig::default(),
+            )
+            .unwrap();
+    }
 }
 
 mod scoped_sandbox_effects;

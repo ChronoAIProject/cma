@@ -1,7 +1,8 @@
 use super::ownership_retry_wake_tests::{bind_runtime, member};
 use super::*;
 use crate::sandbox::binding_lifecycle_test_support::{
-    AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, EmptyAgentSkillResolver,
+    install_mongo_agent_operations, AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
+    EmptyAgentSkillResolver,
 };
 use crate::sandbox::LiveAgentRegistry;
 use l3::codex::{CodexAdapter, CodexSandboxSpec};
@@ -24,7 +25,7 @@ fn build_worker(
     home: l3::HomeVolumeAttachment,
 ) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
-    AgentWorker::new(
+    let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
             adapter: Arc::new(
@@ -42,5 +43,7 @@ fn build_worker(
         AgentWorkerConfig::new("retry-worker", "retry-fixture")
             .with_ownership(Some(manager))
             .with_ownership_retry_hints(store.ownership_retry_hints()),
-    )
+    );
+    install_mongo_agent_operations(&worker, &store);
+    worker
 }
