@@ -110,6 +110,7 @@ pub(in crate::startup::recovery) struct Fixture {
     auth_key: String,
     files: std::path::PathBuf,
 }
+pub(super) mod startup_binding_checkpoint;
 mod startup_schema;
 impl Fixture {
     pub(super) async fn insert_marker(&self, schema: Bson) {
