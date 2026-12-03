@@ -134,12 +134,7 @@ impl MongoSandboxStore {
                 payload: request.request,
                 provenance: provenance.clone(),
                 attachment,
-                stream_id: row
-                    .get(ACTIVE_RESTART_STREAM)
-                    .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
-                    .transpose()
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                    .flatten(),
+                stream_id: None,
             },
         };
         if pinned.provenance != provenance || !pinned.matches(agent, lease) {
@@ -147,6 +142,9 @@ impl MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         pinned.write_fence = lease.op_fence;
+        // Restart opens a new conversation incarnation with a fresh output stream.
+        // Clear predecessor streams also held by dispatches pinned before this change.
+        pinned.stream_id = None;
         let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
         let mut predicate: Document = custody.clone();
         predicate.remove("_id");
