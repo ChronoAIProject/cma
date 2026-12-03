@@ -10,6 +10,7 @@ publish = false
 test-support = []
 
 [dependencies]
+cmaeg-github = { path = "../cmaeg-github" }
 cma-effective-config = { workspace = true }
 cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }
 cma-runtime-policy = { workspace = true }
