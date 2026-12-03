@@ -54,6 +54,7 @@ pub enum AllocationSend {
     Send,
     /// A prior invocation may have sent the request. Only observation is allowed.
     Observe(Option<AllocationObject>),
+    Refused,
     Closed,
 }
 
@@ -80,6 +81,7 @@ pub struct RecordedAllocationPost {
     pub post: AllocationPost,
     pub object: Option<AllocationObject>,
     pub claim_cleanup: Option<NativePoolCleanup>,
+    pub refused: bool,
 }
 
 /// Provider observations made after all sends for this allocation have settled.
@@ -143,6 +145,9 @@ pub trait AllocationDispatchJournal: Send + Sync {
     /// Record an exact authenticated response or readback of the original POST.
     /// This may settle a pending send after rollback has closed authorization.
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()>;
+
+    /// Record a definitive provider refusal of the single admitted POST.
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()>;
 }
 
 pub(crate) struct AllocationDispatch {

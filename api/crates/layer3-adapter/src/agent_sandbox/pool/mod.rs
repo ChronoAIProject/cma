@@ -5,7 +5,7 @@ mod claim_guard;
 mod claim_guard_tests;
 mod claims;
 mod cleanup;
-mod cleanup_inventory;
+pub(super) mod cleanup_inventory;
 mod cold_retirement;
 mod control;
 mod create_rollback;

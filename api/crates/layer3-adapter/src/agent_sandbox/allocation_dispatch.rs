@@ -49,7 +49,7 @@ pub(super) struct SingleCreateDispatch;
 pub(super) async fn send_once(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
-) -> Result<DynamicObject> {
+) -> Result<kube::Result<DynamicObject>> {
     let body =
         serde_json::to_vec(desired).map_err(|_| rejected("invalid Create provider request"))?;
     let mut request = kube::core::Request::new(api.resource_url())
@@ -57,18 +57,14 @@ pub(super) async fn send_once(
         .map_err(|_| rejected("invalid Create provider POST"))?;
     request.extensions_mut().insert("create");
     request.extensions_mut().insert(SingleCreateDispatch);
-    api.clone()
-        .into_client()
-        .request(request)
-        .await
-        .map_err(api_error)
+    Ok(api.clone().into_client().request(request).await)
 }
 
 pub(super) async fn create(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
     post: AllocationPost,
-    send: impl AsyncFnOnce(&DynamicObject) -> Result<DynamicObject>,
+    send: impl AsyncFnOnce(&DynamicObject) -> Result<kube::Result<DynamicObject>>,
     verify: impl FnOnce(&DynamicObject, &DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
     let dispatch = ALLOCATION_DISPATCH
@@ -83,13 +79,20 @@ pub(super) async fn create(
     let permission = dispatch.journal.begin_post(&post).await?;
     let (actual, expected_uid) = match permission {
         AllocationSend::Closed => return Err(rejected("Create provider dispatch is closed")),
+        AllocationSend::Refused => {
+            return Err(rejected("provider refused the original Create POST"))
+        }
         AllocationSend::Observe(expected) => {
             let object = read_post(api, &post.name).await?;
             (object, expected.map(|expected| expected.uid))
         }
         AllocationSend::Send => {
-            let object = match send(&desired).await {
+            let object = match send(&desired).await? {
                 Ok(object) => object,
+                Err(error) if definitive_refusal(&error) => {
+                    dispatch.journal.refuse_post(&post).await?;
+                    return Err(api_error(error));
+                }
                 Err(_) => read_post(api, &post.name).await?,
             };
             (object, None)
@@ -102,6 +105,23 @@ pub(super) async fn create(
     }
     dispatch.journal.observe_post(&post, &observed).await?;
     Ok(actual)
+}
+
+fn definitive_refusal(error: &kube::Error) -> bool {
+    let kube::Error::Api(status) = error else {
+        return false;
+    };
+    matches!(
+        (status.code, status.reason.as_str()),
+        (400, "BadRequest")
+            | (401, "Unauthorized")
+            | (403, "Forbidden")
+            | (404, "NotFound")
+            | (405, "MethodNotAllowed")
+            | (409, "AlreadyExists")
+            | (422, "Invalid")
+            | (429, "TooManyRequests")
+    )
 }
 
 pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<AllocationObject> {

@@ -372,6 +372,13 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
     assert!(outcomes.contains(&AllocationSend::Send));
     assert!(outcomes.contains(&AllocationSend::Observe(None)));
 
+    let mut late_claim = post.clone();
+    late_claim.resource = AllocationResource::Claim;
+    assert_eq!(
+        original.begin_post(&late_claim).await.unwrap(),
+        AllocationSend::Send
+    );
+
     let phases = store.sandbox_phases("provisioning");
     assert_eq!(
         phases
@@ -384,12 +391,11 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
         original.begin_post(&post).await.unwrap(),
         AllocationSend::Closed
     );
-    let mut late_claim = post.clone();
-    late_claim.resource = AllocationResource::Claim;
     assert_eq!(
         original.begin_post(&late_claim).await.unwrap(),
         AllocationSend::Closed
     );
+    original.refuse_post(&late_claim).await.unwrap();
 
     let store = Arc::new(
         crate::store::MongoSandboxStore::open(database.client(), database.name())
@@ -422,6 +428,15 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
         .unwrap();
     assert_eq!(pending.post, post);
     assert!(pending.object.is_none());
+    assert!(!pending.refused);
+    let refused = successor
+        .fenced_post(&rollback, AllocationResource::Claim)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(refused.post, late_claim);
+    assert!(refused.refused);
+    assert!(refused.object.is_none());
     let mut stale = rollback.clone();
     stale.write_fence -= 1;
     assert!(successor

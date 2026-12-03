@@ -1,5 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::sandbox_admission::atomic_create::cold_allocation_dispatch;
+use crate::store::sandbox_admission::atomic_create::{
+    cold_allocation_dispatch, cold_allocation_dispatch_forms,
+};
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -43,7 +45,7 @@ impl MongoSandboxStore {
         if ctx.owner_epoch == 0 || ctx.lease.phase != OpExecPhase::Executing {
             return Ok(None);
         }
-        let marker = match cold_allocation_dispatch(ctx) {
+        let markers = match cold_allocation_dispatch_forms(ctx) {
             Ok(marker) => marker,
             Err(SandboxStoreError::InvalidTransaction(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -62,17 +64,23 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        qualify_marker(&row, &marker).map(Some)
+        qualify_marker(&row, &markers).map(Some)
     }
 }
 
 fn qualify_marker(
     row: &Document,
-    expected: &Document,
+    expected: &[Document; 2],
 ) -> Result<ColdAllocation, SandboxStoreError> {
     match row.get("op_create_allocation_dispatch") {
         None => Ok(ColdAllocation::Undispatched),
-        Some(marker) if marker.as_document() == Some(expected) => Ok(ColdAllocation::Recorded),
+        Some(marker)
+            if marker
+                .as_document()
+                .is_some_and(|marker| expected.contains(marker)) =>
+        {
+            Ok(ColdAllocation::Recorded)
+        }
         Some(_) => Err(SandboxStoreError::Corrupt(
             "create allocation dispatch identity changed".into(),
         )),

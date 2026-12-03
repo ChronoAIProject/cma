@@ -1,6 +1,6 @@
 use super::{
-    cold_allocation_dispatch, MongoSandboxStore, OperationContext, Sandbox, SandboxStoreError,
-    ALLOCATION_DISPATCH,
+    cold_allocation_dispatch_forms, MongoSandboxStore, OperationContext, Sandbox,
+    SandboxStoreError, ALLOCATION_DISPATCH,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
@@ -16,11 +16,14 @@ impl MongoSandboxStore {
         {
             return Ok(None);
         }
-        let expected = cold_allocation_dispatch(ctx)?;
+        let expected = cold_allocation_dispatch_forms(ctx)?;
         let Some(row) = self.executing_create_row(ctx).await? else {
             return Ok(None);
         };
-        if row.get_document(ALLOCATION_DISPATCH).ok() != Some(&expected) {
+        if !row
+            .get_document(ALLOCATION_DISPATCH)
+            .is_ok_and(|marker| expected.contains(marker))
+        {
             return Ok(None);
         }
 

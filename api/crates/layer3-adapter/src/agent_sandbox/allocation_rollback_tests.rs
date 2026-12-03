@@ -29,12 +29,17 @@ impl AllocationDispatchJournal for Journal {
         }
         if let Some(existing) = &*record {
             assert_eq!(existing.post, *post);
-            return Ok(AllocationSend::Observe(existing.object.clone()));
+            return Ok(if existing.refused {
+                AllocationSend::Refused
+            } else {
+                AllocationSend::Observe(existing.object.clone())
+            });
         }
         *record = Some(RecordedAllocationPost {
             post: post.clone(),
             object: None,
             claim_cleanup: None,
+            refused: false,
         });
         Ok(AllocationSend::Send)
     }
@@ -48,6 +53,14 @@ impl AllocationDispatchJournal for Journal {
         } else {
             record.object = Some(object.clone());
         }
+        Ok(())
+    }
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
+        let mut record = self.record.lock().unwrap();
+        let record = record.as_mut().unwrap();
+        assert_eq!(&record.post, post);
+        assert!(record.object.is_none());
+        record.refused = true;
         Ok(())
     }
 }
@@ -78,6 +91,7 @@ struct Provider {
     apply_post: Notify,
     post_applied: Notify,
     surviving_pod: std::sync::atomic::AtomicBool,
+    refuse_post: std::sync::atomic::AtomicBool,
 }
 
 fn response(status: u16, value: Value) -> Response<Body> {
@@ -106,6 +120,15 @@ async fn provider_response(
                 .extensions
                 .get::<allocation_dispatch::SingleCreateDispatch>()
                 .is_some());
+            if provider.refuse_post.load(SeqCst) {
+                return Ok(response(
+                    422,
+                    json!({
+                        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+                        "reason": "Invalid", "message": "invalid fixture spec", "code": 422,
+                    }),
+                ));
+            }
             provider.post_entered.notify_one();
             provider.apply_post.notified().await;
             let mut object: Value =
@@ -317,5 +340,66 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
             .filter(|method| **method == Method::DELETE)
             .count(),
         1
+    );
+}
+
+#[tokio::test]
+async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let provider = Arc::new(Provider::default());
+    provider.refuse_post.store(true, SeqCst);
+    let transport = provider.clone();
+    let service = tower::service_fn(move |request| provider_response(transport.clone(), request));
+    let client = AgentSandboxClient::new(
+        kube::Client::new(service, "cma-test"),
+        super::super::tests::config(),
+        "fixture",
+    )
+    .unwrap();
+    let provision = model::direct_native_provision_request();
+    let request = crate::hosted::HostedDeployment::default()
+        .render_request(&provision)
+        .unwrap();
+    let allocation = CreateAllocation {
+        sandbox_id: request.metadata["cma/sandbox"].clone(),
+        allocation_id: request.metadata
+            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            .clone(),
+        originating_fence: 1,
+        operation_id: "refused-create-fixture".into(),
+        runtime_generation: provision.generation,
+    };
+    let journal = Arc::new(Journal::default());
+    for _ in 0..2 {
+        assert!(matches!(
+            with_allocation_dispatch(allocation.clone(), journal.clone(), client.create(&request),)
+                .await,
+            Err(crate::AdapterError::Rejected(_))
+        ));
+    }
+    assert_eq!(*provider.calls.lock().unwrap(), [Method::POST]);
+    assert!(journal.record.lock().unwrap().as_ref().unwrap().refused);
+    journal.closed.store(true, SeqCst);
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "successor".into(),
+        owner_epoch: 2,
+        write_fence: 2,
+        action_key: "fence-fixture".into(),
+        original_runtime: None,
+        native_claim: None,
+    };
+    let proof = client
+        .finalize_create_allocation(&rollback, journal.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(proof.matches(&rollback));
+    assert!(proof.controller().is_none());
+    assert_eq!(proof.inventory_versions(), ("11", "12"));
+    assert_eq!(
+        *provider.calls.lock().unwrap(),
+        [Method::POST, Method::GET, Method::GET, Method::GET]
     );
 }

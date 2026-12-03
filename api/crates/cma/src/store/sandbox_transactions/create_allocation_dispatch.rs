@@ -30,6 +30,8 @@ struct RecordedPost {
     post: AllocationPost,
     object: Option<AllocationObject>,
     claim_cleanup: Option<NativePoolCleanup>,
+    #[serde(default)]
+    refused: bool,
 }
 
 impl MongoSandboxStore {
@@ -60,6 +62,20 @@ impl MongoAllocationDispatch {
             ).map_err(|_| invalid())?,
             {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
         ]})
+    }
+
+    /// A POST authorized before R1 may return after takeover. Persist its
+    /// outcome against the original dispatch without granting new send authority.
+    fn receipt_authority(&self) -> Result<Document> {
+        let marker = journaled_cold_allocation_dispatch(&self.context).map_err(|_| invalid())?;
+        Ok(doc! {
+            "_id": self.context.sandbox_id.as_str(),
+            "$and": [
+                {"$expr": {"$eq": ["$status", "provisioning"]}},
+                {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
+                {"$expr": {"$eq": ["$op_lease.op_id", {"$literal": &self.context.lease.op_id}]}},
+            ],
+        })
     }
 
     async fn read_resource(
@@ -99,7 +115,9 @@ impl MongoAllocationDispatch {
         };
         let record: RecordedPost =
             bson::deserialize_from_document(record.clone()).map_err(|_| invalid())?;
-        if record.post.allocation != create_identity(&self.context)? || record.post.resource != kind
+        if record.post.allocation != create_identity(&self.context)?
+            || record.post.resource != kind
+            || (record.refused && record.object.is_some())
         {
             return Err(invalid());
         }
@@ -159,6 +177,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
             return Ok(AllocationSend::Send);
         }
         Ok(match self.read(post).await? {
+            Some(record) if record.refused => AllocationSend::Refused,
             Some(record) => AllocationSend::Observe(record.object),
             None => AllocationSend::Closed,
         })
@@ -167,7 +186,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
         let field = field(post.resource);
         self.validate_post(post)?;
-        let mut authority = self.authority()?;
+        let mut authority = self.receipt_authority()?;
         let post_field = format!("{field}.post");
         let object_field = format!("{field}.object");
         authority.insert(
@@ -176,6 +195,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
                 bson::serialize_to_document(post).map_err(|_| invalid())?,
             }]},
         );
+        authority.insert(format!("{field}.refused"), doc! {"$exists": false});
         authority.insert(&object_field, doc! {"$exists": false});
         let write = self
             .store
@@ -196,6 +216,34 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
                 .and_then(|record| record.object)
                 .is_some_and(|recorded| recorded.uid == object.uid)
         {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
+        self.validate_post(post)?;
+        let field = field(post.resource);
+        let mut authority = self.receipt_authority()?;
+        authority.insert(
+            "$expr",
+            doc! {"$eq": [
+                format!("${field}.post"), {"$literal":
+                    bson::serialize_to_document(post).map_err(|_| invalid())?,
+                },
+            ]},
+        );
+        authority.insert(format!("{field}.object"), doc! {"$exists": false});
+        let refusal = format!("{field}.refused");
+        authority.insert(&refusal, doc! {"$exists": false});
+        let write = self
+            .store
+            .sandboxes
+            .update_one(authority, doc! {"$set": {refusal: true}})
+            .write_concern(majority())
+            .await
+            .map_err(unavailable)?;
+        if write.modified_count == 1 || self.read(post).await?.is_some_and(|row| row.refused) {
             Ok(())
         } else {
             Err(invalid())
@@ -226,6 +274,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 post: record.post,
                 object: record.object,
                 claim_cleanup: record.claim_cleanup,
+                refused: record.refused,
             }))
     }
     async fn checkpoint_claim_cleanup(

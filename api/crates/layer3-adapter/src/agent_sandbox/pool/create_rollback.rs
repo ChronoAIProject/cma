@@ -27,6 +27,11 @@ impl AgentSandboxPools {
         };
         let desired = model::claim(&self.config, &target.request)?;
         self.validate_create_claim(rollback, target, native_scope, &record, &desired.name_any())?;
+        if record.refused {
+            return self
+                .finalize_refused_claim(rollback, target, journal, &record)
+                .await;
+        }
         let fresh_claim = match self
             .claims
             .get_opt(&record.post.name)
@@ -167,6 +172,68 @@ impl AgentSandboxPools {
             rollback: rollback.clone(),
             controller: None,
             claim: Some(claim_object.clone()),
+            claim_list_version: Some(claim_list_version),
+            controller_list_version,
+            pod_list_version,
+        }))
+    }
+
+    async fn finalize_refused_claim(
+        &self,
+        rollback: &CreateAllocationRollback,
+        target: &CreateAllocationClaim,
+        journal: &dyn AllocationRollbackJournal,
+        record: &RecordedAllocationPost,
+    ) -> Result<Option<CreateAllocationFinality>> {
+        if record.object.is_some()
+            || target.recorded.is_some()
+            || rollback.original_runtime.is_some()
+        {
+            return Err(rejected("refused Create has a native Claim identity"));
+        }
+        let name = &record.post.name;
+        if self.absent_create_claim(name).await?.is_none() {
+            return Ok(None);
+        }
+        let (members, controller_list_version) =
+            cleanup_inventory::complete_with_version(&self.members).await?;
+        if controller_list_version == "0"
+            || members.iter().any(|member| {
+                member.namespace().as_deref() != Some(self.config.namespace.as_str())
+                    || member.name_any() == *name
+                    || member
+                        .metadata
+                        .owner_references
+                        .iter()
+                        .flatten()
+                        .any(|owner| owner.kind == "SandboxClaim" && owner.name == *name)
+            })
+        {
+            return Ok(None);
+        }
+        let pod_list_version = self
+            .cleanup_pod_absence_version(&NativePoolCleanup {
+                request: target.request.clone(),
+                claim: None,
+                members: Vec::new(),
+            })
+            .await?;
+        let Some(claim_list_version) = self.absent_create_claim(name).await? else {
+            return Ok(None);
+        };
+        if pod_list_version == "0"
+            || journal
+                .fenced_post(rollback, AllocationResource::Claim)
+                .await?
+                .as_ref()
+                != Some(record)
+        {
+            return Ok(None);
+        }
+        Ok(Some(CreateAllocationFinality {
+            rollback: rollback.clone(),
+            controller: None,
+            claim: None,
             claim_list_version: Some(claim_list_version),
             controller_list_version,
             pod_list_version,
