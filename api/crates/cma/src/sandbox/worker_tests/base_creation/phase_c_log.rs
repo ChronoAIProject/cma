@@ -1,0 +1,197 @@
+//! The commands one observed Mongo client sent, grouped into transactions,
+//! with the facts the Create Phase C roster tests assert about them.
+use super::roster_fixtures::{binding_id, now_ms, slot_key, PinnedCreate};
+use mongodb::bson::{Bson, Document};
+use mongodb::error::{Error, ErrorKind, WriteFailure};
+use mongodb::event::command::CommandEvent;
+use std::sync::Mutex;
+
+/// The parent field only a Create Phase C publication stages.
+pub(super) const PUBLICATION_FIELD: &str = "op_create_publication_at";
+pub(super) const WRITE_CONFLICT: i32 = 112;
+pub(super) const REJECTED_ABORT: i32 = 8;
+pub(super) const WRITES: [&str; 3] = ["insert", "update", "findAndModify"];
+
+/// One command a client sent, with its reply or failure code.
+#[derive(Clone, Debug)]
+pub(super) struct Sent {
+    pub(super) request: i32,
+    pub(super) name: String,
+    pub(super) body: Document,
+    pub(super) at_ms: i64,
+    pub(super) reply: Option<Result<Document, Option<i32>>>,
+}
+
+impl Sent {
+    pub(super) fn target(&self) -> Option<&str> {
+        self.body.get_str(&self.name).ok()
+    }
+
+    pub(super) fn succeeded(&self) -> bool {
+        matches!(&self.reply, Some(Ok(reply)) if ok(reply) && !reply.contains_key("writeErrors"))
+    }
+
+    pub(super) fn failed_with(&self, code: i32) -> bool {
+        matches!(self.reply, Some(Err(Some(failed))) if failed == code)
+    }
+
+    fn writes(&self, collection: &str, text: Option<&str>) -> bool {
+        self.target() == Some(collection)
+            && WRITES.contains(&self.name.as_str())
+            && self.succeeded()
+            && text.is_none_or(|text| mentions(&Bson::Document(self.body.clone()), text))
+    }
+}
+
+fn ok(reply: &Document) -> bool {
+    matches!(
+        reply.get("ok"),
+        Some(Bson::Int32(1) | Bson::Int64(1)) | Some(Bson::Double(1.0))
+    )
+}
+
+pub(super) fn mentions(value: &Bson, text: &str) -> bool {
+    match value {
+        Bson::String(value) => value == text,
+        Bson::Document(document) => document.values().any(|value| mentions(value, text)),
+        Bson::Array(values) => values.iter().any(|value| mentions(value, text)),
+        _ => false,
+    }
+}
+
+/// The command stages the Active publication: a `$set` of the publication
+/// field with the Active status. A failed Create's terminal sets it too.
+pub(super) fn sets_key(value: &Bson) -> bool {
+    match value {
+        Bson::Document(document) => document.iter().any(|(name, value)| {
+            (name == "$set"
+                && matches!(value, Bson::Document(set) if set.contains_key(PUBLICATION_FIELD)
+                    && set.get_str("status").ok() == Some("active")))
+                || sets_key(value)
+        }),
+        Bson::Array(values) => values.iter().any(sets_key),
+        _ => false,
+    }
+}
+
+fn code(error: &Error) -> Option<i32> {
+    match error.kind.as_ref() {
+        ErrorKind::Command(command) => Some(command.code),
+        ErrorKind::Write(WriteFailure::WriteError(write)) => Some(write.code),
+        _ => None,
+    }
+}
+
+pub(super) fn record(log: &Mutex<Vec<Sent>>, event: &CommandEvent) {
+    let mut log = log.lock().unwrap();
+    let mut reply = |request: i32, outcome| {
+        if let Some(sent) = log.iter_mut().rev().find(|sent| sent.request == request) {
+            sent.reply = Some(outcome);
+        }
+    };
+    if let CommandEvent::Succeeded(event) = event {
+        reply(event.request_id, Ok(event.reply.clone()));
+    } else if let CommandEvent::Failed(event) = event {
+        reply(event.request_id, Err(code(&event.failure)));
+    } else if let CommandEvent::Started(event) = event {
+        log.push(Sent {
+            request: event.request_id,
+            name: event.command_name.clone(),
+            body: event.command.clone(),
+            at_ms: now_ms(),
+            reply: None,
+        });
+    }
+}
+
+/// One transaction of a client: its session, number and commands in order.
+#[derive(Clone, Debug)]
+pub(super) struct Attempt {
+    pub(super) lsid: Document,
+    pub(super) txn: i64,
+    pub(super) sent: Vec<Sent>,
+}
+
+impl Attempt {
+    pub(super) fn started_at_ms(&self) -> i64 {
+        self.sent[0].at_ms
+    }
+
+    pub(super) fn injected_conflict(&self) -> bool {
+        self.sent
+            .iter()
+            .any(|sent| sent.failed_with(WRITE_CONFLICT))
+    }
+
+    /// Slot 0's reuse-binding read in this transaction found no other
+    /// admission, then its Worktree and Agent staged, all before slot 1's
+    /// refusing read. A pinned slot records no binding of its own.
+    pub(super) fn slot_zero_staged(&self, create: &PinnedCreate) -> bool {
+        let binding = binding_id(create.sandbox.owner.as_str(), &slot_key(create, 0));
+        let key = slot_key(create, 0);
+        let refusal = self.slot_one_refusal(create).map(|sent| sent.request);
+        let before = |sent: &&Sent| refusal.is_none_or(|at| sent.request < at);
+        let staged = || self.sent.iter().filter(before);
+        let clear = |sent: &Sent| {
+            sent.name == "find"
+                && sent.target() == Some("agent_reuse_bindings")
+                && mentions(&Bson::Document(sent.body.clone()), &binding)
+                && matches!(&sent.reply, Some(Ok(reply)) if reply
+                    .get_document("cursor")
+                    .and_then(|cursor| cursor.get_array("firstBatch"))
+                    .is_ok_and(|batch| batch.is_empty()))
+        };
+        staged().any(clear)
+            && staged().any(|sent| sent.writes("worktrees", None))
+            && staged().any(|sent| sent.writes("agents", Some(&key)))
+    }
+
+    /// This transaction read slot 1's binding held by another admission.
+    pub(super) fn refused_slot_one(&self, create: &PinnedCreate) -> bool {
+        self.slot_one_refusal(create).is_some()
+    }
+
+    fn slot_one_refusal(&self, create: &PinnedCreate) -> Option<&Sent> {
+        let binding = binding_id(create.sandbox.owner.as_str(), &slot_key(create, 1));
+        self.sent.iter().find(|sent| {
+            sent.name == "find"
+                && sent.target() == Some("agent_reuse_bindings")
+                && mentions(&Bson::Document(sent.body.clone()), &binding)
+                && matches!(&sent.reply, Some(Ok(reply)) if mentions(
+                    &Bson::Document(reply.clone()), &"0".repeat(64)))
+        })
+    }
+
+    pub(super) fn aborts(&self) -> Vec<&Sent> {
+        let aborts = self.sent.iter();
+        aborts
+            .filter(|sent| sent.name == "abortTransaction")
+            .collect()
+    }
+
+    /// The first abort of this transaction was acknowledged by the server.
+    pub(super) fn abort_confirmed(&self) -> bool {
+        self.aborts().first().is_some_and(|abort| abort.succeeded())
+    }
+
+    /// Every abort this transaction sent was rejected before execution.
+    pub(super) fn aborts_rejected(&self) -> bool {
+        let aborts = self.aborts();
+        !aborts.is_empty() && aborts.iter().all(|abort| abort.failed_with(REJECTED_ABORT))
+    }
+
+    pub(super) fn commit_sent(&self) -> bool {
+        self.sent
+            .iter()
+            .any(|sent| sent.name == "commitTransaction")
+    }
+
+    /// Creation keys of the Agents this transaction inserted.
+    pub(super) fn agent_keys(&self) -> Vec<String> {
+        let inserts = self.sent.iter().filter(|sent| sent.writes("agents", None));
+        inserts
+            .flat_map(|sent| sent.body.get_array("documents").into_iter().flatten())
+            .filter_map(|row| Some(row.as_document()?.get_str("creation_key").ok()?.to_owned()))
+            .collect()
+    }
+}

@@ -115,8 +115,6 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
 mod interrupted_workspace_fixture;
 #[path = "pause_recovery_tests.rs"]
 mod pause_recovery_tests;
-#[path = "pinned_pause_replay_tests.rs"]
-mod pinned_pause_replay_tests;
 #[path = "quiescence_recovery_tests.rs"]
 mod quiescence_recovery_tests;
 

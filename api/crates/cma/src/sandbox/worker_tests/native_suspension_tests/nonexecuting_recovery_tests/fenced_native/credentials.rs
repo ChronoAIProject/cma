@@ -5,7 +5,15 @@ use layer2_core::sandbox::SandboxCredentialSource;
 
 impl FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) async fn new_managed(commands: Vec<String>) -> Self {
-        let mut fixture = Self::new_with_commands(commands).await;
+        Self::new_managed_observed(commands, None).await
+    }
+
+    /// A managed-credential fixture whose own client's commands `events` observes.
+    pub(in crate::sandbox::worker_tests) async fn new_managed_observed(
+        commands: Vec<String>,
+        events: Option<mongodb::event::EventHandler<mongodb::event::command::CommandEvent>>,
+    ) -> Self {
+        let mut fixture = Self::new_observed(commands, events).await;
         fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
         fixture
     }

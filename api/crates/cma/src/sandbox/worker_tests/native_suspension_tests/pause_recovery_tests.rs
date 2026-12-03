@@ -4,7 +4,8 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication};
 use layer2_core::sandbox::store::{
-    SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandStore,
+    AgentStore, SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandStore,
+    SandboxStoreError, WorkspaceStore,
 };
 use layer2_core::sandbox::SandboxEventKind;
 use mongodb::bson::{self, doc, Document};
@@ -232,4 +233,190 @@ async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_
             events
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn unpublished_recovery_resumes_owner_pause_only_with_complete_pinned_roster() {
+    exercise_pinned_resume(false).await;
+    exercise_pinned_resume(true).await;
+}
+
+/// A Ready Workspace whose synthetic pin appears after the original owner
+/// Pause and before the reopen publication; `slot` adds its quiet Agent.
+async fn pin_after_pause(f: &FencedNativeFixture, sandbox: &Sandbox, slot: bool) -> Workspace {
+    let now = SystemTime::now();
+    let stamp = rfc3339_at(now);
+    let mut agent = crate::sandbox::worker_tests::lifecycle_queue_tests::ready_agent(sandbox, now);
+    let id = layer2_core::WorkspaceId::generate();
+    let workspace = Workspace {
+        id: id.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId::generate(),
+            revision: 1,
+            digest: "a".repeat(64),
+            content: WorkspaceProfileContent {
+                name: "pinned".into(),
+                location: WorkspaceLocation::Directory {
+                    name: "pinned".into(),
+                },
+                setup_commands: vec![],
+                agent_profiles: vec![layer2_core::profiles::AgentProfileRef::new(
+                    agent.profile.id.clone(),
+                    agent.profile.revision,
+                )],
+            },
+        },
+        name: "pinned".into(),
+        path: "/home/cma/pinned".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: Some("a".repeat(40)),
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(stamp.clone()),
+        next_worktree_number: 1,
+        created_at: stamp.clone(),
+        ready_at: Some(stamp),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+    f.store.create_workspace(workspace.clone()).await.unwrap();
+    if slot {
+        agent.workspace_id = id.clone();
+        agent.origin = layer2_core::sandbox::AgentOrigin::WorkspaceProfile { index: 0 };
+        agent.creation_key = format!("workspace-profile:{id}:0");
+        f.store.create_agent(agent).await.unwrap();
+    }
+    workspace
+}
+
+/// Step the Update until its publication is refused; it never resumes Pause.
+async fn refused_publication(
+    f: &FencedNativeFixture,
+    id: &layer2_core::SandboxId,
+) -> SandboxStoreError {
+    let worker = f.worker(TARGET);
+    for _ in 0..20 {
+        let current = f.stored(id).await;
+        assert_ne!(
+            current.status,
+            SandboxStatus::Pausing,
+            "resumed over a missing slot"
+        );
+        let ready = layer2_core::seconds_from_rfc3339(&current.work.ready_at)
+            .map(|seconds| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap_or(std::time::UNIX_EPOCH)
+            .max(SystemTime::now());
+        if let Err(error) = worker.run_one(id, ready).await {
+            return error;
+        }
+    }
+    panic!("the Update was never refused: {:?}", f.stored(id).await);
+}
+
+/// Owner Pause admissions and Update publications in the Sandbox history.
+async fn status_changes(f: &FencedNativeFixture, id: &layer2_core::SandboxId) -> (usize, usize) {
+    let events = f.store.sandbox_events(id, 0, 200).await.unwrap();
+    let count = |from, to| {
+        events.iter().filter(|event| matches!(event.kind, SandboxEventKind::StatusChanged {from: previous, to: next} if previous == from && next == to)).count()
+    };
+    (
+        count(SandboxStatus::Active, SandboxStatus::Pausing),
+        count(SandboxStatus::Rotating, SandboxStatus::Active),
+    )
+}
+
+async fn exercise_pinned_resume(complete: bool) {
+    let notice = Some("Paused by you.".to_owned());
+    let f = FencedNativeFixture::new().await;
+    let created = f.create_with_empty_bootstrap_roster().await;
+    let active = f
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    f.store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            active.id.clone(),
+            active.owner.clone(),
+            layer2_core::now_rfc3339(),
+            notice.clone(),
+        ))
+        .await
+        .unwrap();
+    let pausing = f.stored(&active.id).await;
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    let now = SystemTime::now();
+    let (snapshot, _) = prepare_stalled(&*f.store, &f.provider.backend, pausing, now, None).await;
+    let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
+        f.adapter(TARGET),
+        "test".into(),
+    );
+    let proof = verifier.verify(&snapshot).await.unwrap();
+    let admitted = f
+        .store
+        .admit_unpublished_runtime_recovery(SandboxUnpublishedRecoveryRequest {
+            snapshot,
+            proof,
+            target_runtime_version: TARGET.into(),
+            released_runtime: None,
+            automatic: false,
+            requested_at: rfc3339_at(now),
+        })
+        .await
+        .unwrap();
+    record_quiescence(&f, &admitted).await;
+    let pinned = pin_after_pause(&f, &admitted, complete).await;
+    let ctx = f.context(&admitted.id).await;
+    let rows = f.database().collection::<Document>("sandboxes");
+    let identity = doc! {"_id": admitted.id.as_str()};
+    if !complete {
+        assert_eq!(
+            refused_publication(&f, &admitted.id).await,
+            SandboxStoreError::Conflict
+        );
+        // The Update terminal receipt, successor Pause and events roll back.
+        let row = rows.find_one(identity).await.unwrap().unwrap();
+        assert!(!row.contains_key("op_image_update_result"));
+        let held = f.stored(&admitted.id).await;
+        assert_eq!(held.status, SandboxStatus::Rotating);
+        assert_eq!(held.in_flight_operation().unwrap().op_id, ctx.lease.op_id);
+        assert!(held
+            .retained_home_recovery()
+            .unwrap()
+            .resume_pause
+            .is_some());
+        assert_eq!(status_changes(&f, &admitted.id).await, (1, 0));
+        f.finish().await;
+        return;
+    }
+    let resumed = f.drive(&admitted.id, SandboxStatus::Pausing, TARGET).await;
+    let successor = resumed.in_flight_operation().unwrap().clone();
+    let successor_key = ctx
+        .keys()
+        .supervisor_operation_key("update.recovery_resume_pause");
+    assert_eq!(successor.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(successor.op_id, successor_key.as_str());
+    assert_eq!(successor.originating_fence(), ctx.lease.op_fence + 1);
+    assert_eq!(resumed.lifecycle.paused_notice, notice);
+    assert_eq!(status_changes(&f, &admitted.id).await, (2, 1));
+    let slot = f
+        .store
+        .list_agents(
+            &admitted.owner,
+            &layer2_core::sandbox::store::PageRequest::default(),
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|agent| agent.workspace_id == pinned.id)
+        .collect::<Vec<_>>();
+    assert_eq!(slot.len(), 1, "{slot:?}");
+    assert_eq!(slot[0].status, layer2_core::sandbox::AgentStatus::Paused);
+    let row = rows.find_one(identity).await.unwrap().unwrap();
+    assert_replay(&f, &ctx, &row).await;
+    assert_eq!(status_changes(&f, &admitted.id).await, (2, 1));
+    f.finish().await;
 }

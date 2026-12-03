@@ -2,6 +2,12 @@
 //! GET that offers Pause is also the first moment Pause can be admitted.
 use super::super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use super::super::native_suspension_tests::FencedNativeFixture;
+use super::phase_c_probe::PhaseCProbe;
+use super::public_pause::{assert_public_pause_refused, AutomaticPauseOff};
+use super::roster_fixtures::{
+    assert_complete_roster, assert_failed_create, assert_nothing_published, break_second_revision,
+    conflict_slot, lift_conflict, observe_withheld, run_until_failed, slot_key, two_slot_create,
+};
 use super::*;
 use crate::sandbox::{LiveAgentRegistry, SandboxReconciler};
 use crate::store::MongoProfileStore;
@@ -10,27 +16,12 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStoreError, WorkspaceStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentService, AgentStatus, SandboxPolicy, SandboxPolicySource, Workspace,
-    WorkspaceStatus,
+    Agent, AgentOrigin, AgentService, AgentStatus, Workspace, WorkspaceStatus,
 };
-use layer2_core::{StoreError, DEFAULT_AGENT_PROFILE_ID};
+use layer2_core::DEFAULT_AGENT_PROFILE_ID;
 use mongodb::bson::{doc, Document};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-
-/// The deployment default: automatic inactivity pause is disabled.
-struct AutomaticPauseOff(SandboxPolicy);
-
-#[async_trait::async_trait]
-impl SandboxPolicySource for AutomaticPauseOff {
-    async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, StoreError> {
-        Ok(self.0.clone())
-    }
-
-    async fn automatic_pause_allowed(&self, _now: &str) -> Result<bool, StoreError> {
-        Ok(false)
-    }
-}
 
 /// A real Create of the default Workspace Profile, which pins one Agent.
 async fn provisioned(fixture: &FencedNativeFixture) -> (Sandbox, Workspace) {
@@ -297,4 +288,188 @@ async fn reconciliation_completes_a_published_roster_while_automatic_pause_is_of
     );
     assert_eq!(outcome.sandbox.status, SandboxStatus::Pausing);
     fixture.finish().await;
+}
+
+/// Slot 0 stages and slot 1 is refused inside one observed Phase C
+/// invocation: on its first attempt, or on its last permitted attempt after
+/// two Mongo write conflicts. Every attempt aborts with confirmation and
+/// commits nothing; a retry after the confirmed abort publishes the complete
+/// roster, and a refusal on the last attempt fails the Create closed.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable failpoint-enabled replica set"]
+async fn cold_create_roster_refusal_never_publishes_pause_eligible() {
+    for refusal_attempt in [1, 3] {
+        let (fixture, probe) = PhaseCProbe::fixture().await;
+        let create = two_slot_create(&fixture).await;
+        conflict_slot(&fixture, &create, 1).await;
+        probe.confirmed_refusal_control(&fixture, &create).await;
+        let database = fixture.database();
+        probe
+            .inject_write_conflicts_before(refusal_attempt, database.name())
+            .await;
+        let id = &create.sandbox.id;
+        let mark = probe.mark();
+        let result = probe.worker(&fixture).run_one(id, SystemTime::now()).await;
+        probe.release_fail_point().await;
+        assert!(
+            matches!(result, Err(SandboxStoreError::AgentCreationConflict)),
+            "{result:?}"
+        );
+        let attempts = probe.attempts_since(mark);
+        let count = usize::try_from(refusal_attempt).unwrap();
+        assert_eq!(attempts.len(), count, "{attempts:?}");
+        let (last, earlier) = attempts.split_last().unwrap();
+        for attempt in earlier {
+            assert!(attempt.injected_conflict(), "{attempt:?}");
+            assert!(!attempt.refused_slot_one(&create), "{attempt:?}");
+            assert!(attempt.abort_confirmed() && !attempt.commit_sent());
+        }
+        assert!(!last.injected_conflict(), "{last:?}");
+        assert!(last.slot_zero_staged(&create), "{last:?}");
+        assert!(last.refused_slot_one(&create), "{last:?}");
+        assert!(last.abort_confirmed() && !last.commit_sent(), "{last:?}");
+        assert!(last.started_at_ms() < create.operation.deadline_at_ms);
+        observe_withheld(&fixture, &create).await;
+        assert_nothing_published(&fixture, &create, Some(1)).await;
+        assert_public_pause_refused(&fixture, id).await;
+        if refusal_attempt == 1 {
+            lift_conflict(&fixture, &create, 1).await;
+            assert_complete_roster(&fixture, &create).await;
+        } else {
+            let worker = &probe.worker(&fixture);
+            let bound = Duration::from_secs(240);
+            let (_, refused) = run_until_failed(&fixture, &create, worker, bound).await;
+            let refused = refused.unwrap_or(last.started_at_ms());
+            assert!(refused < create.operation.deadline_at_ms);
+            assert_failed_create(&fixture, &create).await;
+            assert_nothing_published(&fixture, &create, Some(1)).await;
+        }
+        fixture.finish().await;
+    }
+}
+
+/// A slot 1 refusal whose abort the server never acknowledges leaves that
+/// transaction open. Eligible sweeps on fresh sessions, with aborts
+/// acknowledged again, neither commit the Create nor offer Pause while it is
+/// open; once the exact session ends, the original operation publishes the
+/// complete roster in its deadline.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable failpoint-enabled replica set"]
+async fn cold_create_roster_refusal_requires_confirmed_abort_before_retry() {
+    let (fixture, probe) = PhaseCProbe::fixture().await;
+    let create = two_slot_create(&fixture).await;
+    let lifetime = probe.extend_transaction_lifetime(300).await;
+    conflict_slot(&fixture, &create, 1).await;
+    // The ordinary refusal confirms its abort and recovers without a hold.
+    probe.confirmed_refusal_control(&fixture, &create).await;
+    probe.reject_aborts().await;
+    let id = &create.sandbox.id;
+    let mark = probe.mark();
+    let unconfirmed = probe.worker(&fixture).run_one(id, SystemTime::now()).await;
+    assert!(
+        matches!(&unconfirmed, Err(SandboxStoreError::Unavailable(message))
+            if message.contains("abort is unconfirmed")),
+        "{unconfirmed:?}"
+    );
+    let attempts = probe.attempts_since(mark);
+    let [original] = attempts.as_slice() else {
+        panic!("one Phase C transaction: {attempts:?}");
+    };
+    assert!(original.slot_zero_staged(&create), "{original:?}");
+    assert!(original.refused_slot_one(&create), "{original:?}");
+    assert!(original.aborts_rejected() && !original.commit_sent());
+    probe.assert_transaction_outstanding(original).await;
+    // Later aborts are acknowledged; the unacknowledged one stays open.
+    probe.release_fail_point().await;
+    probe.assert_transaction_outstanding(original).await;
+    let held = observe_withheld(&fixture, &create).await;
+    assert_eq!(held.status, SandboxStatus::Provisioning);
+    assert_nothing_published(&fixture, &create, Some(1)).await;
+    // Clear the refusal while the original transaction is still open.
+    lift_conflict(&fixture, &create, 1).await;
+    for _ in 0..2 {
+        let swept = probe.run_eligible_scoped_sweep(&fixture, &create).await;
+        probe.assert_transaction_outstanding(original).await;
+        probe.assert_no_create_commit();
+        observe_withheld(&fixture, &create).await;
+        assert_nothing_published(&fixture, &create, None).await;
+        assert_public_pause_refused(&fixture, id).await;
+        eprintln!("eligible sweep while the refusal is open: {swept}");
+    }
+    probe.kill_exact_session(original).await;
+    let commit = probe.run_recovery_sweeps(&fixture, &create).await;
+    let mut keys = commit.agent_keys();
+    keys.sort();
+    assert_eq!(keys, [0, 1].map(|index| slot_key(&create, index)));
+    assert_complete_roster(&fixture, &create).await;
+    probe.extend_transaction_lifetime(lifetime).await;
+    fixture.finish().await;
+}
+
+/// A missing or undecodable exact revision fails the Create in Phase B,
+/// before allocation or any Phase C transaction, with the valid pin kept
+/// unpublished; an empty Workspace profile publishes normally.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_create_unresolved_pinned_revision_never_publishes_pause_eligible() {
+    for missing in [true, false] {
+        let (fixture, probe) = PhaseCProbe::fixture().await;
+        let create = two_slot_create(&fixture).await;
+        let reason = break_second_revision(&fixture, &create, missing).await;
+        let pins = &create.profile.content.agent_profiles;
+        let read = fixture
+            .store
+            .read_pinned_agent_revisions(&create.profile)
+            .await;
+        let expected = format!(
+            "pinned Agent Profile {} revision is {reason}",
+            pins[1].id.as_str()
+        );
+        assert!(
+            matches!(&read, Err(SandboxStoreError::Corrupt(message)) if *message == expected),
+            "{read:?}"
+        );
+        assert_eq!(admitted_pins(&fixture, &create.sandbox).await, *pins);
+        let worker = &probe.worker(&fixture);
+        let bound = Duration::from_secs(60);
+        let (_, refused) = run_until_failed(&fixture, &create, worker, bound).await;
+        assert!(refused.is_none(), "the broken pin reached Phase C");
+        assert!(probe.attempts().is_empty(), "a Phase C transaction ran");
+        let calls = fixture.backend().calls.snapshot();
+        assert!(!calls.iter().any(|call| call == "create"), "{calls:?}");
+        assert!(fixture
+            .runtime_observations()
+            .bootstrap_requests()
+            .is_empty());
+        assert_nothing_published(&fixture, &create, None).await;
+        assert_failed_create(&fixture, &create).await;
+        fixture.finish().await;
+    }
+    let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
+    let created = fixture.create_without_bootstrap_agents().await;
+    let active = fixture
+        .drive(
+            &created.id,
+            SandboxStatus::Active,
+            NATIVE_POOL_FIXTURE_IMAGE,
+        )
+        .await;
+    assert!(active.pause_eligibility().is_ok());
+    assert!(admitted(&fixture, &active).await.is_empty());
+    fixture.finish().await;
+}
+
+/// The pins of the Workspace the Create admitted, read back from its seed.
+async fn admitted_pins(
+    fixture: &FencedNativeFixture,
+    sandbox: &Sandbox,
+) -> Vec<layer2_core::profiles::AgentProfileRef> {
+    let rows = fixture.database().collection::<Document>("sandboxes");
+    let row = rows.find_one(doc! {"_id": sandbox.id.as_str()}).await;
+    let row = row.unwrap().unwrap();
+    let seed = row.get_document("op_create_workspace").unwrap();
+    let profile = seed.get_document("profile").unwrap().clone();
+    let profile: layer2_core::profiles::WorkspaceProfileSnapshot =
+        mongodb::bson::deserialize_from_document(profile).unwrap();
+    profile.content.agent_profiles
 }

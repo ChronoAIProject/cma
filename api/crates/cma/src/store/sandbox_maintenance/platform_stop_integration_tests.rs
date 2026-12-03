@@ -114,6 +114,94 @@ pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
     }
 }
 
+/// Pin one exact Agent Profile revision on a quiet Ready Workspace. The manual
+/// Ready Agent supplies activity evidence but never fills the pinned slot; the
+/// complete fixture adds the quiet settled Agent admitted for that slot.
+pub(super) async fn pinned_roster(
+    store: &MongoSandboxStore,
+    id: &str,
+    complete: bool,
+) -> (Sandbox, Vec<Agent>) {
+    // The route admits Pause for the placement owner of the Sandbox's shard.
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    // A numbered Pause needs the parent's native home and its pooled runtime,
+    // as the lifecycle Pause fixture records them.
+    let mut parent = active_sandbox(id);
+    let home =
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id);
+    let image = home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri
+        .clone();
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "agent-sandbox:member:controller-fixture".into(),
+        runtime_version: image,
+        provision_generation: Some(1),
+        bound_at: IDLE_AT.into(),
+    });
+    if let Some(current) = parent.credential.current.as_mut() {
+        current.expires_at = "2099-01-01T00:00:00Z".into();
+    }
+    parent.lifecycle.home = Some(Box::new(home));
+    parent.work = layer2_core::sandbox::SandboxWorkState::settled(IDLE_AT.into());
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let manual = ready_agent(&parent, &format!("agt_{id}_manual"));
+    let mut slot = ready_agent(&parent, &format!("agt_{id}_slot"));
+    let mut pinned = workspace(&parent);
+    let pin = layer2_core::profiles::AgentProfileRef {
+        id: slot.profile.id.clone(),
+        revision: slot.profile.revision,
+    };
+    pinned.profile.content.agent_profiles.push(pin);
+    let digest = layer2_core::profiles::content_digest(&pinned.profile.content);
+    pinned.profile.digest = digest.unwrap();
+    slot.origin = AgentOrigin::WorkspaceProfile { index: 0 };
+    slot.creation_key = format!("workspace-profile:{}:0", pinned.id);
+    store.create_workspace(pinned).await.unwrap();
+    insert_agent(store, &manual, IDLE_AT).await;
+    let mut agents = vec![manual];
+    if complete {
+        insert_agent(store, &slot, IDLE_AT).await;
+        agents.push(slot);
+    }
+    (parent, agents)
+}
+
+/// Read every row a Pause publication touches at majority read concern.
+pub(super) async fn majority_rows(
+    store: &MongoSandboxStore,
+) -> Vec<(String, Vec<mongodb::bson::Document>)> {
+    let mut rows = Vec::new();
+    for collection in [
+        &store.sandboxes,
+        &store.lifecycle_operations,
+        &store.workspaces,
+        &store.worktrees,
+        &store.agents,
+        &store.agent_log,
+        &store.sandbox_events,
+    ] {
+        let documents: Vec<mongodb::bson::Document> = collection
+            .find(doc! {})
+            .sort(doc! {"_id": 1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        rows.push((collection.name().to_owned(), documents));
+    }
+    rows
+}
+
 pub(super) fn preparing_workspace(sandbox: &Sandbox) -> Workspace {
     let mut workspace = workspace(sandbox);
     workspace.status = WorkspaceStatus::Preparing;
@@ -260,4 +348,71 @@ async fn stale_stop_pause_request_cannot_pause_without_current_authority() {
         .unwrap();
     assert_not_paused(&store, &sandbox).await;
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn platform_spend_stop_pause_requires_complete_pinned_roster() {
+    use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    for complete in [false, true] {
+        let (client, name, store) = database().await;
+        install_stop(&store).await;
+        let (parent, agents) = pinned_roster(&store, "sbx_stop_roster", complete).await;
+        let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let always_on = store
+            .set_sandbox_always_on(current.id.clone(), current.revision, true)
+            .await
+            .unwrap();
+        let id = always_on.id.clone();
+        // Keep-alive refuses ordinary inactivity, so only the stop branch remains.
+        let mut inactivity = pause(&id);
+        inactivity.auto_pause_enabled = true;
+        assert_eq!(
+            store.schedule_inactivity_pause(inactivity).await.unwrap(),
+            SandboxMaintenanceOutcome::NotEligible
+        );
+        let before = majority_rows(&store).await;
+        let result = store.schedule_inactivity_pause(platform_stop(&id)).await;
+        let rows = majority_rows(&store).await;
+        let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let after = reopened.get_sandbox(&id).await.unwrap().unwrap();
+        let events = reopened.sandbox_events(&id, 0, 100).await.unwrap();
+        if complete {
+            assert_eq!(result, Ok(SandboxMaintenanceOutcome::Scheduled));
+            assert_eq!(after.status, SandboxStatus::Pausing);
+            assert_eq!(
+                after.lifecycle.paused_notice.as_deref(),
+                Some(PLATFORM_SPEND_PAUSE_NOTICE)
+            );
+            assert_eq!(
+                after.profile, always_on.profile,
+                "the preference is unchanged"
+            );
+            assert_eq!(after.profile.always_on, Some(true));
+            let lease = after.in_flight_operation().unwrap();
+            assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+            assert_eq!(lease.phase, OpExecPhase::Executing);
+            assert!(lease.op_fence > 0);
+            assert_eq!(events.len(), 1);
+            assert_eq!(
+                events[0].kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Active,
+                    to: SandboxStatus::Pausing,
+                }
+            );
+            assert_eq!(events[0].appended_at, LATER);
+            sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &agents, lease).await;
+        } else {
+            // The roster refusal rolls back the whole Pause publication.
+            assert_eq!(result, Err(SandboxStoreError::Conflict));
+            assert_eq!(rows, before);
+            assert_eq!(after, always_on);
+            assert_eq!(after.status, SandboxStatus::Active);
+            assert!(after.in_flight_operation().is_none());
+            assert!(events.is_empty());
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }

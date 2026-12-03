@@ -21,7 +21,7 @@ impl FencedNativeFixture {
         )
     }
 
-    pub(in crate::sandbox::worker_tests::native_suspension_tests) fn worker_for_routing(
+    pub(in crate::sandbox::worker_tests) fn worker_for_routing(
         &self,
         image: &str,
         holder: &str,

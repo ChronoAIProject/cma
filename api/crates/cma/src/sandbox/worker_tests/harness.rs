@@ -251,10 +251,20 @@ pub(in crate::sandbox) mod fenced_mongo {
 
     impl Fixture {
         pub(in crate::sandbox) async fn open(uri: &str, timing: LeaseTiming) -> Self {
+            Self::open_observed(uri, timing, None).await
+        }
+
+        /// Open on a client whose commands `events` observes.
+        pub(in crate::sandbox) async fn open_observed(
+            uri: &str,
+            timing: LeaseTiming,
+            events: Option<mongodb::event::EventHandler<mongodb::event::command::CommandEvent>>,
+        ) -> Self {
             let uri = std::env::var(uri).expect("disposable replica set is required");
             let name = format!("cma_b1_{}", uuid::Uuid::new_v4().simple());
             let mut options = ClientOptions::parse(&uri).await.unwrap();
             options.app_name = Some(name.clone());
+            options.command_event_handler = events;
             let client = Client::with_options(options).unwrap();
             let store = MongoSandboxStore::open(&client, &name).await.unwrap();
             let now_ms = store

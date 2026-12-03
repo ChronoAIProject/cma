@@ -4,11 +4,14 @@ use layer3_adapter::RuntimeProvisionRequest;
 use std::future::Future;
 use std::sync::Mutex;
 
+mod phase_c_log;
+mod phase_c_probe;
 mod profile_roster;
+mod public_pause;
 pub(in crate::sandbox::worker_tests) mod ready_slot;
 mod retained;
 mod roster_entry_points;
-mod roster_fail_closed;
+mod roster_fixtures;
 mod settled_lease;
 
 pub(super) enum ColdAllocationInterruption {

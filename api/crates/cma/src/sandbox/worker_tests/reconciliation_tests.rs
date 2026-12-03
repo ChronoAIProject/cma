@@ -265,6 +265,15 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn continuous_reconciliation_respects_pinned_roster_for_inactivity_pause() {
+    // Independent fixtures: the missing slot first, then the complete roster.
+    for complete in [false, true] {
+        pinned_inactivity::exercise_pinned_roster_inactivity(complete).await;
+    }
+}
+
+#[tokio::test]
 async fn startup_reclaims_only_provider_rows_without_a_durable_sandbox() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
@@ -437,6 +446,7 @@ async fn equal_generation_remains_protected_before_initial_binding_publication()
 
 mod fenced;
 mod inventory;
+mod pinned_inactivity;
 pub(super) use inventory::InventoryProbe;
 
 mod startup;

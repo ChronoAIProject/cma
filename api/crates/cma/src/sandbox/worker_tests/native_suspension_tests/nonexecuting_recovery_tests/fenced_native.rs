@@ -46,7 +46,16 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn new_with_commands(commands: Vec<String>) -> Self {
-        let mongo = MongoFixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+        Self::new_observed(commands, None).await
+    }
+
+    /// A fixture whose own client's commands `events` observes.
+    pub(in crate::sandbox::worker_tests) async fn new_observed(
+        commands: Vec<String>,
+        events: Option<mongodb::event::EventHandler<mongodb::event::command::CommandEvent>>,
+    ) -> Self {
+        let uri = "CHRONO_TEST_MONGODB_URI";
+        let mongo = MongoFixture::open_observed(uri, LeaseTiming::ActiveBudget, events).await;
         mongo
             .rows
             .delete_one(doc! {"_id": mongo.ctx.resource_id()})
