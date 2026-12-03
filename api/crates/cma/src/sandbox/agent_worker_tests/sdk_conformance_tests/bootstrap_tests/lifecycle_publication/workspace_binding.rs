@@ -1,9 +1,12 @@
 use super::*;
 
 async fn pending_initial_credential() -> (Fixture, Agent) {
+    pending_initial_credential_in(Fixture::new().await).await
+}
+
+async fn pending_initial_credential_in(mut fixture: Fixture) -> (Fixture, Agent) {
     use layer2_core::sandbox::store::WorkAuthorityProtocol;
 
-    let mut fixture = Fixture::new().await;
     let protocol = Some(WorkAuthorityProtocol::RenewedV1);
     fixture.bootstrap.ready_parent.work.authority_protocol = protocol;
     fixture.bootstrap.ready_workspace.work.authority_protocol = protocol;
@@ -55,64 +58,7 @@ async fn pending_initial_credential() -> (Fixture, Agent) {
     (fixture, waiting)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
-async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() {
-    let (fixture, waiting) = pending_initial_credential().await;
-    let h = &fixture.bootstrap.harness;
-    let (claimed, now) = fixture.claim(&waiting.id).await;
-    let requests_before = h.backend.requests().await.len();
-    *fixture.trace.deliver_initial_credential.lock().unwrap() = Some(waiting.sandbox_id.clone());
-    h.worker
-        .execute_claimed_for_test(claimed.clone(), now)
-        .await
-        .unwrap();
-    let parent = h
-        .store
-        .get_sandbox(&waiting.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(parent.credential.delivered);
-    assert_eq!(parent.status, SandboxStatus::Provisioning);
-    assert!(parent.credential.current.is_some());
-    assert!(parent.credential.pending.is_none());
-    assert_eq!(
-        h.store
-            .get_workspace(&waiting.workspace_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        WorkspaceStatus::Preparing
-    );
-    let deferred = h.stored(&waiting.id).await;
-    assert_eq!(deferred.status, AgentStatus::Starting);
-    assert_eq!(
-        deferred.operation_lease().map(|lease| lease.op_kind),
-        Some(MajorOpKind::StartAgent)
-    );
-    assert!(deferred.has_no_runtime_effects());
-    assert!(deferred.work.lease.is_none());
-    assert_eq!(
-        deferred.conversation.first_message,
-        waiting.conversation.first_message
-    );
-    assert_eq!(h.backend.requests().await.len(), requests_before);
-
-    fixture.bootstrap.ready().await;
-    let (next, now) = fixture.claim(&waiting.id).await;
-    assert!(next.work.next_fence > claimed.work.next_fence);
-    h.worker.execute_claimed_for_test(next, now).await.unwrap();
-    let ready = h
-        .store
-        .get_workspace(&waiting.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_bound(&fixture, &claimed, &ready, requests_before).await;
-    fixture.cleanup().await;
-}
+include!("workspace_wait_credential.rs");
 
 #[path = "workspace_wait_expiry.rs"]
 mod workspace_wait_expiry;

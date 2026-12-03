@@ -1,0 +1,166 @@
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
+async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() {
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    use layer2_core::agent_ownership::AgentPlacementTarget;
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+
+    let fixture = Fixture::with_options(false, true).await;
+    crate::store::agent_log_segments::startup_failure::tests::configure_funding(
+        &fixture.admin.database(&fixture.database),
+        &fixture.bootstrap.harness.workspace.owner,
+    )
+    .await;
+    let (fixture, waiting) = pending_initial_credential_in(fixture).await;
+    let h = &fixture.bootstrap.harness;
+    h.backend.record_receiver_observations();
+    let authority = fixture
+        .coordinator
+        .as_ref()
+        .unwrap()
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: waiting.id.clone(),
+            sandbox_id: waiting.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = || async {
+        authority
+            .run(fixture.claim_startup(&waiting, None))
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error))
+    };
+    let admitted = h.stored(&waiting.id).await;
+    let requests_before = h.backend.requests().await.len();
+    let logs_before = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
+    assert!(claim().await.is_none());
+    *fixture.trace.deliver_initial_credential.lock().unwrap() = Some(waiting.sandbox_id.clone());
+    assert!(claim().await.is_none());
+    assert!(fixture
+        .trace
+        .deliver_initial_credential
+        .lock()
+        .unwrap()
+        .is_none());
+    let parent = h
+        .store
+        .get_sandbox(&waiting.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(parent.credential.delivered);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
+    assert!(parent.credential.current.is_some());
+    assert!(parent.credential.pending.is_none());
+    assert_eq!(
+        h.store
+            .get_workspace(&waiting.workspace_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Preparing
+    );
+    let deferred = h.stored(&waiting.id).await;
+    assert_eq!(deferred, admitted);
+    assert_eq!(deferred.status, AgentStatus::Starting);
+    assert_eq!(
+        deferred.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(deferred.has_no_runtime_effects());
+    assert!(deferred.work.lease.is_none());
+    assert_eq!(
+        deferred.conversation.first_message,
+        waiting.conversation.first_message
+    );
+    assert_eq!(h.backend.requests().await.len(), requests_before);
+    assert_eq!(
+        h.store.agent_log(&waiting.id, 0, 100).await.unwrap(),
+        logs_before
+    );
+
+    fixture.bootstrap.ready().await;
+    let original = claim().await.unwrap();
+    assert_eq!(original.lease.op_fence, admitted.operation_fence());
+    assert!(claim().await.is_none());
+    tokio::time::sleep(ActiveOpLease::LEASE_DURATION).await;
+    let next = claim().await.unwrap();
+    assert_eq!(next.lease.op_id, original.lease.op_id);
+    assert_eq!(next.lease.op_fence, original.lease.op_fence + 1);
+    assert_eq!(
+        next.lease.originating_fence(),
+        original.lease.originating_fence()
+    );
+    assert_eq!(
+        authority
+            .run(h.store.startup_custody(&original, None))
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
+    let before_open = h.stored(&waiting.id).await;
+    assert_eq!(before_open.status, AgentStatus::Starting);
+    assert_eq!(before_open.operation_lease(), Some(&next.lease));
+    assert!(before_open.has_no_runtime_effects());
+    assert!(before_open.work.lease.is_none());
+    assert!(before_open.work.original_open.is_none());
+    assert_eq!(
+        before_open.conversation.first_message,
+        waiting.conversation.first_message
+    );
+    let reserved_tree = h
+        .store
+        .get_worktree(&waiting.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reserved_tree.status, WorktreeStatus::Creating);
+    // Numbered Ready publication binds the verified Open base and advances the
+    // Worktree together. The claim captures the resolved Workspace base.
+    assert!(reserved_tree.base_commit.is_empty());
+    assert_eq!(reserved_tree, next.worktree);
+    assert_eq!(
+        next.workspace.resolved_commit,
+        fixture.bootstrap.ready_workspace.resolved_commit
+    );
+    assert_eq!(
+        h.store.agent_log(&waiting.id, 0, 100).await.unwrap(),
+        logs_before
+    );
+    assert_eq!(h.backend.requests().await.len(), requests_before);
+    assert!(h.backend.open_agent_complete_observations().is_empty());
+    let fence = next.lease.op_fence;
+    assert_eq!(
+        h.worker
+            .execute_numbered_startup_for_test(next, &authority)
+            .await
+            .unwrap(),
+        Outcome::Published
+    );
+    let started = h.stored(&waiting.id).await;
+    assert_eq!(started.status, AgentStatus::Ready);
+    assert_eq!(started.operation_fence(), fence);
+    assert_eq!(started.worktree_id, waiting.worktree_id);
+    let tree = h
+        .store
+        .get_worktree(&waiting.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Ready);
+    assert_eq!(
+        Some(&tree.base_commit),
+        fixture.bootstrap.ready_workspace.resolved_commit.as_ref()
+    );
+    let opens = h.backend.open_agent_complete_observations();
+    let [open] = opens.as_slice() else {
+        panic!("expected one receiver Open, observed {}", opens.len());
+    };
+    assert_eq!(open.request.authority_fence, fence);
+    assert_eq!(open.request.request.resources.base, tree.base_commit);
+    fixture.cleanup().await;
+}
