@@ -108,6 +108,9 @@ impl NativeImageUpdate {
                 | PhaseBError::RetryAfter(_)
                 | PhaseBError::RetryNativeHomeAt { .. },
             ) => Ok(None),
+            Err(PhaseBError::RetainedRuntimeUnverified) => {
+                Err(SandboxStoreError::RetainedRuntimeUnverified.into())
+            }
             Err(PhaseBError::Fatal) => Err(SandboxStoreError::Unavailable(
                 "retained image rollback requires exact provider finality".into(),
             )

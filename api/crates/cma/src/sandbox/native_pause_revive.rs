@@ -149,7 +149,12 @@ impl SandboxWorker {
         let inputs = store
             .read_retained_revive_inputs(ctx)
             .await
-            .map_err(|_| retry())?
+            .map_err(|error| match error {
+                SandboxStoreError::RetainedRuntimeUnverified => {
+                    PhaseBError::RetainedRuntimeUnverified
+                }
+                _ => retry(),
+            })?
             .ok_or(PhaseBError::CustodyLost)?;
         let sandbox = &inputs.sandbox;
         if super::unpublished_recovery::retained_revive_has_restore_pin(sandbox, ctx) {

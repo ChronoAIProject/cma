@@ -405,7 +405,7 @@ pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unk
                 .await;
             assert!(matches!(
                 refused,
-                Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1)
+                Err(PhaseBError::RetainedRuntimeUnverified)
             ));
             assert_eq!(rows.find_one(key).await.unwrap(), Some(row));
             assert_eq!(fixture.backend().calls.snapshot(), before_calls);

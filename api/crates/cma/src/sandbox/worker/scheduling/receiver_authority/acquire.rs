@@ -124,6 +124,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     | PhaseBError::RetryAfter(_)
                     | PhaseBError::RetryNativeHomeAt { .. },
                 ) => return Ok(None),
+                Err(PhaseBError::RetainedRuntimeUnverified) => {
+                    return Err(SandboxStoreError::RetainedRuntimeUnverified);
+                }
                 Err(PhaseBError::Fatal) => {
                     return Err(SandboxStoreError::Unavailable(
                         "retained provider evidence could not be qualified".into(),
