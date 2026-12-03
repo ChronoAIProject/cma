@@ -124,16 +124,20 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 #[cfg(target_os = "linux")]
 pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
     let supervisor = std::process::id() as i32;
-    verify_fallback_absence(&process_table()?, supervisor, siblings)?;
+    let relay = crate::writer_control_relay::is_nonwriting_relay;
+    verify_fallback_absence(&process_table()?, supervisor, siblings, relay)?;
     tokio::time::sleep(POLL).await;
-    verify_fallback_absence(&process_table()?, supervisor, siblings)
+    verify_fallback_absence(&process_table()?, supervisor, siblings, relay)
 }
 
-#[cfg(target_os = "linux")]
+/// `is_relay` decides whether a live process is the fixed non-writing control
+/// relay. Production passes `writer_control_relay::is_nonwriting_relay`.
+#[cfg(any(target_os = "linux", test))]
 fn verify_fallback_absence(
     table: &BTreeMap<i32, ProcessRecord>,
     supervisor: i32,
     siblings: &[(i32, u64)],
+    mut is_relay: impl FnMut(i32) -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut ancestors = BTreeSet::new();
     let mut next = supervisor;
@@ -182,12 +186,21 @@ fn verify_fallback_absence(
             break;
         }
     }
-    if table.iter().any(|(pid, record)| {
-        !matches!(record.state, 'Z' | 'X')
-            && !ancestors.contains(pid)
-            && !sibling_processes.contains(pid)
-    }) {
-        return Err("unattributed live processes prevent process-zero proof by session".into());
+    for (pid, record) in table {
+        if matches!(record.state, 'Z' | 'X')
+            || ancestors.contains(pid)
+            || sibling_processes.contains(pid)
+        {
+            continue;
+        }
+        // A Kubernetes exec control relay enters this PID namespace from
+        // outside, so it has no parent here. Only that exact relay is exempt.
+        // Anything it spawned, any other parentless process and any relay
+        // started inside the namespace still prevent the proof, and so does
+        // a failure to inspect the process.
+        if record.parent != 0 || !is_relay(*pid)? {
+            return Err("unattributed live processes prevent process-zero proof by session".into());
+        }
     }
     Ok(())
 }

@@ -267,6 +267,7 @@ impl SlotProcessGroup {
                         &process_table()?,
                         std::process::id() as i32,
                         siblings,
+                        crate::writer_control_relay::is_nonwriting_relay,
                     )?;
                 }
                 if quiet {

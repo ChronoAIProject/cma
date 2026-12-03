@@ -64,7 +64,6 @@ fn stat(
     )
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
     let record = |pid, parent, session, start| {
@@ -79,33 +78,117 @@ fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
     let sibling_child = record(6, 5, 5, 101);
     let mut live = BTreeMap::from([(1, supervisor), (5, sibling), (6, sibling_child)]);
     let siblings = [(5, 100)];
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
 
     // Another slot's detached descendant is attributable while its ancestry
     // reaches a verified sibling. A recycled parent cannot establish custody.
     live.insert(7, record(7, 6, 7, 102));
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
     live.insert(6, record(6, 5, 5, 103));
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
     live.remove(&7);
 
     // An unconfirmed leader never supplies authority over the process now
     // occupying its PID. Only an independently captured sibling can explain it.
-    assert!(verify_fallback_absence(&live, 1, &[]).is_err());
-    assert!(verify_fallback_absence(&live, 1, &[(5, 99)]).is_err());
-    assert!(verify_fallback_absence(&live, 1, &[(5, 100)]).is_ok());
+    assert!(verify_fallback_absence(&live, 1, &[], never_relay).is_err());
+    assert!(verify_fallback_absence(&live, 1, &[(5, 99)], never_relay).is_err());
+    assert!(verify_fallback_absence(&live, 1, &[(5, 100)], never_relay).is_ok());
 
     // A detached child is still live after its original session leader exits.
     live.insert(8, record(8, 1, 8, 104));
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
     live.remove(&8);
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
 
     // A later scan may expose the child only after it loses its original parent.
     live.insert(8, record(8, 1, 8, 104));
-    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
     live.remove(&8);
-    assert!(verify_fallback_absence(&live, 1, &[(5, 99)]).is_err());
+    assert!(verify_fallback_absence(&live, 1, &[(5, 99)], never_relay).is_err());
+}
+
+fn never_relay(_pid: i32) -> Result<bool, String> {
+    Ok(false)
+}
+
+fn live_record(pid: i32, parent: i32, session: i32, start: u64) -> ProcessRecord {
+    parse_stat(
+        pid,
+        &stat(pid, "process", 'S', parent, session, session, start),
+    )
+    .unwrap()
+}
+
+const RELAY: i32 = 30;
+
+/// The supervisor, a verified sibling slot and a Kubernetes exec control
+/// relay. The relay enters the namespace from outside, so it has no parent
+/// here, and it leads its own session.
+fn with_exec_relay() -> (BTreeMap<i32, ProcessRecord>, [(i32, u64); 1]) {
+    let table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (5, live_record(5, 1, 5, 100)),
+        (RELAY, live_record(RELAY, 0, RELAY, 200)),
+    ]);
+    (table, [(5, 100)])
+}
+
+#[test]
+fn session_fallback_exempts_a_parentless_nonwriting_relay() {
+    let (live, siblings) = with_exec_relay();
+    let mut inspected = Vec::new();
+    let relay = |pid: i32| -> Result<bool, String> {
+        inspected.push(pid);
+        Ok(pid == RELAY)
+    };
+    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+    // Attributed processes are never inspected.
+    assert_eq!(inspected, [RELAY]);
+    // The same process is a writer unless it is proved to be the relay.
+    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
+}
+
+#[test]
+fn session_fallback_refuses_other_parentless_processes() {
+    let (mut live, siblings) = with_exec_relay();
+    let relay = |pid: i32| -> Result<bool, String> { Ok(pid == RELAY) };
+    live.insert(31, live_record(31, 0, 31, 201));
+    assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
+    live.remove(&31);
+    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+}
+
+#[test]
+fn session_fallback_refuses_processes_a_relay_spawned_or_shaped() {
+    let (mut live, siblings) = with_exec_relay();
+    // Rejected on ancestry alone, even if a process carries the relay's
+    // exact command line and interpreter.
+    let predicates: [fn(i32) -> Result<bool, String>; 2] = [|pid| Ok(pid == RELAY), |_| Ok(true)];
+    for relay in predicates {
+        live.insert(31, live_record(31, RELAY, RELAY, 201));
+        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
+        live.remove(&31);
+        // A relay started inside the namespace is not the exec transport.
+        live.insert(32, live_record(32, 1, 32, 202));
+        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
+        live.remove(&32);
+        assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+    }
+}
+
+#[test]
+fn session_fallback_fails_closed_when_relay_inspection_fails() {
+    let (mut live, siblings) = with_exec_relay();
+    let failed = |_pid: i32| -> Result<bool, String> {
+        Err("inspect potential control relay: Permission denied".into())
+    };
+    assert_eq!(
+        verify_fallback_absence(&live, 1, &siblings, failed),
+        Err("inspect potential control relay: Permission denied".to_string())
+    );
+    // An exited relay needs no inspection.
+    live.get_mut(&RELAY).unwrap().state = 'Z';
+    assert_eq!(verify_fallback_absence(&live, 1, &siblings, failed), Ok(()));
 }
 
 #[test]
