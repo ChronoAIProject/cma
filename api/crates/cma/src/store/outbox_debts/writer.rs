@@ -1,5 +1,7 @@
 use super::*;
 
+mod pending_auth;
+
 impl From<GuardedWriteError> for WriterError {
     fn from(error: GuardedWriteError) -> Self {
         match error {
@@ -397,34 +399,7 @@ impl DebtWriter for OutboxDebtStore {
         let row = self.aggregate(tx, origin).await?;
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
-            match (&origin.resource, intent) {
-                (
-                    DebtResource::Sandbox(_),
-                    PendingIntent::HomeStorageRelease(_) | PendingIntent::HomeReservationRelease(_),
-                ) if row.get_str("status").ok() == Some("failed") => {
-                    require_lease(&row, &["failed"], CREATE_KINDS, "fencing_rollback")?;
-                }
-                (DebtResource::Sandbox(_), _) => {
-                    require_lease(&row, &["retiring"], RETIRE_KIND, "executing")?;
-                }
-                (DebtResource::Workspace(_), PendingIntent::ChannelUnbind(_)) => {
-                    require_lease(
-                        &row,
-                        &["removing", "removed"],
-                        &["remove_workspace"],
-                        "executing",
-                    )?;
-                }
-                (DebtResource::Agent(_), PendingIntent::ChannelUnbind(_)) => {
-                    require_lease(
-                        &row,
-                        &["deleting", "deleted"],
-                        &["delete_agent"],
-                        "executing",
-                    )?;
-                }
-                _ => return Err(WriterError::Invalid("debt kind for origin resource")),
-            }
+            pending_auth::authorize_pending(&row, &origin.resource, intent)?;
             outcomes.push(self.put_pending(tx, origin, intent, None, now_ms).await?);
         }
         Ok(outcomes)

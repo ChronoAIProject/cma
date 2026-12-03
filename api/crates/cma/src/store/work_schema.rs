@@ -10,6 +10,7 @@ use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 mod checkpoint_capture;
+mod legacy_work_step;
 
 pub(super) mod floor;
 
@@ -233,6 +234,7 @@ pub(super) fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String
     }
     let mut record = record.clone();
     checkpoint_capture::normalize_checkpoint_capture(&mut record)?;
+    legacy_work_step::strip_historical_sandbox_work_step(&mut record)?;
     mongodb::bson::deserialize_from_document(record).map_err(|error| error.to_string())
 }
 

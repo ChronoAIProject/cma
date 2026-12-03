@@ -6,11 +6,15 @@ async fn promotion_preserves_a_possibly_dispatched_legacy_mint() {
     let mut fixture = Fixture::new_mode("mint_legacy_promotion", false).await;
     assert!(fixture.claim.work.authority_protocol.is_none());
     let enabled = peer(&fixture.name).await.with_renewable_work(true);
+    // The typed row no longer stores this historical mint discriminator.
     Kind::Sandbox
         .set(
             &enabled,
-            doc! {"work_lease_expires_at":at(-1),
-            "record.work.lease.expires_at":at(-1)},
+            doc! {
+                "work_lease_expires_at": at(-1),
+                "record.work.lease.expires_at": at(-1),
+                "record.work.step": {"kind": "mint_initial_credential"},
+            },
         )
         .await;
     fixture.claim = enabled
