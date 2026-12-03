@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 
 CATALOG = Path("config/switch-registry")
 SHARD = re.compile(r"[a-z][a-z0-9-]{0,63}\.json")
@@ -52,7 +52,8 @@ def read_json(file):
 
 def validate_schema(schema, keyword, instance):
     validator = Draft202012Validator(
-        {"$defs": schema["$defs"], "$ref": f"#/$defs/{keyword}"}
+        {"$defs": schema["$defs"], "$ref": f"#/$defs/{keyword}"},
+        format_checker=FormatChecker(formats=["date"]),
     )
     errors = sorted(
         validator.iter_errors(instance), key=lambda error: tuple(map(str, error.path))
