@@ -292,8 +292,8 @@ class GovernanceTests:
                 )
 
     def test_legacy_dependency_pattern_cannot_expand_or_change_fallback(self):
-        key = "CMAEG_ROUTED_ADMISSION_ENABLED"
-        dependency = self.entry("CMAEG_ROUTED_RECOVERY_ENABLED")
+        key = "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED"
+        dependency = self.entry("CMAEG_NATIVE_DISCORD_ENABLED")
         entry = self.entry(
             key, dependencies=[dependency["key"]],
             default={
@@ -343,8 +343,8 @@ class GovernanceTests:
         self.check_rows([entry], 1, "switch category cannot be removed", base=base)
 
     def test_history_prevents_restoring_a_removed_dependency_default(self):
-        entry = self.entry("CMAEG_ROUTED_ADMISSION_ENABLED")
-        dependency = self.entry("CMAEG_ROUTED_RECOVERY_ENABLED")
+        entry = self.entry("CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED")
+        dependency = self.entry("CMAEG_NATIVE_DISCORD_ENABLED")
         self.check_rows([entry, dependency])
         base = self.commit_catalog()
         entry.update(
