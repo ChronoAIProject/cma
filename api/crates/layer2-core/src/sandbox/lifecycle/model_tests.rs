@@ -208,6 +208,21 @@ fn incumbent_renewal_keeps_the_original_fence_and_budget() {
     assert_eq!(renewed, expected);
     assert!(operation.renew(19_000).is_none());
     assert!(operation.renew(25_000).is_none());
+
+    assert!(operation.renews(&operation));
+    assert!(renewed.renews(&operation));
+    assert!(
+        !operation.renews(&renewed),
+        "an expiry never moves backward"
+    );
+    let moved = operation.take_over("member-b".into(), 26_000).unwrap();
+    assert!(!moved.renews(&operation), "takeover advances the fence");
+    let mut other = renewed.clone();
+    other.phase = OpExecPhase::Executing;
+    assert!(!other.renews(&operation));
+    other = renewed.clone();
+    other.deadline_at_ms += 1;
+    assert!(!other.renews(&operation));
 }
 
 #[test]

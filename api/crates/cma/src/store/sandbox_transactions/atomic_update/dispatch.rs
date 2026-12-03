@@ -11,7 +11,7 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
 use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, Worktree, WorktreeStatus};
 use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
@@ -32,6 +32,8 @@ pub(crate) struct ImageUpdateBatchDispatch {
 }
 
 pub(crate) struct ImageUpdateParticipants {
+    /// The majority-read custody, including any renewal since admission.
+    pub(crate) lease: ActiveOpLease,
     pub(crate) slots: Vec<(Agent, Worktree)>,
     pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
 }
@@ -226,6 +228,11 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let lease = sandbox
+            .operation_lease()
+            .filter(|lease| lease.renews(&ctx.lease))
+            .cloned()
+            .ok_or_else(conflict)?;
         let field = match ctx.lease.phase {
             OpExecPhase::Executing => TARGET_DISPATCH,
             OpExecPhase::FencingRollback => ANCHOR_DISPATCH,
@@ -282,7 +289,11 @@ impl MongoSandboxStore {
             }
             slots.push((agent, worktree));
         }
-        Ok(Some(ImageUpdateParticipants { slots, tombstones }))
+        Ok(Some(ImageUpdateParticipants {
+            lease,
+            slots,
+            tombstones,
+        }))
     }
 
     /// Pin the exact receiver and reopen payload. Retry the same batch across

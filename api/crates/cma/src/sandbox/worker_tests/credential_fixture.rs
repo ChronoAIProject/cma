@@ -18,7 +18,11 @@ pub(crate) struct MemoryCredentials {
     pub(super) forget_failures: AtomicUsize,
     pub(super) expiry_seconds: AtomicU64,
     pub(super) actions: ActionLog,
+    restore_hook: Mutex<Option<RestoreHook>>,
 }
+
+/// Work that a fixture performs while restore authority is being checked.
+pub(crate) type RestoreHook = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 impl MemoryCredentials {
     pub(crate) fn new(actions: ActionLog) -> Arc<Self> {
@@ -38,6 +42,7 @@ impl MemoryCredentials {
             forget_failures: AtomicUsize::new(0),
             expiry_seconds: AtomicU64::new(30 * 24 * 60 * 60),
             actions,
+            restore_hook: Mutex::new(None),
         })
     }
 
@@ -63,6 +68,14 @@ impl MemoryCredentials {
             );
     }
 
+    /// Run `hook` inside the next lifecycle restore check.
+    pub(crate) fn during_next_restore(&self, hook: RestoreHook) {
+        *self
+            .restore_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
     pub(super) fn expire_after(&self, duration: Duration) {
         self.expiry_seconds
             .store(duration.as_secs(), Ordering::SeqCst);
@@ -74,6 +87,18 @@ impl SandboxCredentialController for MemoryCredentials {
     fn uses_retirement_reauthorization(&self, sandbox: &Sandbox) -> bool {
         self.require_retirement_authority.load(Ordering::SeqCst)
             && sandbox.allows_retirement_credential_recovery()
+    }
+
+    async fn require_lifecycle_restore(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
+        let hook = self
+            .restore_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(hook) = hook {
+            hook.await;
+        }
+        Ok(())
     }
 
     async fn issue(

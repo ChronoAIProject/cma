@@ -3,7 +3,7 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
 use mongodb::bson::{self, doc, Document};
@@ -173,6 +173,24 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         Ok(Some((sandbox, row)))
+    }
+
+    /// Majority read of the current Revive custody after slow effects. The
+    /// row keeps every admitted pin and the deadline, and renewal may have
+    /// extended the lease that `ctx` carries.
+    pub(crate) async fn read_retained_revive_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        Ok(self
+            .read_retained_provider_row(
+                ctx,
+                MajorOpKind::ReviveSandbox,
+                SandboxStatus::Reviving,
+                doc! {},
+            )
+            .await?
+            .and_then(|(sandbox, _)| sandbox.in_flight_operation().cloned()))
     }
 
     /// Build the batch from one fenced snapshot. A dispatched batch reuses

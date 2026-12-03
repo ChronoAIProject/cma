@@ -154,12 +154,6 @@ impl NativeImageUpdate {
             .as_ref()
             .filter(|_| sandbox.credential.pending.is_none())
             .ok_or(PhaseBError::Fatal)?;
-        let now_ms = self
-            .store
-            .sandbox_phases("rotating")
-            .server_time_ms()
-            .await
-            .map_err(store_error)?;
         let deadline_at_ms = match attempt {
             ReopenAttempt::UpdateTarget => ctx.lease.deadline_at_ms,
             ReopenAttempt::UpdateRollback { deadline_at_ms } => deadline_at_ms,
@@ -199,6 +193,20 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
+        // `ctx` keeps the expiry admitted before the boot, which a slow boot
+        // can outlast while renewal keeps custody live. Authorize the batch
+        // with the majority-read custody and a clock sampled after it. Only a
+        // lease that really expired loses custody.
+        let now_ms = self
+            .store
+            .sandbox_phases("rotating")
+            .server_time_ms()
+            .await
+            .map_err(store_error)?;
+        let lease = inputs.lease;
+        if now_ms >= lease.lease_until_ms {
+            return Err(PhaseBError::CustodyLost);
+        }
         let key = ctx
             .keys()
             .supervisor_operation_key("update.reopen_launch_plan");
@@ -239,8 +247,8 @@ impl NativeImageUpdate {
         };
         let batch = RetainedReopenBatch::new(
             ReopenAuthority {
-                lease: &ctx.lease,
-                originating_fence: ctx.lease.originating_fence(),
+                lease: &lease,
+                originating_fence: lease.originating_fence(),
                 owner_epoch: ctx.owner_epoch,
                 runtime: receiver.clone(),
                 attempt,

@@ -141,6 +141,19 @@ impl ActiveOpLease {
         })
     }
 
+    /// Whether this is `earlier` after zero or more renewals. Renewal moves
+    /// only the expiry, and only forward. A holder of an earlier copy uses
+    /// this instead of full equality, because background renewal extends
+    /// custody while its effects run.
+    pub fn renews(&self, earlier: &Self) -> bool {
+        self.lease_until_ms >= earlier.lease_until_ms
+            && *self
+                == Self {
+                    lease_until_ms: self.lease_until_ms,
+                    ..earlier.clone()
+                }
+    }
+
     /// The fence recorded when the operation originally acquired custody.
     pub fn originating_fence(&self) -> u64 {
         self.admitted_fence.unwrap_or(self.op_fence)

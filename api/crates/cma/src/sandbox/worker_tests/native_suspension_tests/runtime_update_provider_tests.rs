@@ -17,6 +17,9 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
+/// Work that a fixture performs while a boot is in progress.
+pub(super) type BootHook = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RetainedTopology {
     pub(super) home_identity: String,
@@ -41,6 +44,7 @@ pub(super) struct UpdateRuntime {
     pub(super) hold_target_absence: AtomicBool,
     pub(super) lose_park: AtomicBool,
     cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
+    boot_hook: Mutex<Option<BootHook>>,
 }
 
 struct RuntimeState {
@@ -101,6 +105,7 @@ impl UpdateRuntime {
             hold_target_absence: AtomicBool::new(false),
             lose_park: AtomicBool::new(false),
             cursor_change: Mutex::new(None),
+            boot_hook: Mutex::new(None),
         }
     }
 
@@ -133,6 +138,18 @@ impl UpdateRuntime {
 
     pub(super) fn lose_next_upgrade_reply(&self) {
         self.lose_upgrade.store(true, Ordering::SeqCst);
+    }
+
+    /// Run `hook` inside the next Resume or target launch, before it applies.
+    pub(super) fn during_next_boot(&self, hook: BootHook) {
+        *self.boot_hook.lock().unwrap() = Some(hook);
+    }
+
+    async fn boot(&self) {
+        let hook = self.boot_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook.await;
+        }
     }
 
     pub(super) fn hold_resume_permit(&self, operation_id: String) {
@@ -246,6 +263,7 @@ impl SandboxAdapter for UpdateRuntime {
         successor: &RuntimeProvisionRequest,
         permit: &RuntimeTransitionPermit,
     ) -> Result<RuntimeHandle> {
+        self.boot().await;
         self.verify_home(request);
         assert_eq!(permit.runtime, self.handle);
         assert_eq!(permit.action, RuntimeTransitionAction::Resume);
@@ -411,6 +429,7 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
         successor: &RuntimeProvisionRequest,
         admission: &RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<RuntimeHandle> {
+        self.boot().await;
         self.verify_home(request);
         assert_eq!(successor.spec.home_volume, request.spec.home_volume);
         assert_eq!(successor.generation, admission.successor_generation);

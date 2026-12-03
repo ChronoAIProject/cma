@@ -267,10 +267,29 @@ impl SandboxWorker {
                 },
             ));
         }
+        // Restore provenance, credential issuance and the boot can outlast
+        // the expiry read with the inputs while renewal keeps custody live.
+        // Authorize the batch with the same custody read after them and a
+        // clock sampled after that. Only a lease that really expired loses
+        // custody.
+        let lease = store
+            .read_retained_revive_lease(ctx)
+            .await
+            .map_err(|_| retry())?
+            .filter(|lease| lease.renews(&inputs.lease))
+            .ok_or(PhaseBError::CustodyLost)?;
+        let now_ms = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .map_err(|_| retry())?;
+        if now_ms >= lease.lease_until_ms {
+            return Err(PhaseBError::CustodyLost);
+        }
         let batch = RetainedReopenBatch::new(
             ReopenAuthority {
-                lease: &inputs.lease,
-                originating_fence: ctx.lease.originating_fence(),
+                lease: &lease,
+                originating_fence: lease.originating_fence(),
                 owner_epoch: ctx.owner_epoch,
                 runtime: RuntimeIdentity {
                     sandbox_id: observed.sandbox_id.clone(),

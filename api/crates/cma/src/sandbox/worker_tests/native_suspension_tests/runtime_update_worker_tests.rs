@@ -46,6 +46,8 @@ mod rollback;
 pub(super) use rollback::run_expired_anchor;
 #[path = "runtime_update_followup_tests.rs"]
 mod followup;
+#[path = "runtime_update_live_lease_tests.rs"]
+mod live_lease;
 pub(super) use followup::run_paused_followup;
 
 struct UpdateEffects(NativeImageUpdate);
