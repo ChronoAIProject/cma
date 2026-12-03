@@ -42,6 +42,54 @@ async fn bound_with_image(
     bound_config(explicit_policy, mode, image, false, false).await
 }
 
+/// A claimed member and its adopted home before any runtime admission PATCH.
+struct Unadmitted {
+    fixture: Fixture,
+    transport: Arc<Transport>,
+    request: ProviderSandboxRequest,
+    claim: NativePoolClaim,
+    home: HomeVolumeAttachment,
+}
+
+async fn unadmitted(mode: HomeVolumeMode) -> Unadmitted {
+    unadmitted_config(false, mode, None, false).await
+}
+
+/// Require a member without runtime admission, then start a fresh call log.
+fn start_unadmitted(fixture: &Fixture) {
+    let mut state = fixture.state.lock().unwrap();
+    let admitted = state.rows[MEMBER]["metadata"]["annotations"]
+        .get(crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION)
+        .is_some();
+    assert!(!admitted, "member already carries runtime admission");
+    state.calls.clear();
+}
+
+/// The first member PATCH that stamps runtime admission. No member PATCH carries the key.
+fn first_admission_patch(fixture: &Fixture) -> serde_json::Value {
+    let member_patch = format!("PATCH {MEMBER}");
+    let state = fixture.state.lock().unwrap();
+    let patches: Vec<_> = state
+        .calls
+        .iter()
+        .filter(|(call, _)| *call == member_patch)
+        .map(|(_, body)| &body["metadata"]["annotations"])
+        .collect();
+    let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
+    assert!(patches
+        .iter()
+        .all(|annotations| annotations.get(key).is_none()));
+    patches
+        .into_iter()
+        .find(|annotations| {
+            annotations
+                .get(crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION)
+                .is_some()
+        })
+        .expect("runtime admission PATCH")
+        .clone()
+}
+
 async fn bound_config(
     explicit_policy: bool,
     mode: HomeVolumeMode,
@@ -49,6 +97,38 @@ async fn bound_config(
     startup_breaker: bool,
     with_home: bool,
 ) -> Bound {
+    let Unadmitted {
+        fixture,
+        transport,
+        request,
+        claim,
+        home,
+    } = unadmitted_config(explicit_policy, mode, image, startup_breaker).await;
+    let backend = AgentSandboxBackend::new(client(&fixture, false), transport.clone());
+    let runtime = if with_home {
+        backend
+            .provision_with_home(request.clone(), &home)
+            .await
+            .unwrap()
+    } else {
+        backend.provision(request.clone()).await.unwrap()
+    };
+    Bound {
+        fixture,
+        backend,
+        transport,
+        request,
+        runtime,
+        claim,
+    }
+}
+
+async fn unadmitted_config(
+    explicit_policy: bool,
+    mode: HomeVolumeMode,
+    image: Option<&str>,
+    startup_breaker: bool,
+) -> Unadmitted {
     let mut fixture = Fixture::new().await;
     fixture.client.config.runtime_startup_breaker_enabled = startup_breaker;
     if explicit_policy {
@@ -83,23 +163,14 @@ async fn bound_config(
     let transport = Arc::new(Transport {
         state: fixture.state.clone(),
         binds: Mutex::new(vec![]),
+        native_digests: Mutex::new(vec![]),
     });
-    let backend = AgentSandboxBackend::new(client(&fixture, false), transport.clone());
-    let runtime = if with_home {
-        backend
-            .provision_with_home(request.clone(), &home)
-            .await
-            .unwrap()
-    } else {
-        backend.provision(request.clone()).await.unwrap()
-    };
-    Bound {
+    Unadmitted {
         fixture,
-        backend,
         transport,
         request,
-        runtime,
         claim,
+        home,
     }
 }
 

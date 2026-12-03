@@ -114,6 +114,9 @@ impl AgentSandboxPools {
         name: &str,
         proof: Option<&RuntimeUpgradeProof>,
     ) -> Result<DynamicObject> {
+        // Members never carry the direct-POST allocation key in annotations or digests.
+        let normalized = crate::agent_sandbox::pool_runtime::native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         let image = match proof {
             Some(proof) => {
                 proof.validate_request(request)?;

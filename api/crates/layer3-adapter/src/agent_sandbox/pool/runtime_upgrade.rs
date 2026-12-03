@@ -225,6 +225,8 @@ impl super::AgentSandboxPools {
         name: &str,
         member: &DynamicObject,
     ) -> Result<DynamicObject> {
+        let normalized = crate::agent_sandbox::pool_runtime::native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         let identity = crate::hosted::provider_request_identity(request)?;
         if identity.runtime_contract == crate::RUNTIME_CONTRACT_VERSION {
             return self.runtime_desired_for_member(origin, home, request, name, member);

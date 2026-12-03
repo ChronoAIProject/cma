@@ -315,3 +315,107 @@ async fn persisted_home_provision_checks_live_policy_and_post_assignment_home() 
         assert_eq!(bound.transport.binds.lock().unwrap().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn first_member_patch_on_every_admission_route_stamps_the_keyless_request_digest() {
+    use crate::agent_sandbox::allocation_rollback::tests::Journal;
+    use crate::create_allocation::{with_allocation_dispatch, CreateAllocation};
+    use crate::provider::ProviderSandboxRequest;
+
+    let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
+    let allocation = || CreateAllocation {
+        sandbox_id: "sbx_one".into(),
+        allocation_id: "sbx-sbx_one".into(),
+        operation_id: "journaled-cold-create".into(),
+        originating_fence: 1,
+        runtime_generation: 1,
+    };
+    for mode in [
+        HomeVolumeMode::LegacySnapshot,
+        HomeVolumeMode::NativeVctEmptyV1,
+    ] {
+        for route in [
+            "provision",
+            "admit",
+            "with_home",
+            "journaled",
+            "journaled_with_home",
+        ] {
+            if route.ends_with("with_home") && mode == HomeVolumeMode::LegacySnapshot {
+                continue; // a legacy home is provisioned through the recorded-home route
+            }
+            let fresh = unadmitted(mode).await;
+            let keyless = fresh.request.clone();
+            let digest = crate::provider_request_digest(&keyless).unwrap();
+            let mut keyed = keyless.clone();
+            keyed.metadata.insert(key.into(), "sbx-sbx_one".into());
+            let pool = client(&fresh.fixture, false);
+            let backend =
+                AgentSandboxBackend::new(client(&fresh.fixture, false), fresh.transport.clone());
+            start_unadmitted(&fresh.fixture);
+            let handle = match route {
+                "provision" => pool
+                    .provision_pool_runtime(&keyed)
+                    .await
+                    .map(Option::unwrap),
+                "admit" => {
+                    pool.admit_pool_runtime(&fresh.claim, &fresh.home, &keyed)
+                        .await
+                }
+                "with_home" => {
+                    pool.provision_pool_runtime_with_home(&keyed, &fresh.home)
+                        .await
+                }
+                "journaled" => {
+                    let effect = backend.provision(keyed);
+                    with_allocation_dispatch(allocation(), Arc::new(Journal::default()), effect)
+                        .await
+                }
+                _ => {
+                    let effect = backend.provision_with_home(keyed, &fresh.home);
+                    with_allocation_dispatch(allocation(), Arc::new(Journal::default()), effect)
+                        .await
+                }
+            }
+            .unwrap_or_else(|error| panic!("{mode:?} {route}: {error}"));
+            // The first PATCH on the unadmitted member stamps the keyless request digest.
+            let annotations = first_admission_patch(&fresh.fixture);
+            assert_eq!(
+                annotations[crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION],
+                serde_json::json!(digest),
+                "{mode:?} {route}"
+            );
+            // Adoption re-renders the keyless request, proves the member and binds it.
+            backend.adopt(&handle, &keyless).await.unwrap().unwrap();
+            let bound = fresh.transport.native_digests.lock().unwrap().clone();
+            assert!(!bound.is_empty(), "{mode:?} {route}");
+            assert!(
+                bound.iter().all(|bound| *bound == digest),
+                "{mode:?} {route}"
+            );
+        }
+    }
+
+    let fresh = unadmitted(HomeVolumeMode::NativeVctEmptyV1).await;
+    let mut foreign = fresh.request.clone();
+    foreign.metadata.insert(key.into(), "sbx-sbx_other".into());
+    let pool = client(&fresh.fixture, false);
+    fresh.fixture.state.lock().unwrap().calls.clear();
+    let refusals = [
+        pool.provision_pool_runtime(&foreign).await.map(|_| ()),
+        pool.admit_pool_runtime(&fresh.claim, &fresh.home, &foreign)
+            .await
+            .map(|_| ()),
+        pool.provision_pool_runtime_with_home(&foreign, &fresh.home)
+            .await
+            .map(|_| ()),
+    ];
+    for refused in refusals {
+        assert!(matches!(
+            refused,
+            Err(AdapterError::Rejected(reason))
+                if reason == "native allocation key belongs to another Sandbox"
+        ));
+    }
+    assert!(fresh.fixture.state.lock().unwrap().calls.is_empty());
+}

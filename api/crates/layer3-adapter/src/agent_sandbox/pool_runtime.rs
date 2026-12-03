@@ -16,7 +16,63 @@ use crate::{
     HomeVolumeAttachment, Result, RuntimeHandle,
 };
 
+/// Native pool members are claimed, never POSTed by name. The allocation key names only a
+/// direct Sandbox create (`model::desired_at` strips it the same way), so it is validated and
+/// dropped: admission, proofs, bindings and later adoption all hash one keyless request.
+pub(crate) fn native_pool_request(
+    mut request: ProviderSandboxRequest,
+) -> Result<ProviderSandboxRequest> {
+    if let Some(key) = request
+        .metadata
+        .remove(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+    {
+        let identity = crate::hosted::provider_request_identity(&request)?;
+        super::model::allocation_sandbox_id(&key, &identity.sandbox_id)?;
+    }
+    Ok(request)
+}
+
+/// Every native member renderer and admission entry point hashes the keyless request; a
+/// request without the key is borrowed unchanged.
+pub(crate) fn native_member_request(
+    request: &ProviderSandboxRequest,
+) -> Result<std::borrow::Cow<'_, ProviderSandboxRequest>> {
+    if !request
+        .metadata
+        .contains_key(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+    {
+        return Ok(std::borrow::Cow::Borrowed(request));
+    }
+    native_pool_request(request.clone()).map(std::borrow::Cow::Owned)
+}
+
 impl AgentSandboxClient {
+    /// The native VCT pool route: admit, then return the keyless request to bind.
+    pub(crate) async fn provision_native_pool_with_home(
+        &self,
+        request: ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+    ) -> Result<(RuntimeHandle, ProviderSandboxRequest)> {
+        let request = native_pool_request(request)?;
+        let handle = self
+            .provision_pool_runtime_with_home(&request, home)
+            .await?;
+        Ok((handle, request))
+    }
+
+    /// The recorded-home native pool route. `None` leaves a direct Sandbox create its keyed
+    /// request; a pooled member binds the same keyless request it was admitted with.
+    pub(crate) async fn provision_native_pool(
+        &self,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<(RuntimeHandle, ProviderSandboxRequest)>> {
+        let keyless = native_pool_request(request.clone())?;
+        Ok(self
+            .provision_pool_runtime(&keyless)
+            .await?
+            .map(|handle| (handle, keyless)))
+    }
+
     /// Persisted native VCT identity replaces only PVC/member origin discovery.
     /// Admission still reads the complete live graph and fences its publication.
     pub(crate) async fn provision_pool_runtime_with_home(
@@ -24,6 +80,8 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<RuntimeHandle> {
+        let normalized = native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         request.validate_volumes()?;
         let identity = crate::hosted::provider_request_identity(request)?;
         home.validate_for(&identity.sandbox_id)?;
@@ -54,6 +112,8 @@ impl AgentSandboxClient {
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<Option<RuntimeHandle>> {
+        let normalized = native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         let mut timing = super::provision_timing::ProvisionTiming::new();
         request.validate_volumes()?;
         let Some(first) = request.volumes.first() else {
@@ -158,6 +218,8 @@ impl AgentSandboxClient {
         home: &HomeVolumeAttachment,
         request: &ProviderSandboxRequest,
     ) -> Result<RuntimeHandle> {
+        let normalized = native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         let mut timing = super::provision_timing::ProvisionTiming::new();
         home.receipt.validate_for(&home.request)?;
         let (current, actual) = if home.request.policy.is_native_vct() {
