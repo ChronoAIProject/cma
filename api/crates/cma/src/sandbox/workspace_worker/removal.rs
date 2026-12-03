@@ -324,6 +324,12 @@ impl WorkspaceWorker {
             Err(error) => return self.handle_failure(workspace, error, now).await,
         };
         let request = removal_request(&workspace, &observed, &lease, originating_fence, &children)?;
+        let Some(owner) = self.sandbox_owner(&observed, &runtime).await else {
+            // Nothing was sent; retry under freshly confirmed custody.
+            return self
+                .handle_failure(workspace, super::owner::custody_unconfirmed(), now)
+                .await;
+        };
         self.dependencies
             .store
             .pin_workspace_effect_target(&workspace, &lease, &observed, &children)
@@ -338,16 +344,17 @@ impl WorkspaceWorker {
         } else {
             return self.fence_expired_removal(workspace, &lease, now).await;
         };
-        let reply = tokio::time::timeout(
-            budget,
-            self.as_sandbox_owner(
-                &observed,
-                &runtime,
-                self.dependencies
-                    .adapter
-                    .remove_workspace(&runtime, &request),
-            ),
-        )
+        let reply = tokio::time::timeout(budget, async {
+            owner
+                .send(
+                    &runtime,
+                    self.dependencies
+                        .adapter
+                        .remove_workspace(&runtime, &request),
+                )
+                .await
+                .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
+        })
         .await;
         let reply = match reply {
             Ok(result) => result,

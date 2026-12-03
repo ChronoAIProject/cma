@@ -3,13 +3,16 @@
 //! An active credential receiver that confirms runtime custody, and an adapter
 //! that delivers exactly one rotation while checking the durable maintenance grant.
 
-use crate::agent_manager::takeover::SandboxOperationAuthority;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::SandboxReceiverCustody;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
+use layer3_adapter::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+};
 use layer3_adapter::wire::v4::{
     RotateCredentialReceipt, RotateCredentialRequest, RotateCredentialResponse, RuntimeIdentity,
 };
@@ -39,16 +42,30 @@ impl SandboxReceiverCustody for ActiveCredentialReceiver {
         assert_eq!(scope.member_instance_id, "fixture-member");
         assert!(matches!(owner_epoch, 0 | 2));
         let binding = sandbox.runtime.as_ref().unwrap();
-        Ok(Some(CredentialReceiverProof {
-            runtime: RuntimeIdentity {
-                sandbox_id: sandbox.id.to_string(),
-                generation: binding.provision_generation.unwrap()
-                    - u64::from(self.stale.load(std::sync::atomic::Ordering::Relaxed)),
-                boot_id: binding.boot_id.clone().unwrap(),
-                home_identity: "fixture-home".into(),
+        let runtime = RuntimeIdentity {
+            sandbox_id: sandbox.id.to_string(),
+            generation: binding.provision_generation.unwrap()
+                - u64::from(self.stale.load(std::sync::atomic::Ordering::Relaxed)),
+            boot_id: binding.boot_id.clone().unwrap(),
+            home_identity: "h".repeat(43),
+        };
+        // The confirmation acknowledges this member as the Sandbox owner.
+        let acknowledgement = SandboxOwnerAcknowledgement {
+            owner: SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                runtime: runtime.clone(),
+                instance_id: scope.member_instance_id.to_owned(),
+                epoch: 2,
             },
+        };
+        Ok(Some(CredentialReceiverProof {
+            runtime,
             owner_epoch: 2,
-            receiver: None,
+            receiver: ConfirmedSandboxReceiver {
+                handle: layer3_adapter::RuntimeHandle::new(&binding.runtime_id),
+                acknowledgement,
+                valid_until: tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            },
         }))
     }
 }
@@ -111,6 +128,14 @@ impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let runtime = &request.provenance.as_ref().unwrap().runtime;
         assert_eq!(handle.0, "credential-test-runtime");
+        // The runtime admits a Sandbox-owned rotation only from the owner it
+        // acknowledged, which the transport presents as its ownership header.
+        let owner = layer3_adapter::hosted::presented_sandbox_owner(handle, runtime)
+            .expect("an active rotation presents its acknowledged Sandbox owner");
+        assert_eq!(
+            (owner.instance_id.as_str(), owner.epoch),
+            ("fixture-member", 2)
+        );
         assert_eq!(runtime.generation, 3);
         assert_eq!(runtime.boot_id, "b".repeat(32));
         let row = self

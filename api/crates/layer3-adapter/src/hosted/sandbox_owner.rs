@@ -32,6 +32,16 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
         .await
 }
 
+/// The Sandbox owner a send on `handle` for `runtime` presents as its
+/// ownership header. For test doubles that stand in for the hosted transport.
+#[doc(hidden)]
+pub fn presented_sandbox_owner(
+    handle: &RuntimeHandle,
+    runtime: &RuntimeIdentity,
+) -> Option<SandboxTransportOwner> {
+    matching_sandbox_owner(handle, runtime).ok().flatten()
+}
+
 pub(super) fn matching_sandbox_owner(
     handle: &RuntimeHandle,
     runtime: &RuntimeIdentity,

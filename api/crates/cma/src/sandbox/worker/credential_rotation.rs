@@ -11,7 +11,6 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
-use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
 use layer3_adapter::wire::v4::{
     CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
     RotateCredentialResponse, RuntimeIdentity,
@@ -32,7 +31,7 @@ pub(crate) struct CredentialReceiverProof {
     pub(crate) owner_epoch: u64,
     /// The acknowledged Sandbox owner the rotation presents. The runtime admits
     /// a Sandbox-owned rotation only from the owner it acknowledged.
-    pub(crate) receiver: Option<ConfirmedSandboxReceiver>,
+    pub(crate) receiver: ConfirmedSandboxReceiver,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -324,7 +323,7 @@ impl SandboxWorker {
                 self.dependencies.adapter.as_ref(),
                 &RuntimeHandle::new(&binding.runtime_id),
                 &request,
-                receiver.as_ref(),
+                &receiver,
             )
             .await
             else {
@@ -357,25 +356,19 @@ impl SandboxWorker {
     }
 }
 
-/// Send an active rotation as the Sandbox owner the runtime acknowledged. An
-/// expired acknowledgement, or one for another receiver, sends nothing; the
-/// delivery is retried under fresh custody.
+/// Send an active rotation as the Sandbox owner the runtime acknowledged,
+/// bounded by its receiver lease. An expired acknowledgement, one for another
+/// receiver, or a rotation still pending when the lease passes sends nothing
+/// further; the delivery is retried under fresh custody.
 pub(crate) async fn rotate_as_sandbox_owner(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
     request: &RotateCredentialRequest,
-    receiver: Option<&ConfirmedSandboxReceiver>,
+    receiver: &ConfirmedSandboxReceiver,
 ) -> Option<layer3_adapter::Result<RotateCredentialResponse>> {
-    let rotation = adapter.rotate_credential(handle, request);
-    match receiver {
-        None => Some(rotation.await),
-        Some(receiver)
-            if receiver.handle == *handle && tokio::time::Instant::now() < receiver.valid_until =>
-        {
-            Some(with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, rotation).await)
-        }
-        Some(_) => None,
-    }
+    receiver
+        .send(handle, adapter.rotate_credential(handle, request))
+        .await
 }
 
 /// Active maintenance does not advance the major-operation fence, so the

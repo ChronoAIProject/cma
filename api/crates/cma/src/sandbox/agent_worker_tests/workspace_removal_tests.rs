@@ -12,6 +12,7 @@ use layer3_adapter::wire::v4::{
 };
 
 mod cascade_regression_tests;
+mod owner_header_tests;
 mod settlement_fixture;
 mod settlement_tests;
 

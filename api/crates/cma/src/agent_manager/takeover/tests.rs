@@ -483,3 +483,63 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
     );
     assert_eq!(*unadmitted.calls.lock().unwrap(), ["admitted"]);
 }
+
+#[tokio::test]
+async fn provisioning_workspace_receiver_is_only_the_pinned_create_operation() {
+    let (ctx, parent) = prepared();
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let scope = &scope;
+    let confirm = |parent: Sandbox, admitted: OperationContext| async move {
+        let port = Arc::new(Fixture {
+            parent: Some(parent.clone()),
+            admitted: Some(admitted),
+            ..Fixture::default()
+        });
+        let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
+            .confirm_workspace_receiver(scope, &parent)
+            .await
+            .unwrap();
+        let calls = port.calls.lock().unwrap().clone();
+        (confirmed.is_some(), calls)
+    };
+
+    // A successor operation read back for this Sandbox never lends its owner,
+    // nor does the pinned operation under another fence, phase or member.
+    let mut successor = ctx.clone();
+    successor.lease.op_id = "successor-operation".into();
+    successor.lease.op_kind = MajorOpKind::ReviveSandbox;
+    let mut refenced = ctx.clone();
+    refenced.lease.op_fence += 1;
+    let mut rolling_back = ctx.clone();
+    rolling_back.lease.phase = OpExecPhase::FencingRollback;
+    let mut foreign = ctx.clone();
+    foreign.lease.owner_member = "another-member".into();
+    for admitted in [successor, refenced, rolling_back, foreign] {
+        assert_eq!(
+            confirm(parent.clone(), admitted).await,
+            (false, vec!["admitted"])
+        );
+    }
+
+    // A parent whose pinned operation is no longer the executing Create
+    // operation has no Workspace receiver to confirm.
+    for (kind, phase) in [
+        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing),
+        (ctx.lease.op_kind, OpExecPhase::FencingRollback),
+    ] {
+        let mut pinned = parent.clone();
+        let mut lease = ctx.lease.clone();
+        lease.op_kind = kind;
+        lease.phase = phase;
+        pinned.hydrate_operation_lease(Some(lease));
+        assert_eq!(confirm(pinned, ctx.clone()).await, (false, Vec::new()));
+    }
+
+    // The exact pinned Create operation confirms its receiver.
+    assert!(confirm(parent.clone(), ctx.clone()).await.0);
+}

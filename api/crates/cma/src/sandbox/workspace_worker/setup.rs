@@ -162,6 +162,12 @@ impl WorkspaceWorker {
             }
         };
         let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
+        let Some(owner) = self.sandbox_owner(&parent, &runtime).await else {
+            // Nothing was sent; retry under freshly confirmed custody.
+            return self
+                .handle_failure(workspace, super::owner::custody_unconfirmed(), now)
+                .await;
+        };
         self.dependencies
             .store
             .pin_workspace_effect_target(&workspace, &lease, &parent, &[])
@@ -174,15 +180,17 @@ impl WorkspaceWorker {
         layer2_core::sandbox::store::WorkAuthority::current()?;
         let Ok((reply, observation)) = tokio::time::timeout(
             budget,
-            self.observe_prepare_rpc(
-                self.as_sandbox_owner(
-                    &parent,
-                    &runtime,
-                    self.dependencies
-                        .adapter
-                        .initialize_workspace(&runtime, &request),
-                ),
-            ),
+            self.observe_prepare_rpc(async {
+                owner
+                    .send(
+                        &runtime,
+                        self.dependencies
+                            .adapter
+                            .initialize_workspace(&runtime, &request),
+                    )
+                    .await
+                    .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
+            }),
         )
         .await
         else {

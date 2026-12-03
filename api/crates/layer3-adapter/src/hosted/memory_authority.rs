@@ -256,6 +256,16 @@ impl InMemoryHostedBackend {
             MutationScope::Agent { slot, .. } => Some(slot),
             _ => None,
         };
+        if slot.is_none() {
+            // Every Sandbox-scoped mutation sent to this runtime, with the
+            // Sandbox owner its transport presents as the ownership header.
+            let owner = envelope.provenance.as_ref().and_then(|provenance| {
+                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
+                    .ok()
+                    .flatten()
+            });
+            self.sandbox_mutations.lock().unwrap().push((action, owner));
+        }
         state::check_authority(slot).await?;
         let mut runtimes = self.runtimes.lock().await;
         let runtime = runtimes
@@ -272,17 +282,6 @@ impl InMemoryHostedBackend {
         let receiver = state::runtime_identity(runtime)?;
         if receiver != provenance.runtime {
             return Err(AdapterError::AccessRevoked);
-        }
-        if !matches!(scope, MutationScope::Agent { .. }) {
-            // Record the Sandbox owner the transport would present as its header.
-            if let Ok(Some(owner)) =
-                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
-            {
-                self.sandbox_owned_mutations
-                    .lock()
-                    .unwrap()
-                    .push((action, owner));
-            }
         }
         let parent_superseded = match &scope {
             MutationScope::Agent { workspace, slot } => {
@@ -387,12 +386,19 @@ impl InMemoryHostedBackend {
         receipt
     }
 
-    /// Each Sandbox-scoped mutation sent under an acknowledged Sandbox owner,
-    /// with the owner the transport would present as its ownership header.
+    /// Each Sandbox-scoped mutation sent to this backend, in order, with the
+    /// Sandbox owner its transport presents as the ownership header, if any.
     #[doc(hidden)]
-    pub fn sandbox_owned_mutations(
+    pub fn sandbox_mutations(
         &self,
-    ) -> Vec<(&'static str, crate::owner_protocol::SandboxTransportOwner)> {
-        self.sandbox_owned_mutations.lock().unwrap().clone()
+    ) -> Vec<(
+        &'static str,
+        Option<crate::owner_protocol::SandboxTransportOwner>,
+    )> {
+        self.sandbox_mutations.lock().unwrap().clone()
     }
 }
+
+#[cfg(test)]
+#[path = "memory_authority_tests.rs"]
+mod tests;

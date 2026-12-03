@@ -14,13 +14,14 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
+    hosted::with_acknowledged_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
         SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
     },
     RuntimeHandle,
 };
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod mongo;
@@ -180,6 +181,29 @@ pub(crate) struct ConfirmedSandboxReceiver {
     pub(crate) handle: RuntimeHandle,
     pub(crate) acknowledgement: SandboxOwnerAcknowledgement,
     pub(crate) valid_until: Instant,
+}
+
+impl ConfirmedSandboxReceiver {
+    /// Send `effect` on this exact receiver as its acknowledged owner, bounded
+    /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
+    /// sent once the lease has passed, and an effect still pending at
+    /// `valid_until`, binding and endpoint lookup included, is abandoned.
+    pub(crate) async fn send<F: Future>(
+        &self,
+        handle: &RuntimeHandle,
+        effect: F,
+    ) -> Option<F::Output> {
+        if self.handle != *handle || Instant::now() >= self.valid_until {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(self.valid_until) => None,
+            output = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect) => {
+                Some(output)
+            }
+        }
+    }
 }
 
 /// The committed operation can proceed with a receiver or a durable proof
@@ -357,7 +381,7 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
                 runtime: confirmed.acknowledgement.owner.runtime.clone(),
                 owner_epoch: confirmed.acknowledgement.owner.epoch,
                 // The rotation must present this exact acknowledged owner.
-                receiver: Some(confirmed),
+                receiver: confirmed,
             }))
     }
 
@@ -388,11 +412,28 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
             // owns the runtime; that operation's receiver is the acknowledged
             // Sandbox owner.
             SandboxStatus::Provisioning => {
+                // Only the executing Create operation pinned on this parent: a
+                // successor, rollback or other operation never lends its owner.
+                let Some(pinned) = sandbox.operation_lease().filter(|lease| {
+                    matches!(
+                        lease.op_kind,
+                        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+                    ) && lease.phase == OpExecPhase::Executing
+                }) else {
+                    return Ok(None);
+                };
                 let Some(ctx) =
                     tokio::time::timeout_at(deadline, self.store.admitted_operation(sandbox))
                         .await
                         .map_err(|_| custody_timeout())??
-                        .filter(|ctx| ctx.sandbox_id == sandbox.id)
+                        .filter(|ctx| {
+                            ctx.sandbox_id == sandbox.id
+                                && ctx.lease.op_id == pinned.op_id
+                                && ctx.lease.op_kind == pinned.op_kind
+                                && ctx.lease.op_fence == pinned.op_fence
+                                && ctx.lease.phase == pinned.phase
+                                && ctx.lease.owner_member == pinned.owner_member
+                        })
                 else {
                     return Ok(None);
                 };

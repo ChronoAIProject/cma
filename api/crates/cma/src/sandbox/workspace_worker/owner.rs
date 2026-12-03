@@ -1,11 +1,10 @@
-//! Present the confirmed Active Sandbox owner on Workspace mutations.
+//! Present the confirmed Sandbox owner on Workspace mutations.
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::worker::SandboxReceiverCustody;
-use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
-use layer3_adapter::owner_protocol::SandboxOwnerAcknowledgement;
 
-/// Multi-replica custody of the Active receiver used by Workspace mutations.
+/// Multi-replica custody of the Sandbox receiver used by Workspace mutations.
 pub(super) struct WorkspaceSandboxReceiver {
     custody: Arc<dyn SandboxReceiverCustody>,
     routing: DispatchRouting,
@@ -28,42 +27,64 @@ impl WorkspaceWorker {
             })
     }
 
-    /// Run one Workspace mutation as the Active Sandbox owner, confirmed
-    /// immediately before the send. Without confirmed custody the mutation is
-    /// sent as before, and a runtime that requires an owner refuses it.
-    pub(super) async fn as_sandbox_owner<F: Future>(
+    /// Confirm the Sandbox owner immediately before one Workspace mutation.
+    /// `None` when custody is installed but unconfirmed: the caller sends
+    /// nothing and retries. Only a worker without installed custody sends
+    /// unowned.
+    pub(super) async fn sandbox_owner(
         &self,
         parent: &Sandbox,
         runtime: &RuntimeHandle,
-        effect: F,
-    ) -> F::Output {
-        send_as_sandbox_owner(self.sandbox_receiver.get(), parent, runtime, effect).await
+    ) -> Option<SandboxOwnerAuthority> {
+        match self.sandbox_receiver.get() {
+            None => Some(SandboxOwnerAuthority::Unowned),
+            Some(receiver) => confirm_sandbox_owner(receiver, parent, runtime)
+                .await
+                .map(SandboxOwnerAuthority::Confirmed),
+        }
     }
 }
 
-async fn send_as_sandbox_owner<F: Future>(
-    receiver: Option<&WorkspaceSandboxReceiver>,
-    parent: &Sandbox,
-    runtime: &RuntimeHandle,
-    effect: F,
-) -> F::Output {
-    let confirmed = match receiver {
-        Some(receiver) => confirm_sandbox_owner(receiver, parent, runtime).await,
-        None => None,
-    };
-    match confirmed {
-        Some(acknowledgement) => {
-            with_acknowledged_sandbox_owner(runtime, &acknowledgement, effect).await
+/// The owner one Workspace mutation presents.
+pub(super) enum SandboxOwnerAuthority {
+    /// A single-replica worker has no Sandbox receiver custody.
+    Unowned,
+    /// The receiver confirmed immediately before this mutation.
+    Confirmed(ConfirmedSandboxReceiver),
+}
+
+impl SandboxOwnerAuthority {
+    /// Send `effect` as this owner. A confirmed owner bounds the whole send by
+    /// its receiver lease; `None` means nothing further is sent.
+    pub(super) async fn send<F: Future>(
+        &self,
+        runtime: &RuntimeHandle,
+        effect: F,
+    ) -> Option<F::Output> {
+        match self {
+            Self::Unowned => Some(effect.await),
+            Self::Confirmed(receiver) => receiver.send(runtime, effect).await,
         }
-        None => effect.await,
     }
+}
+
+/// Installed custody that could not confirm the owner; nothing was sent.
+pub(super) fn custody_unconfirmed() -> WorkerFailure {
+    WorkerFailure::retryable("Sandbox receiver custody is unconfirmed")
+}
+
+/// The reply a send abandoned at its receiver lease is reported as.
+pub(super) fn owner_lease_passed() -> layer3_adapter::AdapterError {
+    layer3_adapter::AdapterError::Unavailable(
+        "the confirmed Sandbox owner lease passed before the Workspace reply".into(),
+    )
 }
 
 async fn confirm_sandbox_owner(
     receiver: &WorkspaceSandboxReceiver,
     parent: &Sandbox,
     runtime: &RuntimeHandle,
-) -> Option<SandboxOwnerAcknowledgement> {
+) -> Option<ConfirmedSandboxReceiver> {
     // An Active Sandbox has an independent receiver grant; a profile Workspace
     // of a Provisioning Sandbox uses its Create operation's receiver. No other
     // parent is bootstrapped for Workspace mutations.
@@ -91,7 +112,7 @@ async fn confirm_sandbox_owner(
         }
     };
     (confirmed.handle == *runtime && tokio::time::Instant::now() < confirmed.valid_until)
-        .then_some(confirmed.acknowledgement)
+        .then_some(confirmed)
 }
 
 #[cfg(test)]

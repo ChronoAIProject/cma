@@ -383,15 +383,27 @@ impl SandboxReceiverCustody for Receiver {
         else {
             return Ok(None);
         };
+        let runtime = RuntimeIdentity {
+            sandbox_id: sandbox.id.to_string(),
+            generation,
+            home_identity: home.identity().unwrap(),
+            boot_id: boot_id.clone(),
+        };
         Ok(Some(CredentialReceiverProof {
-            runtime: RuntimeIdentity {
-                sandbox_id: sandbox.id.to_string(),
-                generation,
-                home_identity: home.identity().unwrap(),
-                boot_id: boot_id.clone(),
-            },
+            runtime: runtime.clone(),
             owner_epoch,
-            receiver: None,
+            receiver: ConfirmedSandboxReceiver {
+                handle: RuntimeHandle::new(&binding.runtime_id),
+                acknowledgement: SandboxOwnerAcknowledgement {
+                    owner: SandboxTransportOwner {
+                        protocol: OWNER_PROTOCOL_VERSION,
+                        runtime,
+                        epoch: owner_epoch,
+                        instance_id: scope.member_instance_id.to_owned(),
+                    },
+                },
+                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
+            },
         }))
     }
 }

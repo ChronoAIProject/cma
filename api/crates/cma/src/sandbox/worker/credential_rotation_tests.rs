@@ -253,6 +253,19 @@ pub(in crate::sandbox) fn acknowledged_receiver(
     }
 }
 
+/// The Sandbox owner each `action` sent to the runtime presented, in order.
+pub(in crate::sandbox) fn sent_owners(
+    backend: &layer3_adapter::hosted::InMemoryHostedBackend,
+    action: &str,
+) -> Vec<Option<layer3_adapter::owner_protocol::SandboxTransportOwner>> {
+    backend
+        .sandbox_mutations()
+        .into_iter()
+        .filter(|(sent, _)| *sent == action)
+        .map(|(_, owner)| owner)
+        .collect()
+}
+
 #[tokio::test]
 async fn active_rotation_presents_the_acknowledged_sandbox_owner() {
     let fixture = bootstrapped_runtime().await;
@@ -264,21 +277,20 @@ async fn active_rotation_presents_the_acknowledged_sandbox_owner() {
     )
     .unwrap();
     let receiver = acknowledged_receiver(&fixture, Duration::from_secs(5));
-    let receipt =
-        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&receiver))
-            .await
-            .expect("a live acknowledgement sends the rotation")
-            .unwrap();
+    let receipt = rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &receiver)
+        .await
+        .expect("a live acknowledgement sends the rotation")
+        .unwrap();
     assert!(receipt.receipt.installed);
     // The transport presents exactly this owner as the Sandbox owner header.
     assert_eq!(
-        fixture.backend.sandbox_owned_mutations(),
-        vec![("rotate_credential", receiver.acknowledgement.owner.clone())]
+        sent_owners(&fixture.backend, "rotate_credential"),
+        vec![Some(receiver.acknowledgement.owner.clone())]
     );
 }
 
 #[tokio::test]
-async fn active_rotation_without_live_custody_of_its_receiver_sends_no_owner() {
+async fn active_rotation_without_live_custody_of_its_receiver_sends_nothing() {
     let fixture = bootstrapped_runtime().await;
     let request = active_rotation_request(
         &fixture.runtime.sandbox_id,
@@ -289,24 +301,17 @@ async fn active_rotation_without_live_custody_of_its_receiver_sends_no_owner() {
     .unwrap();
     let expired = acknowledged_receiver(&fixture, Duration::ZERO);
     assert!(
-        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&expired))
+        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &expired)
             .await
             .is_none()
     );
     let mut foreign = acknowledged_receiver(&fixture, Duration::from_secs(5));
     foreign.handle = RuntimeHandle::new("another-runtime");
     assert!(
-        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, Some(&foreign))
+        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &foreign)
             .await
             .is_none()
     );
-    assert!(fixture.backend.sandbox_owned_mutations().is_empty());
-
-    // A receiver without the ownership protocol keeps its unowned delivery.
-    let receipt = rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, None)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(receipt.receipt.installed);
-    assert!(fixture.backend.sandbox_owned_mutations().is_empty());
+    // Neither reached the runtime.
+    assert!(sent_owners(&fixture.backend, "rotate_credential").is_empty());
 }
