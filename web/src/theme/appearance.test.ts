@@ -206,7 +206,24 @@ describe('the pre-paint boot script', () => {
    * module gives.
    */
   const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-  const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+
+  function inlineScript(html: string) {
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    return page.body.querySelector('script:not([src])')?.textContent ?? '';
+  }
+
+  it('extracts the inline script with attributes and ignores commented markup', () => {
+    const source = 'document.title = "Theme ready";';
+    const fixture = `<body>
+      <!-- <script>/* example */</script> -->
+      <script src="/example.js"></script>
+      <script type="text/javascript">${source}</script>
+    </body>`;
+
+    expect(inlineScript(fixture)).toBe(source);
+  });
+
+  const inline = inlineScript(html);
 
   /** Run the inline script against the current jsdom document. */
   function boot() {
