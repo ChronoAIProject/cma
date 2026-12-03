@@ -202,6 +202,8 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     let fixture = Fixture::new().await;
     let mut spec = super::tests::spec();
     spec.home.mode = crate::HomeVolumeMode::NativeVctEmptyV1;
+    spec.home.template_name.clear();
+    spec.home.template_generation.clear();
     let claim = super::home_tests::assigned_spec(&fixture, &spec).await;
     pod(&fixture, "warm-member", "member-uid");
     let config = super::super::tests::config();
