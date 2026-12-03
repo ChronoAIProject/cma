@@ -108,6 +108,10 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             let response = fixture.client.execute(request).await.unwrap();
             if number <= 2 {
                 problem(response, 403, "target_unknown").await;
+                if number == 1 {
+                    envelope.reply["jti"] = "renewed-reply-fixture".into();
+                    problem(fixture.send(&envelope).await, 403, "target_unknown").await;
+                }
                 assert!(fixture.recorder.requests.lock().unwrap().is_empty());
                 if explain {
                     let reply_token = payload["reply_token"].as_str().unwrap();
@@ -148,6 +152,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             *refusals.0.lock().unwrap(),
             [
                 ("message-1".into(), "target_unknown".into()),
+                ("message-1".into(), "target_unknown".into()),
                 ("message-2".into(), "target_unknown".into()),
             ]
         );
@@ -159,6 +164,108 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             assert_eq!(actual.2["message_id"], expected.2["message_id"]);
             assert_eq!(actual.2["reply"]["text"], expected.2["reply"]["text"]);
         }
+    }
+}
+
+struct RefusalKeepsIngressSlot(Arc<tokio::sync::Semaphore>);
+
+impl ActivityObserver for RefusalKeepsIngressSlot {
+    fn refused(&self, _: &RecordId, _: &'static str, _: Option<&EventId>, reason: &str) {
+        if reason == "target_unknown" {
+            assert!(self.0.try_acquire().is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn unknown_target_keeps_callback_capacity_until_activity_and_notice() {
+    let replies = Arc::new(ReplyRecorder::default());
+    let relay = RelayClient::new("https://nyx.example", Duration::from_secs(1))
+        .unwrap()
+        .with_transport(replies.clone());
+    let capacity = Arc::new(tokio::sync::Semaphore::new(1));
+    let fixture = Fixture::with_ingress(
+        |definition| {
+            definition["routing"] = json!({
+                "version": 1, "default_consumer": {"name": "default"},
+                "default_targets": ["default"],
+                "addressing": {"command": true, "unknown_target_notice": true}
+            });
+        },
+        |mut state| {
+            state.inflight = capacity.clone();
+            state
+                .with_routing_notice_relay(Some(relay))
+                .with_activity_observer(Arc::new(RefusalKeepsIngressSlot(capacity)))
+        },
+    )
+    .await;
+    let mut message = Envelope::new();
+    message.payload["content"]["text"] = "/to@support_bot missing hello".into();
+    message.payload["raw_platform_data"]["message"]["text"] =
+        "/to@support_bot missing hello".into();
+    message.payload["raw_platform_data"]["message"]["entities"] =
+        json!([{"type": "bot_command", "offset": 0, "length": 15}]);
+
+    fixture
+        .backend
+        .interaction_write_status
+        .store(503, Ordering::SeqCst);
+    assert_eq!(fixture.send(&message).await.status(), 503);
+    assert!(replies.0.lock().unwrap().is_empty());
+
+    fixture
+        .backend
+        .interaction_write_status
+        .store(200, Ordering::SeqCst);
+    for _ in 0..2 {
+        problem(fixture.send(&message).await, 403, "target_unknown").await;
+    }
+    let page = owner_activity(&fixture).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["source_refusal"], "target_unknown");
+    assert!(fixture.recorder.requests.lock().unwrap().is_empty());
+    assert_eq!(replies.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn captioned_photo_without_relay_attachment_gets_activity_and_feedback() {
+    for media_enabled in [false, true] {
+        let replies = Arc::new(ReplyRecorder::default());
+        let relay = RelayClient::new("https://nyx.example", Duration::from_secs(1))
+            .unwrap()
+            .with_transport(replies.clone());
+        let fixture = Fixture::with_ingress(
+            |_| {},
+            |state| {
+                state
+                    .with_media_enabled(media_enabled)
+                    .with_routing_notice_relay(Some(relay))
+            },
+        )
+        .await;
+        let mut photo = super::nyxid_shapes::telegram_photo();
+        photo.payload["content"]["attachments"] = json!([]);
+        for _ in 0..2 {
+            let response = fixture.send(&photo).await;
+            assert_eq!(response.status(), 202);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"status": "refused", "reason": "attachment_unsupported"})
+            );
+        }
+        let page = owner_activity(&fixture).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["source_refusal"], "attachment_unsupported");
+        assert_eq!(page["items"][0]["consumers"], json!([]));
+        assert!(!page.to_string().contains("look at this"));
+        assert!(fixture.recorder.requests.lock().unwrap().is_empty());
+        let replies = replies.0.lock().unwrap();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(
+            replies[0].2["reply"]["text"],
+            "Attachments are unavailable. Please send your message as text."
+        );
     }
 }
 

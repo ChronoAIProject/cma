@@ -97,6 +97,9 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "agent-tree-keyboard.check.ts",
+    "assistant-avatar.check.ts",
+    "file-create-form.check.ts",
     "agent-computer-close-focus.check.ts",
   ])
     assert.ok(
@@ -123,15 +126,70 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
   );
 });
 
-test("Usage shards include the Activity and inventory sort accessibility matrices", () => {
-  const usageConfig = readFileSync(
-    new URL("../../web/e2e/usage.config.ts", import.meta.url),
-    "utf8",
-  );
+function verifyUsageAccessibility(usageConfig) {
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
+  assert.match(matches, /'binding-holds\.check\.ts'/);
+  assert.match(matches, /'account-deletion-scope\.check\.ts'/);
+  assert.match(matches, /'account-export-pagination\.check\.ts'/);
+}
+
+test("Usage shards include Activity, inventory sort and account accessibility checks", () => {
+  const usageConfig = readFileSync(
+    new URL("../../web/e2e/usage.config.ts", import.meta.url),
+    "utf8",
+  );
+  verifyUsageAccessibility(usageConfig);
+  for (const check of ["account-deletion-scope", "account-export-pagination"])
+    assert.throws(() =>
+      verifyUsageAccessibility(usageConfig.replace(`'${check}.check.ts',`, "")),
+    );
+});
+
+test("ESLint guards the action handle on a migrated refresh", async () => {
+  const { ESLint } = require("eslint");
+  const cwd = new URL("../../web/", import.meta.url);
+  const filePath = "src/operator/BindingHolds.tsx";
+  const eslint = new ESLint({ cwd: decodeURIComponent(cwd.pathname) });
+  const source = readFileSync(new URL(filePath, cwd), "utf8");
+  const anchor = "</ActionButton>";
+  assert.equal(source.split(anchor).length, 2);
+  const addControl = (control) => source.replace(anchor, anchor + control);
+  const guard = "ui-contracts/require-action-handle";
+  for (const [changed, expected] of [
+    [source, []],
+    [source.replaceAll("ActionButton", "Button"), ["missing"]],
+    [source.replace("action={refreshAction}", ""), ["missing", "handle"]],
+    [
+      addControl(
+        "<button type='button' {...{ onClick: () => void refresh(true) }} />",
+      ),
+      ["bypass"],
+    ],
+    [
+      addControl(
+        "{[1].map(key => <button type='button' key={key} onClick={() => void refresh(true)} />)}",
+      ),
+      ["bypass"],
+    ],
+    [
+      addControl(
+        "<button type='button' onClick={async () => { await Promise.resolve(); }} />",
+      ),
+      [],
+    ],
+  ]) {
+    const [result] = await eslint.lintText(changed, { filePath });
+    assert.equal(result.fatalErrorCount, 0);
+    assert.deepEqual(
+      result.messages
+        .filter((message) => message.ruleId === guard)
+        .map((message) => message.messageId),
+      expected,
+    );
+  }
 });
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {
@@ -147,6 +205,7 @@ test("omitting, duplicating or filtering a shard fails the contract", () => {
     assert.throws(() =>
       verify(yaml.load(workflowText.replace(from, to)), config),
     );
+  assert.throws(() => verify(workflow, config.replace("'agent-tree-keyboard.check.ts',", "")));
 });
 test("a failed first shard cannot skip coverage, hide failure or overwrite evidence", () => {
   for (const mutate of [
@@ -166,6 +225,8 @@ test("a failed first shard cannot skip coverage, hide failure or overwrite evide
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
+    ["'assistant-avatar.check.ts'", "'other.check.ts'"],
+    ["'file-create-form.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],

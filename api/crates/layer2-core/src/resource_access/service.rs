@@ -119,11 +119,7 @@ impl ResourceAccessService {
         purpose: AccessPurpose,
         runtime: Option<crate::RuntimeCapability>,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        if !context.validate_principal() {
-            return Err(AccessError::NotFound.into());
-        }
-        self.require_account_available(&context.caller.subject, false)
-            .await?;
+        self.authorize_read_caller(context).await?;
         if let Some(policy) = &self.execution {
             policy
                 .require_active()

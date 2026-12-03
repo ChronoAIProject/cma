@@ -5,6 +5,8 @@ use serde_json::json;
 mod openapi_contract_tests;
 #[path = "page_tests.rs"]
 mod page_tests;
+#[path = "read_concealment_tests.rs"]
+mod read_concealment_tests;
 #[path = "replay_tests.rs"]
 mod replay_tests;
 #[path = "shared_tests.rs"]
@@ -221,6 +223,31 @@ async fn fixture_with_events_and_standing(
         Arc<shared_tests::Facts>,
     )>,
 ) {
+    fixture_with_read_dependencies(
+        reader,
+        paged_events,
+        shared,
+        standing,
+        Arc::new(Authority),
+        control_receipt,
+    )
+    .await
+}
+
+async fn fixture_with_read_dependencies(
+    reader: Option<Arc<dyn layer2_core::sandbox::store::AgentResponseLogStore>>,
+    paged_events: bool,
+    shared: bool,
+    standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    organizations: Arc<dyn OrganizationAuthority>,
+    control_receipt: bool,
+) -> (
+    Fixture,
+    Option<(
+        Arc<layer2_core::sandbox::agent_observation::AgentObservationAuthority>,
+        Arc<shared_tests::Facts>,
+    )>,
+) {
     let (state, store) = fixtures::conversation_fixture().await;
     fixtures::insert_agent(
         &store,
@@ -228,12 +255,10 @@ async fn fixture_with_events_and_standing(
         vec![],
     )
     .await;
-    let authority = Arc::new(Authority);
     let access = Arc::new(
-        ResourceAccessService::new(store.clone(), authority.clone())
-            .with_account_standing(standing),
+        ResourceAccessService::new(store.clone(), organizations).with_account_standing(standing),
     );
-    let commands = AgentCommandService::new(store.clone(), access.clone(), authority);
+    let commands = AgentCommandService::new(store.clone(), access.clone(), Arc::new(Authority));
     let reads = state
         .reads
         .with_resource_access(access.clone())

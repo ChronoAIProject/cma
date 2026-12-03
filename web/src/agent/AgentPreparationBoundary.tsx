@@ -13,6 +13,7 @@ import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { agentDisplayTitle } from './presentation';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
@@ -95,10 +96,8 @@ function PreparationHost(
     hasRequest &&
     !started &&
     (intent !== undefined || detail.status === 'starting' || first?.purpose === 'task');
-  useDocumentTitle(
-    preparing ? detail?.ownerTitle || detail?.title || 'New agent' : undefined,
-    preparing ? 'task' : 'inherit',
-  );
+  const preparationTitle = detail === undefined ? undefined : agentDisplayTitle(detail);
+  useDocumentTitle(preparing ? preparationTitle : undefined, preparing ? 'task' : 'inherit');
   const clearAttempt = useRef<typeof operation>(undefined);
   useEffect(() => {
     if (!authorized || !detail || !matched || !operation || !lifecycle) return;
@@ -211,7 +210,7 @@ function PreparationHost(
           failureDetail?.remediation ?? 'Review its environment before trying again.',
         ].join(' ')
       : undefined,
-    canonicalTitle: detail.ownerTitle || detail.title,
+    canonicalTitle: preparationTitle,
     initialTask: first?.purpose === 'task' && first.state === 'queued' ? 'not-started' : 'unknown',
     environmentReady: sandboxStatus === 'active' && detail.status !== 'starting',
   });
@@ -269,18 +268,16 @@ function PreparationHost(
           ) : undefined
         }
         draft={
-          intent ? (
-            <PreparationDraft draft={pendingDraft} />
-          ) : draft ? (
-            <PreparationDraft
-              draft={{
-                text: draft.content,
-                change: draft.setContent,
-                error: draft.error,
-                retryStorage: draft.retryStorage,
-              }}
-            />
-          ) : undefined
+          intent
+            ? pendingDraft
+            : draft
+              ? {
+                  text: draft.content,
+                  change: draft.setContent,
+                  error: draft.error,
+                  retryStorage: draft.retryStorage,
+                }
+              : undefined
         }
       />
     </section>

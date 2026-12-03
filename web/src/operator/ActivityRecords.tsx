@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import {
   ApiError,
   type ActivityAction,
   type ActivityChannel,
   type ActivitySummary,
 } from '@cma/client';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Table, TableCell } from '../ui/Table';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { ActivityCoverageNote } from './ActivityCoverageNote';
 import { singaporeTime, type ActivityFilters } from './activityFilters';
 import { ActivityResultCell } from './activityResult';
@@ -134,15 +136,21 @@ export function ActivityRecords({
     [client, filters, onAccessDenied],
   );
   const records = useRecords(load, { retainOnError: false, describeFailure: activityReadFailure });
+  const loadingReason = useId();
+  const refreshAction = useAsyncAction({
+    execute: records.refresh,
+    availability: records.loading ? { allowed: false, reasonId: loadingReason } : { allowed: true },
+    pendingLabel: 'Refreshing records',
+    unknownMessage: 'The Activity refresh did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected Activity refresh failure.'),
+  });
   const refresh = useRef<HTMLButtonElement>(null);
-  const focusedRowControl = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const previous = focusedRowControl.current;
-    if (previous && !previous.isConnected) {
-      focusedRowControl.current = null;
-      if (document.activeElement === document.body) refresh.current?.focus();
-    }
-  }, [records.page]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: records.page?.items.map((row) => row.id) ?? [],
+    fallbackRef: refresh,
+  });
   useEffect(() => {
     if (records.page !== undefined) onItemsLoaded(records.page.items);
   }, [records.page, onItemsLoaded]);
@@ -161,12 +169,13 @@ export function ActivityRecords({
     onStatusChange(statusAnnouncement);
   }, [onStatusChange, statusAnnouncement]);
   return (
-    <>
+    <div ref={rootRef} tabIndex={-1}>
       {records.page === undefined ? null : (
         <ActivityCoverageNote coverage={records.page.coverage} />
       )}
       <RecordControls
         {...records}
+        refresh={refreshAction}
         refreshRef={refresh}
         position={
           records.page && !records.loading ? (
@@ -180,17 +189,13 @@ export function ActivityRecords({
           ) : undefined
         }
       />
+      {records.loading && !refreshAction.busy && (
+        <span id={loadingReason} hidden>
+          Loading records
+        </span>
+      )}
       <FailureNotice failure={records.error} />
-      <div
-        onFocusCapture={(event) => {
-          if (event.target instanceof HTMLElement) focusedRowControl.current = event.target;
-        }}
-        onBlurCapture={(event) => {
-          if (event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget)) {
-            focusedRowControl.current = null;
-          }
-        }}
-      >
+      <div>
         <Table
           label="Activity"
           placement="operator-table"
@@ -207,7 +212,7 @@ export function ActivityRecords({
         >
           {/* The API cursor orders each page by recorded time, then record ID. */}
           {records.page?.items.map((row) => (
-            <tr key={row.id}>
+            <tr key={row.id} ref={itemRef(row.id)}>
               <TableCell>
                 {row.recorded_at === undefined ? (
                   <>
@@ -258,6 +263,6 @@ export function ActivityRecords({
           ))}
         </Table>
       </div>
-    </>
+    </div>
   );
 }

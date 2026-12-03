@@ -207,7 +207,7 @@ impl RoutedDelivery {
                             return Ok(FrameDelivery::Unknown);
                         }
                         self.journal
-                            .acknowledge_frame(&plan, target, lease, frame)
+                            .acknowledge_frame(&plan, target, lease, frame, &body)
                             .await?;
                         if let (Some(id), Some(receipt)) = (answer_response_id, &receipt) {
                             self.observe_replayed_answer(&plan, target, &body, id, receipt)
@@ -457,7 +457,7 @@ impl RoutedDelivery {
             return Ok(FrameDelivery::Unknown);
         }
         self.journal
-            .acknowledge_frame(&plan, target, lease, frame)
+            .acknowledge_frame(&plan, target, lease, frame, &body)
             .await?;
         Ok(FrameDelivery::Settled {
             cursor: frame.sequence_number,

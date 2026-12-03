@@ -13,6 +13,8 @@ export default defineConfig({
   testMatch: [
     'account-usage.check.ts',
     'account-deletion-progress.check.ts',
+    'account-deletion-scope.check.ts',
+    'account-export-pagination.check.ts',
     'account-quota.check.ts',
     'operations-usage.check.ts',
     'binding-holds.check.ts',
@@ -42,7 +44,7 @@ export default defineConfig({
   retries: 0,
   forbidOnly: true,
   timeout: 30_000,
-  reporter: 'list',
+  reporter: [['list'], ['./usage-contract-reporter.ts']],
   outputDir:
     process.env.CMA_USAGE_EVIDENCE_DIR ?? mkdtempSync(join(tmpdir(), 'cma-usage-browser-')),
   webServer: {
