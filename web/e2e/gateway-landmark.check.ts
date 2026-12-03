@@ -231,11 +231,10 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/event-gateway');
   const announcer = page.locator('[data-live-announcer]');
-  const assertive = announcer.locator('[aria-live="assertive"]');
   const polite = announcer.locator('[aria-live="polite"]');
   const refresh = page.getByRole('button', { name: 'Refresh channels', exact: true });
   const channels = page.getByRole('region', { name: 'Channels', exact: true });
-  const failure = assertive.getByText(message, { exact: true });
+  const failure = page.getByRole('alert').getByText(message, { exact: true });
   const empty = polite.getByText('No channels yet.', { exact: true });
   await expect(failure).toHaveCount(1);
   async function retryWith(outcome: boolean, result: typeof failure) {
@@ -245,6 +244,7 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
     });
     failed = outcome;
     const previous = await result.count();
+    const priorError = outcome ? await result.elementHandle() : null;
     const before = reads;
     await refresh.press('Enter');
     try {
@@ -256,12 +256,20 @@ test('LOCAL same channel outcomes announce again after explicit refresh settles'
     }
     await expect(refresh).toHaveAttribute('aria-disabled', 'false');
     await expect(refresh).toBeFocused();
-    await expect(result).toHaveCount(previous + 1);
+    if (priorError) {
+      await expect.poll(() => priorError.evaluate((node) => node.isConnected)).toBe(false);
+      await expect(result).toHaveCount(1);
+      await priorError.dispose();
+    } else {
+      await expect(result).toHaveCount(previous + 1);
+    }
   }
   await retryWith(true, failure);
   failed = false;
   await refresh.press('Enter');
   await expect(empty).toHaveCount(1);
+  await expect(failure).toHaveCount(0);
+  await expect(announcer.getByText(message, { exact: true })).toHaveCount(0);
   await retryWith(false, empty);
   await expect(channels.getByText(message, { exact: true })).toHaveCount(0);
   await page.addScriptTag({ content: axe.source });
@@ -325,11 +333,10 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(error).toBeVisible({
           timeout: 2500,
         });
-        await expect(
-          page
-            .locator('[data-live-announcer] [aria-live="assertive"]')
-            .getByText('Channels are temporarily unavailable.', { exact: true }),
-        ).toHaveCount(1);
+        const announcement = main
+          .getByRole('alert')
+          .getByText('Channels are temporarily unavailable.', { exact: true });
+        await expect(announcement).toHaveCount(1);
         await expect(welcome).toBeHidden();
         await expect(retry).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);
@@ -341,10 +348,9 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
 
-        const announcement = page
-          .locator('[data-live-announcer] [aria-live="assertive"]')
-          .getByText('Channels are temporarily unavailable.', { exact: true });
         for (const result of ['failure', 'success'] as const) {
+          const priorError = await announcement.elementHandle();
+          if (!priorError) throw new Error('Expected the current channel error before retry.');
           phase = result;
           retryReady = new Promise<void>((resolve) => {
             releaseRetry = resolve;
@@ -361,12 +367,20 @@ for (const theme of ['light', 'dark'] as const) {
           if (result === 'failure') {
             await expect(retry).toBeEnabled();
             await expect(retry).toBeFocused();
-            await expect(announcement).toHaveCount(2);
+            await expect.poll(() => priorError.evaluate((node) => node.isConnected)).toBe(false);
+            await expect(announcement).toHaveCount(1);
           }
+          await priorError.dispose();
         }
         await expect(welcome).toBeVisible();
         await expect(welcome).toBeFocused();
         await expect(error).toHaveCount(0);
+        await expect(announcement).toHaveCount(0);
+        await expect(
+          page.locator('[data-live-announcer]').getByText('Channels are temporarily unavailable.', {
+            exact: true,
+          }),
+        ).toHaveCount(0);
         if (width === 390) await expect(navigation).toBeHidden();
         await page.screenshot({
           path: info.outputPath('channel-list-recovered.png'),
