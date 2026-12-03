@@ -130,7 +130,10 @@ export function customGroupingApplies(discovery: RelayDiscovery, sources: unknow
 /** Choose a valid grouping for a new channel after its producers change. */
 export function fitPartition(discovery: RelayDiscovery, draft: Fields): Fields {
   const partition = object(draft.partition);
-  if (!partitionIssue(discovery, partition, draft.sources)) return draft;
+  const available = (candidate: Fields) =>
+    !partitionKeyUnavailable(discovery, text(candidate.key), draft.sources) &&
+    !partitionIssue(discovery, candidate, draft.sources);
+  if (available(partition)) return draft;
   const types = sourceTypes(draft.sources);
   const key = text(partition.key);
   const base = { ...without(partition, ['custom_key']), version: partition.version ?? 1 };
@@ -152,9 +155,7 @@ export function fitPartition(discovery: RelayDiscovery, draft: Fields): Fields {
             { ...base, key: 'fixed' },
           ]),
   ];
-  const fitted = candidates.find(
-    (candidate) => !partitionIssue(discovery, candidate, draft.sources),
-  );
+  const fitted = candidates.find(available);
   return fitted ? { ...draft, partition: fitted } : draft;
 }
 
