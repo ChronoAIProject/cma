@@ -8,6 +8,7 @@ use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use tokio::time::Instant;
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
 use super::support::funding_failure;
 use super::{require_sandbox_provider_placement, SandboxWorker};
@@ -28,7 +29,7 @@ impl SandboxWorker {
         confirm_allocation_dispatch(store, ctx).await?;
         if parent.work.execution.is_none() {
             parent.work.execution = Some(self.config.execution);
-            save_progress(store, ctx, &mut parent).await?;
+            save_progress(store, ctx, &mut parent, None).await?;
         }
         let adapter = self.dependencies.adapter.as_ref();
         if parent.lifecycle.home.is_none() {
@@ -46,7 +47,9 @@ impl SandboxWorker {
                 native_pool: None,
             };
             home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-            let mut request = self.cold_provision_request(ctx, &parent).await?;
+            let (mut request, requires_current_release) = self
+                .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
+                .await?;
             request.native_canary_image = self
                 .dependencies
                 .store
@@ -57,8 +60,20 @@ impl SandboxWorker {
             let home = crate::sandbox::home_native::reserve(adapter, &request, home)
                 .await
                 .map_err(|error| provider_failure(ctx, error))?;
+            let release = match (&self.config.released, &request.released) {
+                (Some(source), Some(release))
+                    if requires_current_release && request.native_canary_image.is_none() =>
+                {
+                    if source.require_current(release).is_err() {
+                        source.refresh_after_stale().await;
+                        return Err(retry(ctx));
+                    }
+                    Some(release)
+                }
+                _ => None,
+            };
             parent.lifecycle.home = Some(Box::new(home));
-            save_progress(store, ctx, &mut parent).await?;
+            save_progress(store, ctx, &mut parent, release).await?;
         }
         loop {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
@@ -103,7 +118,7 @@ impl SandboxWorker {
                 break;
             };
             parent.lifecycle.home = Some(Box::new(next));
-            save_progress(store, ctx, &mut parent).await?;
+            save_progress(store, ctx, &mut parent, None).await?;
         }
         let mut request = self.cold_provision_request(ctx, &parent).await?;
         let runtime_version = request
@@ -145,7 +160,7 @@ impl SandboxWorker {
             bound_at: layer2_core::now_rfc3339(),
         });
         parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
-        save_progress(store, ctx, &mut parent).await
+        save_progress(store, ctx, &mut parent, None).await
     }
 }
 
@@ -201,15 +216,20 @@ async fn save_progress(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
     parent: &mut Sandbox,
+    release: Option<&layer3_adapter::ReleasedRuntime>,
 ) -> Result<(), PhaseBError> {
     let revision = parent.revision;
     parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
     parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
-    match store
-        .save_cold_create_progress(ctx, revision, parent)
-        .await
-        .map_err(|_| retry(ctx))?
-    {
+    let outcome = match release {
+        Some(release) => {
+            store
+                .save_cold_create_progress_against_release(ctx, revision, parent, release)
+                .await
+        }
+        None => store.save_cold_create_progress(ctx, revision, parent).await,
+    };
+    match outcome.map_err(|_| retry(ctx))? {
         TransitionOutcome::Applied => Ok(()),
         TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
         TransitionOutcome::Superseded => Err(retry(ctx)),

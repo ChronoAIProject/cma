@@ -16,6 +16,7 @@ use layer3_adapter::{
 };
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::initial_runtime::InitialRuntimePurpose;
 use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, credential_failure};
 use super::{with_confirmed_sandbox_receiver, SandboxWorker};
@@ -290,21 +291,32 @@ impl SandboxWorker {
         ctx: &OperationContext,
         parent: &Sandbox,
     ) -> Result<RuntimeProvisionRequest, PhaseBError> {
+        self.cold_runtime_request(ctx, parent, InitialRuntimePurpose::Provision)
+            .await
+            .map(|(request, _)| request)
+    }
+
+    pub(super) async fn cold_runtime_request(
+        &self,
+        ctx: &OperationContext,
+        parent: &Sandbox,
+        purpose: InitialRuntimePurpose,
+    ) -> Result<(RuntimeProvisionRequest, bool), PhaseBError> {
         let mut spec = sandbox_spec(parent, &self.config.deployment_id)
             .map_err(|error| provider_failure(ctx, error))?;
-        let (released, version) = self
-            .initial_runtime_release(parent, &spec, ctx.runtime_generation)
+        let selected = self
+            .initial_runtime_release(parent, &spec, ctx.runtime_generation, purpose)
             .await
             .map_err(|_| retry(ctx))?;
         if spec.runtime_image.is_none() {
-            spec.runtime_image = Some(version);
+            spec.runtime_image = Some(selected.version);
         }
         let mut request = RuntimeProvisionRequest::new(ctx.runtime_generation, spec)
             .with_native_allocation_key(DeterministicKeyTree::runtime_allocation_name(
                 parent.id.as_str(),
             ));
-        request.released = released;
-        Ok(request)
+        request.released = selected.released;
+        Ok((request, selected.requires_current_release))
     }
 }
 

@@ -266,8 +266,9 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         spec: &layer3_adapter::SandboxSpec,
         generation: u64,
-    ) -> Result<(Option<layer3_adapter::ReleasedRuntime>, String), SandboxStoreError> {
-        let (mut released, mut runtime_version) = self.config.release_for(spec);
+        purpose: InitialRuntimePurpose,
+    ) -> Result<InitialRuntimeSelection, SandboxStoreError> {
+        let (released, version) = self.config.release_for(spec);
         let admitted = match managed_desktop_creation_release(sandbox) {
             Some(admitted) => Some(admitted),
             None => {
@@ -278,41 +279,70 @@ impl SandboxWorker {
             }
         };
         if let Some(admitted) = admitted {
-            match spec
+            if let Some(image) = spec
                 .runtime_image
                 .as_deref()
                 .filter(|image| !image.is_empty())
             {
-                Some(image) if admitted.image(image).is_some() => {
-                    return Ok((Some(admitted), runtime_version));
+                if admitted.image(image).is_some() {
+                    return Ok(InitialRuntimeSelection::pinned(Some(admitted), version));
                 }
-                None if !admitted.agent.is_empty() => {
-                    let version = admitted.agent.clone();
-                    return Ok((Some(admitted), version));
-                }
-                _ => {}
+            } else if !admitted.agent.is_empty() {
+                let version = admitted.agent.clone();
+                return Ok(InitialRuntimeSelection::pinned(Some(admitted), version));
             }
         }
-        if spec.runtime_image.is_none()
-            && released
-                .as_ref()
-                .is_some_and(|release| release.lane_revisions.is_some())
+        if spec.runtime_image.is_some() {
+            return Ok(InitialRuntimeSelection::pinned(released, version));
+        }
+        if purpose == InitialRuntimePurpose::HomeReservation {
+            return Ok(InitialRuntimeSelection {
+                requires_current_release: released.is_some(),
+                released,
+                version,
+            });
+        }
+        if released
+            .as_ref()
+            .is_some_and(|release| release.lane_revisions.is_some())
         {
-            // Native pooled homes and explicit images already have a durable
-            // pin. A legacy dispatch keeps the bootstrap image across restarts.
-            runtime_version = self
+            // A legacy dispatch keeps its bootstrap image across restarts.
+            let version = self
                 .dependencies
                 .store
                 .reserve_initial_runtime_image(sandbox, generation, &self.config.runtime_version)
                 .await?;
-            released = Some(layer3_adapter::ReleasedRuntime {
+            let release = layer3_adapter::ReleasedRuntime {
                 revision: 0,
-                agent: runtime_version.clone(),
+                agent: version.clone(),
                 machine: None,
                 lane_revisions: None,
-            });
+            };
+            return Ok(InitialRuntimeSelection::pinned(Some(release), version));
         }
-        Ok((released, runtime_version))
+        Ok(InitialRuntimeSelection::pinned(released, version))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InitialRuntimePurpose {
+    HomeReservation,
+    Provision,
+}
+
+pub(super) struct InitialRuntimeSelection {
+    pub(super) released: Option<layer3_adapter::ReleasedRuntime>,
+    pub(super) version: String,
+    pub(super) requires_current_release: bool,
+}
+
+impl InitialRuntimeSelection {
+    fn pinned(released: Option<layer3_adapter::ReleasedRuntime>, version: String) -> Self {
+        Self {
+            released,
+            version,
+            requires_current_release: false,
+        }
     }
 }
 
