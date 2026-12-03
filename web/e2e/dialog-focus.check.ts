@@ -112,12 +112,19 @@ operationsAccessibilityTest(
     const previousAnnouncements = await announcements.count();
     const refresh = holdResponse();
     nextPageResponse = refresh.pending;
+    // Let focus recovery settle on the native clock before replacing its frame scheduler.
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
     const now = Date.now();
     await page.clock.install({ time: now });
     try {
       // Defer query disposal through the remount to exercise automatic pagination.
       await page.clock.pauseAt(now + 1000);
       try {
+        // Queue real focus containment work before unmounting the dialog.
+        await dialog.getByRole('button', { name: 'Close', exact: true }).first().focus();
+        await select.focus();
         await closeExport();
         await openExport();
         await expect(loadingMessage).toBeVisible();
@@ -138,6 +145,7 @@ operationsAccessibilityTest(
     await expect(select).toHaveValue('agt_21');
     await expect(select).toBeFocused();
     await closeExport();
+    await page.clock.runFor(32);
     expect(local.writes).toEqual([]);
     expect(local.unexpected).toEqual([]);
     expect(local.errors).toEqual([]);
