@@ -36,12 +36,18 @@ impl SandboxReconciler {
         if !current() {
             return Ok(false);
         }
+        if sandbox.status == SandboxStatus::Paused {
+            bound_store_step(
+                STORE_STEP,
+                "startup lost Revive admission",
+                self.store.recover_lost_revive(sandbox, scope),
+            )
+            .await?;
+            return Ok(current());
+        }
         if matches!(
             sandbox.status,
-            SandboxStatus::Failed
-                | SandboxStatus::Paused
-                | SandboxStatus::Retiring
-                | SandboxStatus::Retired
+            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
         ) || sandbox.runtime.is_none()
         {
             return Ok(true);

@@ -112,7 +112,7 @@ impl StartupCheckpoint {
     }
 }
 
-pub(super) fn active_member(scope: &WorkScope<'_>) -> Document {
+pub(crate) fn active_member(scope: &WorkScope<'_>) -> Document {
     doc! {
         "_id": scope.member_instance_id,
         "protocol": i64::from(scope.protocol),

@@ -9,6 +9,7 @@ use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
@@ -16,7 +17,9 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleCommandOutcome, SandboxLifecycleCommandResult, SandboxLifecyclePauseCause,
     SandboxStoreError,
 };
-use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::{
+    Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus,
+};
 use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
@@ -37,17 +40,66 @@ struct LifecycleCommandReceipt {
     digest: String,
 }
 
+#[derive(Clone, Copy)]
+enum LifecycleAdmission<'a, 'm> {
+    Command,
+    LostRevive(&'a WorkScope<'m>),
+}
+
+#[path = "lost_revive.rs"]
+mod lost_revive;
+
 impl MongoSandboxStore {
     pub(in crate::store) async fn commit_retained_lifecycle_command(
         &self,
         current: &Sandbox,
         command: &SandboxLifecycleCommand,
     ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
+        self.commit_lifecycle_command(current, command, LifecycleAdmission::Command)
+            .await
+    }
+
+    pub(in crate::store) async fn admit_after_lost_revive(
+        &self,
+        current: &Sandbox,
+        scope: &WorkScope<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        if !lost_revive::can_recover(current) {
+            return Ok(false);
+        }
+        let command = SandboxLifecycleCommand::revive(
+            current.id.clone(),
+            current.owner.clone(),
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::RuntimeLost,
+        )
+        .at_revision(current.revision);
+        match self
+            .commit_lifecycle_command(current, &command, LifecycleAdmission::LostRevive(scope))
+            .await
+        {
+            Ok(SandboxLifecycleCommandResult::Accepted(outcome)) => {
+                Ok(outcome.disposition == SandboxLifecycleCommandDisposition::Scheduled)
+            }
+            Ok(_) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn commit_lifecycle_command(
+        &self,
+        current: &Sandbox,
+        command: &SandboxLifecycleCommand,
+        authority: LifecycleAdmission<'_, '_>,
+    ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         let scope = TransactionScope::start(&mut session)
             .await
             .map_err(db_unavailable)?;
-        let (result, receipt) = match self.stage_lifecycle_command(scope, current, command).await {
+        let (result, receipt) = match self
+            .stage_lifecycle_command(scope, current, command, authority)
+            .await
+        {
             Ok(staged) => staged,
             Err(error) => {
                 let _ = session.abort_guarded().await;
@@ -118,6 +170,7 @@ impl MongoSandboxStore {
         mut scope: TransactionScope<'_>,
         expected: &Sandbox,
         command: &SandboxLifecycleCommand,
+        authority: LifecycleAdmission<'_, '_>,
     ) -> Result<
         (
             SandboxLifecycleCommandResult,
@@ -145,6 +198,28 @@ impl MongoSandboxStore {
         if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
             return Err(conflict());
         }
+        if let LifecycleAdmission::LostRevive(startup) = authority {
+            if !lost_revive::settled_dispatch(expected, &row)? {
+                return Ok((
+                    SandboxLifecycleCommandResult::NotEligible(expected.clone()),
+                    None,
+                ));
+            }
+            if self.agent_ownership.is_some() {
+                let (_, _, members) = self.reconciliation_collections();
+                let locked = scope
+                    .update_one(
+                        &members,
+                        crate::sandbox::reconciliation::authority::active_member(startup),
+                        doc! {"$inc": {"effect_revision": 1_i64}},
+                    )
+                    .await
+                    .map_err(ApplyError::Driver)?;
+                if locked.matched_count != 1 {
+                    return Err(conflict());
+                }
+            }
+        }
         let fresh = match (&command.kind, expected.status) {
             (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
                 if expected.pause_eligibility().is_err() {
@@ -168,18 +243,27 @@ impl MongoSandboxStore {
         };
         let lease = if let Some((_, kind)) = fresh {
             let shard = sandbox_shard_id(expected.id.as_str());
-            let member = self
+            let unavailable = || {
+                ApplyError::Domain(SandboxStoreError::Unavailable(
+                    "Sandbox lifecycle placement is unavailable".into(),
+                ))
+            };
+            let view = self
                 .sandbox_admission_routing()
                 .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-                .and_then(|view| {
-                    view.owner_of(shard)
-                        .map(|member| member.instance_id.clone())
-                })
-                .ok_or_else(|| {
-                    ApplyError::Domain(SandboxStoreError::Unavailable(
-                        "Sandbox lifecycle placement is unavailable".into(),
-                    ))
-                })?;
+                .ok_or_else(unavailable)?;
+            let member = view
+                .owner_of(shard)
+                .map(|member| member.instance_id.as_str())
+                .ok_or_else(unavailable)?;
+            if let LifecycleAdmission::LostRevive(startup) = authority {
+                if view.placement_revision() != startup.placement_revision
+                    || startup.member_instance_id != member
+                    || !startup.buckets.contains(&shard)
+                {
+                    return Err(conflict());
+                }
+            }
             let operation_id =
                 DeterministicKeyTree::new(expected.id.as_str(), "lifecycle", expected.revision)
                     .supervisor_operation_key(match kind {
@@ -188,7 +272,7 @@ impl MongoSandboxStore {
                     })
                     .to_string();
             Some(
-                self.retained_successor(&row, kind, &operation_id, &member, None)
+                self.retained_successor(&row, kind, &operation_id, member, None)
                     .await?,
             )
         } else {

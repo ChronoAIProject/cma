@@ -246,12 +246,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
                 fixture.store.get_agent(&agent.id).await.unwrap(),
                 Some(pending_agent)
             );
-            reconciler.initialize(SystemTime::now()).await.unwrap();
-            let successor = fixture.stored(&active.id).await;
-            wait_until(operation_available_at(
-                successor.in_flight_operation().unwrap(),
-            ))
-            .await;
+            recover_interrupted_revive(&fixture, &waiting, &opened.receiver, &image).await;
             lost_receiver = Some(opened.receiver);
         }
     }
@@ -383,6 +378,65 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
     fixture.finish().await;
 }
+
+async fn recover_interrupted_revive(
+    fixture: &FencedNativeFixture,
+    waiting: &Sandbox,
+    lost: &RuntimeIdentity,
+    image: &str,
+) {
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+
+    let id = &waiting.id;
+    let abandoned = waiting.in_flight_operation().unwrap();
+    let deadline = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(abandoned.deadline_at_ms).unwrap());
+    let due = wait_until(deadline.max(operation_available_at(abandoned))).await;
+    assert!(fixture.worker(image).run_one(id, due).await.unwrap());
+
+    let rolled_back = fixture.stored(id).await;
+    assert_eq!(rolled_back.status, SandboxStatus::Paused);
+    assert!(rolled_back.in_flight_operation().is_none());
+    let settled = rolled_back.operation_lease().unwrap();
+    assert_eq!(settled.op_id, abandoned.op_id);
+    assert_eq!(settled.phase, OpExecPhase::FencingRollback);
+    assert_eq!(rolled_back.lifecycle.home, waiting.lifecycle.home);
+    let stopped = rolled_back.retained_runtime_binding().unwrap();
+    assert_eq!(stopped.provision_generation, Some(lost.generation));
+    assert!(stopped.boot_id.is_none());
+
+    let replica = || {
+        SandboxReconciler::new(
+            fixture.store.clone(),
+            fixture.adapter(image),
+            Arc::new(fixture.policy()),
+            "test".into(),
+        )
+        .with_dispatch_routing(
+            fixture.store.sandbox_admission_routing().unwrap().clone(),
+            fixture.store.clone(),
+            false,
+        )
+    };
+    replica().run_due(SystemTime::now()).await.unwrap();
+    let successor = fixture.stored(id).await;
+    assert_eq!(successor.status, SandboxStatus::Reviving);
+    let replacement = successor.in_flight_operation().unwrap();
+    assert_ne!(replacement.op_id, settled.op_id);
+    assert_eq!(replacement.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(replacement.phase, OpExecPhase::Executing);
+    assert!(replacement.op_fence > settled.op_fence);
+    assert_eq!(replacement.op_fence, replacement.originating_fence());
+    assert!(successor.lifecycle.runtime_generation_high_water > lost.generation);
+    assert_eq!(successor.retained_runtime_binding(), Some(stopped));
+    assert_eq!(successor.lifecycle.home, rolled_back.lifecycle.home);
+    replica().run_due(SystemTime::now()).await.unwrap();
+    assert_eq!(fixture.stored(id).await, successor);
+
+    let due = wait_until(operation_available_at(replacement)).await;
+    assert!(fixture.worker(image).run_one(id, due).await.unwrap());
+}
+
 fn operation_available_at(lease: &layer2_core::sandbox::lifecycle::ActiveOpLease) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap())
 }

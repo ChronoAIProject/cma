@@ -35,7 +35,7 @@ mod homes;
 mod recovery;
 
 #[path = "reconciliation_authority.rs"]
-mod authority;
+pub(crate) mod authority;
 #[path = "reconciliation_binding_holds.rs"]
 mod binding_holds;
 #[path = "reconciliation_diagnostics.rs"]
