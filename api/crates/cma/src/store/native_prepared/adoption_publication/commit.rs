@@ -71,7 +71,6 @@ impl MongoSandboxStore {
             at,
         };
         let pinned = lineage.pinned();
-        let mut stage_pinned = !pinned.is_empty();
         const MAX_ATTEMPTS: usize = 3;
         for attempt in 1..=MAX_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
@@ -86,25 +85,24 @@ impl MongoSandboxStore {
                     return Err(unavailable(failure.error));
                 }
             };
-            let roster = if stage_pinned { pinned } else { &[] };
-            let staged = scope.publish_create_success(self, &body, roster).await;
+            let staged = scope.publish_create_success(self, &body, pinned).await;
             let session = scope.release();
             let result = match staged {
                 Ok(Ok(result)) => Ok(result),
                 Ok(Err(refusal)) => {
-                    // A platform stop or a changed pin refuses the roster, not
-                    // the admitted Create. Publish without it; reconciliation
-                    // admits the slots, and Pause refuses an incomplete roster.
-                    let _ = session.abort_guarded().await;
+                    // The roster is part of this publication: an Active parent
+                    // never publishes with an empty pinned slot. Confirm the
+                    // abort, then fail closed with the refusal.
+                    if !confirm_precommit_abort(session).await {
+                        return Err(SandboxStoreError::Unavailable(
+                            "Create publication abort is unconfirmed after a roster refusal".into(),
+                        ));
+                    }
                     tracing::warn!(
                         sandbox_id = %parent.id,
                         error = %refusal,
-                        "Create publication deferred its pinned Agents"
+                        "Create publication refused its pinned Agents"
                     );
-                    stage_pinned = false;
-                    if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
-                        continue;
-                    }
                     return Err(refusal);
                 }
                 Err(error) => Err(error),
@@ -146,7 +144,7 @@ impl MongoSandboxStore {
             };
             if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
                 self.sandbox_admitted.notify_one();
-                if matches!(lineage, CreateSuccessLineage::Prepared(_)) || stage_pinned {
+                if matches!(lineage, CreateSuccessLineage::Prepared(_)) || !pinned.is_empty() {
                     self.agent_admitted.notify_one();
                     self.notify_agent_command_admitted();
                 }

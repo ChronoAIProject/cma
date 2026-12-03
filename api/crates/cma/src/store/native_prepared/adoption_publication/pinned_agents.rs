@@ -8,12 +8,13 @@ use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
 impl MongoSandboxStore {
-    /// Read each pinned revision exactly. An unresolvable pin leaves the whole
-    /// roster to reconciliation, which reports the same refusal.
+    /// Read each pinned revision exactly. A missing or undecodable pin is
+    /// corrupt configuration, never an empty roster; only a driver failure is
+    /// reported as unavailable.
     pub(crate) async fn read_pinned_agent_revisions(
         &self,
         profile: &WorkspaceProfileSnapshot,
-    ) -> Result<Option<Vec<AgentProfileRevision>>, SandboxStoreError> {
+    ) -> Result<Vec<AgentProfileRevision>, SandboxStoreError> {
         let revisions = self
             .client
             .database(&self.agents.namespace().db)
@@ -28,42 +29,48 @@ impl MongoSandboxStore {
                 .read_concern(ReadConcern::majority())
                 .await
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            let Some(revision) = row
+            let revision = row
                 .as_ref()
-                .and_then(|row| crate::store::agent_profiles::read_revision(row).ok())
-            else {
-                tracing::warn!(
-                    profile_id = reference.id.as_str(),
-                    revision = reference.revision,
-                    "pinned Agent Profile revision is unavailable to Create"
-                );
-                return Ok(None);
-            };
+                .ok_or_else(|| unresolved(reference.id.as_str(), "missing"))
+                .and_then(|row| {
+                    crate::store::agent_profiles::read_revision(row)
+                        .map_err(|_| unresolved(reference.id.as_str(), "undecodable"))
+                })?;
             resolved.push(revision);
         }
-        Ok(Some(resolved))
+        Ok(resolved)
     }
 }
 
+fn unresolved(profile_id: &str, reason: &str) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(format!(
+        "pinned Agent Profile {profile_id} revision is {reason}"
+    ))
+}
+
 /// One admission per pinned slot, keyed by the slot's stable creation key.
+/// A Workspace that declares pins publishes only with its complete roster.
 pub(super) fn admissions(
     pinned: Option<&PinnedAgents>,
     workspace: &Workspace,
     at: &str,
-) -> Vec<AgentAdmission> {
+) -> Result<Vec<AgentAdmission>, SandboxStoreError> {
+    let declared = workspace.profile.content.agent_profiles.len();
+    let incomplete =
+        || SandboxStoreError::InvalidTransaction("Create Workspace roster is unresolved");
     let Some(pinned) = pinned else {
-        return Vec::new();
+        return if declared == 0 {
+            Ok(Vec::new())
+        } else {
+            Err(incomplete())
+        };
     };
     let admissions = pinned
         .revisions
         .iter()
         .enumerate()
         .map(|(index, revision)| {
-            let index = u16::try_from(index).map_err(|_| {
-                layer2_core::profiles::store::ProfileStoreError::Corrupt(
-                    "automatic agent index is invalid".into(),
-                )
-            })?;
+            let index = u16::try_from(index).map_err(|_| incomplete())?;
             AgentAdmission::workspace_profile_slot(
                 workspace,
                 index,
@@ -71,18 +78,11 @@ pub(super) fn admissions(
                 pinned.capabilities.clone(),
                 at.to_owned(),
             )
+            .map_err(|_| incomplete())
         })
-        .collect::<Result<Vec<_>, _>>();
-    match admissions {
-        Ok(admissions) if admissions.len() == workspace.profile.content.agent_profiles.len() => {
-            admissions
-        }
-        Ok(_) | Err(_) => {
-            tracing::warn!(
-                workspace_id = %workspace.id,
-                "pinned Agent Profiles disagree with the published Workspace"
-            );
-            Vec::new()
-        }
+        .collect::<Result<Vec<_>, _>>()?;
+    if admissions.len() != declared {
+        return Err(incomplete());
     }
+    Ok(admissions)
 }

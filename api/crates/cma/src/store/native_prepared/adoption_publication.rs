@@ -36,7 +36,7 @@ impl MongoSandboxStore {
         let committed_at = create_publication_at(self, ctx, at).await?;
         let at = committed_at.as_str();
         let workspace = receipt.ready_workspace(at)?;
-        let pinned = pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, at);
+        let pinned = pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, at)?;
         self.commit_create_success(
             ctx,
             custody,

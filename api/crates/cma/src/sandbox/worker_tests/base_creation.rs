@@ -5,7 +5,10 @@ use std::future::Future;
 use std::sync::Mutex;
 
 mod profile_roster;
+pub(in crate::sandbox::worker_tests) mod ready_slot;
 mod retained;
+mod roster_entry_points;
+mod roster_fail_closed;
 mod settled_lease;
 
 pub(super) enum ColdAllocationInterruption {

@@ -249,10 +249,7 @@ impl SandboxWorker {
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
-        let pinned_agents = self
-            .pinned_agents(store, &profile)
-            .await
-            .map_err(|_| retry(ctx))?;
+        let pinned_agents = self.pinned_agents(store, &profile, ctx).await?;
         let workspace = ColdWorkspaceSeed { id, profile };
         let execution = parent.work.execution.unwrap_or(self.config.execution);
         let plan = workspace.plan(execution.clone_depth)?;
@@ -299,13 +296,15 @@ impl SandboxWorker {
         })
     }
 
-    /// Without the conversation capability, reconciliation reports the
-    /// unsupported runtime; Create itself keeps its published outcome.
+    /// A Workspace that pins Agents publishes with every one of them or not
+    /// at all. An unsupported runtime or an unresolvable pin fails the Create
+    /// closed before allocation; only an unavailable read is retried.
     async fn pinned_agents(
         &self,
         store: &MongoSandboxStore,
         profile: &WorkspaceProfileSnapshot,
-    ) -> Result<Option<PinnedAgents>, layer2_core::sandbox::store::SandboxStoreError> {
+        ctx: &OperationContext,
+    ) -> Result<Option<PinnedAgents>, PhaseBError> {
         if profile.content.agent_profiles.is_empty() {
             return Ok(None);
         }
@@ -316,15 +315,19 @@ impl SandboxWorker {
             .require([layer2_core::RuntimeCapability::Conversation])
             .is_err()
         {
-            return Ok(None);
+            return Err(PhaseBError::Fatal);
         }
-        Ok(store
+        let revisions = store
             .read_pinned_agent_revisions(profile)
-            .await?
-            .map(|revisions| PinnedAgents {
-                capabilities,
-                revisions,
-            }))
+            .await
+            .map_err(|error| match error {
+                layer2_core::sandbox::store::SandboxStoreError::Unavailable(_) => retry(ctx),
+                _ => PhaseBError::Fatal,
+            })?;
+        Ok(Some(PinnedAgents {
+            capabilities,
+            revisions,
+        }))
     }
 
     pub(in crate::sandbox) async fn cold_provision_request(
