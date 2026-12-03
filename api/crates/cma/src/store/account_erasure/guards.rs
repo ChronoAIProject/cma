@@ -2,7 +2,7 @@
 use super::{context::Context, *};
 use crate::store::{
     durability::majority_collection,
-    outbox_debts::{DebtWriter, OutboxDebtStore, WriterError},
+    outbox_debts::{OutboxDebtStore, WriterError},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
@@ -197,7 +197,7 @@ async fn check_owner_in_session(
 
     let debts = OutboxDebtStore::new(db);
     if !debts
-        .settled_for_owner(session, owner)
+        .erasure_closed_for_owner(session, owner)
         .await
         .map_err(debt_error)?
         .is_closed()
@@ -291,7 +291,7 @@ async fn erase_debt_page_in_session(
 ) -> Result<Option<u64>, Error> {
     let owner = SubjectId::new(context.subject.clone());
     if !OutboxDebtStore::new(db)
-        .settled_for_owner(session, &owner)
+        .erasure_closed_for_owner(session, &owner)
         .await
         .map_err(debt_error)?
         .is_closed()
@@ -307,7 +307,7 @@ async fn erase_debt_page_in_session(
     let mut cursor = rows
         .find(scope.clone())
         .projection(doc! {
-            "_id": 1, "sandbox_id": 1, "source_guard": 1,
+            "_id": 1, "sandbox_id": 1, "source_guard": 1, "late_mint_watch": 1,
             "retirement_successor.key": 1, "guard_resolution.successor_key": 1,
         })
         .hint(mongodb::options::Hint::Keys(doc! {"owner_id": 1, "_id": 1}))
@@ -317,13 +317,18 @@ async fn erase_debt_page_in_session(
         .session(&mut *session)
         .await?;
     let mut ids = BTreeSet::new();
+    let mut verified_closed = BTreeSet::new();
     let mut parents = BTreeSet::new();
     while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-        ids.insert(
-            row.get_str("_id")
-                .map_err(|_| Error::InvalidRecord(OUTBOX_DEBTS))?
-                .to_owned(),
-        );
+        if !OutboxDebtStore::watch_is_closed(&row) {
+            return Ok(None);
+        }
+        let id = row
+            .get_str("_id")
+            .map_err(|_| Error::InvalidRecord(OUTBOX_DEBTS))?
+            .to_owned();
+        verified_closed.insert(id.clone());
+        ids.insert(id);
         parents.insert(
             row.get_str("sandbox_id")
                 .map_err(|_| Error::InvalidRecord(OUTBOX_DEBTS))?
@@ -343,6 +348,19 @@ async fn erase_debt_page_in_session(
     if ids.is_empty() {
         return Ok(Some(0));
     }
+    let linked_to_verify: Vec<_> = ids.difference(&verified_closed).cloned().collect();
+    if !linked_to_verify.is_empty() {
+        let mut linked_cursor = rows
+            .find(doc! {"_id": {"$in": &linked_to_verify}})
+            .projection(doc! {"_id": 1, "late_mint_watch": 1})
+            .session(&mut *session)
+            .await?;
+        while let Some(carrier) = linked_cursor.next(&mut *session).await.transpose()? {
+            if !OutboxDebtStore::watch_is_closed(&carrier) {
+                return Ok(None);
+            }
+        }
+    }
     if majority_collection::<Document>(db, "sandboxes")
         .find_one(doc! {"_id": {"$in": parents.into_iter().collect::<Vec<_>>()}})
         .projection(doc! {"_id": 1})
@@ -353,8 +371,12 @@ async fn erase_debt_page_in_session(
         return Ok(None);
     }
     let ids: Vec<_> = ids.into_iter().collect();
+    let watch_closed_predicate = doc! {"$or": [
+        {"late_mint_watch": {"$exists": false}},
+        {"late_mint_watch.status": {"$in": ["revoked", "exhausted"]}},
+    ]};
     let deleted = rows
-        .delete_many(doc! {"$and": [&scope, &doc! {"_id": {"$in": &ids}}]})
+        .delete_many(doc! {"$and": [&scope, &watch_closed_predicate, &doc! {"_id": {"$in": &ids}}]})
         .session(session)
         .await?
         .deleted_count;

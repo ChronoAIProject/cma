@@ -1538,4 +1538,6 @@ mod mongo_tests {
 
         fixture.db.drop().await.unwrap();
     }
+
+    mod watch_tests;
 }

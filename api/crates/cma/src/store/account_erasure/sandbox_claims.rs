@@ -225,7 +225,7 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             }
             if owners.insert(owner.clone())
                 && !debts
-                    .settled_for_owner(&mut session, owner)
+                    .erasure_closed_for_owner(&mut session, owner)
                     .await
                     .map_err(guards::debt_error)?
                     .is_closed()

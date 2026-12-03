@@ -1,5 +1,12 @@
 //! Durable post-settlement late-key watch persisted atomically on settled
 //! DirectRevocation Mint debt rows (zero extra collections, zero E1 migration).
+//!
+//! Each Mint target in `late_mint_watch.targets` tracks its own closure status
+//! (`active` | `revoked` | `exhausted`) and persisted `observed_key_ids`
+//! (written BEFORE the first DELETE so restart/rename cannot lose exact IDs).
+//! The watch closes ONLY when every target meets its closure condition, and
+//! physical account erasure blocks while any owner or linked row holds an
+//! active or malformed watch.
 
 use futures_util::StreamExt as _;
 use layer2_core::SHARD_BUCKET_COUNT;
@@ -7,120 +14,24 @@ use mongodb::options::ReturnDocument;
 
 use super::*;
 
+mod codec;
+pub(super) use codec::settled_with_watch_fields;
+use codec::{decode_watch_candidate, decode_watch_targets, encode_targets};
+pub(crate) use codec::{
+    LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim, LateMintWatchHandoff,
+    LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState,
+};
+
 pub(crate) const LATE_MINT_WATCH_FIELD: &str = "late_mint_watch";
 /// First patrol delay after an unsettled DirectRevocation Mint settles empty
 /// post-quiescence (~35s total from dispatch/activation).
 pub(crate) const LATE_MINT_WATCH_INITIAL_DELAY_MS: i64 = 15_000;
 /// Bounded post-settlement patrol horizon (24h). After this horizon, an empty
-/// confirming read started at or after `expires_at_ms` marks the watch exhausted.
+/// confirming read started at or after `expires_at_ms` marks remaining active
+/// targets exhausted.
 pub(crate) const LATE_MINT_WATCH_HORIZON_MS: i64 = 24 * 60 * 60 * 1_000;
 /// Atomic claim lease duration for crash/restart recovery across replicas.
 pub(crate) const LATE_MINT_WATCH_LEASE_MS: i64 = 30_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LateMintWatchTarget {
-    pub mint_op_id: String,
-    pub provider_identity: String,
-    pub request_digest: String,
-}
-
-impl LateMintWatchTarget {
-    pub(super) fn validate(&self) -> Result<(), WriterError> {
-        nonempty(&self.mint_op_id)?;
-        PreparedMintIdentity {
-            provider_identity: self.provider_identity.clone(),
-            request_digest: self.request_digest.clone(),
-        }
-        .validate()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LateMintWatchHandoff {
-    pub targets: Vec<LateMintWatchTarget>,
-    pub initial_delay_ms: i64,
-    pub horizon_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LateMintWatchCandidate {
-    pub debt_key: String,
-    pub sandbox_id: String,
-    pub owner_id: SubjectId,
-    pub shard_id: u16,
-    pub targets: Vec<LateMintWatchTarget>,
-    pub next_patrol_at_ms: i64,
-    pub expires_at_ms: i64,
-    pub attempts: u64,
-    pub claim_revision: Option<u64>,
-    stored_claim: Option<Bson>,
-    stored_claim_revision: Option<Bson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LateMintWatchClaim {
-    pub debt_key: String,
-    pub member: String,
-    pub revision: u64,
-    pub lease_until_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LateMintWatchOutcome {
-    Revoked {
-        revoked_keys: Vec<String>,
-    },
-    Reschedule {
-        next_patrol_at_ms: i64,
-        last_error: Option<AttemptError>,
-    },
-    Exhausted,
-}
-
-pub(super) fn settled_with_watch_fields(
-    evidence_id: &str,
-    watch: Option<&LateMintWatchHandoff>,
-    now_ms: i64,
-) -> Result<Document, WriterError> {
-    nonempty(evidence_id)?;
-    if evidence_id.len() > 256 {
-        return Err(WriterError::Invalid("settlement evidence id"));
-    }
-    let mut fields = doc! {"settlement": {"at_ms": now_ms, "evidence_id": evidence_id}};
-    if let Some(handoff) = watch {
-        fields.insert(
-            LATE_MINT_WATCH_FIELD,
-            encode_initial_watch(handoff, now_ms)?,
-        );
-    }
-    Ok(fields)
-}
-
-pub(super) fn encode_initial_watch(
-    handoff: &LateMintWatchHandoff,
-    settled_at_ms: i64,
-) -> Result<Document, WriterError> {
-    if handoff.targets.is_empty()
-        || handoff.initial_delay_ms <= 0
-        || handoff.horizon_ms < handoff.initial_delay_ms
-    {
-        return Err(WriterError::Invalid("late mint watch handoff"));
-    }
-    for target in &handoff.targets {
-        target.validate()?;
-    }
-    let targets = mongodb::bson::serialize_to_bson(&handoff.targets)
-        .map_err(|_| WriterError::Invalid("late mint watch targets"))?;
-    Ok(doc! {
-        "status": "active",
-        "targets": targets,
-        "created_at_ms": settled_at_ms,
-        "next_patrol_at_ms": settled_at_ms.saturating_add(handoff.initial_delay_ms),
-        "expires_at_ms": settled_at_ms.saturating_add(handoff.horizon_ms),
-        "attempts": 0_i64,
-    })
-}
 
 fn watch_claim_available(now: Bson) -> Document {
     doc! {"$or": [
@@ -136,48 +47,97 @@ fn exact_watch_field(path: &str, value: Option<&Bson>) -> Document {
     )
 }
 
-fn decode_watch_candidate(row: &Document) -> Result<LateMintWatchCandidate, WriterError> {
-    let watch = row
-        .get_document(LATE_MINT_WATCH_FIELD)
-        .map_err(|_| WriterError::Invalid("late mint watch document"))?;
-    if string(watch, "status")? != "active" {
-        return Err(WriterError::Invalid("late mint watch status"));
-    }
-    let targets: Vec<LateMintWatchTarget> = mongodb::bson::deserialize_from_bson(
-        watch
-            .get("targets")
-            .cloned()
-            .ok_or(WriterError::Invalid("late mint watch targets"))?,
-    )
-    .map_err(|_| WriterError::Invalid("late mint watch targets"))?;
-    if targets.is_empty() {
-        return Err(WriterError::Invalid("late mint watch targets"));
-    }
-    for target in &targets {
-        target.validate()?;
-    }
-    let attempts = u64::try_from(integer(watch, "attempts")?)
-        .map_err(|_| WriterError::Invalid("late mint watch attempts"))?;
-    let claim_revision = optional_integer(watch, "claim_revision")?
-        .map(|rev| u64::try_from(rev).map_err(|_| WriterError::Invalid("watch claim revision")))
-        .transpose()?;
-    Ok(LateMintWatchCandidate {
-        debt_key: string(row, "_id")?.to_owned(),
-        sandbox_id: string(row, "sandbox_id")?.to_owned(),
-        owner_id: SubjectId::new(string(row, "owner_id")?),
-        shard_id: u16::try_from(integer(row, "shard_id")?)
-            .map_err(|_| WriterError::Invalid("stored shard"))?,
-        targets,
-        next_patrol_at_ms: integer(watch, "next_patrol_at_ms")?,
-        expires_at_ms: integer(watch, "expires_at_ms")?,
-        attempts,
-        claim_revision,
-        stored_claim: watch.get("claim").cloned(),
-        stored_claim_revision: watch.get("claim_revision").cloned(),
+fn claim_guard_filter(claim: &LateMintWatchClaim) -> Result<Document, WriterError> {
+    Ok(doc! {
+        "_id": &claim.debt_key,
+        "status": SETTLED.as_str(),
+        "late_mint_watch.status": "active",
+        "late_mint_watch.claim_revision": signed(claim.revision)?,
+        "late_mint_watch.claim.member": &claim.member,
+        "late_mint_watch.claim.lease_until_ms": claim.lease_until_ms,
+        "$expr": {"$gt": ["$late_mint_watch.claim.lease_until_ms", {"$toLong": "$$NOW"}]},
     })
 }
 
+fn linked_carrier_keys(row: &Document) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Ok(key) = row.get_str("source_guard") {
+        keys.push(key.to_owned());
+    }
+    for (doc_field, key_field) in [
+        ("retirement_successor", "key"),
+        ("guard_resolution", "successor_key"),
+    ] {
+        if let Ok(sub) = row.get_document(doc_field) {
+            if let Ok(key) = sub.get_str(key_field) {
+                keys.push(key.to_owned());
+            }
+        }
+    }
+    keys
+}
+
 impl OutboxDebtStore {
+    /// Fail closed for account erasure: a row without `late_mint_watch` is
+    /// closed; a row carrying `late_mint_watch` is closed ONLY when the watch
+    /// parses cleanly as `revoked` or `exhausted`, has no active claim, and
+    /// every target is closed with zero remaining observed key IDs.
+    pub(in crate::store) fn watch_is_closed(row: &Document) -> bool {
+        let Some(raw) = row.get(LATE_MINT_WATCH_FIELD) else {
+            return true;
+        };
+        let Some(watch) = raw.as_document() else {
+            return false;
+        };
+        let Ok(status) = string(watch, "status") else {
+            return false;
+        };
+        if !matches!(status, "revoked" | "exhausted") || watch.contains_key("claim") {
+            return false;
+        }
+        decode_watch_targets(watch)
+            .is_ok_and(|targets| targets.iter().all(LateMintWatchTargetState::is_closed))
+    }
+
+    /// Erasure-specific owner gate: blocks physical account erasure whenever
+    /// any owner or linked debt is unsettled OR holds an active/malformed
+    /// `late_mint_watch`. Ordinary Sandbox retirement remains unblocked.
+    pub(in crate::store) async fn erasure_closed_for_owner(
+        &self,
+        tx: &mut ClientSession,
+        owner: &SubjectId,
+    ) -> Result<SettlementGate, WriterError> {
+        let mut gate = self.settled_for_owner(tx, owner).await?;
+        let mut cursor = self
+            .rows
+            .find(doc! {"owner_id": owner.as_str()})
+            .session(&mut *tx)
+            .await?;
+        let mut linked_keys = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(row) = cursor.next(tx).await.transpose()? {
+            let id = string(&row, "_id")?.to_owned();
+            seen.insert(id.clone());
+            if !Self::watch_is_closed(&row) {
+                gate.unresolved.push(id);
+            }
+            for linked in linked_carrier_keys(&row) {
+                linked_keys.insert(linked);
+            }
+        }
+        for linked in linked_keys {
+            if seen.contains(&linked) {
+                continue;
+            }
+            if let Some(companion) = self.read(tx, &linked).await? {
+                if !Self::watch_is_closed(&companion) {
+                    gate.unresolved.push(linked);
+                }
+            }
+        }
+        Ok(gate)
+    }
+
     pub(crate) async fn due_late_mint_watches_in(
         &self,
         buckets: &[u16],
@@ -272,6 +232,32 @@ impl OutboxDebtStore {
         }))
     }
 
+    /// Durably persist observed exact provider key IDs onto the active watch
+    /// targets BEFORE the first DELETE so restart or rename cannot lose them.
+    pub(crate) async fn persist_late_mint_observed_keys(
+        &self,
+        claim: &LateMintWatchClaim,
+        targets: &[LateMintWatchTargetState],
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        if claim.lease_until_ms <= now_ms {
+            return Ok(WriteDisposition::Superseded);
+        }
+        let encoded = encode_targets(targets)?;
+        let changed = self
+            .rows
+            .update_one(
+                claim_guard_filter(claim)?,
+                doc! {"$set": {"late_mint_watch.targets": encoded}},
+            )
+            .await?;
+        Ok(if changed.matched_count == 1 {
+            WriteDisposition::Applied(PENDING)
+        } else {
+            WriteDisposition::Superseded
+        })
+    }
+
     pub(crate) async fn finish_late_mint_watch(
         &self,
         claim: &LateMintWatchClaim,
@@ -281,19 +267,18 @@ impl OutboxDebtStore {
         if claim.lease_until_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
         }
-        let filter = doc! {
-            "_id": &claim.debt_key,
-            "status": SETTLED.as_str(),
-            "late_mint_watch.status": "active",
-            "late_mint_watch.claim_revision": signed(claim.revision)?,
-            "late_mint_watch.claim.member": &claim.member,
-            "late_mint_watch.claim.lease_until_ms": claim.lease_until_ms,
-            "$expr": {"$gt": ["$late_mint_watch.claim.lease_until_ms", {"$toLong": "$$NOW"}]},
-        };
+        let filter = claim_guard_filter(claim)?;
         let mut set = Document::new();
         let mut unset = doc! {"late_mint_watch.claim": ""};
         let applied_status = match outcome {
-            LateMintWatchOutcome::Revoked { revoked_keys } => {
+            LateMintWatchOutcome::Revoked {
+                targets,
+                revoked_keys,
+            } => {
+                if !targets.iter().all(LateMintWatchTargetState::is_closed) {
+                    return Err(WriterError::Invalid("unclosed target in revoked watch"));
+                }
+                set.insert("late_mint_watch.targets", encode_targets(&targets)?);
                 set.insert("late_mint_watch.status", "revoked");
                 set.insert("late_mint_watch.revoked_at_ms", now_ms);
                 set.insert("late_mint_watch.revoked_keys", revoked_keys);
@@ -301,12 +286,14 @@ impl OutboxDebtStore {
                 SETTLED
             }
             LateMintWatchOutcome::Reschedule {
+                targets,
                 next_patrol_at_ms,
                 last_error,
             } => {
                 if next_patrol_at_ms <= now_ms {
                     return Err(WriterError::Invalid("watch retry due time"));
                 }
+                set.insert("late_mint_watch.targets", encode_targets(&targets)?);
                 set.insert("late_mint_watch.next_patrol_at_ms", next_patrol_at_ms);
                 match last_error {
                     Some(error) => {
@@ -318,7 +305,13 @@ impl OutboxDebtStore {
                 }
                 PENDING
             }
-            LateMintWatchOutcome::Exhausted => {
+            LateMintWatchOutcome::Exhausted { targets } => {
+                if !targets.iter().all(|t| {
+                    t.status == LateMintTargetStatus::Exhausted && t.observed_key_ids.is_empty()
+                }) {
+                    return Err(WriterError::Invalid("unclosed target in exhausted watch"));
+                }
+                set.insert("late_mint_watch.targets", encode_targets(&targets)?);
                 set.insert("late_mint_watch.status", "exhausted");
                 set.insert("late_mint_watch.exhausted_at_ms", now_ms);
                 unset.insert("late_mint_watch.last_error", "");

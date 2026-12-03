@@ -172,7 +172,10 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
         .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
         .update_one(
             doc! {"_id": &mint_debt.debt_key},
-            doc! {"$set": {"late_mint_watch.status": "exhausted"}},
+            doc! {"$set": {
+                "late_mint_watch.status": "exhausted",
+                "late_mint_watch.targets.0.status": "exhausted",
+            }},
         )
         .await
         .unwrap();

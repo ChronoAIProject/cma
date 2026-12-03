@@ -4,10 +4,11 @@
 //! an unsettled Mint that settles empty after `DIRECT_MINT_QUIESCENCE_MS` (20s)
 //! atomically hands off an active `late_mint_watch` on the settled `outbox_debts`
 //! row. `OutboxWorker` patrols due watches with atomic claim leases across
-//! restarts and replicas on bounded backoff (`[15s, 30s, 60s, 120s, 300s, 600s]`)
-//! until either a late key matching `cma:<deployment>:<mint_op_id>` is observed,
-//! revoked, and verified absent (preserving all unrelated active keys), or a
-//! confirming empty read begins at or after `expires_at_ms` (24h horizon).
+//! restarts and replicas on bounded backoff (`[15s, 30s, 60s, 120s, 300s, 600s]`).
+//! Each Mint target tracks its own status and durably persists observed exact
+//! provider key IDs BEFORE the first DELETE so restart or rename cannot lose
+//! exact keys; the watch closes ONLY when every target meets its closure
+//! condition (`revoked` or `exhausted`).
 
 use std::time::Duration;
 
@@ -21,8 +22,9 @@ use super::{
     worker::{CredentialEffects, OutboxDependencies},
 };
 use crate::store::outbox_debts::{
-    AttemptError, LateMintWatchCandidate, LateMintWatchOutcome, OutboxDebtStore, WriteDisposition,
-    WriterError, LATE_MINT_WATCH_LEASE_MS,
+    AttemptError, LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim,
+    LateMintWatchOutcome, LateMintWatchTargetState, OutboxDebtStore, WriteDisposition, WriterError,
+    LATE_MINT_WATCH_LEASE_MS,
 };
 
 const PATROL_CLAIM_LIMIT: u16 = 32;
@@ -75,6 +77,7 @@ pub(super) async fn run_pass(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum WatchStepError {
     GrantUnavailable,
     Transient(AttemptError),
@@ -124,7 +127,7 @@ pub(crate) async fn attempt_watch(
     let budget = Duration::from_millis(remaining_ms).min(PATROL_EFFECT_TIMEOUT);
     let step = time::timeout(
         budget,
-        patrol_targets(store, effects, watch, &claim_current),
+        patrol_targets(store, effects, watch, &claim, &claim_current, &clock),
     )
     .await
     .unwrap_or(Err(WatchStepError::Transient(AttemptError::Unavailable)));
@@ -134,73 +137,71 @@ pub(crate) async fn attempt_watch(
     let finished = clock();
     let delay_ms = backoff_override_ms.unwrap_or_else(|| patrol_backoff_ms(watch.attempts));
     let (outcome, metric_label) = match step {
-        Ok(PatrolResult::Revoked(revoked_keys)) => {
-            tracing::warn!(
-                debt_key = %watch.debt_key,
-                sandbox_id = %watch.sandbox_id,
-                revoked_count = revoked_keys.len(),
-                "Late-mint patrol discovered and revoked delayed active provider key(s)"
-            );
-            (LateMintWatchOutcome::Revoked { revoked_keys }, "revoked")
+        Ok(PatrolStep {
+            targets,
+            error: None,
+        }) if targets.iter().all(LateMintWatchTargetState::is_closed) => {
+            let revoked_keys = collect_revoked_keys(&targets);
+            if revoked_keys.is_empty() {
+                tracing::info!(
+                    debt_key = %watch.debt_key,
+                    sandbox_id = %watch.sandbox_id,
+                    attempts = watch.attempts + 1,
+                    "Late-mint patrol horizon reached with confirming empty inventory"
+                );
+                (LateMintWatchOutcome::Exhausted { targets }, "exhausted")
+            } else {
+                tracing::warn!(
+                    debt_key = %watch.debt_key,
+                    sandbox_id = %watch.sandbox_id,
+                    revoked_count = revoked_keys.len(),
+                    "Late-mint patrol closed watch after revoking delayed provider key(s)"
+                );
+                (
+                    LateMintWatchOutcome::Revoked {
+                        targets,
+                        revoked_keys,
+                    },
+                    "revoked",
+                )
+            }
         }
-        Ok(PatrolResult::Empty { pre_read_ms }) if pre_read_ms >= watch.expires_at_ms => {
-            tracing::info!(
-                debt_key = %watch.debt_key,
-                sandbox_id = %watch.sandbox_id,
-                attempts = watch.attempts + 1,
-                "Late-mint patrol horizon reached with confirming empty inventory"
-            );
-            (LateMintWatchOutcome::Exhausted, "exhausted")
-        }
-        Ok(PatrolResult::Empty { .. }) => {
+        Ok(PatrolStep {
+            targets,
+            error: None,
+        }) => {
             let next_patrol_at_ms = finished
                 .saturating_add(delay_ms)
                 .min(watch.expires_at_ms)
                 .max(finished.saturating_add(1));
             (
                 LateMintWatchOutcome::Reschedule {
+                    targets,
                     next_patrol_at_ms,
                     last_error: None,
                 },
                 "empty_rescheduled",
             )
         }
+        Ok(PatrolStep {
+            targets,
+            error: Some(WatchStepError::GrantUnavailable),
+        }) => reschedule_grant_unavailable(watch, targets, finished, delay_ms),
         Err(WatchStepError::GrantUnavailable) => {
-            tracing::warn!(
-                debt_key = %watch.debt_key,
-                sandbox_id = %watch.sandbox_id,
-                attempts = watch.attempts + 1,
-                "Late-mint patrol retained watch because owner grant is unavailable"
-            );
-            (
-                LateMintWatchOutcome::Reschedule {
-                    next_patrol_at_ms: finished
-                        .saturating_add(delay_ms)
-                        .max(finished.saturating_add(1)),
-                    last_error: Some(AttemptError::ReauthorizationRequired),
-                },
-                "grant_unavailable",
-            )
+            reschedule_grant_unavailable(watch, watch.targets.clone(), finished, delay_ms)
         }
+        Ok(PatrolStep {
+            targets,
+            error: Some(WatchStepError::Transient(error)),
+        }) => reschedule_transient(watch, targets, error, finished, delay_ms),
         Err(WatchStepError::Transient(error)) => {
-            tracing::warn!(
-                debt_key = %watch.debt_key,
-                sandbox_id = %watch.sandbox_id,
-                attempts = watch.attempts + 1,
-                error = ?error,
-                "Late-mint patrol retained watch after provider or store failure"
-            );
-            (
-                LateMintWatchOutcome::Reschedule {
-                    next_patrol_at_ms: finished
-                        .saturating_add(delay_ms)
-                        .max(finished.saturating_add(1)),
-                    last_error: Some(error),
-                },
-                "provider_error",
-            )
+            reschedule_transient(watch, watch.targets.clone(), error, finished, delay_ms)
         }
-        Err(WatchStepError::CustodyLost) => return Ok(None),
+        Ok(PatrolStep {
+            error: Some(WatchStepError::CustodyLost),
+            ..
+        })
+        | Err(WatchStepError::CustodyLost) => return Ok(None),
     };
     let committed = store
         .finish_late_mint_watch(&claim, outcome, finished)
@@ -211,17 +212,79 @@ pub(crate) async fn attempt_watch(
     Ok(Some(committed))
 }
 
-enum PatrolResult {
-    Revoked(Vec<String>),
-    Empty { pre_read_ms: i64 },
+fn reschedule_grant_unavailable(
+    watch: &LateMintWatchCandidate,
+    targets: Vec<LateMintWatchTargetState>,
+    finished: i64,
+    delay_ms: i64,
+) -> (LateMintWatchOutcome, &'static str) {
+    tracing::warn!(
+        debt_key = %watch.debt_key,
+        sandbox_id = %watch.sandbox_id,
+        attempts = watch.attempts + 1,
+        "Late-mint patrol retained watch because owner grant is unavailable"
+    );
+    (
+        LateMintWatchOutcome::Reschedule {
+            targets,
+            next_patrol_at_ms: finished
+                .saturating_add(delay_ms)
+                .max(finished.saturating_add(1)),
+            last_error: Some(AttemptError::ReauthorizationRequired),
+        },
+        "grant_unavailable",
+    )
+}
+
+fn reschedule_transient(
+    watch: &LateMintWatchCandidate,
+    targets: Vec<LateMintWatchTargetState>,
+    error: AttemptError,
+    finished: i64,
+    delay_ms: i64,
+) -> (LateMintWatchOutcome, &'static str) {
+    tracing::warn!(
+        debt_key = %watch.debt_key,
+        sandbox_id = %watch.sandbox_id,
+        attempts = watch.attempts + 1,
+        error = ?error,
+        "Late-mint patrol retained watch after provider or store failure"
+    );
+    (
+        LateMintWatchOutcome::Reschedule {
+            targets,
+            next_patrol_at_ms: finished
+                .saturating_add(delay_ms)
+                .max(finished.saturating_add(1)),
+            last_error: Some(error),
+        },
+        "provider_error",
+    )
+}
+
+fn collect_revoked_keys(targets: &[LateMintWatchTargetState]) -> Vec<String> {
+    let mut keys: Vec<String> = targets
+        .iter()
+        .flat_map(|target| target.revoked_key_ids.iter().cloned())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+struct PatrolStep {
+    targets: Vec<LateMintWatchTargetState>,
+    error: Option<WatchStepError>,
 }
 
 async fn patrol_targets(
     store: &OutboxDebtStore,
     effects: &CredentialEffects,
     watch: &LateMintWatchCandidate,
+    claim: &LateMintWatchClaim,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<PatrolResult, WatchStepError> {
+    clock: &(dyn Fn() -> i64 + Send + Sync),
+) -> Result<PatrolStep, WatchStepError> {
     if !is_current() {
         return Err(WatchStepError::CustodyLost);
     }
@@ -244,71 +307,132 @@ async fn patrol_targets(
         return Err(WatchStepError::CustodyLost);
     }
     let expected_provider = effects.issuer.provider_identity();
-    let mut revoked_all = Vec::new();
-    for target in &watch.targets {
-        if target.provider_identity != expected_provider
-            || matches!(target.mint_op_id.as_str(), "." | "..")
-            || !valid_provider_key_id(&target.mint_op_id)
-        {
-            return Err(WatchStepError::Transient(AttemptError::AuthorityMismatch));
+    let mut targets = watch.targets.clone();
+    let mut first_error: Option<WatchStepError> = None;
+
+    for idx in 0..targets.len() {
+        if targets[idx].status != LateMintTargetStatus::Active {
+            continue;
         }
-        let mut matching: Vec<String> = effects
-            .issuer
-            .owned_keys(grant.expose())
-            .await
-            .map_err(listing_failure)?
-            .into_iter()
-            .filter(|owned| owned.credential_id == target.mint_op_id)
-            .map(|owned| owned.id)
-            .collect();
-        matching.sort();
-        matching.dedup();
-        for key_id in &matching {
+        if targets[idx].provider_identity != expected_provider
+            || matches!(targets[idx].mint_op_id.as_str(), "." | "..")
+            || !valid_provider_key_id(&targets[idx].mint_op_id)
+        {
+            first_error.get_or_insert(WatchStepError::Transient(AttemptError::AuthorityMismatch));
+            continue;
+        }
+        let discovered = match effects.issuer.owned_keys(grant.expose()).await {
+            Ok(keys) => keys
+                .into_iter()
+                .filter(|owned| owned.credential_id == targets[idx].mint_op_id)
+                .map(|owned| owned.id)
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                first_error.get_or_insert(listing_failure(error).into());
+                continue;
+            }
+        };
+        let mut merged = targets[idx].observed_key_ids.clone();
+        merged.extend(discovered);
+        merged.sort();
+        merged.dedup();
+        if merged != targets[idx].observed_key_ids {
+            targets[idx].observed_key_ids = merged;
+            // Durably persist observed exact key IDs BEFORE the first DELETE so
+            // restart or key rename cannot lose exact keys.
+            match store
+                .persist_late_mint_observed_keys(claim, &targets, clock())
+                .await
+            {
+                Ok(WriteDisposition::Applied(_)) => {}
+                Ok(WriteDisposition::Superseded) => return Err(WatchStepError::CustodyLost),
+                Err(_) => {
+                    first_error.get_or_insert(WatchStepError::Transient(AttemptError::Unavailable));
+                    continue;
+                }
+            }
+        }
+        if targets[idx].observed_key_ids.is_empty() {
+            if !targets[idx].revoked_key_ids.is_empty() {
+                targets[idx].status = LateMintTargetStatus::Revoked;
+            } else if pre_read_ms >= watch.expires_at_ms {
+                targets[idx].status = LateMintTargetStatus::Exhausted;
+            }
+            continue;
+        }
+        let mut delete_failed = false;
+        for key_id in targets[idx].observed_key_ids.clone() {
             if !is_current() {
                 return Err(WatchStepError::CustodyLost);
             }
-            match effects.issuer.revoke(key_id, grant.expose()).await {
+            match effects.issuer.revoke(&key_id, grant.expose()).await {
                 Ok(()) | Err(KeyIssuerError::Refused(404)) => {}
-                Err(error) => return Err(issuer_failure(error).into()),
+                Err(error) => {
+                    let mapped: WatchStepError = issuer_failure(error).into();
+                    if matches!(mapped, WatchStepError::CustodyLost) {
+                        return Err(WatchStepError::CustodyLost);
+                    }
+                    first_error.get_or_insert(mapped);
+                    delete_failed = true;
+                    break;
+                }
             }
         }
-        if !is_current() {
-            return Err(WatchStepError::CustodyLost);
+        if delete_failed {
+            continue;
         }
-        if !matching.is_empty() {
-            // Confirm BOTH operation-named absence AND exact-key-ID absence.
-            let remaining = effects
+        // Confirm EVERY observed ID absent in raw owner inventory (immune to
+        // key rename), then verify no operation-named key remains active.
+        let mut still_active = Vec::new();
+        let mut confirm_error = false;
+        for key_id in targets[idx].observed_key_ids.clone() {
+            if !is_current() {
+                return Err(WatchStepError::CustodyLost);
+            }
+            match effects
                 .issuer
-                .owned_keys(grant.expose())
+                .owner_has_active_key(&key_id, grant.expose())
                 .await
-                .map_err(listing_failure)?;
-            if remaining
-                .iter()
-                .any(|owned| owned.credential_id == target.mint_op_id)
             {
-                return Err(WatchStepError::Transient(AttemptError::Unavailable));
-            }
-            for key_id in &matching {
-                if !is_current() {
-                    return Err(WatchStepError::CustodyLost);
-                }
-                let still_active = effects
-                    .issuer
-                    .owner_has_active_key(key_id, grant.expose())
-                    .await
-                    .map_err(listing_failure)?;
-                if still_active {
-                    return Err(WatchStepError::Transient(AttemptError::Unavailable));
+                Ok(true) => still_active.push(key_id),
+                Ok(false) => targets[idx].revoked_key_ids.push(key_id),
+                Err(error) => {
+                    still_active.push(key_id);
+                    confirm_error = true;
+                    first_error.get_or_insert(listing_failure(error).into());
                 }
             }
-            revoked_all.extend(matching);
+        }
+        if !confirm_error {
+            match effects.issuer.owned_keys(grant.expose()).await {
+                Ok(remaining) => {
+                    for owned in remaining {
+                        if owned.credential_id == targets[idx].mint_op_id {
+                            still_active.push(owned.id);
+                        }
+                    }
+                }
+                Err(error) => {
+                    confirm_error = true;
+                    first_error.get_or_insert(listing_failure(error).into());
+                }
+            }
+        }
+        still_active.sort();
+        still_active.dedup();
+        targets[idx].observed_key_ids = still_active;
+        targets[idx].revoked_key_ids.sort();
+        targets[idx].revoked_key_ids.dedup();
+        if targets[idx].observed_key_ids.is_empty() && !confirm_error {
+            targets[idx].status = LateMintTargetStatus::Revoked;
+        } else {
+            first_error.get_or_insert(WatchStepError::Transient(AttemptError::Unavailable));
         }
     }
-    if revoked_all.is_empty() {
-        Ok(PatrolResult::Empty { pre_read_ms })
-    } else {
-        Ok(PatrolResult::Revoked(revoked_all))
-    }
+    Ok(PatrolStep {
+        targets,
+        error: first_error,
+    })
 }
 
 pub(crate) fn patrol_backoff_ms(attempts: u64) -> i64 {
