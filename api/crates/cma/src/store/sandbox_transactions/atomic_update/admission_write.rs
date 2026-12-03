@@ -10,6 +10,52 @@ use layer2_core::sandbox::{SandboxLifecycleBlocker, SandboxStatus};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
+// A live retained boot rejects a different manager at its incumbent epoch.
+// The caller keeps using the observed epoch as the compare-and-set predicate.
+pub(super) fn receiver_epoch(
+    row: &Document,
+    current: &Sandbox,
+    member: &str,
+    observed_epoch: i64,
+) -> Result<i64, ApplyError> {
+    let previous_operation_member = current
+        .operation_lease()
+        .map(|lease| lease.owner_member.as_str());
+    let credential_member = match row.get("active_credential_receiver") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::Document(grant)) => {
+            let epoch = match grant.get("epoch") {
+                Some(Bson::Int32(epoch)) => i64::from(*epoch),
+                Some(Bson::Int64(epoch)) => *epoch,
+                _ => return Err(conflict()),
+            };
+            if epoch <= 0 || epoch > observed_epoch {
+                return Err(conflict());
+            }
+            if epoch == observed_epoch {
+                Some(
+                    grant
+                        .get_str("member")
+                        .ok()
+                        .filter(|member| !member.is_empty())
+                        .ok_or_else(conflict)?,
+                )
+            } else {
+                None
+            }
+        }
+        _ => return Err(conflict()),
+    };
+    if [previous_operation_member, credential_member]
+        .into_iter()
+        .flatten()
+        .any(|previous| previous != member)
+    {
+        return observed_epoch.checked_add(1).ok_or_else(conflict);
+    }
+    Ok(observed_epoch)
+}
+
 pub(super) async fn stage_active(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
