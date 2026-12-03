@@ -7,6 +7,7 @@ use crate::sandbox::worker_tests::native_suspension_tests::{
 };
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{AgentWorkerStore, MAX_PAGE_SIZE};
+use layer2_core::sandbox::AgentOperationError;
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -64,7 +65,7 @@ async fn runtime_loss_during_revival_retries_then_recovers_the_retained_conversa
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn live_skill_pending_install_resumes_before_retained_revival_publishes_active() {
+async fn live_skill_pending_install_resumes_after_retained_revival_publishes_active() {
     Box::pin(recovery_scenario(true, false, true)).await;
 }
 
@@ -164,6 +165,11 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .receipts
             .iter()
             .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
+        if !interrupt_revival {
+            // The boot drift triggers recovery. The stopped-source proof for
+            // numbered Resume also requires the old Pod to be gone.
+            fixture.backend().lose_process().await;
+        }
     } else {
         assert_eq!(fixture.pause(&active).await.status, SandboxStatus::Paused);
         fixture
@@ -229,11 +235,36 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     };
     if pending_skill {
         let reopened = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(reopened.status, AgentStatus::Ready);
         assert!(reopened.work.pending_skill().is_some());
         assert_eq!(
             reopened.work.live_skills[0].status,
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
         );
+        let operations = AgentOperationService::new(
+            fixture.store.clone(),
+            Arc::new(LiveAgentRegistry::default()),
+        );
+        let dispatch = operations
+            .send_message(
+                &caller("owner", [Capability::UseOwnSandboxes]),
+                &reopened.id,
+                "Continue the recovered conversation".into(),
+            )
+            .await;
+        assert!(matches!(
+            dispatch,
+            Err(AgentOperationError::StatusConflict {
+                status: AgentStatus::Ready,
+            })
+        ));
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(reopened)
+        );
+        assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
+            .await
+            .unwrap());
     } else {
         let discovery = fixture
             .store
@@ -256,11 +287,6 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             Some(candidate.id.runtime_generation),
             durable.conversation.runtime_generation
         );
-    }
-    if pending_skill {
-        assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
-            .await
-            .unwrap());
     }
     assert_eq!(
         agent_worker
