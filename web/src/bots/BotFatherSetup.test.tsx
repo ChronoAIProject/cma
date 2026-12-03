@@ -61,7 +61,7 @@ it('requires current-account review, creates a private profile, then creates the
   const authoring = profileClient({ createProfile, publishProfile });
   const client = botClient();
   const navigate = vi.fn();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<Entry client={client} authoring={authoring} navigate={navigate} />);
   expect(screen.getByText('owner@example.test')).toBeInTheDocument();
   expect(screen.getByLabelText('Agent instructions')).toHaveValue(draft.instructions);
@@ -133,7 +133,7 @@ it('recovers uncertain create and publish across reload with the same keys and n
     .mockImplementation(profileClient().publishProfile);
   const authoring = profileClient({ createProfile, publishProfile });
   const client = botClient();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let view = render(<Entry client={client} authoring={authoring} />);
   await consent(user);
   await user.click(screen.getByRole('button', { name: 'Create my agent profile' }));
@@ -170,7 +170,7 @@ it('never borrows another account’s pending profile request', async () => {
   const createProfile = vi.fn().mockRejectedValue(new TypeError('lost response'));
   const authoring = profileClient({ createProfile });
   const client = botClient();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const view = render(<Entry client={client} authoring={authoring} />);
   await consent(user);
   await user.click(screen.getByRole('button', { name: 'Create my agent profile' }));
@@ -187,7 +187,7 @@ it('never borrows another account’s pending profile request', async () => {
 it('refuses to publish a profile returned for another owner', async () => {
   link();
   const publishProfile = vi.fn();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(
     <Entry
       client={botClient()}
@@ -207,7 +207,7 @@ it('refuses to publish a profile returned for another owner', async () => {
 it('does not dispatch when durable browser storage is unavailable', async () => {
   link();
   const createProfile = vi.fn();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<Entry client={botClient()} authoring={profileClient({ createProfile })} />);
   vi.spyOn(Object.getPrototypeOf(sessionStorage), 'setItem').mockImplementation(() => {
     throw new Error('full');
@@ -228,7 +228,7 @@ it('does not continue publishing after the authenticated surface is unmounted', 
       }),
   );
   const publishProfile = vi.fn();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const view = render(
     <Entry client={botClient()} authoring={profileClient({ createProfile, publishProfile })} />,
   );
