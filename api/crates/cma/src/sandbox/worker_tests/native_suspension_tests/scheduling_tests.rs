@@ -283,7 +283,6 @@ async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &S
             .collection(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS),
         debt.debt_key.clone(),
         fixture.provider.harness.backend.clone(),
-        None,
     );
     let release = HomeRelease::new(adapter, Arc::new(StoredHomeAuthority::new(writer.clone())));
     let result = settle_claimed_home(&release, debt, &claim, &|| true)
