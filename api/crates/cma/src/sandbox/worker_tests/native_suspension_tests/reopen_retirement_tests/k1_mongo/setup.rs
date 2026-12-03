@@ -91,18 +91,38 @@ pub(super) async fn fenced_reopen_with_provider(
         .insert_retained_history_fixture(&mut agent, &rfc3339_at(opened_at))
         .await;
     let pause = if inactivity {
+        use crate::store::settings::MongoPlatformSettingsStore;
+        use layer2_core::PlatformSettingsStore;
+
+        let policy = MongoPlatformSettingsStore::open(database.client(), database.name())
+            .await
+            .unwrap();
+        let current = policy.read().await.unwrap();
+        let mut enabled = current.settings;
+        enabled.inactivity.auto_pause_enabled = true;
+        enabled.inactivity.pause_after_seconds = 900;
+        enabled.inactivity.grace_started_at = Some(rfc3339_at(opened_at));
+        policy.replace(current.revision, &enabled).await.unwrap();
+
+        let request = SandboxInactivityPauseRequest {
+            sandbox_id: active.id.clone(),
+            requested_at: rfc3339_at(now),
+            pause_after_seconds: enabled.inactivity.pause_after_seconds,
+            auto_pause_enabled: true,
+            expected_policy_revision: None,
+            cause: InactivityPauseCause::Inactivity,
+        };
+        let preview = store
+            .preview_inactivity_pause_with_reason(request.clone())
+            .await
+            .unwrap();
         assert_eq!(
-            store
-                .schedule_inactivity_pause(SandboxInactivityPauseRequest {
-                    sandbox_id: active.id.clone(),
-                    requested_at: rfc3339_at(now),
-                    pause_after_seconds: 900,
-                    auto_pause_enabled: true,
-                    expected_policy_revision: None,
-                    cause: InactivityPauseCause::Inactivity,
-                })
-                .await
-                .unwrap(),
+            preview.outcome,
+            SandboxMaintenanceOutcome::Scheduled,
+            "{preview:?}"
+        );
+        assert_eq!(
+            store.schedule_inactivity_pause(request).await.unwrap(),
             SandboxMaintenanceOutcome::Scheduled,
         );
         let shard = layer2_core::sandbox_shard_id(active.id.as_str());
