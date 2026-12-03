@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_manager::relay::tests::Instance;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use layer2_core::sandbox::{Agent, AgentStatus};
 
@@ -10,40 +9,6 @@ async fn lifecycle_worker_future_stays_within_the_stack_budget() {
     let future = harness.worker.run_one(&created.id, start_time(&created));
     let bytes = std::mem::size_of_val(&future);
     assert!(bytes <= 64 * 1024, "worker future occupies {bytes} bytes");
-}
-
-pub(super) fn workers_with_renewal(
-    harness: &Harness,
-    instances: &[Instance],
-    renewable: bool,
-) -> Vec<(Arc<SandboxWorker>, Arc<LiveAgentRegistry>)> {
-    instances
-        .iter()
-        .enumerate()
-        .map(|(index, instance)| {
-            let registry = Arc::new(LiveAgentRegistry::default());
-            registry.install_ownership(instance.coordinator.clone());
-            let worker = SandboxWorker::new(
-                SandboxWorkerDependencies {
-                    store: harness.store.clone(),
-                    adapter: harness.adapter.clone(),
-                    credentials: harness.credentials.clone(),
-                    workspaces: Arc::new(WorkspaceRecorder {
-                        actions: harness.actions.clone(),
-                    }),
-                    registry: registry.clone(),
-                },
-                SandboxWorkerConfig::new(
-                    format!("replica-{index}"),
-                    "test",
-                    runtime_image(),
-                    harness.policy.clone(),
-                )
-                .with_replicas(renewable),
-            );
-            (worker, registry)
-        })
-        .collect()
 }
 
 #[tokio::test]

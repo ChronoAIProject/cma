@@ -8,11 +8,11 @@ mod refusal;
 mod setup;
 
 use finality::fenced_retirement_finality;
-use setup::{fenced_reopen_with_provider, mongo_hierarchy};
-use held::fenced_delete_during_reopen;
+pub(super) use held::fenced_delete_during_reopen;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) use receiver::reopen_worker;
 use receiver::ReopenReceiver;
-use refusal::fenced_refused_reopen_then_retire;
+pub(super) use refusal::fenced_refused_reopen_then_retire;
+use setup::{fenced_reopen_with_provider, mongo_hierarchy};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

@@ -1,6 +1,8 @@
 use super::*;
 
-pub(super) async fn fenced_delete_during_reopen(peer: bool) {
+pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests) async fn fenced_delete_during_reopen(
+    peer: bool,
+) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::sandbox::worker_tests::lifecycle_queue_tests::{
         b3_mongo_contracts::retained_worker,
