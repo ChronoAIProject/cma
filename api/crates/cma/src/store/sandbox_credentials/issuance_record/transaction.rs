@@ -15,16 +15,16 @@ pub(super) async fn finish_issuance(
             return Ok(false);
         }
         Err(error) => {
-            let _ = abort_issuance(session, measurement, TransactionOutcome::Aborted).await;
+            let _ = abort_issuance(session, measurement, TransactionOutcome::Unconfirmed).await;
             return Err(error);
         }
     }
     let (result, outcome) = match commit_transaction(session).await {
         CommitOutcome::Committed => (Ok(true), TransactionOutcome::Committed),
-        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-            (Err(unavailable(error)), TransactionOutcome::Aborted)
+        CommitOutcome::Retry(error) => (Err(unavailable(error)), TransactionOutcome::Aborted),
+        CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
+            (Err(unavailable(error)), TransactionOutcome::Unconfirmed)
         }
-        CommitOutcome::Unknown(error) => (Err(unavailable(error)), TransactionOutcome::Unconfirmed),
     };
     finish_measurement(measurement, outcome);
     result

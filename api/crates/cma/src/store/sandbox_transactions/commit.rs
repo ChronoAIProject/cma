@@ -286,7 +286,7 @@ impl MongoSandboxStore {
                     continue;
                 }
                 Err(error) => {
-                    finish_aggregate_attempt(measurement, TransactionOutcome::Aborted);
+                    finish_aggregate_attempt(measurement, TransactionOutcome::Unconfirmed);
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
@@ -306,8 +306,12 @@ impl MongoSandboxStore {
                     continue;
                 }
                 Err(ApplyError::Driver(error)) => {
-                    abort_aggregate_attempt(&mut session, measurement, TransactionOutcome::Aborted)
-                        .await;
+                    abort_aggregate_attempt(
+                        &mut session,
+                        measurement,
+                        TransactionOutcome::Unconfirmed,
+                    )
+                    .await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
@@ -374,7 +378,7 @@ impl MongoSandboxStore {
                     return result?;
                 }
                 CommitOutcome::Failed(error) => {
-                    finish_aggregate_attempt(measurement, TransactionOutcome::Aborted);
+                    finish_aggregate_attempt(measurement, TransactionOutcome::Unconfirmed);
                     return Err(SandboxTransactionError::Unresolved(error.to_string()));
                 }
             }

@@ -2,7 +2,9 @@
 use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_transient, start_transaction, CommitOutcome,
+};
 use crate::store::sandbox_transactions::{ApplyError, ReviveIssuanceDisposition};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
@@ -313,7 +315,14 @@ impl MongoSandboxCredentialStore {
             CredentialIssuanceFence::Active(_) => None,
         };
         if let Err(error) = start_transaction(&mut session).await {
-            finish_measurement(measurement, TransactionOutcome::Aborted);
+            finish_measurement(
+                measurement,
+                if is_transient(&error) {
+                    TransactionOutcome::Aborted
+                } else {
+                    TransactionOutcome::Unconfirmed
+                },
+            );
             return Err(unavailable(error));
         }
         let refusal = match self
@@ -327,7 +336,7 @@ impl MongoSandboxCredentialStore {
         let outcome = if refusal.is_ok() {
             TransactionOutcome::Refused
         } else {
-            TransactionOutcome::Aborted
+            TransactionOutcome::Unconfirmed
         };
         let _ = abort_issuance(&mut session, measurement, outcome).await;
         refusal

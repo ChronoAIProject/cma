@@ -56,7 +56,11 @@ impl MongoSandboxPhases<'_> {
                 .map_err(unavailable)?;
             let measurement = Transaction::begin(ctx.lease.op_kind, TransactionPhase::Admission);
             if let Err(error) = start_transaction(&mut session).await {
-                measurement.finish(TransactionOutcome::Aborted);
+                measurement.finish(if is_transient(&error) {
+                    TransactionOutcome::Aborted
+                } else {
+                    TransactionOutcome::Unconfirmed
+                });
                 return Err(unavailable(error));
             }
             let successor = match self
@@ -78,7 +82,8 @@ impl MongoSandboxPhases<'_> {
                 }
                 Err(error) => {
                     let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Unconfirmed)
+                            .await;
                     return Err(match error {
                         ApplyError::Domain(error) => error,
                         ApplyError::Driver(error) => unavailable(error),
@@ -106,7 +111,7 @@ impl MongoSandboxPhases<'_> {
                     last_error = Some(error);
                 }
                 CommitOutcome::Failed(error) => {
-                    measurement.finish(TransactionOutcome::Aborted);
+                    measurement.finish(TransactionOutcome::Unconfirmed);
                     return Err(unavailable(error));
                 }
             }

@@ -54,7 +54,7 @@ impl MongoSandboxPhases<'_> {
                     continue;
                 }
                 Err(error) => {
-                    measurement.finish(TransactionOutcome::Aborted);
+                    measurement.finish(TransactionOutcome::Unconfirmed);
                     return Err(unavailable(error));
                 }
             }
@@ -79,7 +79,8 @@ impl MongoSandboxPhases<'_> {
                 }
                 Err(error) => {
                     let _ =
-                        abort_attempt(&mut session, measurement, TransactionOutcome::Aborted).await;
+                        abort_attempt(&mut session, measurement, TransactionOutcome::Unconfirmed)
+                            .await;
                     return Err(domain_error(error));
                 }
             };
@@ -101,7 +102,7 @@ impl MongoSandboxPhases<'_> {
                     last_error = Some(error);
                 }
                 CommitOutcome::Failed(error) => {
-                    measurement.finish(TransactionOutcome::Aborted);
+                    measurement.finish(TransactionOutcome::Unconfirmed);
                     return Err(unavailable(error));
                 }
             }
