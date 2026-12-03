@@ -32,7 +32,7 @@ import { ImagePreview } from './ImagePreview';
 import { useFileCreation } from './useFileCreation';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
-import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
+import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
 
@@ -186,11 +186,6 @@ export function FileWorkspace({
       cancelPreview();
     };
   }, [load, active, initialRoot, navigationMemory, cancelPreview]);
-  useEffect(() => {
-    if (!notice || (notice === FILE_RENAMED_NOTICE && renameRefreshPath !== undefined)) return;
-    const timer = setTimeout(() => setNotice(undefined), 4000);
-    return () => clearTimeout(timer);
-  }, [notice, renameRefreshPath]);
   useChangedDirectory(directory, changes, active, directories.has(directory), lifetime, load);
   const navigateDirectory = (path: string, root = false) =>
     navigate(path, root, lifetime.current?.signal, directories.has(path), load);
@@ -328,15 +323,20 @@ export function FileWorkspace({
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };
-  const { rename, selectedRowRef, selectedNameRef } = useFileRename({
+  const rename = useFileRename({
     renameFile: renameEnabled && !blocked ? client.rename : undefined,
     agentId,
     run,
     load,
     openFile,
     setNotice,
+    notice,
+    renameRefreshPath,
     busy,
-    selectedPath: selected?.path,
+    selected,
+    canWrite,
+    dirty,
+    clearCreation,
   });
   const uploadFiles = (files: readonly File[]) => {
     if (blocked || !files.length) return;
@@ -393,11 +393,7 @@ export function FileWorkspace({
           busy,
           blockReason,
           denied,
-          onRefresh: () => {
-            const signal = lifetime.current?.signal;
-            const path = renameRefreshPath ?? directory;
-            if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
-          },
+          onRefresh: () => rename.refresh(directory, lifetime.current?.signal),
           onCreate: (kind) => openCreation(kind, guardDraft),
           onUpload: uploadFiles,
         }}
@@ -459,8 +455,7 @@ export function FileWorkspace({
           expanded={expanded}
           changes={changes}
           hidden={hidden}
-          selected={selected?.path}
-          selectedRowRef={selectedRowRef}
+          {...rename.railProps}
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={(file) => guardDraft(() => void openFile(file))}
@@ -481,8 +476,7 @@ export function FileWorkspace({
           onReload={() => selected && guardDraft(() => void openFile(selected))}
           onDownload={() => selected && download(selected)}
           onDelete={(event) => selected && requestDelete(selected.path, false, event.currentTarget)}
-          onRename={rename}
-          selectedNameRef={rename ? selectedNameRef : undefined}
+          {...rename.previewProps}
         />
       </div>
       <FileLocation
