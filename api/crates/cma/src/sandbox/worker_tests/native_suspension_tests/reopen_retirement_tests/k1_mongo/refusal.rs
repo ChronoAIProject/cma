@@ -46,15 +46,20 @@ pub(super) async fn fenced_refused_reopen_then_retire(inactivity: bool) {
     let (worker, effects) =
         reopen_worker(&database, &store, &ctx.lease.owner_member, adapter.clone()).await;
     let admission_events = store.sandbox_events(&reopening.id, 0, 30).await.unwrap();
+    let provider_version = native.api.state.lock().unwrap().rows[api::MEMBER]["metadata"]
+        ["resourceVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let outcome = retained_fixture_scope(
         &store,
         &ctx,
-        "fixture-version",
+        &provider_version,
         worker.execute_admitted(&store, &ctx, &effects),
     )
     .await
     .unwrap();
-    assert_eq!(adapter.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.calls.load(Ordering::SeqCst), 1, "{outcome:?}");
     if matches!(outcome, Outcome::AwaitingQuiescence) {
         let shard = layer2_core::sandbox_shard_id(reopening.id.as_str());
         let fenced = store

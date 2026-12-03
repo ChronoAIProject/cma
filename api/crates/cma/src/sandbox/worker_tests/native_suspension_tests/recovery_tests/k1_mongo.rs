@@ -144,12 +144,35 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
         interruption.memory_limit_mib,
         active.profile.content.memory_mib
     );
-    assert_eq!(
-        serde_json::from_slice::<Sandbox>(&serde_json::to_vec(&recovering).unwrap()).unwrap(),
-        recovering,
-    );
     let original_claim = fixture.context(&active.id).await;
     assert_eq!(original_claim.lease.op_kind, MajorOpKind::ReviveSandbox);
+    let mut business_record = recovering.clone();
+    business_record.hydrate_operation_lease(None);
+    assert_eq!(
+        serde_json::from_slice::<Sandbox>(&serde_json::to_vec(&recovering).unwrap()).unwrap(),
+        business_record,
+    );
+    let database = fixture.database();
+    let persisted = database
+        .collection::<Document>("sandboxes")
+        .find_one(doc! { "_id": active.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted_lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(
+            persisted.get_document("op_lease").unwrap().clone(),
+        )
+        .unwrap();
+    assert_eq!(persisted_lease, original_claim.lease);
+    assert_eq!(recovering.operation_lease(), Some(&persisted_lease));
+    let replica = MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    assert_eq!(
+        replica.get_sandbox(&active.id).await.unwrap(),
+        Some(recovering.clone())
+    );
     assert_eq!(
         fixture
             .store
