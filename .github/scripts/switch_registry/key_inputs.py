@@ -5,8 +5,9 @@ from collections import deque
 from ci_tracks.syntax import descendants
 from effective_config_scope import attribute_items
 
-from .callback_flow import ENVIRONMENT, PATHS, arguments, path_parts
-from .key_receivers import KeyReceivers, call_parts
+from .callback_flow import ENVIRONMENT, PATHS, arguments, path_parts, rhs_block
+from .key_receivers import KeyReceivers, binding_declarations, call_parts
+from .key_types import PROVEN_ITERABLES
 from .source_index import ancestry, text
 
 STANDARD_FUNCTIONS = {
@@ -100,6 +101,8 @@ class KeyInputs:
                     self.call(item, node)
                 elif node.type == "identifier" and not producer:
                     self.origin(item, node)
+                elif node.type == "for_expression":
+                    self.guard_iteration(item, node)
                 elif node.type == "macro_invocation":
                     name = text(node.child_by_field_name("macro"))
                     if name not in STANDARD_MACROS:
@@ -116,13 +119,24 @@ class KeyInputs:
             and parent != parent.parent.child_by_field_name("function")
         ):
             return
-        value = let_value(node)
+        binding = let_binding(node)
+        value = binding.child_by_field_name("value") if binding is not None else None
+        for scope in ancestry(node.parent):
+            if binding is not None and scope == binding.parent:
+                break
+            if (
+                scope.type == "for_expression"
+                and scope.child_by_field_name("body").start_byte <= node.start_byte
+                and names_binding(scope.child_by_field_name("pattern"), text(node))
+            ):
+                self.guard_iteration(item, scope)
+                self.add(item, scope.child_by_field_name("value"))
+                return
         if value is not None:
             self.add(item, value)
             return
         for parent in ancestry(node.parent):
             if parent.type in {
-                "for_expression",
                 "match_arm",
                 "let_condition",
             } and names_binding(parent.child_by_field_name("pattern"), text(node)):
@@ -145,6 +159,94 @@ class KeyInputs:
                     if names_binding(pattern, text(node)):
                         self.arguments_for(item, parent, position)
                         return
+
+    def guard_iteration(self, item, node):
+        value = node.child_by_field_name("value")
+        if not self.proven_iteration(item, value, frozenset()):
+            self.analysis.reject(item, node, "unproven iteration in switch key source")
+
+    def proven_iteration(self, item, value, seen):
+        identity = item.identity, value
+        if identity in seen:
+            return False
+        seen = seen | {identity}
+        receiver = self.receivers.infer(item.identity.path, value)
+        if receiver is not None and receiver.name in PROVEN_ITERABLES:
+            return True
+
+        if value.type == "identifier":
+            for declaration, initializer in binding_declarations(value):
+                pattern = declaration.child_by_field_name("pattern") or declaration
+                if not names_binding(pattern, text(value)):
+                    continue
+                if declaration.type == "let_declaration" and initializer is not None:
+                    return self.proven_iteration(item, initializer, seen)
+                if declaration.type == "parameter":
+                    return self.proven_iteration_parameter(item, declaration, seen)
+                return False
+        if value.type == "call_expression":
+            return self.proven_iteration_factory(item, value, seen)
+        return False
+
+    def proven_iteration_parameter(self, item, declaration, seen):
+        parameters = declaration.parent
+        function = parameters.parent
+        owner = item_for(self.index, item.identity, function)
+        if (
+            owner is None
+            or declaration.child_by_field_name("pattern").type != "identifier"
+        ):
+            return False
+        position = arguments(parameters).index(declaration)
+        references = self.analysis.references.entries(owner.identity.qualified)
+        if not references:
+            return False
+        for path, reference in references:
+            call = reference.parent
+            if (
+                call.type != "call_expression"
+                or call.child_by_field_name("function") != reference
+                or self.index.qualify(path, reference, path_parts(reference))
+                != {owner.identity.qualified}
+            ):
+                return False
+            values = arguments(call.child_by_field_name("arguments"))
+            callers = self.index.owner(path, call)
+            if position >= len(values) or len(callers) != 1:
+                return False
+            caller = callers[0]
+            source = values[position]
+            if not self.proven_iteration(caller, source, seen):
+                return False
+            self.analysis.guard(caller)
+            self.add(caller, source)
+        return True
+
+    def proven_iteration_factory(self, item, value, seen):
+        function = value.child_by_field_name("function")
+        if function.type not in PATHS or let_binding(function) is not None:
+            return False
+        paths = self.index.qualify(item.identity.path, function, path_parts(function))
+        if len(paths) != 1:
+            return False
+        definitions = self.index.items.get(next(iter(paths)), ())
+        if len(definitions) != 1 or definitions[0].node.type != "function_item":
+            return False
+        target = definitions[0]
+        body = target.node.child_by_field_name("body")
+        if body is None:
+            return False
+        expressions = arguments(body)
+        # A single tail expression accounts for the factory's normal return.
+        if (
+            len(expressions) != 1
+            or not rhs_block(body, expressions[0])
+            or any(node.type == "return_expression" for node in descendants(body))
+            or not self.proven_iteration(target, expressions[0], seen)
+        ):
+            return False
+        self.guard_definitions(definitions)
+        return True
 
     def arguments_for(self, item, function, position):
         if function.type == "closure_expression":
