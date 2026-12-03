@@ -38,7 +38,6 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
                 .validate()
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             let at = crate::now_rfc3339();
-            let release = self.capture_released_runtime();
             let application = plan_revival(current, &at)?;
             let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
@@ -56,7 +55,7 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
             match self
                 .commit(SandboxTransaction::SaveSandboxAndAppend {
                     command_revival: Some(authorization.clone()),
-                    released_runtime: release,
+                    released_runtime: None,
                     expected_revision,
                     sandbox: Box::new(sandbox.clone()),
                     event_at: at,
@@ -73,7 +72,6 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
                     ))
                 }
                 Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
-                    self.refresh_released_runtime().await;
                     tokio::task::yield_now().await
                 }
                 Err(error) => return Err(error),

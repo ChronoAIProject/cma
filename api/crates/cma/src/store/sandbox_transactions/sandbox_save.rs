@@ -68,7 +68,7 @@ pub(super) async fn apply(
         }
     }
     let revival_receipt =
-        command_revival::fence(store, session, revival, sandbox, event_at, event).await?;
+        command_revival::fence(store, session, revival.0, sandbox, event_at, event).await?;
     current
         .validate_service_access_transaction(sandbox, event, event_at)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
