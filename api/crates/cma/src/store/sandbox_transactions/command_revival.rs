@@ -18,15 +18,11 @@ pub(super) struct Receipt {
 pub(super) async fn fence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
-    revival: (
-        Option<&CommandRevivalAuthorization>,
-        Option<&layer3_adapter::ReleasedRuntime>,
-    ),
+    proof: Option<&CommandRevivalAuthorization>,
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
 ) -> Result<Option<Receipt>, ApplyError> {
-    let (proof, release) = revival;
     let Some(proof) = proof else { return Ok(None) };
     proof.require_current().map_err(|_| conflict())?;
     store
@@ -41,13 +37,6 @@ pub(super) async fn fence(
         })?;
     proof.validate_snapshot(&snapshot).map_err(|_| conflict())?;
     let current = &snapshot.lineage.sandbox;
-    let selected = release.and_then(|release| store.managed_runtime_for_release(current, release));
-    if let (Some(release), Some((lane, _))) = (release, selected) {
-        store
-            .fence_released_admission(release, lane, session)
-            .await
-            .map_err(ApplyError::Domain)?;
-    }
     validate_command_revival_transition(current, candidate, at, event)
         .map_err(ApplyError::Domain)?;
     let command_id = proof.command().receipt.envelope.command_id.clone();
