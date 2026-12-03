@@ -3,6 +3,51 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport, routePolicy, settleShell } from './shell-layout.fixture';
 
 export function registerNavigationFocusCases() {
+  test('LOCAL desktop navigation separator reports the current width after collapsing', async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await new LocalStartup().route(page, baseURL!);
+    await routePolicy(page);
+    await page.goto('/');
+    const separator = page.getByRole('separator', { name: 'Resize navigation' });
+    const hide = page.getByRole('button', { name: 'Hide navigation', exact: true });
+    const show = page.getByRole('button', { name: 'Show navigation', exact: true });
+    const cdp = await page.context().newCDPSession(page);
+    const expectWidth = async (width: number) => {
+      await expect(separator).toHaveAttribute('aria-valuenow', String(width));
+      await expect(separator).toHaveAttribute('aria-valuetext', `${width} pixels`);
+      await expect
+        .poll(async () => {
+          const { root } = await cdp.send('DOM.getDocument');
+          const { nodeId } = await cdp.send('DOM.querySelector', {
+            nodeId: root.nodeId,
+            selector: '[aria-label="Resize navigation"]',
+          });
+          if (!nodeId) return;
+          const { nodes } = await cdp.send('Accessibility.getPartialAXTree', {
+            nodeId,
+            fetchRelatives: false,
+          });
+          return nodes[0]?.value?.value;
+        })
+        .toBe(width);
+    };
+    try {
+      await expectWidth(264);
+      await hide.press('Enter');
+      await expectWidth(56);
+      await show.press('Enter');
+      await expectWidth(264);
+      await hide.press('Enter');
+      await expectWidth(56);
+    } finally {
+      await cdp.detach();
+    }
+  });
+
   for (const theme of ['light', 'dark'] as const) {
     for (const width of [390, 1600]) {
       test(`LOCAL navigation keyboard focus at ${width}px in ${theme}`, async ({
