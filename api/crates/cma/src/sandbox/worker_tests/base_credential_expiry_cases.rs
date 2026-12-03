@@ -51,10 +51,18 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
         TransitionOutcome::Applied,
     );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
-    let mut home = SandboxHome::reserve(&id, home_tests::home_policy()).unwrap();
+    let mut policy = home_tests::home_policy();
+    let scope_kind = if hold_claim {
+        policy.mode = layer3_adapter::HomeVolumeMode::NativeVctEmptyV1;
+        policy.template_name.clear();
+        policy.template_generation.clear();
+        "native-vct-empty-v1"
+    } else {
+        "kubernetes-pvc-v1"
+    };
+    let mut home = SandboxHome::reserve(&id, policy).unwrap();
     home.request.scope = Some(
-        HomeVolumeScope::from_authority("kubernetes-pvc-v1", &["fixture", "cma-test", "test"])
-            .unwrap(),
+        HomeVolumeScope::from_authority(scope_kind, &["fixture", "cma-test", "test"]).unwrap(),
     );
     if !hold_claim {
         home.bind(HomeVolumeReceipt {
