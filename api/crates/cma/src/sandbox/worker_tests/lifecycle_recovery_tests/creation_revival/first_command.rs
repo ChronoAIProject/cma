@@ -80,10 +80,14 @@ pub(super) async fn dispatch(
     }
     let command = fixture.store.get_command(id).await.unwrap().unwrap();
     assert_eq!(command.receipt, first);
+    assert_eq!(command.status, AgentResponseStatus::InProgress);
+    assert!(command.work.lease.is_none());
     let dispatch = command.work.dispatch.unwrap();
     assert_eq!(dispatch.claim.fence, 1);
-    assert_eq!(dispatch.delivery, AgentOperationDelivery::WriteConfirmed);
+    assert_eq!(dispatch.delivery, AgentOperationDelivery::DispatchFenced);
     assert_eq!(dispatch.runtime_generation, target.runtime_generation);
+    let observation = command.work.observation.unwrap();
+    assert_eq!(observation.delivery, AgentOperationDelivery::WriteConfirmed);
     let working = fixture
         .store
         .get_agent(&admitted.id)
@@ -98,6 +102,7 @@ pub(super) async fn dispatch(
         working.conversation.operation.as_ref().unwrap().state,
         AgentOperationDelivery::WriteConfirmed
     );
+    assert_eq!(observation.event_cursor, working.conversation.last_seq);
     let prompts = fixture.runtime_observations().prompt_acceptances();
     let slot = layer3_adapter::AgentSlot::new(admitted.id.as_str());
     let observed: Vec<_> = prompts
