@@ -1,6 +1,7 @@
 use super::*;
 use crate::owner_protocol::{
-    ReceiverPauseLookup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
+    ReceiverPauseLookup, ReceiverReplacement, ReceiverRevocation, ReceiverSettlementFailure,
+    ReceiverSettlementWatch,
 };
 
 #[async_trait::async_trait]
@@ -86,24 +87,30 @@ impl ReceiverRevocation for ReceiverFence {
                 .map_err(unavailable)?;
             return Ok(Some(ReceiverCleanup::StoppedAfterPause));
         }
-        let Some(successor) = pauses
-            .committed_revive_successor(sandbox_id, runtime, generation)
+        let Some(replacement) = pauses
+            .committed_receiver_replacement(sandbox_id, runtime, generation)
             .await?
         else {
             return Ok(None);
         };
+        let (successor, cleanup) = match replacement {
+            ReceiverReplacement::Revive(runtime) => (runtime, ReceiverCleanup::StoppedBeforeRevive),
+            ReceiverReplacement::ImageUpdate(runtime) => {
+                (runtime, ReceiverCleanup::StoppedBeforeImageUpdate)
+            }
+        };
         let verification = async {
             let current = client
-                .observe_revived_receiver(runtime, binding, sandbox_id, successor.generation)
+                .observe_replacement_receiver(runtime, binding, sandbox_id, successor.generation)
                 .await?;
-            self.verify_revive_successor(client, runtime, &current, &successor)
+            self.verify_replacement_successor(client, runtime, &current, &successor)
                 .await
         };
         tokio::time::timeout(NEGOTIATION_DEADLINE, verification)
             .await
             .map_err(|_| ReceiverSettlementFailure::Deadline)?
             .map_err(unavailable)?;
-        Ok(Some(ReceiverCleanup::StoppedBeforeRevive))
+        Ok(Some(cleanup))
     }
 }
 
@@ -146,7 +153,7 @@ fn qualification_faults_preserve_the_incident_classifications() {
 }
 
 impl ReceiverFence {
-    async fn verify_revive_successor(
+    async fn verify_replacement_successor(
         &self,
         client: &crate::agent_sandbox::AgentSandboxClient,
         runtime: &RuntimeHandle,
@@ -176,7 +183,7 @@ impl ReceiverFence {
             home_identity: expected.home_identity.clone(),
         });
         let response = transport.control_exchange(&endpoint, &request).await?;
-        verify_revive_status(response, expected)?;
+        verify_replacement_status(response, expected)?;
         if client.pod_binding(runtime).await? != *pod {
             return Err(native_pool::retired());
         }
@@ -233,7 +240,7 @@ impl ReceiverFence {
     }
 }
 
-fn verify_revive_status(
+fn verify_replacement_status(
     response: ResponseFrame,
     expected: &crate::wire::v4::RuntimeIdentity,
 ) -> crate::Result<()> {
@@ -243,7 +250,7 @@ fn verify_revive_status(
         }
     }
     Err(AdapterError::Rejected(
-        "Revive successor runtime identity changed".into(),
+        "Committed successor runtime identity changed".into(),
     ))
 }
 
@@ -262,7 +269,9 @@ fn revived_receiver_rejects_a_different_boot_at_the_committed_generation() {
     }))
     .unwrap();
     let mut expected = status.ready_process_identity().unwrap();
-    assert!(verify_revive_status(ResponseFrame::RuntimeStatus(status.clone()), &expected).is_ok());
+    assert!(
+        verify_replacement_status(ResponseFrame::RuntimeStatus(status.clone()), &expected).is_ok()
+    );
     expected.boot_id = "c".repeat(32);
-    assert!(verify_revive_status(ResponseFrame::RuntimeStatus(status), &expected).is_err());
+    assert!(verify_replacement_status(ResponseFrame::RuntimeStatus(status), &expected).is_err());
 }

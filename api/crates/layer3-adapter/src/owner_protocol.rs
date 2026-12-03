@@ -56,13 +56,18 @@ pub trait ReceiverPauseLookup: Send + Sync {
         runtime: &crate::RuntimeHandle,
     ) -> Result<Option<u64>, ReceiverSettlementFailure>;
 
-    /// Read the successor installed by a committed Revive of this generation.
-    async fn committed_revive_successor(
+    /// Read the successor installed by a committed replacement of this generation.
+    async fn committed_receiver_replacement(
         &self,
         sandbox_id: &str,
         runtime: &crate::RuntimeHandle,
         predecessor_generation: u64,
-    ) -> Result<Option<crate::wire::v4::RuntimeIdentity>, ReceiverSettlementFailure>;
+    ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure>;
+}
+
+pub enum ReceiverReplacement {
+    Revive(crate::wire::v4::RuntimeIdentity),
+    ImageUpdate(crate::wire::v4::RuntimeIdentity),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +82,7 @@ pub enum ReceiverCleanup {
     Acknowledged,
     StoppedAfterPause,
     StoppedBeforeRevive,
+    StoppedBeforeImageUpdate,
     NoReceiver,
 }
 

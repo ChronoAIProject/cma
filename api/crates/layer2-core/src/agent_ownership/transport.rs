@@ -344,7 +344,8 @@ impl Authority {
                 Ok(
                     cleanup @ (ReceiverCleanup::Acknowledged
                     | ReceiverCleanup::StoppedAfterPause
-                    | ReceiverCleanup::StoppedBeforeRevive),
+                    | ReceiverCleanup::StoppedBeforeRevive
+                    | ReceiverCleanup::StoppedBeforeImageUpdate),
                 ) => {
                     let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);
