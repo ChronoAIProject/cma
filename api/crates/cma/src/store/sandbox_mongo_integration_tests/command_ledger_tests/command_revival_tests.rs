@@ -344,6 +344,8 @@ async fn revival_transaction_refuses_claim_rejection_policy_and_unrelated_candid
 
 #[path = "command_revival_tests/commit_outcomes.rs"]
 mod commit_outcomes;
+#[path = "command_revival_tests/production_replay.rs"]
+mod production_replay;
 
 pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sandbox(
     source: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
@@ -446,6 +448,14 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sa
         reopened.provision_generation,
         Some(claim.runtime_generation)
     );
+    store
+        .assert_command_revive_terminal_replay(
+            &claim,
+            &operation,
+            &fixture.agent.id,
+            &fixture.command.receipt.envelope.command_id,
+        )
+        .await;
     assert_eq!(
         store
             .get_command(&fixture.command.receipt.envelope.command_id)
