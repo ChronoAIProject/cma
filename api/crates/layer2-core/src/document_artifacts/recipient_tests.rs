@@ -61,6 +61,30 @@ fn command() -> GrantDocument {
 }
 
 #[tokio::test]
+async fn existing_grant_inventory_includes_the_recipient_name() {
+    let (service, _, directory, document) = fixture(RECIPIENTS).await;
+    let owner = caller("owner");
+    service
+        .grant(&owner, &document.id, "grant", "Recipient-A", command())
+        .await
+        .unwrap();
+
+    let shares = service.shares(&owner, &document.id).await.unwrap();
+    let inventory = serde_json::to_value(&shares).unwrap();
+    assert_eq!(inventory[0]["display_name"], "Name Recipient-A");
+    assert_eq!(
+        service.shares(&caller("Recipient-A"), &document.id).await,
+        Err(DocumentError::NotFound),
+    );
+
+    directory.unavailable.store(true, Ordering::SeqCst);
+    let shares = service.shares(&owner, &document.id).await.unwrap();
+    assert_eq!(shares[0].subject, "Recipient-A");
+    assert_eq!(shares[0].permission, DocumentPermission::Read);
+    assert!(serde_json::to_value(&shares).unwrap()[0]["display_name"].is_null());
+}
+
+#[tokio::test]
 async fn owner_selects_an_exact_registered_recipient_and_replays_the_grant_during_outage() {
     let (service, rows, directory, document) = fixture(RECIPIENTS).await;
     let owner = caller("owner");

@@ -1,4 +1,6 @@
-use super::{types::valid_subject, DocumentError, DocumentService, DocumentShareRecipient};
+use super::{
+    types::valid_subject, DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView,
+};
 use crate::{Caller, PublicIdentity, StoreError, SubjectId, UserDirectory};
 use std::sync::Arc;
 
@@ -17,6 +19,38 @@ impl DocumentService {
             .expect("document directory is configured before sharing")
             .directory = Some(directory);
         self
+    }
+
+    pub async fn shares(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<Vec<DocumentShareView>, DocumentError> {
+        let grants = self.owner(caller, id).await?.shares;
+        let mut names = if let Some(directory) = &self.directory {
+            let subjects: Vec<_> = grants
+                .iter()
+                .map(|grant| SubjectId::new(&grant.subject))
+                .collect();
+            match directory.display_names(&subjects).await {
+                Ok(names) => names,
+                Err(_) => {
+                    // The owner can still identify and revoke grants during a directory outage.
+                    tracing::warn!("document share display names unavailable");
+                    Default::default()
+                }
+            }
+        } else {
+            Default::default()
+        };
+        Ok(grants
+            .into_iter()
+            .map(|grant| DocumentShareView {
+                display_name: names.remove(&grant.subject),
+                subject: grant.subject,
+                permission: grant.permission,
+            })
+            .collect())
     }
 
     pub async fn share_recipients(

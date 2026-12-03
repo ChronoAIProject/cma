@@ -90,7 +90,7 @@ pub(crate) async fn shares(
     State(service): State<Arc<DocumentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
-) -> Result<Json<Vec<core::DocumentShare>>, DocumentProblem> {
+) -> Result<Json<Vec<core::DocumentShareView>>, DocumentProblem> {
     Ok(Json(service.shares(&caller, &id).await?))
 }
 /// Resolve an exact subject first. Other searches return a bounded list of matches.
