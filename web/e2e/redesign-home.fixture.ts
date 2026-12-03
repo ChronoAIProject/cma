@@ -58,6 +58,7 @@ export async function redesignHomeFixture(
         paths: {},
         'x-cma-task-templates-v1': templateSupport,
         'x-cma-task-templates-v2': templateSupport,
+        'x-cma-website-template-v3': templateSupport,
         'x-cma-agent-title-mode': true,
         'x-cma-task-repository': true,
         components: {

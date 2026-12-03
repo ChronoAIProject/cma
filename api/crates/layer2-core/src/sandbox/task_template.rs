@@ -20,7 +20,7 @@ pub fn compile_task_template(
     fields: &BTreeMap<String, String>,
 ) -> Result<String, TaskTemplateError> {
     let error = |code| TaskTemplateError::new(code, None);
-    if ![1, 2].contains(&version) {
+    if ![1, 2].contains(&version) && (id, version) != ("website", 3) {
         return Err(error("task_template_version_unsupported"));
     }
     let required: &[(&str, &str)] = match id {
@@ -86,6 +86,10 @@ pub fn compile_task_template(
             value("type"),
             value("subject"),
             value("audience")
+        ),
+        "website" if version == 3 => format!(
+            "Build a one-page website for {}. Deliver a standalone index.html file that I can download and open directly in my browser.",
+            value("project")
         ),
         "website" => format!(
             "Build a one-page website for {} and share a preview link.",
