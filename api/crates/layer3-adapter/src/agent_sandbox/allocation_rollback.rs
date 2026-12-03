@@ -298,4 +298,4 @@ fn matches_controller(
 
 #[cfg(test)]
 #[path = "allocation_rollback_tests.rs"]
-mod tests;
+pub(super) mod tests;

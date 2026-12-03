@@ -15,10 +15,10 @@ use crate::create_allocation::{
 };
 
 #[derive(Default)]
-struct Journal {
-    closed: std::sync::atomic::AtomicBool,
+pub(in crate::agent_sandbox) struct Journal {
+    pub(in crate::agent_sandbox) closed: std::sync::atomic::AtomicBool,
     record: Mutex<Option<RecordedAllocationPost>>,
-    claim: Mutex<Option<RecordedAllocationPost>>,
+    pub(in crate::agent_sandbox) claim: Mutex<Option<RecordedAllocationPost>>,
 }
 
 impl Journal {
@@ -95,6 +95,21 @@ impl AllocationRollbackJournal for Journal {
                     && record.post.allocation == rollback.allocation
                     && record.post.resource == resource
             }))
+    }
+    async fn checkpoint_claim_cleanup(
+        &self,
+        rollback: &CreateAllocationRollback,
+        post: &RecordedAllocationPost,
+        cleanup: &crate::agent_sandbox::NativePoolCleanup,
+    ) -> Result<bool> {
+        assert_eq!(
+            self.fenced_post(rollback, AllocationResource::Claim)
+                .await?
+                .as_ref(),
+            Some(post)
+        );
+        self.claim.lock().unwrap().as_mut().unwrap().claim_cleanup = Some(cleanup.clone());
+        Ok(true)
     }
 }
 
