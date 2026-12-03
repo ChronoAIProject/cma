@@ -110,9 +110,16 @@ export function observeHorizontalItem(
 
   if (typeof ResizeObserver !== 'undefined') {
     const observer = new ResizeObserver(onResize);
-    observer.observe(container);
-    observer.observe(item);
-    return () => observer.disconnect();
+    // A layout commit can run inside another observer's delivery. Register the
+    // strip in the next frame so its first notification can run at its own depth.
+    const frame = requestAnimationFrame(() => {
+      observer.observe(container);
+      observer.observe(item);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }
 
   window.addEventListener('resize', onResize);
