@@ -1,8 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { AGENT_TRANSCRIPT } from '../test/agent';
 import type { AgentEvent, AgentLiveEvent, ResourcePage } from '../api/types';
+import { prepareAgentRoute } from '../test/renderAgentRoute';
 import { loadSharedAgent } from './loadSharedAgent';
 import {
   detail,
@@ -14,6 +15,7 @@ import {
 import { registerSharedAgentReplayCases } from '../test/sharedAgentReplayCases';
 import { registerSharedAgentAccessCases } from '../test/sharedAgentAccessCases';
 
+beforeAll(prepareAgentRoute);
 afterEach(() => vi.useRealTimers());
 
 it('retains an unsaved file draft when write access is withdrawn but read access remains', async () => {
