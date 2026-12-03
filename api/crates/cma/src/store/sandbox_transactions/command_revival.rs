@@ -1,6 +1,6 @@
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::CommandRevivalAuthorization;
-use layer2_core::sandbox::store::{validate_command_revival_transition, SandboxStore};
+use layer2_core::sandbox::store::validate_command_revival_transition;
 use layer2_core::sandbox::Sandbox;
 use mongodb::ClientSession;
 
