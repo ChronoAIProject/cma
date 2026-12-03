@@ -18,8 +18,9 @@ export interface AgentConnectionObservation {
 /** A caller must still guard its exact authorized view before consuming this once. */
 export function createPreparedConnectionHandoff(observation: AgentConnectionObservation) {
   let consumed = false;
+  const generation = preparationGeneration;
   return () => {
-    if (consumed) return undefined;
+    if (consumed || generation !== preparationGeneration) return undefined;
     consumed = true;
     if (!observation.prepared || !observation.report.ready || document.hidden) return undefined;
     const age = performance.now() - observation.observedAt;
@@ -37,9 +38,23 @@ interface Preparation {
   transferred: boolean;
 }
 
-const preparations = new WeakMap<object, Preparation>();
+let preparations = new WeakMap<object, Preparation>();
+let preparationGeneration = 0;
+const pendingPreparations = new Set<Preparation>();
 // A prepared read outlives the creation view until the matching Agent consumes it.
 const preparationClient = createQueryClient();
+
+export function clearConnectionPreparations() {
+  preparationGeneration++;
+  for (const value of pendingPreparations) {
+    value.request.cancel();
+    value.stopWatching();
+  }
+  pendingPreparations.clear();
+  preparations = new WeakMap();
+  void preparationClient.cancelQueries();
+  preparationClient.clear();
+}
 
 async function check(
   context: object | undefined,
@@ -60,6 +75,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
   const previous = preparations.get(context);
   previous?.request.cancel();
   previous?.stopWatching();
+  if (previous) pendingPreparations.delete(previous);
   const request = startConnectionRead(preparationClient, (signal) =>
     check(context, agentId, owner, signal, true),
   );
@@ -73,6 +89,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
   const discard = () => {
     reusable = false;
     stopWatching();
+    pendingPreparations.delete(value);
   };
   const stopWatchingFocus = invalidatePreparedReadOnVisibility(discard);
   window.addEventListener('blur', discard);
@@ -82,7 +99,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
     request,
     result: request.result.then(
       (observation) => {
-        if (reusable) expiry = setTimeout(discard, PREPARED_SEND_WINDOW_MS);
+        if (reusable && !request.cancelled) expiry = setTimeout(discard, PREPARED_SEND_WINDOW_MS);
         else stopWatching();
         return observation;
       },
@@ -96,6 +113,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
     transferred: false,
   };
   preparations.set(context, value);
+  pendingPreparations.add(value);
   void value.result.catch(() => undefined);
   return {
     handoff() {
@@ -125,6 +143,7 @@ export async function readAgentConnections(
   if (value.agentId !== agentId || value.owner !== owner) {
     value.request.cancel();
     value.stopWatching();
+    pendingPreparations.delete(value);
     return check(context, agentId, owner, signal, false);
   }
   const abort = () => value.request.cancel();
@@ -137,6 +156,7 @@ export async function readAgentConnections(
     return { ...observation, prepared: value.reusable() && !document.hidden };
   } finally {
     value.stopWatching();
+    pendingPreparations.delete(value);
     signal.removeEventListener('abort', abort);
   }
 }

@@ -4,6 +4,7 @@ import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
+import { tabRecoveryGeneration } from '../state/persisted';
 import {
   type CreatedServiceConnection,
   type ServiceConnectionMetadata,
@@ -47,6 +48,7 @@ export function ConnectAssistant({
   readonly onSatisfied: (service: string) => void;
   readonly onRecheck: () => void;
 }) {
+  const [generation] = useState(tabRecoveryGeneration);
   const [handoff, setHandoff] = useState<
     (Omit<CreatedServiceConnection, 'hosted_url'> & { readonly hosted_url?: string }) | undefined
   >(() => readConnectionReturn(requestId, service.service));
@@ -204,7 +206,7 @@ export function ConnectAssistant({
         return { kind: 'rejected', message: connectionCopy.invalidUrl };
       }
       setHandoff({ ...result, hosted_url: url });
-      rememberConnectionReturn(requestId, service.service, result);
+      rememberConnectionReturn(requestId, service.service, result, generation);
       setState('pending');
       if (popup.current !== null && !popup.current.closed) popup.current.location.href = url;
       else setBlocked(true);

@@ -4,6 +4,7 @@ import {
   readHistoryHandoff,
   saveHistoryHandoff,
 } from '../state/historyHandoff';
+import { tabRecoveryScope } from '../state/recoveryScope';
 
 const handoffParameter = 'cmaHistoryDocument';
 
@@ -37,6 +38,22 @@ export function prepareHistoryDocument(
   const indexed =
     browserHistoryIndex() !== undefined ||
     window.history.state?.cmaNavigation?.documentBoundary === true;
+  if (!tabRecoveryScope()) {
+    // Without a verifiable scope, establish a new document boundary without
+    // restoring any saved history. A native history index needs no replacement.
+    if (handoff) {
+      url.searchParams.delete(handoffParameter);
+      const state = indexed
+        ? window.history.state
+        : { cmaNavigation: { session: crypto.randomUUID(), index: 0, documentBoundary: true } };
+      window.history.replaceState(state, '', url.href);
+      return true;
+    }
+    if (indexed) return true;
+    url.searchParams.set(handoffParameter, crypto.randomUUID());
+    replace(url.href);
+    return false;
+  }
   if (handoff) {
     const snapshot = matchingHandoff(url, handoff);
     if (snapshot) {

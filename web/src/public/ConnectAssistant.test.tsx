@@ -92,7 +92,11 @@ describe('connection assistant', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await act(async () => undefined);
     expect(sessionStorage.getItem(`cma:connection-return:${PUBLIC_RECORD.id}:code`)).toBe(
-      JSON.stringify({ handoff_id: 'handoff-one', expires_at: '2026-09-06T00:10:00Z' }),
+      JSON.stringify({
+        handoff_id: 'handoff-one',
+        expires_at: '2026-09-06T00:10:00Z',
+        scope: { owner: null, signOutNotice: null },
+      }),
     );
     view.unmount();
     render(<ConnectAssistant {...props} />);

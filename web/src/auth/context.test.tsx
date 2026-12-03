@@ -1,7 +1,11 @@
 import { act, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth } from './context';
 import type { AuthProvider, AuthState } from './types';
+import { clearSignedOutTab } from './tabRecovery';
+
+// Each test opens an independent tab, with its own in-memory recovery authority.
+beforeEach(clearSignedOutTab);
 
 function Status() {
   return <p>{useAuth().state.status}</p>;

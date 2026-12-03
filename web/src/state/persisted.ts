@@ -1,10 +1,16 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
-import { isNavigationFiltersKey, usageReturnKey } from './navigationStorageKeys';
 
 /** Read lazily so callers can handle a browser that denies tab storage access. */
 export function tabStorage(): Storage {
-  return window.sessionStorage;
+  const storage = window.sessionStorage;
+  const pending = storage.getItem(cleanupMarker);
+  if (pending === 'sign-out' || pending === 'owner-change') {
+    if (cleanupPending !== 'sign-out') cleanupPending = pending;
+  }
+  if (cleanupPending) clearSessionRecords(cleanupPending);
+  if (cleanupPending) throw new Error('Persisted tab cleanup is pending.');
+  return storage;
 }
 
 /** Browser-wide preferences and sign-out notices keep their local lifetime. */
@@ -14,13 +20,21 @@ export function browserStorage(): Storage {
 
 // Persist only calls migrate when it sees a record with a different version.
 export const firstOpen = -1;
-const ownedKey = /^cma:[a-z][a-z0-9-]*:user:/;
+const applicationKey = /^cma[:.-]/;
 export const agentShareHandoffPrefix = 'cma:agent-share:';
 export const documentShareHandoffPrefix = 'cma:document-share:';
 export const botSetupHandoffKey = 'cma:bot-father-draft:v2';
 export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
 const openStores = new Map<() => void, string>();
-let cleanupPending = false;
+type Cleanup = 'sign-out' | 'owner-change';
+let cleanupPending: Cleanup | undefined;
+let recoveryGeneration = 0;
+const cleanupMarker = 'cma.auth.tab-cleanup';
+const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-out', cleanupMarker]);
+
+export function tabRecoveryGeneration() {
+  return recoveryGeneration;
+}
 
 type Update<State> = Partial<State> | ((state: State) => Partial<State>);
 
@@ -48,38 +62,47 @@ export function removeVerifiedHandoffRecord(storage: Storage, key: string) {
   } catch {
     // An empty record also invalidates the handoff after reload.
     storage.setItem(key, '');
+    console.warn('A retained handoff was invalidated after storage refused deletion.');
   }
 }
 
-function clearSessionRecords() {
+function clearSessionRecords(reason: Cleanup) {
   try {
-    const storage = tabStorage();
-    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
-    for (const key of keys) {
-      if (key !== null && isVerifiedHandoffKey(key)) {
-        removeVerifiedHandoffRecord(storage, key);
-      } else if (
-        key !== null &&
-        (ownedKey.test(key) ||
-          key.startsWith('cma.connection.') ||
-          key.startsWith('cma.connection-recovery.v1.') ||
-          key === 'cma.connection-same-tab.v1' ||
-          isNavigationFiltersKey(key) ||
-          key === usageReturnKey)
-      )
-        storage.removeItem(key);
+    const storage = window.sessionStorage;
+    // Preserve the cleanup requirement across a reload if record removal fails.
+    try {
+      storage.setItem(cleanupMarker, reason);
+    } catch {
+      console.warn('Could not retain the tab cleanup marker.');
     }
-    cleanupPending = false;
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+    let failed = false;
+    for (const key of keys) {
+      if (key === null || !applicationKey.test(key) || authKeys.has(key)) continue;
+      // These handoffs have their own verified claim/invalidation lifecycle.
+      const handoff = isVerifiedHandoffKey(key);
+      if (reason === 'owner-change' && handoff) continue;
+      // Submitted public requests are already owner-bound and can have an
+      // uncertain outcome. Their existing recovery contract prevents another
+      // account from submitting a replacement before the original settles.
+      if (reason === 'owner-change' && key === 'cma:public-intent') continue;
+      try {
+        if (handoff) removeVerifiedHandoffRecord(storage, key);
+        else storage.removeItem(key);
+      } catch {
+        failed = true;
+      }
+    }
+    if (!failed && storage.getItem(cleanupMarker) !== null)
+      removeVerifiedHandoffRecord(storage, cleanupMarker);
+    cleanupPending = failed ? reason : undefined;
   } catch {
-    cleanupPending = true;
-    console.warn('Could not clear persisted tab state. Cleanup will be retried.');
+    cleanupPending = reason;
   }
+  if (cleanupPending) console.warn('Could not clear persisted tab state. Cleanup will be retried.');
 }
 
 export function ownedTabStorage(): Storage {
-  // Do not reopen a signed-out session's records while deletion is still refused.
-  if (cleanupPending) clearSessionRecords();
-  if (cleanupPending) throw new Error('Persisted tab cleanup is pending.');
   return tabStorage();
 }
 
@@ -96,8 +119,15 @@ export function registerPersistedTabStore(owner: string, close: () => void) {
 }
 
 export function clearPersistedOnSignOut() {
+  recoveryGeneration++;
   for (const close of openStores.keys()) close();
-  clearSessionRecords();
+  clearSessionRecords('sign-out');
+}
+
+export function clearPersistedOnOwnerChange() {
+  recoveryGeneration++;
+  for (const close of openStores.keys()) close();
+  clearSessionRecords(cleanupPending === 'sign-out' ? 'sign-out' : 'owner-change');
 }
 
 export function retainPersistedOwner(owner: string) {
@@ -116,7 +146,7 @@ export function persisted<State, Snapshot extends Partial<State>>(
     throw new Error('Persisted tab state requires a nonnegative integer version.');
 
   const key = `cma:${options.name}:user:${encodeURIComponent(options.owner)}`;
-  if (cleanupPending) clearSessionRecords();
+  if (cleanupPending) clearSessionRecords(cleanupPending);
   let closed = false;
   let readable = !cleanupPending;
   let durable = false;

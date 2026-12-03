@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { prepareHistoryDocument } from './historyDocument';
+import { saveHistoryHandoff } from '../state/historyHandoff';
+import { clearPersistedOnSignOut } from '../state/persisted';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -139,10 +141,7 @@ it('does not navigate or mount if the existing history state cannot be retained'
 it('leaves a consumed destination intact when its handoff cannot be removed', () => {
   vi.stubGlobal('navigation', undefined);
   const destination = new URL('/artifacts', location.href).href;
-  sessionStorage.setItem(
-    'cma.history-document.fixture',
-    JSON.stringify({ state: { legacy: true }, destination }),
-  );
+  saveHistoryHandoff('fixture', { state: { legacy: true }, destination });
   history.replaceState(null, '', `${destination}?cmaHistoryDocument=fixture`);
   vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
     throw new DOMException('Storage unavailable', 'SecurityError');
@@ -164,4 +163,52 @@ it('refuses to silently alter a non-JSON legacy state during the handoff', () =>
   expect(replace).not.toHaveBeenCalled();
   expect(history.state).toEqual(state);
   expect(sessionStorage.length).toBe(0);
+});
+
+it.each(['browser storage', 'pending cleanup'] as const)(
+  'can bootstrap history when %s prevents verifying a recovery scope',
+  (failure) => {
+    vi.stubGlobal('navigation', undefined);
+    history.replaceState(null, '', '/artifacts?cmaHistoryDocument=fixture');
+    const replace = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    if (failure === 'browser storage') {
+      vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+        throw new DOMException('Storage unavailable', 'SecurityError');
+      });
+    } else {
+      sessionStorage.setItem('cma:fixture', 'fixture');
+      sessionStorage.setItem('cma.auth.tab-cleanup', 'sign-out');
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+        throw new DOMException('Storage unavailable', 'SecurityError');
+      });
+    }
+    try {
+      expect(prepareHistoryDocument(replace)).toBe(true);
+      expect(location.search).toBe('');
+      expect(replace).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      clearPersistedOnSignOut();
+    }
+  },
+);
+
+it('establishes a legacy document boundary without storing an unverifiable snapshot', () => {
+  vi.stubGlobal('navigation', undefined);
+  history.replaceState(null, '', '/artifacts?filter=one');
+  const original = location.href;
+  const replace = vi.fn();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+    throw new DOMException('Storage unavailable', 'SecurityError');
+  });
+  expect(prepareHistoryDocument(replace)).toBe(false);
+  expect(sessionStorage.length).toBe(0);
+  history.replaceState(null, '', replace.mock.calls[0]![0] as string);
+  expect(prepareHistoryDocument(replace)).toBe(true);
+  expect(location.href).toBe(original);
+  expect(history.state).toMatchObject({ cmaNavigation: { documentBoundary: true } });
+  expect(replace).toHaveBeenCalledOnce();
 });

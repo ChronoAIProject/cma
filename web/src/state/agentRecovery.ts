@@ -93,6 +93,11 @@ export function retainReasonDraft(
 
 const fallback = new Map<string, Record<string, MessageVote>>();
 
+export function clearAgentFeedbackRecovery() {
+  feedbackAuthority(undefined, false);
+  fallback.clear();
+}
+
 function key(agentId: string, viewerId: string) {
   return `cma:message-feedback:pending:${JSON.stringify([viewerId, agentId])}`;
 }
