@@ -1,6 +1,7 @@
 use super::nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::store::MongoProfileStore;
 use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
@@ -10,7 +11,7 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
     let mut fixture = FencedNativeFixture::new().await;
     let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let different_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let created = fixture.create().await;
+    let created = create_with_empty_bootstrap_roster(&fixture).await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
         .await;
@@ -141,6 +142,50 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
     assert!(calls.contains(&"resume-replay".into()));
     assert!(!calls.contains(&"delete-retained".into()));
     fixture.finish().await;
+}
+
+async fn create_with_empty_bootstrap_roster(fixture: &FencedNativeFixture) -> Sandbox {
+    let mut sandbox = fixture.provider.harness.create().await;
+    let database = fixture.database();
+    let profiles = MongoProfileStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let id = WorkspaceProfileId::generate();
+    let at = layer2_core::now_rfc3339();
+    profiles
+        .create_workspace_profile(WorkspaceProfile {
+            internal: false,
+            id: id.clone(),
+            owner: sandbox.owner.clone(),
+            name: "Pause replay bootstrap".into(),
+            description: "Bootstrap workspace for the Pause and Revive fixture.".into(),
+            visibility: ProfileVisibility::Private,
+            forked_from: None,
+            uses_count: 0,
+            draft: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "workspace".into(),
+                },
+                name: "workspace".into(),
+                setup_commands: Vec::new(),
+                agent_profiles: Vec::new(),
+            },
+            draft_version: 1,
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            retired_at: None,
+        })
+        .await
+        .unwrap();
+    let revision = profiles
+        .publish_workspace_profile(&id, 1, at)
+        .await
+        .unwrap();
+    sandbox.profile.content.workspace_profiles =
+        vec![WorkspaceProfileRef::new(id, revision.revision)];
+    sandbox.profile.digest =
+        layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+    fixture.admit_create(sandbox).await
 }
 
 async fn retry_context(

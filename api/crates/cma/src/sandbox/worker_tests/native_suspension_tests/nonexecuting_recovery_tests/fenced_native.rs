@@ -113,7 +113,14 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
-        let mut sandbox = self.provider.harness.create().await;
+        self.admit_create(self.provider.harness.create().await)
+            .await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn admit_create(
+        &self,
+        mut sandbox: Sandbox,
+    ) -> Sandbox {
         let key =
             ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
         sandbox.credential.source = SandboxCredentialSource::Provided {
