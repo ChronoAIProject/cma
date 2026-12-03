@@ -13,7 +13,11 @@ import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
 import { downloadDocumentFile } from './documentDownload';
-import { readCreationRecovery, writeCreationRecovery } from './creationRecovery';
+import {
+  blankDocumentMarkdown,
+  readCreationRecovery,
+  writeCreationRecovery,
+} from './creationRecovery';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
@@ -145,6 +149,7 @@ export function DocumentRegistry({
       return;
     const retained = intent ?? {
       title: title.trim(),
+      markdown: blankDocumentMarkdown,
       key: crypto.randomUUID(),
       startedAt: new Date().toISOString(),
     };
@@ -161,7 +166,8 @@ export function DocumentRegistry({
     await perform(async () => {
       try {
         const document = await runCreate(
-          (options) => client.create({ title: retained.title, markdown: '# Untitled\n' }, options),
+          (options) =>
+            client.create({ title: retained.title, markdown: retained.markdown }, options),
           request.signal,
           retained.key,
         );

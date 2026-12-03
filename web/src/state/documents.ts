@@ -56,6 +56,10 @@ interface CreationSnapshot {
   readonly recovery?: CreationRecovery;
 }
 
+// The API requires a nonempty source. A newline renders as a blank document.
+export const blankDocumentMarkdown = '\n';
+const legacyDocumentMarkdown = '# Untitled\n';
+
 const storageError =
   'Document creation recovery needs browser session storage. Restore it before continuing.';
 
@@ -64,12 +68,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function decodeRecovery(value: unknown): CreationSnapshot {
-  if (!isRecord(value) || value.version !== 1 || !isRecord(value.recovery))
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2) || !isRecord(value.recovery))
     throw new Error('Invalid document creation recovery.');
 
   const { request, uncertain, status, limit, limitReasons } = value.recovery;
   if (
     !isRecord(request) ||
+    (value.version === 2 && request.markdown !== blankDocumentMarkdown) ||
     typeof request.title !== 'string' ||
     !request.title.length ||
     request.title.trim() !== request.title ||
@@ -94,7 +99,13 @@ function decodeRecovery(value: unknown): CreationSnapshot {
 
   return {
     recovery: {
-      request: { title: request.title, key: request.key, startedAt: request.startedAt },
+      // A retained idempotency key must replay its original body.
+      request: {
+        title: request.title,
+        key: request.key,
+        startedAt: request.startedAt,
+        markdown: value.version === 1 ? legacyDocumentMarkdown : blankDocumentMarkdown,
+      },
       uncertain,
       status,
       limit,
@@ -110,13 +121,25 @@ function creationStore(viewer: string, skipHydration = false) {
       return raw === null ? null : { state: decodeRecovery(JSON.parse(raw)) };
     },
     setItem(name, { state }) {
-      if (state.recovery) tabStorage().setItem(name, JSON.stringify({ version: 1, ...state }));
-      else tabStorage().removeItem(name);
+      if (!state.recovery) {
+        tabStorage().removeItem(name);
+        return;
+      }
+      const { request, ...recovery } = state.recovery;
+      const { markdown, ...identity } = request;
+      const legacy = markdown === legacyDocumentMarkdown;
+      tabStorage().setItem(
+        name,
+        JSON.stringify({
+          version: legacy ? 1 : 2,
+          recovery: { ...recovery, request: legacy ? identity : request },
+        }),
+      );
     },
     removeItem: (name) => tabStorage().removeItem(name),
   };
 
-  // Use the existing versioned session record as the backing format for rollback.
+  // Keep legacy requests readable by the clients that originally sent them.
   return createStore<CreationSnapshot>()(
     persist(() => ({}), {
       name: `cma:document-creation:${JSON.stringify([location.origin, viewer])}`,
