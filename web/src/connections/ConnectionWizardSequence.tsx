@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
@@ -7,7 +7,7 @@ import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
 import { createRequestCancellation } from '../api-client/cancellation';
 import { useBootstrapMutation } from '../data/bootstrapMutation';
-import { useBootstrapRead } from '../data/bootstrapRead';
+import type { useConnectionWizardRead } from '../data/connections/transientRead';
 import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
@@ -22,7 +22,6 @@ import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
 import type { WizardProps } from './ConnectionWizard';
 import './Connections.css';
-
 const POLL_MS = 2000;
 
 export function ConnectionWizardSequence({
@@ -38,9 +37,16 @@ export function ConnectionWizardSequence({
   dialogTitle = 'Connect required services',
   description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
-}: WizardProps & { readonly onRetry: () => void; readonly onRecoverySelected: () => void }) {
+  read,
+}: WizardProps & {
+  readonly onRetry: () => void;
+  readonly onRecoverySelected: () => void;
+  readonly read: ReturnType<typeof useConnectionWizardRead>['read'];
+}) {
   const key = JSON.stringify(target);
-  const read = useBootstrapRead();
+  const check = useEffectEvent((active: Parameters<ConnectionClient['check']>[1]) =>
+    read((signal) => client.check(target, active, signal)),
+  );
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
     () => new ConnectionIntentRecovery(`${key}:${forceSubscription}`, recoveryEnabled),
@@ -206,10 +212,14 @@ export function ConnectionWizardSequence({
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        request = read((signal) => client.check(target, active, signal));
+        request = check(active);
+        if (!request) {
+          timer = setTimeout(() => void poll(), POLL_MS);
+          return;
+        }
         const result = await request.result;
         if (stopped || cancelled.current) return;
-        if (recovery.current !== null) {
+        if (request.cancelled || recovery.current !== null) {
           timer = setTimeout(() => void poll(), POLL_MS);
           return;
         }
@@ -320,6 +330,10 @@ export function ConnectionWizardSequence({
           setBlocked(true);
       } catch (cause) {
         if (stopped) return;
+        if (request?.cancelled) {
+          timer = setTimeout(() => void poll(), POLL_MS);
+          return;
+        }
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         setError(
@@ -349,7 +363,7 @@ export function ConnectionWizardSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, read, forceSubscription, expectedOwner, repositoryRecovery]);
+  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery]);
   const connect = () => {
     if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;

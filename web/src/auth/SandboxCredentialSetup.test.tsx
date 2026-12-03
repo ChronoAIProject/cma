@@ -29,6 +29,12 @@ async function setup(
   command.mockResolvedValue(surface === 'sandbox' ? sandboxFixture() : PUBLIC_RECORD);
   const completed = vi.fn();
   let authenticatedSubject = PUBLIC_USER.id;
+  vi.mocked(connectionClient.check).mockImplementation(async () => ({
+    owner: authenticatedSubject,
+    ready: true,
+    checked_at: PUBLIC_RECORD.created_at,
+    services: [],
+  }));
   const provider: AuthProvider = {
     current: async () => ({
       status: 'authenticated',

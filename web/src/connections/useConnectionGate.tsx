@@ -3,7 +3,7 @@ import { ConnectionWizard } from './ConnectionWizard';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import { startConnectionRead, useConnectionReadClient } from '../data/connections/transientRead';
+import { useConnectionRead } from '../data/connections/transientRead';
 
 const ACTION_CHECK_TIMEOUT_MS = 15_000;
 
@@ -24,7 +24,7 @@ export function useConnectionGate(
   description?: string,
   repositoryRecovery = false,
 ) {
-  const queryClient = useConnectionReadClient();
+  const { start: readConnection } = useConnectionRead();
   const [actionView, setActionView] = useState<{
     readonly action: PendingAction;
     readonly phase: 'checking' | 'interactive';
@@ -93,7 +93,7 @@ export function useConnectionGate(
     try {
       let report = prepared?.();
       if (!report) {
-        const request = startConnectionRead(queryClient, (signal) => {
+        const request = readConnection(owner, (signal) => {
           if (readContext === undefined) return readConnectionReadiness(target, signal);
           const bounded = AbortSignal.any([signal, AbortSignal.timeout(ACTION_CHECK_TIMEOUT_MS)]);
           return readWithConnectionCooldown(readContext, owner, bounded, () =>
