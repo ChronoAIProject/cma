@@ -455,8 +455,10 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
     // Legacy/non-native first allocation (spec.runtime_image == None) keeps `qualified`.
     let legacy_spec = sandbox_spec(&sandbox, "test").unwrap();
     assert_eq!(legacy_spec.runtime_image, None);
-    let (released, version) = worker
-        .initial_runtime_release(&sandbox, &legacy_spec, 1)
+    let InitialRuntimeSelection {
+        released, version, ..
+    } = worker
+        .initial_runtime_release(&sandbox, &legacy_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
     assert_eq!(released, Some(admitted.clone()));
@@ -465,8 +467,10 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
     // Native-pooled first allocation (spec.runtime_image == Some(qualified)) keeps `qualified`.
     let mut pooled_spec = legacy_spec;
     pooled_spec.runtime_image = Some(qualified.clone());
-    let (released, version) = worker
-        .initial_runtime_release(&sandbox, &pooled_spec, 1)
+    let InitialRuntimeSelection {
+        released, version, ..
+    } = worker
+        .initial_runtime_release(&sandbox, &pooled_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
     assert_eq!(released, Some(admitted));
@@ -481,9 +485,9 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
         Arc::new(PinnedReleasedRuntime::new(advanced.clone(), None)),
     );
     let plain_spec = sandbox_spec(&plain, "test").unwrap();
-    let (_, plain_version) = pinned_worker
-        .initial_runtime_release(&plain, &plain_spec, 1)
+    let plain_selection = pinned_worker
+        .initial_runtime_release(&plain, &plain_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
-    assert_eq!(plain_version, advanced);
+    assert_eq!(plain_selection.version, advanced);
 }

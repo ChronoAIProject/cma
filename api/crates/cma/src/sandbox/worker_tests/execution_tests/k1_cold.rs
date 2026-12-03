@@ -177,12 +177,21 @@ impl ColdFixture {
         &self,
         worker: &SandboxWorker,
     ) -> Result<ColdCreateReceipt, PhaseBError> {
+        self.execute_claim(worker, &self.context).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn execute_claim(
+        &self,
+        worker: &SandboxWorker,
+        context: &OperationContext,
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
+        assert_eq!(context.sandbox_id, self.context.sandbox_id);
         worker
             .execute_cold_create_in_fixture_scope(
                 &self.mongo.store,
                 Some(&self.credentials.controller),
                 &self.custody,
-                &self.context,
+                context,
             )
             .await
     }

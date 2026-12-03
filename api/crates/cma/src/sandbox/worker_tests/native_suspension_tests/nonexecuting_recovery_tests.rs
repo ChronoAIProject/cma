@@ -118,36 +118,6 @@ mod pause_recovery_tests;
 #[path = "quiescence_recovery_tests.rs"]
 mod quiescence_recovery_tests;
 
-pub(super) async fn stalled(
-    provider_generation: Option<u64>,
-) -> (
-    Fixture,
-    layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
-    Workspace,
-    SystemTime,
-) {
-    let f = Fixture::native().await;
-    let created = f.harness.create().await;
-    let mut now = start_time(&created);
-    let active = f
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    let (snapshot, workspace) = prepare_stalled(
-        &*f.harness.store,
-        &f.backend,
-        active,
-        now,
-        provider_generation,
-    )
-    .await;
-    (f, snapshot, workspace, now)
-}
-
 pub(super) async fn fenced_stalled(
     provider_generation: Option<u64>,
 ) -> (
