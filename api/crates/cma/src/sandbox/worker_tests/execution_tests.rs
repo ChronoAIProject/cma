@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
+use layer2_core::profiles::store::WorkspaceProfileStore as _;
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore, WorkspaceStore};
 use layer2_core::sandbox::{CreateWorkspace, ProvisioningExecution, WorkspaceService};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
@@ -374,7 +375,6 @@ pub(super) async fn seed_cold_workspace_profiles(
     store: &crate::store::MongoProfileStore,
     sandbox: &mut Sandbox,
 ) {
-    use layer2_core::profiles::store::WorkspaceProfileStore as _;
     let at = layer2_core::now_rfc3339();
     sandbox.profile.content.workspace_profiles.clear();
     for index in 0..2 {

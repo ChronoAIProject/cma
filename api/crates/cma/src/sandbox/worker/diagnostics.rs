@@ -53,7 +53,7 @@ impl SandboxWorker {
         id: &SandboxId,
         now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        self.run_fixture_operation(id, &DispatchRouting::fixture(), now)
+        self.run_scoped_operation(id, &DispatchRouting::fixture(), now, None)
             .await
     }
 }

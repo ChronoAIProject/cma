@@ -28,6 +28,7 @@ mod startup;
 mod work_discovery;
 pub(super) use records::member_from;
 use records::{owner_from, token_filter};
+pub(crate) use startup::active_member;
 
 pub(super) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";

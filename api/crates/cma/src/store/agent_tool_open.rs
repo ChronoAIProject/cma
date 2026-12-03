@@ -22,11 +22,18 @@ use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, W
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
 pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
+    lineage
+        .agent
+        .as_ref()
+        .is_some_and(|agent| initial_attachment(agent, request))
+        && matches_options(lineage, request)
+}
+
+pub(super) fn matches_options(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
     let (Some(agent), Some(tree)) = (&lineage.agent, &lineage.worktree) else {
         return false;
     };
-    initial_attachment(agent, request)
-        && request.has_valid_sha256()
+    request.has_valid_sha256()
         && request.options == crate::sandbox::runtime_options(agent, &lineage.sandbox, tree)
         && request
             .resume_conversation

@@ -13,6 +13,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
             return Ok(None);
@@ -24,7 +25,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         else {
             return Ok(None);
         };
-        if incumbent.owner_epoch == 0
+        if expected_operation.is_some_and(|expected| incumbent.lease.op_id != expected)
+            || incumbent.owner_epoch == 0
             || incumbent.lease.op_kind == MajorOpKind::RetireSandbox
             || !self.effects.supports_operation(incumbent.lease.op_kind)
         {

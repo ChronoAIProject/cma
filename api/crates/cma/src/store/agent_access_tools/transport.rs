@@ -84,7 +84,11 @@ impl MongoAgentAccessToolSource {
             {
                 return Err(Error::Refused);
             }
-        } else {
+        } else if !Self::is_restart_attachment(&record.request)
+            || !self
+                .reopened_attachment_in(&snapshot.resource.lineage, &record.request, fence, session)
+                .await?
+        {
             validation::retained_request(&snapshot, &record.request, fence)?;
         }
         if record.scope != scope

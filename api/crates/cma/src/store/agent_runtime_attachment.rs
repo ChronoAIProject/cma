@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::sandbox_mongo::MongoSandboxStore;
 
-const FIELD: &str = "runtime_attachment";
+pub(super) const FIELD: &str = "runtime_attachment";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,7 +195,7 @@ impl MongoSandboxStore {
 }
 
 impl RuntimeAttachment {
-    fn matches_runtime(&self, sandbox: &Sandbox) -> bool {
+    pub(super) fn matches_runtime(&self, sandbox: &Sandbox) -> bool {
         sandbox.runtime.as_ref().is_some_and(|runtime| {
             runtime.runtime_id == self.runtime_id
                 && runtime.provision_generation == Some(self.provision_generation)
@@ -314,7 +314,7 @@ fn generation(row: &Document, key: &str) -> Option<u64> {
         .and_then(|value| value.try_into().ok())
 }
 
-fn decode(row: &Document) -> Result<RuntimeAttachment, SandboxStoreError> {
+pub(super) fn decode(row: &Document) -> Result<RuntimeAttachment, SandboxStoreError> {
     for key in [
         "version",
         "provision_generation",

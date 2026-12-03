@@ -7,6 +7,7 @@ use crate::sandbox::worker_tests::native_suspension_tests::{
 };
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{AgentWorkerStore, MAX_PAGE_SIZE};
+use layer2_core::sandbox::AgentOperationError;
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -64,7 +65,7 @@ async fn runtime_loss_during_revival_retries_then_recovers_the_retained_conversa
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn live_skill_pending_install_resumes_before_retained_revival_publishes_active() {
+async fn live_skill_pending_install_resumes_after_retained_revival_publishes_active() {
     Box::pin(recovery_scenario(true, false, true)).await;
 }
 
@@ -149,6 +150,9 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     if retained {
         assert!(active.lifecycle.checkpoints.latest.is_none());
         fixture.backend().restart_process().await;
+        if interrupt_revival {
+            fixture.backend().lose_process().await;
+        }
         reconciler.initialize(recovery_at).await.unwrap();
         assert_eq!(
             fixture.stored(&active.id).await.status,
@@ -161,6 +165,11 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .receipts
             .iter()
             .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
+        if !interrupt_revival {
+            // The boot drift triggers recovery. The stopped-source proof for
+            // numbered Resume also requires the old Pod to be gone.
+            fixture.backend().lose_process().await;
+        }
     } else {
         assert_eq!(fixture.pause(&active).await.status, SandboxStatus::Paused);
         fixture
@@ -174,81 +183,38 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .await
             .unwrap();
     }
-    let admitted = fixture.stored(&active.id).await;
-    assert_eq!(admitted.status, SandboxStatus::Reviving);
-    let lease = admitted.in_flight_operation().unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-    let due = wait_until(operation_available_at(lease)).await;
-    let lost_receiver = if interrupt_revival {
-        let (opened, release) = fixture.backend().pause_reopen_reply();
-        let worker = fixture.worker(&image);
-        let mut attempt = worker.run_one(&active.id, due);
-        let opened = tokio::select! {
-            opened = opened => opened.unwrap(),
-            result = &mut attempt => panic!("Revive did not reach the applied receipt: {result:?}"),
-            () = tokio::time::sleep(Duration::from_secs(10)) => {
-                panic!("Revive did not return a provider receipt")
-            }
-        };
-        let physical = fixture
-            .runtime_observations()
-            .snapshot(&opened.pod)
-            .await
-            .unwrap();
-        assert!(physical.credential_delivered);
-        assert_eq!(physical.agents.len(), 1);
-        assert_eq!(
-            physical.agents.values().next().unwrap(),
-            &layer3_adapter::ConversationId::new(
-                agent.conversation.conversation_id.as_deref().unwrap(),
-            ),
-        );
-        assert_eq!(opened.receiver.sandbox_id, active.id.as_str());
-        assert_eq!(
-            opened.receiver.generation,
-            admitted.lifecycle.runtime_generation_high_water
-        );
-        let pending = fixture.stored(&active.id).await;
-        assert_eq!(pending.status, SandboxStatus::Reviving);
-        assert_eq!(pending.lifecycle.home, active.lifecycle.home);
-        let pending_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(pending_agent.status, AgentStatus::Paused);
-        fixture.backend().lose_process().await;
+    let mut admitted = fixture.stored(&active.id).await;
+    let mut lost_receivers = Vec::new();
+    let mut reopen_effects = Vec::new();
+    if !retained || interrupt_revival {
         assert!(fixture
             .runtime_observations()
-            .snapshot(&opened.pod)
-            .await
-            .is_err());
-        release.send(()).unwrap();
-        assert!(attempt.await.unwrap());
-        let waiting = fixture.stored(&active.id).await;
-        assert_eq!(waiting.status, SandboxStatus::Reviving);
-        assert!(waiting.failure.is_none());
-        assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
+            .applied_reopen_effects()
+            .is_empty());
+        let interruptions = if interrupt_revival { 2 } else { 0 };
+        for attempt in 0..=interruptions {
+            let lose_process = attempt < interruptions;
+            let (operation_id, reopened) =
+                drive_reopen_receipt(&fixture, &admitted, &agent, &image, lose_process).await;
+            reopen_effects.push((operation_id, reopened.clone()));
+            if lose_process {
+                let waiting = fixture.stored(&active.id).await;
+                admitted =
+                    recover_interrupted_revive(&fixture, &waiting, &agent, &reopened, &image).await;
+                lost_receivers.push(reopened);
+            }
+        }
         assert_eq!(
-            fixture.store.get_agent(&agent.id).await.unwrap(),
-            Some(pending_agent.clone())
+            fixture
+                .backend()
+                .calls
+                .snapshot()
+                .iter()
+                .filter(|call| call.as_str() == "resume")
+                .count(),
+            interruptions + 1
         );
-        assert!(!fixture
-            .worker(&image)
-            .run_one(&active.id, SystemTime::now())
-            .await
-            .unwrap());
-        assert_eq!(fixture.stored(&active.id).await, waiting);
-        assert_eq!(
-            fixture.store.get_agent(&agent.id).await.unwrap(),
-            Some(pending_agent)
-        );
-        reconciler.initialize(SystemTime::now()).await.unwrap();
-        let successor = fixture.stored(&active.id).await;
-        wait_until(operation_available_at(
-            successor.in_flight_operation().unwrap(),
-        ))
-        .await;
-        Some(opened.receiver)
-    } else {
-        None
-    };
+    }
     let restored = fixture
         .drive(&active.id, SandboxStatus::Active, &image)
         .await;
@@ -269,11 +235,36 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     };
     if pending_skill {
         let reopened = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(reopened.status, AgentStatus::Ready);
         assert!(reopened.work.pending_skill().is_some());
         assert_eq!(
             reopened.work.live_skills[0].status,
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
         );
+        let operations = AgentOperationService::new(
+            fixture.store.clone(),
+            Arc::new(LiveAgentRegistry::default()),
+        );
+        let dispatch = operations
+            .send_message(
+                &caller("owner", [Capability::UseOwnSandboxes]),
+                &reopened.id,
+                "Continue the recovered conversation".into(),
+            )
+            .await;
+        assert!(matches!(
+            dispatch,
+            Err(AgentOperationError::StatusConflict {
+                status: AgentStatus::Ready,
+            })
+        ));
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(reopened)
+        );
+        assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
+            .await
+            .unwrap());
     } else {
         let discovery = fixture
             .store
@@ -296,11 +287,6 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             Some(candidate.id.runtime_generation),
             durable.conversation.runtime_generation
         );
-    }
-    if pending_skill {
-        assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
-            .await
-            .unwrap());
     }
     assert_eq!(
         agent_worker
@@ -340,7 +326,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         .provision_generation
         .unwrap();
     let log = fixture.store.agent_log(&agent.id, 0, 100).await.unwrap();
-    if let Some(lost) = lost_receiver {
+    for lost in lost_receivers {
         let binding = restored.runtime.as_ref().unwrap();
         assert!(generation > lost.generation);
         assert_ne!(binding.boot_id.as_deref(), Some(lost.boot_id.as_str()));
@@ -375,8 +361,185 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         active.runtime.as_ref().unwrap().runtime_version
     );
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
+    if !reopen_effects.is_empty() {
+        assert_eq!(
+            fixture.runtime_observations().applied_reopen_effects(),
+            reopen_effects
+        );
+    }
     fixture.finish().await;
 }
+
+async fn drive_reopen_receipt(
+    fixture: &FencedNativeFixture,
+    admitted: &Sandbox,
+    agent: &Agent,
+    image: &str,
+    lose_process: bool,
+) -> (String, RuntimeIdentity) {
+    assert_eq!(admitted.status, SandboxStatus::Reviving);
+    let lease = admitted.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    let due = wait_until(operation_available_at(lease)).await;
+    let (opened, release) = fixture.backend().pause_reopen_reply();
+    let worker = fixture.worker(image);
+    let mut attempt = worker.run_one(&admitted.id, due);
+    let opened = tokio::select! {
+        opened = opened => opened.unwrap(),
+        result = &mut attempt => panic!("Revive did not reach the applied receipt: {result:?}"),
+        () = tokio::time::sleep(Duration::from_secs(10)) => {
+            panic!("Revive did not return a provider receipt")
+        }
+    };
+    let physical = fixture
+        .runtime_observations()
+        .snapshot(&opened.pod)
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.prior_agents, 0,
+        "the receipt must open a fresh process"
+    );
+    assert_eq!(
+        opened.operation_id,
+        lease
+            .effect_keys(admitted.id.as_str())
+            .supervisor_operation_key("revive.restore_reopen_batch")
+            .as_str()
+    );
+    assert!(physical.credential_delivered);
+    assert_eq!(physical.agents.len(), 1);
+    assert_eq!(
+        physical.agents.values().next().unwrap(),
+        &layer3_adapter::ConversationId::new(
+            agent.conversation.conversation_id.as_deref().unwrap()
+        ),
+    );
+    assert_eq!(opened.receiver.sandbox_id, admitted.id.as_str());
+    assert_eq!(
+        opened.receiver.generation,
+        admitted.lifecycle.runtime_generation_high_water
+    );
+    let pending = fixture.stored(&admitted.id).await;
+    assert_eq!(pending.status, SandboxStatus::Reviving);
+    assert_eq!(pending.lifecycle.home, admitted.lifecycle.home);
+    let pending_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(pending_agent.status, AgentStatus::Paused);
+    if lose_process {
+        fixture.backend().lose_process().await;
+        assert!(fixture
+            .runtime_observations()
+            .snapshot(&opened.pod)
+            .await
+            .is_err());
+    }
+    release.send(()).unwrap();
+    assert!(attempt.await.unwrap_or_else(|error| panic!(
+        "Revive {} generation {} after receipt release (lost process: {lose_process}): {error:?}",
+        lease.op_id, opened.receiver.generation,
+    )),);
+    if lose_process {
+        let waiting = fixture.stored(&admitted.id).await;
+        assert_eq!(waiting.status, SandboxStatus::Reviving);
+        assert!(waiting.failure.is_none());
+        assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(pending_agent.clone())
+        );
+        assert!(!fixture
+            .worker(image)
+            .run_one(&admitted.id, SystemTime::now())
+            .await
+            .unwrap());
+        assert_eq!(fixture.stored(&admitted.id).await, waiting);
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(pending_agent)
+        );
+    }
+    (opened.operation_id, opened.receiver)
+}
+
+async fn recover_interrupted_revive(
+    fixture: &FencedNativeFixture,
+    waiting: &Sandbox,
+    agent: &Agent,
+    lost: &RuntimeIdentity,
+    image: &str,
+) -> Sandbox {
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::{store::SandboxEventStore, SandboxEventKind};
+
+    let id = &waiting.id;
+    let abandoned = waiting.in_flight_operation().unwrap();
+    let deadline = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(abandoned.deadline_at_ms).unwrap());
+    wait_until(deadline.max(operation_available_at(abandoned))).await;
+    assert_eq!(fixture.stored(id).await, *waiting);
+    let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    let child_lease = parked.operation_lease().unwrap();
+    assert_eq!(child_lease.op_id, abandoned.op_id);
+    let replica = || {
+        SandboxReconciler::new(
+            fixture.store.clone(),
+            fixture.adapter(image),
+            Arc::new(fixture.policy()),
+            "test".into(),
+        )
+        .with_dispatch_routing(
+            fixture.store.sandbox_admission_routing().unwrap().clone(),
+            fixture.store.clone(),
+            false,
+        )
+        .with_revive_recovery_worker(fixture.worker(image))
+    };
+    let previous_events = fixture.store.sandbox_events(id, 0, 100).await.unwrap();
+    let after = previous_events.last().unwrap().seq;
+    assert!(replica().run_startup_binding_fixture().await.unwrap());
+    let successor = fixture.stored(id).await;
+    assert_eq!(successor.status, SandboxStatus::Reviving);
+    let replacement = successor.in_flight_operation().unwrap();
+    assert_ne!(replacement.op_id, abandoned.op_id);
+    assert_eq!(replacement.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(replacement.phase, OpExecPhase::Executing);
+    assert!(replacement.op_fence > abandoned.op_fence);
+    assert_eq!(replacement.op_fence, replacement.originating_fence());
+    assert!(successor.lifecycle.runtime_generation_high_water > lost.generation);
+    let stopped = successor.retained_runtime_binding().unwrap();
+    assert_eq!(stopped.provision_generation, Some(lost.generation));
+    assert!(stopped.boot_id.is_none());
+    assert_eq!(successor.lifecycle.home, waiting.lifecycle.home);
+    let queued = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    let retained_lease = queued.operation_lease().unwrap();
+    assert_eq!(retained_lease.op_id, replacement.op_id);
+    assert_eq!(retained_lease.op_fence, child_lease.op_fence + 1);
+    let mut expected_child = parked.clone();
+    expected_child.hydrate_operation_lease(Some(retained_lease.clone()));
+    assert_eq!(queued, expected_child);
+    let events = fixture.store.sandbox_events(id, after, 100).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        events[0].kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Reviving,
+            to: SandboxStatus::Paused,
+        }
+    ));
+    assert!(replica().run_startup_binding_fixture().await.unwrap());
+    assert_eq!(fixture.stored(id).await, successor);
+    assert_eq!(
+        fixture.store.get_agent(&agent.id).await.unwrap(),
+        Some(queued)
+    );
+    assert_eq!(
+        fixture.store.sandbox_events(id, after, 100).await.unwrap(),
+        events
+    );
+    successor
+}
+
 fn operation_available_at(lease: &layer2_core::sandbox::lifecycle::ActiveOpLease) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap())
 }

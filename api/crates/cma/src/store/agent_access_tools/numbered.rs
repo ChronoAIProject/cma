@@ -3,9 +3,11 @@ use crate::store::{
     agent_control_transaction::restart::plan::{
         PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
     },
+    agent_runtime_attachment::{self, FIELD as RUNTIME_ATTACHMENT},
     agent_tool_open::{self, OpenIdentity, OpenPublication},
 };
 use layer2_core::resource_access::ResourceLineage;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::AgentStatus;
 use layer3_adapter::wire::v4::MutationProvenance;
@@ -72,26 +74,90 @@ impl MongoAgentAccessToolSource {
                 != Some(1)
     }
 
+    /// Reports whether the Open used a settled Sandbox reopen attachment.
     pub(super) async fn verify_open_in(
         &self,
         snapshot: &AgentProvenanceSnapshot,
         request: &AgentOpenRequest,
         fence: u64,
         session: &mut ClientSession,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if !Self::is_restart_attachment(request) {
-            return validation::request(snapshot, request, fence);
+            validation::request(snapshot, request, fence)?;
+            return Ok(false);
         }
-        Self::restart_attachment_in(
-            &self.store,
-            session,
-            &snapshot.resource.lineage,
-            request,
-            fence,
-        )
-        .await?
-        .map(|_| ())
-        .ok_or(Error::Refused)
+        let lineage = &snapshot.resource.lineage;
+        if Self::restart_attachment_in(&self.store, session, lineage, request, fence)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        if lineage.agent.as_ref().is_some_and(|agent| {
+            agent.status == AgentStatus::Ready && agent.conversation.active_turn.is_none()
+        }) && self
+            .reopened_attachment_in(lineage, request, fence, session)
+            .await?
+        {
+            self.require_owner_available(&lineage.sandbox.owner).await?;
+            return Ok(true);
+        }
+        Err(Error::Refused)
+    }
+
+    pub(super) async fn reopened_attachment_in(
+        &self,
+        lineage: &ResourceLineage,
+        request: &AgentOpenRequest,
+        attachment_fence: u64,
+        session: &mut ClientSession,
+    ) -> Result<bool> {
+        let (Some(agent), Some(conversation)) = (
+            lineage.agent.as_ref(),
+            request.resume_conversation.as_deref(),
+        ) else {
+            return Ok(false);
+        };
+        if !matches!(
+            agent.status,
+            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+        ) || !agent_tool_open::matches_options(lineage, request)
+        {
+            return Ok(false);
+        }
+        // Sandbox reopen publishes its batch receipt alongside the settled
+        // child. The two operation fences belong to different resources.
+        let Some(row) = self
+            .store
+            .agents
+            .find_one(doc! {
+                "_id": agent.id.as_str(),
+                "op_lease.op_kind": {"$in": ["pause_sandbox", "revive_sandbox", "update_sandbox_image"]},
+            })
+            .projection(doc! {RUNTIME_ATTACHMENT: 1, "op_lease": 1})
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let Some(lease) = row.get("op_lease").cloned() else {
+            return Ok(false);
+        };
+        let lease: ActiveOpLease =
+            mongodb::bson::deserialize_from_bson(lease).map_err(|_| Error::Refused)?;
+        if !agent_tool_open::settled_initial_fence(agent, lease.op_fence) {
+            return Ok(false);
+        }
+        let Some(value) = row.get(RUNTIME_ATTACHMENT) else {
+            return Ok(false);
+        };
+        let document = value.as_document().ok_or(Error::Refused)?;
+        let attachment = agent_runtime_attachment::decode(document).map_err(|_| Error::Refused)?;
+        Ok(attachment.matches_runtime(&lineage.sandbox)
+            && attachment.rt_op_id == request.operation_id
+            && attachment.authority_fence == attachment_fence
+            && attachment.conversation_id == conversation
+            && agent.conversation.runtime_generation == Some(attachment.conversation_generation))
     }
 
     pub(super) async fn restart_attachment_in(

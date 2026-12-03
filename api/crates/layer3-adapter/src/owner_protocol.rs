@@ -38,12 +38,12 @@ pub trait ReceiverRevocation: Send + Sync {
         })
     }
 
-    /// Verify a stopped receiver using the Pause readback supplied by process drain.
-    async fn settle_committed_pause(
+    /// Verify a stopped receiver using lifecycle readback supplied by process drain.
+    async fn settle_stopped_receiver(
         &self,
         _pauses: &dyn ReceiverPauseLookup,
-    ) -> Result<bool, ReceiverSettlementFailure> {
-        Ok(false)
+    ) -> Result<Option<ReceiverCleanup>, ReceiverSettlementFailure> {
+        Ok(None)
     }
 }
 
@@ -55,6 +55,19 @@ pub trait ReceiverPauseLookup: Send + Sync {
         sandbox_id: &str,
         runtime: &crate::RuntimeHandle,
     ) -> Result<Option<u64>, ReceiverSettlementFailure>;
+
+    /// Read the successor installed by a committed replacement of this generation.
+    async fn committed_receiver_replacement(
+        &self,
+        sandbox_id: &str,
+        runtime: &crate::RuntimeHandle,
+        predecessor_generation: u64,
+    ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure>;
+}
+
+pub enum ReceiverReplacement {
+    Revive(crate::wire::v4::RuntimeIdentity),
+    ImageUpdate(crate::wire::v4::RuntimeIdentity),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +81,8 @@ pub enum ReceiverConfirmationCustody {
 pub enum ReceiverCleanup {
     Acknowledged,
     StoppedAfterPause,
+    StoppedBeforeRevive,
+    StoppedBeforeImageUpdate,
     NoReceiver,
 }
 

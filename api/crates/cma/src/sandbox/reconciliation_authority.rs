@@ -1,5 +1,6 @@
 //! Page acceptance is atomic; an incomplete scan never grants cleanup authority.
 use super::corrupt;
+use crate::store::agent_ownership::active_member;
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
@@ -109,18 +110,6 @@ impl StartupCheckpoint {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
-    }
-}
-
-pub(super) fn active_member(scope: &WorkScope<'_>) -> Document {
-    doc! {
-        "_id": scope.member_instance_id,
-        "protocol": i64::from(scope.protocol),
-        "draining": false,
-        "$expr": { "$and": [
-            { "$eq": [{ "$type": "$expires_at" }, "date"] },
-            { "$gt": ["$expires_at", "$$NOW"] },
-        ] },
     }
 }
 
