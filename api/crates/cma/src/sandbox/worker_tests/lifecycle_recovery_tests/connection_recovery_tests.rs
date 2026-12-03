@@ -179,12 +179,18 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     }
     let mut admitted = fixture.stored(&active.id).await;
     let mut lost_receivers = Vec::new();
+    let mut reopen_effects = Vec::new();
     if !retained || interrupt_revival {
+        assert!(fixture
+            .runtime_observations()
+            .applied_reopen_effects()
+            .is_empty());
         let interruptions = if interrupt_revival { 2 } else { 0 };
         for attempt in 0..=interruptions {
             let lose_process = attempt < interruptions;
-            let reopened =
+            let (operation_id, reopened) =
                 drive_reopen_receipt(&fixture, &admitted, &agent, &image, lose_process).await;
+            reopen_effects.push((operation_id, reopened.clone()));
             if lose_process {
                 let waiting = fixture.stored(&active.id).await;
                 admitted = recover_interrupted_revive(&fixture, &waiting, &reopened, &image).await;
@@ -328,6 +334,12 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         active.runtime.as_ref().unwrap().runtime_version
     );
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
+    if !reopen_effects.is_empty() {
+        assert_eq!(
+            fixture.runtime_observations().applied_reopen_effects(),
+            reopen_effects
+        );
+    }
     fixture.finish().await;
 }
 
@@ -337,7 +349,7 @@ async fn drive_reopen_receipt(
     agent: &Agent,
     image: &str,
     lose_process: bool,
-) -> RuntimeIdentity {
+) -> (String, RuntimeIdentity) {
     assert_eq!(admitted.status, SandboxStatus::Reviving);
     let lease = admitted.in_flight_operation().unwrap();
     assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
@@ -416,7 +428,7 @@ async fn drive_reopen_receipt(
             Some(pending_agent)
         );
     }
-    opened.receiver
+    (opened.operation_id, opened.receiver)
 }
 
 async fn recover_interrupted_revive(

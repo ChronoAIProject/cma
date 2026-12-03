@@ -48,6 +48,7 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         now: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError>;
 
     async fn execute_claimed(
@@ -114,8 +115,10 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
         _: SystemTime,
+        expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        self.claim_operation(routing, scope, candidate).await
+        self.claim_operation(routing, scope, candidate, expected_operation)
+            .await
     }
 
     async fn execute_claimed(
@@ -178,7 +181,10 @@ impl SandboxWorker {
         let Some(_slot) = self.scoped_inflight.reserve(id) else {
             return Ok(false);
         };
-        let Some(claim) = work.claim_in(routing, &scope, &candidate, now).await? else {
+        let Some(claim) = work
+            .claim_in(routing, &scope, &candidate, now, expected_operation)
+            .await?
+        else {
             return Ok(false);
         };
         if claim.context.sandbox_id != *id
@@ -332,7 +338,7 @@ impl SandboxWorker {
                     return first_error.map_or(Ok(completed), Err);
                 };
                 let claim = match work
-                    .claim_in(routing, &current_scope, &candidate, now)
+                    .claim_in(routing, &current_scope, &candidate, now, None)
                     .await
                 {
                     Ok(Some(claim)) => claim,

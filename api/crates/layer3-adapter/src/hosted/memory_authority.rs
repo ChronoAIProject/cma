@@ -333,6 +333,14 @@ impl InMemoryHostedBackend {
             },
         );
         runtime.ledger = ledger;
+        if executed && receipt.is_ok() && action == "restore_and_reopen_batch" {
+            if let Some(effects) = self.applied_reopens.get() {
+                effects.lock().unwrap().push((
+                    envelope.request.rt_op_id().to_owned(),
+                    provenance.runtime.clone(),
+                ));
+            }
+        }
         if receipt.is_ok()
             && !executed
             && matches!(
