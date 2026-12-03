@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn service_access_revives_with_new_authority_and_preserves_existing_conversation() {
     let mut fixture = FencedNativeFixture::new_managed(Vec::new()).await;
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;

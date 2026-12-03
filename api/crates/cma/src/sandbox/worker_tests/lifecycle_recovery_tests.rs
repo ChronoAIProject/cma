@@ -24,7 +24,7 @@ use super::native_suspension_tests::{runtime_image as fenced_runtime_image, Fenc
 async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversations_and_worktrees()
 {
     let mut fixture = FencedNativeFixture::new().await;
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;
@@ -146,7 +146,7 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
 async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening_current_live_agents(
 ) {
     let mut fixture = FencedNativeFixture::new().await;
-    let created = fixture.create().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image())
         .await;

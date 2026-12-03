@@ -16,10 +16,11 @@ mod retirement;
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
     let mut fixture = ColdFixture::open(vec![], None).await;
     let original = fixture.context.clone();
-    let pools = pools_with_store(
+    let mut pools = pools_with_store(
         Arc::new(fixture.mongo.store.clone()),
         &["claim", "observe", "adopt"],
     );
+    Arc::get_mut(&mut pools).unwrap().released_selections = Some(Mutex::new(vec![]));
     let admitted_image = fenced_runtime_image();
     let changed_default = format!("registry.example/runtime@sha256:{}", "f".repeat(64));
     assert_ne!(admitted_image, changed_default);
@@ -140,7 +141,12 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
     assert_eq!(home.receipt.as_ref().unwrap().storage_generation, "pvc-uid");
     let runtime = active.runtime.as_ref().unwrap();
     assert_eq!(runtime.runtime_version, native.request.pool.spec.image.uri);
+    assert_eq!(runtime.runtime_version, admitted_image);
     assert_ne!(runtime.runtime_version, changed_default);
+    assert_eq!(
+        *pools.released_selections.as_ref().unwrap().lock().unwrap(),
+        [admitted_image],
+    );
     assert_eq!(
         pools
             .calls

@@ -21,6 +21,9 @@ use mongodb::bson::{doc, Document};
 mod receiver;
 use receiver::Receiver;
 
+#[path = "fenced_native/empty_bootstrap.rs"]
+mod empty_bootstrap;
+
 /// Real numbered Sandbox operations with the deterministic native provider.
 pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in super::super) provider: Fixture,
@@ -128,7 +131,11 @@ impl FencedNativeFixture {
     }
 
     pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
-        let mut sandbox = self.provider.harness.create().await;
+        self.admit_create(self.provider.harness.create().await)
+            .await
+    }
+
+    async fn admit_create(&self, mut sandbox: Sandbox) -> Sandbox {
         let material = if self.managed.is_none() {
             let key =
                 ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
