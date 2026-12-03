@@ -8,7 +8,17 @@ use std::sync::Mutex;
 pub(super) enum WriteConflict {
     Once,
     ExhaustBudget,
+    /// Phase C entered with an expiry that has since passed, while renewal
+    /// keeps the same custody live in the record.
+    Renewed,
+    /// Phase C entered with live custody that lapses while the conflict is
+    /// held.
+    Expired,
 }
+
+/// Custody the `Expired` control holds at Phase C entry. The held conflict
+/// outlasts it.
+const EXPIRING_MS: i64 = 3_000;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
@@ -22,7 +32,46 @@ async fn cold_phase_c_workspace_write_conflict_retries_at_the_same_fence() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn cold_phase_c_write_conflict_retries_while_renewed_custody_is_live() {
+    for fault in [WriteConflict::Renewed, WriteConflict::Expired] {
+        Box::pin(exercise_with_write_conflict(
+            Occupancy::SameOrigin,
+            Some(fault),
+        ))
+        .await;
+    }
+}
+
 impl WriteConflict {
+    /// The context with which Phase C starts. Renewal then moves only the
+    /// stored expiry, with the same single-field write as the renewer.
+    pub(super) async fn enter(
+        self,
+        database: &mongodb::Database,
+        ctx: &OperationContext,
+    ) -> OperationContext {
+        let now = server_time_ms(database).await;
+        let (entered, stored) = match self {
+            Self::Once | Self::ExhaustBudget => return ctx.clone(),
+            Self::Renewed => (now - 1_000, now + 60_000),
+            Self::Expired => (now + EXPIRING_MS, now + EXPIRING_MS),
+        };
+        let renewed = database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {"_id": ctx.sandbox_id.as_str()},
+                doc! {"$set": {"op_lease.lease_until_ms": stored}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(renewed.matched_count, 1);
+        let mut ctx = ctx.clone();
+        ctx.lease.lease_until_ms = entered;
+        ctx
+    }
+
     pub(super) async fn publish(
         self,
         database: &mongodb::Database,
@@ -51,20 +100,25 @@ impl WriteConflict {
         writes.lock().unwrap().clear();
         let admin = client.database("admin");
         let (times, expected_faults, attempts) = match self {
-            Self::Once => (1_i32, 1, 2),
+            Self::Once | Self::Renewed | Self::Expired => (1_i32, 1, 2),
             // Leave a fourth fault armed to detect any attempt past the bound.
             Self::ExhaustBudget => (4, 3, 3),
         };
+        let mut data = doc! {
+            "appName": app,
+            "namespace": format!("{}.workspaces", database.name()),
+            "failCommands": ["update"],
+            "errorCode": 112_i32,
+            "errorLabels": ["TransientTransactionError"],
+        };
+        if self == Self::Expired {
+            // Hold the conflict until the stored custody has lapsed.
+            data.insert("blockConnection", true);
+            data.insert("blockTimeMS", i32::try_from(EXPIRING_MS + 1_000).unwrap());
+        }
         let armed = admin
             .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": times},
-                "data": {
-                    "appName": app,
-                    "namespace": format!("{}.workspaces", database.name()),
-                    "failCommands": ["update"],
-                    "errorCode": 112_i32,
-                    "errorLabels": ["TransientTransactionError"],
-                },
+                "configureFailPoint": "failCommand", "mode": {"times": times}, "data": data,
             })
             .await
             .unwrap();
@@ -77,9 +131,32 @@ impl WriteConflict {
             failpoint_count(&disarmed) - failpoint_count(&armed),
             expected_faults
         );
-        assert_same_fence_attempts(&writes.lock().unwrap(), ctx, attempts);
+        let writes = writes.lock().unwrap();
+        if self == Self::Expired {
+            // The retry's guarded parent write finds no live custody, so no
+            // Workspace write follows it.
+            let [first @ .., retry] = writes.as_slice() else {
+                panic!("expected the first attempt and the refused retry");
+            };
+            assert_same_fence_attempts(first, ctx, 1);
+            assert_eq!(update_selector(retry), update_selector(&first[0]));
+        } else {
+            assert_same_fence_attempts(&writes, ctx, attempts);
+        }
         result
     }
+}
+
+async fn server_time_ms(database: &mongodb::Database) -> i64 {
+    database
+        .client()
+        .database("admin")
+        .run_command(doc! {"hello": 1})
+        .await
+        .unwrap()
+        .get_datetime("localTime")
+        .unwrap()
+        .timestamp_millis()
 }
 
 fn is_publication_update(command: &Document) -> bool {

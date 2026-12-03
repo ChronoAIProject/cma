@@ -199,7 +199,10 @@ async fn retry_create_publication(ctx: &OperationContext, attempt: usize, max: u
         return false;
     }
     let delay = transient_retry_delay(attempt);
-    let deadline = ctx.lease.deadline_at_ms.min(ctx.lease.lease_until_ms);
+    // Renewal can extend custody past the expiry captured at Phase C entry,
+    // and the guarded publication checks the stored lease against `$$NOW`.
+    // Only the fixed operation deadline bounds another attempt here.
+    let deadline = ctx.lease.deadline_at_ms;
     let now = || mongodb::bson::DateTime::now().timestamp_millis();
     if now().saturating_add(delay.as_millis() as i64) >= deadline {
         return false;

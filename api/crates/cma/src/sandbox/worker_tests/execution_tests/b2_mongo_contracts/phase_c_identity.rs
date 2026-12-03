@@ -272,6 +272,10 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
     );
     let now = layer2_core::now_rfc3339();
     let ready = receipt.ready_workspace(&now).unwrap();
+    let ctx = match fault {
+        Some(fault) => fault.enter(&database, &ctx).await,
+        None => ctx,
+    };
     let before = PhaseCSnapshot::read(&store, &database, &ctx).await;
     assert_eq!(before.parent.get_str("status").unwrap(), "provisioning");
     assert!(!before.parent.contains_key("op_terminal_result"));
@@ -281,12 +285,19 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
         None => Box::pin(store.commit_cold_create(&ctx, &custody, receipt, &now)).await,
     };
     let after = PhaseCSnapshot::read(&store, &database, &ctx).await;
-    if fault == Some(WriteConflict::ExhaustBudget) {
-        assert!(
-            matches!(result, Err(SandboxStoreError::Unavailable(_))),
-            "{result:?}"
+    if let Some(fault @ (WriteConflict::ExhaustBudget | WriteConflict::Expired)) = fault {
+        if fault == WriteConflict::Expired {
+            assert_eq!(result, Ok(Confirmed::Superseded), "lapsed custody");
+        } else {
+            assert!(
+                matches!(result, Err(SandboxStoreError::Unavailable(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(
+            after, before,
+            "a refused retry must leave Phase C unpublished"
         );
-        assert_eq!(after, before, "exhaustion must leave Phase C unpublished");
         database.drop().await.unwrap();
         return;
     }
