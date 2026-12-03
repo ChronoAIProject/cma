@@ -145,10 +145,15 @@ async fn expired_original_cannot_renew_before_or_after_takeover() {
             .await
             .unwrap()
             .unwrap();
-        claims.push((kind, Claim::read_with_custody(&first, kind).await));
+        let expiry_wait = match kind {
+            Kind::Sandbox => Duration::from_millis(3200),
+            Kind::Workspace => ActiveOpLease::LEASE_DURATION + Duration::from_millis(200),
+        };
+        let check_at = tokio::time::Instant::now() + expiry_wait;
+        claims.push((kind, Claim::read_with_custody(&first, kind).await, check_at));
     }
-    tokio::time::sleep(ActiveOpLease::LEASE_DURATION + Duration::from_millis(200)).await;
-    for (kind, old) in claims {
+    for (kind, old, check_at) in claims {
+        tokio::time::sleep_until(check_at).await;
         let expired = kind.row(&first).await;
         assert!(old.renew(&first, &at(15)).await.is_none());
         assert_eq!(kind.row(&first).await, expired);
