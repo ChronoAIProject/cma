@@ -170,10 +170,11 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
         "work_pending": false, "work_ready_at": &stamp, "work_lease_expires_at": Bson::Null,
         "updated_at": &stamp, "record.updated_at": &stamp,
         "revision": next_revision, "record.revision": next_revision,
-        "record.work.step": {"kind": "none"}, "record.work.attempts": 0,
+        "record.work.attempts": 0,
         "record.work.ready_at": &stamp, "record.work.next_fence": next_fence,
     };
-    let mut unset = doc! {"record.work.lease": ""};
+    // The current strict reader has no work step; a settled row omits it.
+    let mut unset = doc! {"record.work.lease": "", "record.work.step": ""};
     if status != CREDENTIAL_ROTATING {
         unset.extend(doc! {
             "record.lifecycle.operation": "",

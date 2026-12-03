@@ -103,6 +103,7 @@ async fn cutover_preserves_home_release_evidence_and_credential_custody() {
         assert!(!row.get_bool("work_pending").unwrap());
         let record = row.get_document("record").unwrap();
         assert_eq!(record.get_str("status").unwrap(), "active");
+        assert!(!has_step(row));
         assert_eq!(record.get_document("runtime").unwrap(), &runtime);
         assert_eq!(record.get_document("credential").unwrap(), &credential);
         assert_eq!(record.get_document("lifecycle").unwrap(), &lifecycle);
@@ -307,7 +308,7 @@ async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt
     assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], true);
     let sandboxes = rows(&db, convergence::SANDBOXES).await;
     assert_eq!(sandboxes.len(), 2);
-    assert_eq!(sandboxes[0], converted);
+    assert_eq!(sandboxes[0], without_step(&converted));
     assert_eq!(sandboxes[1].get_str("status").unwrap(), "failed");
     let debts = rows(&db, OUTBOX_DEBTS).await;
     assert_eq!(debts.len(), 2);
