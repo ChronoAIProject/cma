@@ -32,11 +32,13 @@ describe('lazyRoute readiness', () => {
   it('shares an intent preload with the first render without marking an uninitialized route ready', async () => {
     const load = vi.fn(async () => ({ default: () => <h1>Prepared destination</h1> }));
     const Route = lazyRoute(load);
+    expect(Route.getModule()).toBeUndefined();
     await act(async () => {
       Route.preload();
       Route.preload();
     });
     expect(load).toHaveBeenCalledOnce();
+    expect(Route.getModule()).toBe(await Route.load());
     expect(Route.isLoaded()).toBe(false);
     render(
       <RouteContentBoundary resetKey="example" fallback={<p>Loading route</p>}>
@@ -64,6 +66,7 @@ describe('lazyRoute readiness', () => {
         </RouteContentBoundary>,
       );
       expect(await screen.findByRole('button', { name: 'Reload page' })).toBeEnabled();
+      expect(Route.getModule()).toBeUndefined();
       expect(Route.isLoaded()).toBe(false);
       expect(warning).toHaveBeenCalledWith('A route module failed to load.');
     } finally {
