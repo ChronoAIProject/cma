@@ -4,8 +4,8 @@ use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
-use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, Sandbox};
+use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxStore};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxStatus};
 use mongodb::bson::doc;
 
 impl MongoSandboxStore {
@@ -31,6 +31,20 @@ impl MongoSandboxStore {
             sandbox.validate().unwrap();
         }
         let mut fields = super::sandbox_replacement_fields(&sandbox).unwrap();
+        if managed_desktop {
+            let mut initial = sandbox.clone();
+            initial.status = SandboxStatus::Provisioning;
+            initial.revision = 1;
+            let name = SandboxAdmissionName::Exact(initial.name.clone());
+            let admission =
+                SandboxAdmission::new(initial, name.clone(), 1, sandbox.created_at.clone())
+                    .unwrap();
+            fields.insert(
+                "admission_name",
+                mongodb::bson::serialize_to_bson(&name).unwrap(),
+            );
+            fields.insert("admission_fingerprint", admission.admission_fingerprint);
+        }
         fields.insert("owner_epoch", 1_i64);
         let updated = self
             .sandboxes
