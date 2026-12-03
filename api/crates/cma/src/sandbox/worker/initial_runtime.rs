@@ -123,7 +123,7 @@ pub(super) fn valid_commit(commit: &str) -> bool {
 pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
-) -> layer3_adapter::Result<CredentialPlan> {
+) -> Result<CredentialPlan, PhaseBError> {
     if material.sandbox_id != sandbox.id
         || material.owner != sandbox.owner
         || material.source != sandbox.credential.source
@@ -131,29 +131,26 @@ pub(super) fn bootstrap_credential(
         || !material.matches_source()
         || !material.matches_connection(sandbox)
     {
-        return Err(AdapterError::Rejected(
-            "bootstrap credential custody does not match the admitted Sandbox".into(),
-        ));
+        return Err(PhaseBError::Fatal);
     }
     if material.source.is_managed() {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default();
-        let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
+        let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at)
+            .ok_or(PhaseBError::Fatal)?;
         let expected =
             layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-                .map_err(|_| AdapterError::Rejected("invalid admitted credential scope".into()))?;
-        if material.authority.grant_fingerprint != expected
-            || expiry.is_none_or(|expiry| {
-                expiry
-                    <= now
-                        .as_secs()
-                        .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
-            })
+                .map_err(|_| PhaseBError::Fatal)?;
+        if material.authority.grant_fingerprint != expected {
+            return Err(PhaseBError::Fatal);
+        }
+        if expiry
+            <= now
+                .as_secs()
+                .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
         {
-            return Err(AdapterError::Rejected(
-                "bootstrap requires a current credential for the admitted scope".into(),
-            ));
+            return Err(PhaseBError::CreateCredentialExpiry);
         }
     }
     Ok(CredentialPlan {
@@ -229,8 +226,7 @@ impl SandboxWorker {
         workspace: WorkspacePlan,
         material: CredentialMaterial,
     ) -> Result<BootstrapRuntimeResponse, PhaseBError> {
-        let credential = bootstrap_credential(sandbox, material)
-            .map_err(|error| provider_failure(ctx, error))?;
+        let credential = bootstrap_credential(sandbox, material)?;
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
             .map_err(|error| provider_failure(ctx, error))?;
         let adapter = self.dependencies.adapter.as_ref();

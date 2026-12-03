@@ -56,6 +56,7 @@ impl RetainedReviveRollback {
             code: match cause {
                 RollbackCause::Deadline => CommandFailureCode::SandboxReviveTimeout,
                 RollbackCause::EffectRefused => CommandFailureCode::RuntimeUnavailable,
+                RollbackCause::CreateCredentialExpiry => return Err(SandboxStoreError::Conflict),
             },
             at: at.to_owned(),
         };
