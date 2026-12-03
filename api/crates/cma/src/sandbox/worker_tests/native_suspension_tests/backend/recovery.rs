@@ -5,6 +5,7 @@ impl NativeBackend {
         let row = rows.as_mut().unwrap();
         let pod = row.pod.take().expect("original process must exist");
         self.inner.teardown(&pod).await.unwrap();
+        row.observation.lifecycle.state = "suspended".into();
     }
 
     pub async fn lose_object(&self) {
