@@ -1,4 +1,4 @@
-import { tabStorage } from './persisted';
+import { tabRecoveryGeneration, tabStorage } from './persisted';
 interface ReadingAnchor {
   readonly key: string;
   readonly offset: number;
@@ -39,6 +39,7 @@ function isPosition(value: unknown): value is ScrollPosition {
 export class AgentViewPositions {
   private readonly values = new Map<string, AgentViewPosition>();
   private storageFailed = false;
+  private readonly generation = tabRecoveryGeneration();
 
   constructor(private readonly owner?: string) {
     if (owner === undefined) return;
@@ -73,7 +74,7 @@ export class AgentViewPositions {
   }
 
   private persist() {
-    if (this.storageFailed) return;
+    if (this.storageFailed || this.generation !== tabRecoveryGeneration()) return;
     try {
       tabStorage().setItem(
         storageKey,

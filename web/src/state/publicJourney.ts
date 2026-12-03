@@ -1,4 +1,5 @@
-import { tabStorage } from './persisted';
+import { tabRecoveryGeneration, tabStorage } from './persisted';
+import { matchesTabRecoveryScope, tabRecoveryScope } from './recoveryScope';
 import type { CreateLaunchRequest, LaunchRepeatChoice, StartLaunchRequest } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 
@@ -303,6 +304,8 @@ export function readConnectionReturn(
     if (
       typeof value !== 'object' ||
       value === null ||
+      !('scope' in value) ||
+      !matchesTabRecoveryScope(value.scope) ||
       !('handoff_id' in value) ||
       typeof value.handoff_id !== 'string' ||
       !value.handoff_id ||
@@ -323,13 +326,16 @@ export function rememberConnectionReturn(
   request: string,
   service: string,
   value: ConnectionReturn,
+  generation = tabRecoveryGeneration(),
 ): void {
+  if (generation !== tabRecoveryGeneration()) return;
   try {
     tabStorage().setItem(
       connectionReturnKey(request, service),
       JSON.stringify({
         handoff_id: value.handoff_id,
         expires_at: value.expires_at,
+        scope: tabRecoveryScope(),
       }),
     );
   } catch {

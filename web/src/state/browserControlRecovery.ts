@@ -1,4 +1,4 @@
-import { tabStorage } from './persisted';
+import { tabRecoveryGeneration, tabStorage } from './persisted';
 import type { BrowserControlScope } from '@cma/client';
 
 export function controlRecovery(
@@ -7,8 +7,10 @@ export function controlRecovery(
   incarnation: string,
   contextId: string,
 ) {
+  const generation = tabRecoveryGeneration();
   const key = `cma-browser-control:${JSON.stringify([accountId, agentId, incarnation, contextId])}`;
   const read = (): BrowserControlScope | undefined => {
+    if (generation !== tabRecoveryGeneration()) return;
     try {
       const saved = tabStorage().getItem(key);
       if (!saved || saved.length > 2048) return;
@@ -40,6 +42,7 @@ export function controlRecovery(
   return {
     read,
     save(value: BrowserControlScope) {
+      if (generation !== tabRecoveryGeneration()) return;
       try {
         tabStorage().setItem(
           key,

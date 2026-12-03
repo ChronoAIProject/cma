@@ -45,6 +45,7 @@ export interface ReportEntry {
 
 const reportCache = new WeakMap<MetricsClient, Map<string, ReportEntry>>();
 const cacheOwners = new WeakMap<MetricsClient, string>();
+const cachedClients = new Set<WeakRef<MetricsClient>>();
 export const liveEntries = new Set<ReportEntry>();
 const MAX_CACHE_ENTRIES = 32;
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -104,6 +105,22 @@ export function clearReportOwner(api: MetricsClient, owner: string, failure?: Me
   }
 }
 
+/** Withdraw cached observations and cancel pending reads at the tab's identity boundary. */
+export function clearUsageReports() {
+  for (const ref of cachedClients) {
+    const api = ref.deref();
+    if (!api) continue;
+    const entries = reportCache.get(api);
+    if (entries) {
+      for (const owner of new Set([...entries.values()].map((entry) => entry.owner)))
+        clearReportOwner(api, owner);
+    }
+    reportCache.delete(api);
+    cacheOwners.delete(api);
+  }
+  cachedClients.clear();
+}
+
 function evictEntries(api: MetricsClient, current?: ReportEntry) {
   const entries = reportCache.get(api);
   if (!entries) return;
@@ -144,6 +161,10 @@ export function entryFor(api: MetricsClient, key: string, owner: string): Report
   if (!entries) {
     entries = new Map();
     reportCache.set(api, entries);
+    for (const ref of cachedClients) {
+      if (ref.deref() === undefined) cachedClients.delete(ref);
+    }
+    cachedClients.add(new WeakRef(api));
   }
   evictEntries(api);
   let entry = entries.get(key);

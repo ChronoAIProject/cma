@@ -1,4 +1,5 @@
 import { tabStorage } from './persisted';
+import { matchesTabRecoveryScope, tabRecoveryScope } from './recoveryScope';
 
 const handoffPrefix = 'cma.history-document.';
 
@@ -25,7 +26,14 @@ export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
   } catch {
     return;
   }
-  if (!parsed || typeof parsed !== 'object' || !('state' in parsed) || !('destination' in parsed))
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !('state' in parsed) ||
+    !('destination' in parsed) ||
+    !('scope' in parsed) ||
+    !matchesTabRecoveryScope(parsed.scope)
+  )
     return;
   const { state, destination } = parsed;
   if (
@@ -38,7 +46,10 @@ export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
 }
 
 export function saveHistoryHandoff(id: string, snapshot: HistoryHandoff): void {
-  tabStorage().setItem(handoffPrefix + id, JSON.stringify(snapshot));
+  tabStorage().setItem(
+    handoffPrefix + id,
+    JSON.stringify({ ...snapshot, scope: tabRecoveryScope() }),
+  );
 }
 
 export function clearHistoryHandoff(id: string): void {

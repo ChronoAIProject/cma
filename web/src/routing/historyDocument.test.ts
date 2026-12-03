@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { prepareHistoryDocument } from './historyDocument';
+import { saveHistoryHandoff } from '../state/historyHandoff';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -139,10 +140,7 @@ it('does not navigate or mount if the existing history state cannot be retained'
 it('leaves a consumed destination intact when its handoff cannot be removed', () => {
   vi.stubGlobal('navigation', undefined);
   const destination = new URL('/artifacts', location.href).href;
-  sessionStorage.setItem(
-    'cma.history-document.fixture',
-    JSON.stringify({ state: { legacy: true }, destination }),
-  );
+  saveHistoryHandoff('fixture', { state: { legacy: true }, destination });
   history.replaceState(null, '', `${destination}?cmaHistoryDocument=fixture`);
   vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
     throw new DOMException('Storage unavailable', 'SecurityError');

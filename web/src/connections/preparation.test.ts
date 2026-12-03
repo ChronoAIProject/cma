@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/react';
 import { connectionClient, type ConnectionReport } from './client';
 import {
+  clearConnectionPreparations,
   createPreparedConnectionHandoff,
   prepareAgentConnections,
   readAgentConnections,
@@ -125,4 +126,22 @@ it('supersedes preparation without allowing old cleanup to cancel the new target
     await readAgentConnections(context, 'next', 'alice', new AbortController().signal),
   ).toMatchObject({ prepared: false });
   expect(connectionClient.check).toHaveBeenCalledTimes(3);
+});
+
+it('retires connection preparations at the tab recovery boundary', async () => {
+  const context = {};
+  const previous = prepareAgentConnections(context, 'agt_1', 'alice');
+  const signal = vi.mocked(connectionClient.check).mock.calls[0]![2];
+  previous.handoff();
+  const take = createPreparedConnectionHandoff({
+    report: ready,
+    observedAt: performance.now(),
+    prepared: true,
+  });
+  clearConnectionPreparations();
+  expect(signal?.aborted).toBe(true);
+  expect(take()).toBeUndefined();
+  expect(
+    await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
+  ).toMatchObject({ prepared: false });
 });

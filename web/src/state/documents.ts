@@ -24,6 +24,10 @@ export interface DocumentDraft {
 const drafts = createStore(() => ({ entries: new Map<string, DocumentDraft>() }));
 const draftKey = (viewer: string, id: string) => JSON.stringify([viewer, id]);
 
+export function clearDocumentDrafts() {
+  drafts.setState({ entries: new Map() });
+}
+
 export function documentDraft(viewer: string, id: string) {
   return drafts.getState().entries.get(draftKey(viewer, id));
 }
