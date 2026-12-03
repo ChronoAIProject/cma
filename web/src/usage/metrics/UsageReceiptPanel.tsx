@@ -10,6 +10,12 @@ import { type MetricsClient } from './model';
 import { useUsageReceipt } from '../../data/usageMembers';
 import { UsageReceiptDetail } from './UsageReceiptDetail';
 
+interface ReceiptLookup {
+  readonly reportAtMs: number;
+  readonly query: UsageReceiptQuery;
+  readonly time?: string;
+}
+
 export function UsageReceiptPanel({
   api,
   sandbox,
@@ -22,15 +28,22 @@ export function UsageReceiptPanel({
   readonly active: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState<UsageReceiptQuery>({ atMs });
+  const initialLookup: ReceiptLookup = { reportAtMs: atMs, query: { atMs } };
+  const [stored, setStored] = useState(initialLookup);
+  const lookup =
+    stored.reportAtMs === atMs
+      ? stored
+      : stored.time === undefined
+        ? initialLookup
+        : { ...stored, reportAtMs: atMs };
+  if (lookup !== stored) setStored(lookup);
+  const { query } = lookup;
   const revisionHeading = useRef<HTMLHeadingElement>(null);
-  const [time, setTime] = useState(() =>
-    localDateTimeInput(new Date(atMs).toISOString(), 'second'),
-  );
+  const time = lookup.time ?? localDateTimeInput(new Date(atMs).toISOString(), 'second');
   const result = useUsageReceipt(api, sandbox, query, open && active);
   const receipt = result.revalidating ? undefined : result.data?.view?.receipt;
   const unavailable = result.data !== undefined && result.data.view === undefined;
-  const requestedTime = Date.parse(utcDateTimeValue(time));
+  const requestedTime = lookup.time === undefined ? atMs : Date.parse(utcDateTimeValue(time));
 
   useLayoutEffect(() => {
     // The old revision's action unmounts while its predecessor is being read.
@@ -50,7 +63,7 @@ export function UsageReceiptPanel({
                 event.preventDefault();
                 if (Number.isFinite(requestedTime) && requestedTime >= 0) {
                   if (query.atMs === requestedTime && query.revision === undefined) result.retry();
-                  else setQuery({ atMs: requestedTime });
+                  else setStored({ ...lookup, query: { atMs: requestedTime } });
                 }
               }}
             >
@@ -60,7 +73,7 @@ export function UsageReceiptPanel({
                   type="datetime-local"
                   step={1}
                   value={time}
-                  onChange={(event) => setTime(event.currentTarget.value)}
+                  onChange={(event) => setStored({ ...lookup, time: event.currentTarget.value })}
                   required
                 />
               </label>
@@ -109,10 +122,13 @@ export function UsageReceiptPanel({
               receipt={receipt}
               onPrevious={() => {
                 if (!receipt.correction_of) return;
-                setQuery({
-                  atMs: receipt.from_ms,
-                  revision: receipt.revision - 1,
-                  expectedEvidence: receipt.correction_of,
+                setStored({
+                  ...lookup,
+                  query: {
+                    atMs: receipt.from_ms,
+                    revision: receipt.revision - 1,
+                    expectedEvidence: receipt.correction_of,
+                  },
                 });
               }}
             />

@@ -408,8 +408,8 @@
   {
     "path": "usage/metrics/useMetricFilterDraft.ts",
     "metric": "focus",
-    "anchor": "focusTarget ( fromInput . current )",
+    "anchor": "focusTarget ( target )",
     "owner": "caller",
-    "reason": "Filter validation selects the start date input on error."
+    "reason": "Filter validation focuses the invalid search or start date input on error."
   }
 ]
