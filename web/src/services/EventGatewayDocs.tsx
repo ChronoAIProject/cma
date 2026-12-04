@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useRef } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import Markdown from 'react-markdown';
@@ -8,6 +8,7 @@ import integration from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Inte
 import architecture from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Architecture.md?raw';
 import protocol from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Protocol.md?raw';
 import { GATEWAY_DIAGRAM_SIZES } from './gatewayDiagramSizes';
+import { useDocsFocus } from './useDocsFocus';
 import './EventGatewayDocs.css';
 
 export const GATEWAY_DOCUMENTS = [
@@ -218,37 +219,9 @@ export function EventGatewayDocs({
   onNavigate,
 }: { readonly onNavigate?: (route: AppRoute) => void } = {}) {
   useDocumentTitle('Event Gateway Protocol');
+  const heading = useRef<HTMLHeadingElement>(null);
   const article = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const scrollToFragment = () => {
-      const fragment = window.location.hash.slice(1);
-      if (!fragment) return;
-      let id: string;
-      try {
-        id = decodeURIComponent(fragment);
-      } catch (error) {
-        if (error instanceof URIError) return;
-        throw error;
-      }
-      const target = document.getElementById(id);
-      if (target && article.current?.contains(target)) target.scrollIntoView?.({ block: 'start' });
-    };
-    let pending: number | undefined;
-    const scheduleScroll = () => {
-      // History traversal restores persisted scroll after popstate dispatch.
-      window.clearTimeout(pending);
-      pending = window.setTimeout(scrollToFragment, 0);
-    };
-    // The browser can look for the fragment before the lazy Markdown mounts.
-    scrollToFragment();
-    window.addEventListener('hashchange', scheduleScroll);
-    window.addEventListener('popstate', scheduleScroll);
-    return () => {
-      window.clearTimeout(pending);
-      window.removeEventListener('hashchange', scheduleScroll);
-      window.removeEventListener('popstate', scheduleScroll);
-    };
-  }, []);
+  useDocsFocus(heading, 'event_gateway_protocol', article);
   return (
     <div className="gateway-docs" data-print-document>
       <div className="gateway-docs__header">
@@ -262,6 +235,7 @@ export function EventGatewayDocs({
             { label: 'Event Gateway Protocol' },
           ]}
           title="Event Gateway Protocol"
+          headingRef={heading}
           description={
             <>
               <p>
