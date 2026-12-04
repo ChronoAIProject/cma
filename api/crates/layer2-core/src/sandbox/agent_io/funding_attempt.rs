@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{AdmittedAgentCommand, CommandLedgerError, CommandReservation};
+use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::sandbox::model_credit::FundingError;
 
+const ATTEMPT_LEASE: Duration = Duration::from_secs(15);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +71,10 @@ pub struct FundingAdmissionAttempt {
     status: AttemptStatus,
     #[serde(default)]
     replaying_hold: bool,
+    #[serde(default)]
+    lease_until: Option<SystemTime>,
+    #[serde(default)]
+    identity: Option<(AgentCommandId, Option<AgentResponseId>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +116,9 @@ impl FundingAdmissionAttempt {
         let (revision, replaying_hold) = if let Some(current) = current {
             current.check_intent(request)?;
             match &current.status {
-                AttemptStatus::Pending => return Ok(BeginFundingAdmission::Pending),
+                AttemptStatus::Pending if current.lease_until.is_some_and(|until| until > now) => {
+                    return Ok(BeginFundingAdmission::Pending);
+                }
                 // Only the atomic receipt transaction can write Admitted.
                 AttemptStatus::Admitted => return Err(CommandLedgerError::Corrupt),
                 AttemptStatus::Refused {
@@ -123,14 +131,19 @@ impl FundingAdmissionAttempt {
                         retry_not_before: Some(*time),
                     }));
                 }
-                AttemptStatus::Refused { .. } | AttemptStatus::Recoverable => {}
+                AttemptStatus::Refused { .. }
+                | AttemptStatus::Recoverable
+                | AttemptStatus::Pending => {}
             }
             (
                 current
                     .revision
                     .checked_add(1)
                     .ok_or(CommandLedgerError::Corrupt)?,
-                current.status == AttemptStatus::Recoverable,
+                matches!(
+                    current.status,
+                    AttemptStatus::Recoverable | AttemptStatus::Pending
+                ),
             )
         } else {
             (1, false)
@@ -140,6 +153,15 @@ impl FundingAdmissionAttempt {
             revision,
             status: AttemptStatus::Pending,
             replaying_hold,
+            lease_until: Some(now + ATTEMPT_LEASE),
+            identity: current
+                .and_then(|attempt| attempt.identity.clone())
+                .or_else(|| {
+                    Some((
+                        request.envelope.command_id.clone(),
+                        request.response_id.clone(),
+                    ))
+                }),
         }))
     }
 
@@ -172,6 +194,19 @@ impl FundingAdmissionAttempt {
         }
     }
 
+    pub fn owns_pending(&self, current: Option<&Self>) -> bool {
+        current == Some(self) && self.status == AttemptStatus::Pending
+    }
+
+    pub(super) fn restore_identity(&self, request: &mut CommandReservation) {
+        if let Some((command_id, response_id)) = &self.identity {
+            request.envelope.command_id = command_id.clone();
+            request.envelope.source.reference = command_id.to_string();
+            request.envelope.correlation_id = command_id.to_string();
+            request.response_id = response_id.clone();
+        }
+    }
+
     pub(super) fn replaying_hold(&self) -> bool {
         self.replaying_hold
     }
@@ -179,12 +214,14 @@ impl FundingAdmissionAttempt {
     pub fn recoverable(&self) -> Self {
         Self {
             status: AttemptStatus::Recoverable,
+            lease_until: None,
             ..self.clone()
         }
     }
 
     pub fn refused(&self, reason: FundingRefusalReason, now: SystemTime) -> Self {
         Self {
+            lease_until: None,
             status: AttemptStatus::Refused {
                 reason,
                 retry_not_before: (reason == FundingRefusalReason::Unavailable)
@@ -197,6 +234,7 @@ impl FundingAdmissionAttempt {
     pub fn admitted(&self) -> Self {
         Self {
             status: AttemptStatus::Admitted,
+            lease_until: None,
             ..self.clone()
         }
     }

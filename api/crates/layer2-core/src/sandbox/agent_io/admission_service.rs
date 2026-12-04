@@ -244,7 +244,7 @@ impl AgentCommandService {
                         &authorized,
                         &target,
                         request,
-                        funding_attempt.as_ref(),
+                        funding_attempt.as_deref(),
                         may_refresh,
                         &mut deferred_refusal,
                     )
@@ -323,14 +323,8 @@ impl AgentCommandService {
         }
         .await;
             deferred_refusal.settle().await?;
-            self.complete_funding_attempt(
-                &authorized,
-                &target,
-                &expected,
-                funding_attempt.as_ref(),
-                result,
-            )
-            .await
+            self.complete_funding_attempt(&authorized, &target, &expected, funding_attempt, result)
+                .await
         };
         if requires_funding {
             tokio::time::timeout_at(retry_deadline, Box::pin(admit))

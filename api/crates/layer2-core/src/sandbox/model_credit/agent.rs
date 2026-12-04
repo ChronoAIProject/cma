@@ -138,6 +138,43 @@ impl AgentTurnFunding {
         })
     }
 
+    /// Recover the existing phase before an idempotent reservation retry.
+    /// Absence permits only the original phase request, with its atomic
+    /// deduplication contract; it does not prove an earlier write never ran.
+    pub(in crate::sandbox) async fn reconcile_admission(
+        &self,
+        request: &Reservation,
+    ) -> Result<(), FundingError> {
+        let checkpoint = match self.authority.read(&request.id).await {
+            Ok(checkpoint) => checkpoint,
+            Err(FundingError::NoReservation) => return Ok(()),
+            Err(_) => return Err(FundingError::ReconciliationRequired),
+        };
+        if checkpoint.state != PhaseState::Reserved {
+            return Err(FundingError::ReconciliationRequired);
+        }
+        if checkpoint.reservation.binding != request.binding {
+            return Err(FundingError::BindingChanged);
+        }
+        let identity = checkpoint
+            .reservation
+            .command
+            .as_ref()
+            .ok_or(FundingError::CheckpointChanged)?;
+        if request
+            .command
+            .as_ref()
+            .is_none_or(|proposed| proposed.intent_fingerprint != identity.intent_fingerprint)
+        {
+            return Err(FundingError::CheckpointChanged);
+        }
+        let matched = Reservation {
+            command: Some(identity.clone()),
+            ..request.clone()
+        };
+        require_reservation(&checkpoint, &matched)
+    }
+
     pub(in crate::sandbox) async fn reserve_admission(
         &self,
         mut reservation: Reservation,

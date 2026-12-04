@@ -215,28 +215,7 @@ impl AgentCommandStore for InMemorySandboxStore {
         &self,
         request: &CommandReservation,
     ) -> Result<BeginFundingAdmission, CommandLedgerError> {
-        request.validate()?;
-        let mut state = self.lock();
-        let key = (request.scope(), request.key_sha256.clone());
-        if let Some(id) = state.agent_command_keys.get(&key) {
-            let record = state
-                .agent_commands
-                .get(id)
-                .ok_or(CommandLedgerError::Corrupt)?;
-            return Ok(BeginFundingAdmission::Existing(Box::new(record.clone())));
-        }
-        let key = FundingAdmissionAttempt::key(request);
-        let decision = FundingAdmissionAttempt::start(
-            state.funding_admission_attempts.get(&key),
-            request,
-            std::time::SystemTime::now(),
-        )?;
-        if let BeginFundingAdmission::Started(attempt) = &decision {
-            state
-                .funding_admission_attempts
-                .insert(key, attempt.clone());
-        }
-        Ok(decision)
+        super::funding_admission::begin(self, request)
     }
 
     async fn refuse_funding_admission(
@@ -271,7 +250,6 @@ impl AgentCommandStore for InMemorySandboxStore {
         request: &CommandReservation,
         expected: &FundingAdmissionAttempt,
     ) -> Result<(), CommandLedgerError> {
-        request.require_current_authority()?;
         let mut state = self.lock();
         if state
             .agent_command_keys
@@ -280,11 +258,9 @@ impl AgentCommandStore for InMemorySandboxStore {
             return Ok(());
         }
         let key = FundingAdmissionAttempt::key(request);
-        FundingAdmissionAttempt::require_writer(
-            state.funding_admission_attempts.get(&key),
-            Some(expected),
-            request,
-        )?;
+        if !expected.owns_pending(state.funding_admission_attempts.get(&key)) {
+            return Ok(());
+        }
         state
             .funding_admission_attempts
             .insert(key, expected.recoverable());

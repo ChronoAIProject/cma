@@ -61,7 +61,7 @@ async fn write(
         .agent_command_funding_attempts
         .update_one(
             doc! { "_id": id },
-            doc! { "$set": {"attempt": data, "agent_id": request.envelope.agent_id.as_str()} },
+            doc! { "$set": {"document_schema_version": 1_i64, "attempt": data, "agent_id": request.envelope.agent_id.as_str()} },
         )
         .upsert(true)
         .session(session)
@@ -115,12 +115,28 @@ pub(super) async fn begin(
         let decision =
             FundingAdmissionAttempt::start(current.as_ref(), request, SystemTime::now())?;
         if let BeginFundingAdmission::Started(attempt) = &decision {
+            // Serialize new control records against closing the parent for
+            // retirement. Archive capture must see every pre-existing intent.
+            let parent = store.sandboxes.update_one(
+                doc! { "_id": request.parent.sandbox_id.as_str(),
+                    "owner": request.parent.owner.as_str(),
+                    "status": { "$nin": ["retiring", "retired"] },
+                    "record.status": { "$nin": ["retiring", "retired"] },
+                    "document_schema_version": super::super::work_schema::versions(),
+                },
+                doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+            )
+            .session(&mut session)
+            .await?;
+            if parent.matched_count != 1 {
+                return Err(CommandLedgerError::NotAdmissible.into());
+            }
             // Compete with the ordinary command writer even when both read an
             // absent attempt row. Neither transaction can commit behind the other.
             let agent = store
                 .agents
                 .update_one(
-                    doc! { "_id": request.envelope.agent_id.as_str() },
+                    doc! { "_id": request.envelope.agent_id.as_str(), "sandbox_id": request.parent.sandbox_id.as_str() },
                     doc! { "$inc": { "agent_command_admission_fence": 1_i64 }, "$set": { AGENT_MARKER: true } },
                 )
                 .session(&mut session)
@@ -163,7 +179,9 @@ async fn replace_pending(
     next: &FundingAdmissionAttempt,
     recover: bool,
 ) -> Result<(), CommandLedgerError> {
-    request.require_current_authority()?;
+    if !recover {
+        request.require_current_authority()?;
+    }
     let mut session = open(store).await?;
     let result = async {
         if receipt(store, request, &mut session).await?.is_some() {
@@ -175,6 +193,9 @@ async fn replace_pending(
         }
         let key = FundingAdmissionAttempt::key(request);
         let current = current(store, &key, &mut session).await?;
+        if recover && !expected.owns_pending(current.as_ref()) {
+            return Ok(());
+        }
         FundingAdmissionAttempt::require_writer(current.as_ref(), Some(expected), request)?;
         write(store, &key, request, next, &mut session).await
     }

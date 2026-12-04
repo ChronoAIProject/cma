@@ -7,6 +7,7 @@ enum FirstWrite {
     ConflictBeforeCommit,
     UnavailableBeforeCommit,
     LoseCommittedReply,
+    CommitThenWait(Arc<Notify>),
     Delay {
         entered: Arc<Notify>,
         proceed: Arc<Notify>,
@@ -469,6 +470,11 @@ impl AdmissionStore {
                 reserve.await?;
                 return Err(CommandLedgerError::Unavailable);
             }
+            Some(FirstWrite::CommitThenWait(entered)) => {
+                reserve.await?;
+                entered.notify_one();
+                return std::future::pending().await;
+            }
             Some(FirstWrite::Delay {
                 entered,
                 proceed,
@@ -485,3 +491,6 @@ impl AdmissionStore {
         reserve.await
     }
 }
+
+#[path = "command_funding_interruption_tests.rs"]
+mod interruption;

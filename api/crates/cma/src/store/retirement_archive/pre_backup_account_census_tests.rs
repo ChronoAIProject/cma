@@ -25,6 +25,7 @@ fn frozen_account_pre_backup_census_matches_the_exact_develop_descriptor() {
     assert_eq!(
         introduced,
         [
+            FUNDING_ATTEMPTS,
             "resource_execution_effects_v1",
             "resource_execution_grants_v1",
             "resource_execution_records_v1",

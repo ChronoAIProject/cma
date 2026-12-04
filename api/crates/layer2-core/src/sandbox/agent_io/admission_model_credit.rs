@@ -38,8 +38,12 @@ impl Drop for ModelCreditRefusal {
     }
 }
 
+#[path = "funding_attempt_guard.rs"]
+mod guard;
+use guard::FundingAttemptGuard;
+
 pub(super) enum FundingAdmission {
-    Proceed(Option<FundingAdmissionAttempt>),
+    Proceed(Option<Box<FundingAttemptGuard>>),
     Admitted(Box<CommandStatusView>),
 }
 
@@ -120,18 +124,25 @@ impl AgentCommandService {
                 self.store.begin_funding_admission(request),
             )
             .await;
+        let decision = decision
+            .and_then(|result| result.map_err(Into::into))
+            .and_then(|decision| match decision {
+                BeginFundingAdmission::Started(attempt) => {
+                    Ok(FundingAdmission::Proceed(Some(Box::new(
+                        FundingAttemptGuard::new(self.store.clone(), request.clone(), attempt),
+                    ))))
+                }
+                BeginFundingAdmission::Existing(record) => Ok(FundingAdmission::Admitted(
+                    Box::new(receipt(request, *record)?),
+                )),
+                BeginFundingAdmission::Refused(refusal) => {
+                    Err(CommandAdmissionError::FundingRefused(refusal))
+                }
+                BeginFundingAdmission::Pending => Err(unconfirmed_funding()),
+            });
         self.fence(authorized, target, capability).await?;
         request.require_current_authority()?;
-        match decision?? {
-            BeginFundingAdmission::Started(attempt) => Ok(FundingAdmission::Proceed(Some(attempt))),
-            BeginFundingAdmission::Existing(record) => Ok(FundingAdmission::Admitted(Box::new(
-                receipt(request, *record)?,
-            ))),
-            BeginFundingAdmission::Refused(refusal) => {
-                Err(CommandAdmissionError::FundingRefused(refusal))
-            }
-            BeginFundingAdmission::Pending => Err(unconfirmed_funding()),
-        }
+        decision
     }
 
     pub(super) async fn complete_funding_attempt(
@@ -139,37 +150,31 @@ impl AgentCommandService {
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         request: &CommandReservation,
-        attempt: Option<&FundingAdmissionAttempt>,
+        attempt: Option<Box<FundingAttemptGuard>>,
         result: Result<CommandStatusView, CommandAdmissionError>,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        if let Some(attempt) = attempt {
-            let can_fence = matches!(&result, Err(CommandAdmissionError::Ledger(_)))
-                || (attempt.replaying_hold()
-                    && matches!(
-                        &result,
-                        Err(CommandAdmissionError::Input(
-                            AgentOperationError::ModelFunding(
-                                FundingError::BindingChanged | FundingError::CheckpointChanged
-                            )
-                        ))
-                    ));
+        if let Some(mut attempt) = attempt {
+            let can_fence = result.is_err()
+                && !matches!(&result, Err(CommandAdmissionError::FundingRefused(_)));
             if can_fence {
                 // Winning durable admission takes precedence even after a lost write reply.
                 if let Some(receipt) = self
                     .exact_funding_replay(authorized, target, request)
                     .await?
                 {
+                    attempt.disarm();
                     return Ok(receipt);
                 }
-                // An explicitly finished writer can be fenced. Cancellation and
-                // ambiguous funding writes leave Pending for reconciliation.
+                // Fence the finished writer while retaining any uncertain hold.
+                // The successor must reconcile the original phase before reserving.
                 self.with_authority_bound(
                     authorized,
                     command_capability(&request.envelope.command),
-                    self.store.recover_funding_admission(request, attempt),
+                    self.store.recover_funding_admission(request, &attempt),
                 )
                 .await??;
             }
+            attempt.disarm();
         }
         result
     }
@@ -179,13 +184,14 @@ impl AgentCommandService {
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         mut request: CommandReservation,
-        attempt: Option<&FundingAdmissionAttempt>,
+        attempt: Option<&FundingAttemptGuard>,
         may_refresh: bool,
         deferred_refusal: &mut ModelCreditRefusal,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
         let capability = command_capability(&request.envelope.command);
         let mut refusal = self.model_credit_refusal();
         if let Some(attempt) = attempt {
+            attempt.restore_identity(&mut request);
             self.reserve_model_credit(
                 authorized,
                 target,
@@ -291,9 +297,13 @@ impl AgentCommandService {
                 }
                 Err(error) => return Err(FundingCheck::Unconfirmed(error)),
             };
-            match tokio::time::timeout(FUNDING_IO_BOUND, funding.reserve_admission(reservation))
-                .await
-            {
+            let reserve = async {
+                if attempt.replaying_hold() {
+                    funding.reconcile_admission(&reservation).await?;
+                }
+                funding.reserve_admission(reservation).await
+            };
+            match tokio::time::timeout(FUNDING_IO_BOUND, reserve).await {
                 Ok(Ok(hold)) => {
                     refusal.pending = Some(hold);
                     Ok(())
