@@ -123,11 +123,13 @@ export const agentEventKind = tagged({
   runtime_metadata_changed: variant('runtime_metadata_changed', { metadata: agentRuntimeMetadata }),
   usage_updated: variant('usage_updated', {
     input_tokens: integer,
+    cached_input_tokens: optional(nullable(integer)),
     output_tokens: integer,
     context_used: integer,
     context_window: nullable(integer),
     turn_sequence: nullable(integer),
     turn_input_tokens: integer,
+    turn_cached_input_tokens: optional(nullable(integer)),
     turn_output_tokens: integer,
   }),
   mode_changed: variant('mode_changed', { mode: text }),
