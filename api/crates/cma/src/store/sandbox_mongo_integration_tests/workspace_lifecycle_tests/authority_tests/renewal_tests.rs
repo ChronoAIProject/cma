@@ -162,11 +162,19 @@ async fn independent_renewals_preserve_identity_revision_and_monotonic_expiry() 
                     &requested,
                 )
                 .await;
-                assert!(current.lease_until_ms > previous_lease.lease_until_ms);
                 if index == 0 {
+                    assert!(current.lease_until_ms > previous_lease.lease_until_ms);
                     assert!(
                         renewed.get_str("work_lease_expires_at").unwrap()
                             > previous.get_str("work_lease_expires_at").unwrap()
+                    );
+                } else {
+                    // The shipped Mongo guard allows a same-millisecond
+                    // renewal to preserve the five-second deadline.
+                    assert!(current.lease_until_ms >= previous_lease.lease_until_ms);
+                    assert!(
+                        renewed.get_str("work_lease_expires_at").unwrap()
+                            >= previous.get_str("work_lease_expires_at").unwrap()
                     );
                 }
                 previous = renewed;
