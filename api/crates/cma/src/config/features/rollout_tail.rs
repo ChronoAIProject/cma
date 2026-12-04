@@ -14,7 +14,6 @@ pub(super) struct TailFlags {
     pub(super) nyxid_proxy: bool,
     pub(super) nyxid_proxy_require_request_proof: bool,
     pub(super) nyxid_proxy_replay_principal: bool,
-    pub(super) service_authorization: bool,
     pub(super) silent_sign_in: bool,
     pub(super) document_revocation_reserve: bool,
 }
@@ -39,7 +38,6 @@ pub(super) fn read(
             "CHRONO_NYXID_PROXY_REQUIRE_REQUEST_PROOF",
         )?,
         nyxid_proxy_replay_principal: flag(lookup, "CHRONO_NYXID_PROXY_REPLAY_PRINCIPAL_ENABLED")?,
-        service_authorization: flag(lookup, "CHRONO_SERVICE_AUTHORIZATION_ENABLED")?,
         silent_sign_in: flag(lookup, "CHRONO_SILENT_SIGN_IN_ENABLED")?,
         document_revocation_reserve: flag(lookup, "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED")?,
     })

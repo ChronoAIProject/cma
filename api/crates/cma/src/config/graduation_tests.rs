@@ -151,6 +151,16 @@ fn staging(overrides: &[(&str, &str)]) -> Result<Config, String> {
     for name in STAGING_SECRETS {
         values.insert((*name).to_owned(), placeholder(name));
     }
+    // Exercise the current required-pin contract with synthetic values while
+    // retaining the original environment capture.
+    values.insert(
+        "CHRONO_SERVICE_AUTHORIZATION_ISSUER".to_owned(),
+        "https://issuer.example".to_owned(),
+    );
+    values.insert(
+        "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN".to_owned(),
+        "https://api.example".to_owned(),
+    );
     values.insert(CONTROL_KEY_FILE.to_owned(), control_key.path());
     for (key, value) in overrides {
         values.insert((*key).to_owned(), (*value).to_owned());

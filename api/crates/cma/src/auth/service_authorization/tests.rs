@@ -372,62 +372,6 @@ async fn an_authoritative_revocation_blocks_success_on_both_replicas() {
 }
 
 #[tokio::test]
-async fn disabled_unsupported_unavailable_and_absent_are_conservative() {
-    let f = Fixture::new().await;
-    let disabled = app(auth(f.store.clone()), CredentialSource::Retained);
-    let unsupported = app(
-        auth(f.store.clone()).with_service_authorization(true, None),
-        CredentialSource::Retained,
-    );
-    assert_eq!(
-        get(&disabled, &f.cookie, "/auth/service-authorization")
-            .await
-            .status(),
-        StatusCode::NOT_FOUND
-    );
-    let state = f.start().await;
-    f.grants.unavailable.store(true, Ordering::SeqCst);
-    let page = body(
-        get(
-            &f.b,
-            &f.cookie,
-            &format!("{CALLBACK_PATH}?state={state}&code=revoked"),
-        )
-        .await,
-    )
-    .await;
-    assert!(page.contains("could not be verified"));
-    for (app, expected_url) in [
-        (&unsupported, None),
-        (&f.b, Some("https://provider.example/settings/consents")),
-    ] {
-        let account: serde_json::Value = serde_json::from_str(
-            &body(get(app, &f.cookie, "/auth/service-authorization").await).await,
-        )
-        .unwrap();
-        assert_eq!(account["status"], "unknown");
-        assert_eq!(account["management_url"].as_str(), expected_url);
-        assert_eq!(
-            start(app, &f.cookie, "https://app.example", "agent", "/")
-                .await
-                .status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-    }
-    f.grants.unavailable.store(false, Ordering::SeqCst);
-    *f.grants.account.lock().await = None;
-    let account: serde_json::Value = serde_json::from_str(
-        &body(get(&f.a, &f.cookie, "/auth/service-authorization").await).await,
-    )
-    .unwrap();
-    assert_eq!(account["status"], "unknown");
-    assert_eq!(
-        account["management_url"],
-        "https://provider.example/settings/consents"
-    );
-}
-
-#[tokio::test]
 async fn admission_checks_target_origin_return_and_current_browser() {
     let f = Fixture::new().await;
     for (cookie, origin, agent, path, status) in [
@@ -496,3 +440,6 @@ async fn admission_checks_target_origin_return_and_current_browser() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(f.grants.redemptions.load(Ordering::SeqCst), 0);
 }
+
+#[path = "availability_tests.rs"]
+mod availability_tests;
