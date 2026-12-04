@@ -2,10 +2,10 @@
 use super::MessageRefPayload;
 use crate::{channel::valid_discord_id, ids::RecordId, message::NativeMediaKind, ValidationError};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 pub const MAX_AGE: i64 = 86_400;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeMediaDestination {
     Telegram {
@@ -38,7 +38,8 @@ impl NativeMediaDestination {
         format!("{platform}:{}:{}", self.bot(), self.channel())
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeMediaEditAuthority {
     pub destination: NativeMediaDestination,

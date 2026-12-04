@@ -1,7 +1,6 @@
-import { focusTarget } from '../../ui/focus';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { metricQuery, type Selection } from './model';
-import { syncedRangeValue } from './CustomRangeFields';
+import { invalidLocalBoundary, syncedRangeValue } from './CustomRangeFields';
 
 export type DraftUpdater = Selection | ((current: Selection) => Selection);
 
@@ -41,7 +40,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const [stored, setStored] = useState<{
     selection: Selection;
     draft: Selection;
-    error?: { message: string };
+    error?: { message?: string; field?: 'from' | 'to' };
   }>(initial);
   const sameFilters = sameFilterSelection(stored.selection, selection);
   if (!sameFilters) setStored(initial);
@@ -56,24 +55,9 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const error = sameFilters ? stored.error : undefined;
   const fromInput = useRef<HTMLInputElement>(null);
   const toInput = useRef<HTMLInputElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const searchFocusPending = useRef(false);
-  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
-  const focusSearch = useCallback(() => {
-    searchFocusPending.current = true;
-    setSearchFocusSeq((seq) => seq + 1);
-  }, []);
   const errorId = useId();
-  useLayoutEffect(() => {
-    // Attach the description before moving focus so assistive technology can read it.
-    const target = searchFocusPending.current
-      ? searchInput.current
-      : error
-        ? fromInput.current
-        : null;
-    searchFocusPending.current = false;
-    if (target) focusTarget(target);
-  }, [error, searchFocusSeq]);
+  const [invalidSubmit, setInvalidSubmit] = useState(0);
+  const rejectSubmit = useCallback(() => setInvalidSubmit((attempt) => attempt + 1), []);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);
 
@@ -92,7 +76,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
           draft: value,
           error:
             sameFilterSelection(previous.selection, selection) &&
-            previous.error &&
+            previous.error?.message &&
             rangeError(value, admin)
               ? previous.error
               : undefined,
@@ -121,7 +105,11 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
 
   const validate = useCallback(
     (value: Selection) => {
-      const message = rangeError(value, admin);
+      const field =
+        value.range === 'custom'
+          ? (['from', 'to'] as const).find((boundary) => invalidLocalBoundary(value[boundary]))
+          : undefined;
+      const message = field ? '' : rangeError(value, admin);
       setStored((previous) => {
         const current = sameFilterSelection(previous.selection, selection)
           ? { ...previous.draft, sort: selection.sort, order: selection.order }
@@ -131,12 +119,13 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
         return {
           selection,
           draft: nextDraft,
-          error: message ? { message } : undefined,
+          error: field ? { field } : message ? { message } : undefined,
         };
       });
-      return !message;
+      if (field || message) rejectSubmit();
+      return !field && !message;
     },
-    [admin, selection],
+    [admin, rejectSubmit, selection],
   );
 
   const clearError = useCallback(() => {
@@ -145,12 +134,12 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
 
   return {
     draft,
+    invalidSubmit,
     error: error?.message,
-    errorId: error ? errorId : undefined,
+    errorId: error?.message ? errorId : undefined,
     fromInput,
     toInput,
-    searchInput,
-    focusSearch,
+    rejectSubmit,
     changed,
     update,
     resolveDraft,

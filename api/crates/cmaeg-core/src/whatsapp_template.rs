@@ -2,7 +2,6 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::ValidationError;
 
@@ -16,7 +15,8 @@ pub const MAX_TEMPLATE_PARAMETER_BYTES: usize = 1024;
 
 /// The template must already be approved in the destination WhatsApp account.
 /// Approval and placeholder compatibility are checked by Meta on delivery.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WhatsappTemplate {
     pub name: String,
@@ -25,7 +25,8 @@ pub struct WhatsappTemplate {
     pub components: Vec<WhatsappTemplateComponent>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WhatsappTemplateLanguage {
     /// Two- or three-letter language, optionally followed by an uppercase region.
@@ -34,7 +35,8 @@ pub struct WhatsappTemplateLanguage {
 
 /// Bounded positional parameters for approved Cloud API templates.
 /// URL buttons substitute a suffix in an already-approved URL, not a new route.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WhatsappTemplateComponent {
     Header {
@@ -50,7 +52,8 @@ pub enum WhatsappTemplateComponent {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WhatsappTemplateButtonType {
     Url,

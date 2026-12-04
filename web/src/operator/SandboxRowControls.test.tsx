@@ -200,11 +200,11 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
       return reportFixture(true, `report-${String(reportCount)}`);
     });
     client.adminUsageMetrics.sandboxes.mockImplementation(async (reportId, options) => {
-      if (options?.cursor === 'page-2') {
+      if (options?.cursor === `${reportId}:page-2`) {
         return { report_id: reportId, as_of: 1, items: pageTwo, next: null, total_count: 6 };
       }
       const items = options?.order === 'asc' ? [...pageOne].reverse() : pageOne;
-      return { report_id: reportId, as_of: 1, items, next: 'page-2', total_count: 6 };
+      return { report_id: reportId, as_of: 1, items, next: `${reportId}:page-2`, total_count: 6 };
     });
 
     const user = userEvent.setup();
@@ -235,12 +235,19 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
     // Report refresh -> freshly loaded report preserves unique row-control names.
     await user.click(screen.getByRole('button', { name: 'Refresh usage' }));
     await waitFor(() => expect(reportCount).toBe(2));
+    await waitFor(() =>
+      expect(client.adminUsageMetrics.sandboxes).toHaveBeenLastCalledWith(
+        'report-2',
+        expect.objectContaining({ cursor: 'report-2:page-2', sort: 'name', order: 'asc' }),
+      ),
+    );
     const refreshedTable = await screen.findByRole('table', {
       name: 'Sandboxes and allocated usage',
     });
     await within(refreshedTable).findByRole('button', {
-      name: 'Retire Research Sandbox (1111aaaa)',
+      name: 'Retire Shared Batch (5555eeee)',
     });
+    expect(screen.getByText(/50 per page · page 2$/)).toBeVisible();
     assertUniqueInventoryControlNames(refreshedTable);
   });
 });

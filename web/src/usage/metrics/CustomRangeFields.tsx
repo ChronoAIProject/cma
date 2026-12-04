@@ -1,4 +1,5 @@
-import { useCallback, useEffect, type RefObject } from 'react';
+import { useCallback, useEffect, useId, type RefObject } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Input } from '../../ui/Input';
 import type { Selection } from './model';
 import type { DraftUpdater } from './useMetricFilterDraft';
@@ -40,7 +41,11 @@ export function utcDateTimeValue(value: string): string {
       Number.isNaN(date.getTime()) ||
       date.getFullYear() !== year ||
       date.getMonth() !== month - 1 ||
-      date.getDate() !== day
+      date.getDate() !== day ||
+      date.getHours() !== hour ||
+      date.getMinutes() !== minute ||
+      date.getSeconds() !== second ||
+      date.getMilliseconds() !== millisecond
     ) {
       return '';
     }
@@ -50,9 +55,18 @@ export function utcDateTimeValue(value: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 }
 
+export function invalidLocalBoundary(value: string): boolean {
+  return LOCAL_DATE_TIME.test(value) && !utcDateTimeValue(value);
+}
+
+function displayedBoundary(value: string): string {
+  return invalidLocalBoundary(value) ? value : localDateTimeInput(value);
+}
+
 export function syncedRangeValue(currentValue: string, domValue: string): string {
   if (!domValue) return currentValue;
-  return localDateTimeInput(currentValue) === domValue ? currentValue : utcDateTimeValue(domValue);
+  if (displayedBoundary(currentValue) === domValue) return currentValue;
+  return utcDateTimeValue(domValue) || domValue;
 }
 
 export function CustomRangeFields({
@@ -70,7 +84,7 @@ export function CustomRangeFields({
 }) {
   const commit = useCallback(
     (field: 'from' | 'to', rawValue: string) => {
-      const nextValue = utcDateTimeValue(rawValue);
+      const nextValue = utcDateTimeValue(rawValue) || rawValue;
       const fromDomValue = fromInput.current?.value ?? '';
       const toDomValue = toInput.current?.value ?? '';
       update((current) => {
@@ -100,8 +114,11 @@ export function CustomRangeFields({
     };
   }, [commit, draft.range, fromInput, toInput]);
 
+  const boundaryErrorId = useId();
   if (draft.range !== 'custom') return null;
-  const invalid = errorId ? true : undefined;
+  const fromError = invalidLocalBoundary(draft.from) ? `${boundaryErrorId}-from` : undefined;
+  const toError = invalidLocalBoundary(draft.to) ? `${boundaryErrorId}-to` : undefined;
+  const boundaryError = 'This time does not exist in your time zone. Choose another time.';
   return (
     <>
       <label className="usage-filter-field">
@@ -110,18 +127,28 @@ export function CustomRangeFields({
           ref={fromInput}
           placement="usage-filter-control"
           aria-label="Usage range from"
-          aria-invalid={invalid}
-          aria-describedby={errorId}
+          aria-invalid={fromError || errorId ? true : undefined}
+          aria-describedby={fromError ?? errorId}
           type="datetime-local"
           required
-          value={localDateTimeInput(draft.from)}
+          value={displayedBoundary(draft.from)}
           onChange={(event) => commit('from', event.currentTarget.value)}
           onInput={(event) => commit('from', event.currentTarget.value)}
           onBlur={(event) => {
             const value = event.currentTarget.value;
-            if (value && value !== localDateTimeInput(draft.from)) commit('from', value);
+            if (value && value !== displayedBoundary(draft.from)) commit('from', value);
           }}
         />
+        {fromError && (
+          <AsyncStatus
+            as="span"
+            live="assertive"
+            className="usage-filter-range-error"
+            id={fromError}
+          >
+            {boundaryError}
+          </AsyncStatus>
+        )}
       </label>
       <label className="usage-filter-field">
         <span>To (local time)</span>
@@ -129,18 +156,23 @@ export function CustomRangeFields({
           ref={toInput}
           placement="usage-filter-control"
           aria-label="Usage range to"
-          aria-invalid={invalid}
-          aria-describedby={errorId}
+          aria-invalid={toError || errorId ? true : undefined}
+          aria-describedby={toError ?? errorId}
           type="datetime-local"
           required
-          value={localDateTimeInput(draft.to)}
+          value={displayedBoundary(draft.to)}
           onChange={(event) => commit('to', event.currentTarget.value)}
           onInput={(event) => commit('to', event.currentTarget.value)}
           onBlur={(event) => {
             const value = event.currentTarget.value;
-            if (value && value !== localDateTimeInput(draft.to)) commit('to', value);
+            if (value && value !== displayedBoundary(draft.to)) commit('to', value);
           }}
         />
+        {toError && (
+          <AsyncStatus as="span" live="assertive" className="usage-filter-range-error" id={toError}>
+            {boundaryError}
+          </AsyncStatus>
+        )}
       </label>
     </>
   );

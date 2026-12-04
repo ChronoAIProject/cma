@@ -8,9 +8,9 @@ use crate::{
 };
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
-use utoipa::ToSchema;
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, ToSchema)]
-#[schema(value_type=String)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", schema(value_type=String))]
 pub struct MessageRef(String);
 impl MessageRef {
     /// Plain inbound message IDs retain their original bound; sealed refs allow 4 KiB.

@@ -2,9 +2,9 @@
 use super::{NativeAttachment, NativeMediaKind, NativeMediaSource};
 use crate::{require_string, ValidationError};
 use serde::{Deserialize, Deserializer, Serialize};
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeMediaUpdate {
     #[serde(
@@ -12,7 +12,7 @@ pub struct NativeMediaUpdate {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    #[schema(nullable = false)]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub replacement: Option<NativeMediaReplacement>,
     /// Telegram visible caption; Discord attachment description (alt text).
     #[serde(
@@ -20,7 +20,7 @@ pub struct NativeMediaUpdate {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    #[schema(nullable = false)]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub caption: Option<String>,
     /// Discord visible message content. Unsupported for Telegram media updates.
     #[serde(
@@ -28,10 +28,11 @@ pub struct NativeMediaUpdate {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    #[schema(nullable = false)]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub text: Option<String>,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeMediaReplacement {
     pub kind: NativeMediaKind,

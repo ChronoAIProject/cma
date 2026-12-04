@@ -77,10 +77,18 @@ for (const admin of [false, true]) {
       ? page.getByRole('region', { name: 'Sandbox resource dashboard' })
       : page.getByRole('dialog', { name: 'Your usage' });
     const table = surface.getByRole('table', { name: 'Sandboxes and allocated usage' });
-    const assertPage = async (sort: string, order: string, second: boolean) => {
-      await expect.poll(() => reads.at(-1)?.searchParams.get('sort')).toBe(sort);
-      await expect.poll(() => reads.at(-1)?.searchParams.get('order')).toBe(order);
-      await expect.poll(() => reads.at(-1)?.searchParams.has('cursor')).toBe(second);
+    const assertPage = async (sort: string, order: string, second: boolean, reportId?: string) => {
+      await expect
+        .poll(() => {
+          const url = reads.at(-1);
+          return {
+            sort: url?.searchParams.get('sort'),
+            order: url?.searchParams.get('order'),
+            second: url?.searchParams.has('cursor'),
+            reportMatches: !reportId || url?.pathname.includes(`/reports/${reportId}/`),
+          };
+        })
+        .toEqual({ sort, order, second, reportMatches: true });
       await expect(table).not.toHaveAttribute('aria-busy', 'true');
       await expect(table.getByRole('button', { name: /^Subtotal / })).toHaveText(
         delivered.map((row) => row.name),
@@ -110,8 +118,7 @@ for (const admin of [false, true]) {
     const oldReport = metrics.creates.at(-1)!.id;
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
     await expect.poll(() => metrics.creates.at(-1)!.id).not.toBe(oldReport);
-    await assertPage('allocated_disk_gib_hours', 'desc', false);
-    expect(reads.at(-1)!.pathname).toContain(metrics.creates.at(-1)!.id);
+    await assertPage('allocated_disk_gib_hours', 'desc', true, metrics.creates.at(-1)!.id);
     expect(reads.every((url) => url.pathname.includes('/admin/') === admin)).toBe(true);
     expect(boundary.writes).toEqual([]);
     expect(boundary.errors).toEqual([]);

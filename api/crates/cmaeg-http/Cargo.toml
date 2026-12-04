@@ -7,8 +7,8 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true }
-cmaeg-core = { path = "../cmaeg-core" }
-cmaeg-engine = { path = "../cmaeg-engine" }
+cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
+cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 utoipa = { workspace = true }

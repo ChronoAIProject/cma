@@ -1,3 +1,4 @@
+import { Form } from '../../ui/Form';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
@@ -30,12 +31,12 @@ export function MetricFilters({
 }) {
   const {
     draft,
+    invalidSubmit,
     error,
     errorId,
     fromInput,
     toInput,
-    searchInput,
-    focusSearch,
+    rejectSubmit,
     changed,
     update,
     resolveDraft,
@@ -47,7 +48,8 @@ export function MetricFilters({
   const searchError =
     draft.search.length > 128 ? 'Sandbox name or ID prefix must be 128 characters or fewer.' : '';
   return (
-    <form
+    <Form
+      invalidSubmit={invalidSubmit}
       className="usage-metric-filters"
       data-range={draft.range}
       data-admin={admin}
@@ -55,7 +57,7 @@ export function MetricFilters({
       onSubmit={(event) => {
         event.preventDefault();
         if (searchError) {
-          focusSearch();
+          rejectSubmit();
           return;
         }
         const next = resolveDraft();
@@ -135,7 +137,6 @@ export function MetricFilters({
           Copy the ID below the Sandbox name.
         </span>
         <Input
-          ref={searchInput}
           id={searchId}
           aria-invalid={searchError ? true : undefined}
           aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
@@ -148,9 +149,14 @@ export function MetricFilters({
           }}
         />
         {searchError && (
-          <p className="usage-filter-range-error" id={searchErrorId} role="alert">
+          <AsyncStatus
+            as="p"
+            live="assertive"
+            className="usage-filter-range-error"
+            id={searchErrorId}
+          >
             {searchError}
-          </p>
+          </AsyncStatus>
         )}
       </div>
       <div className="usage-filter-discovery">
@@ -183,10 +189,10 @@ export function MetricFilters({
         </AsyncStatus>
       )}
       {error && (
-        <p className="usage-filter-range-error" id={errorId} role="alert">
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={errorId}>
           {error}
-        </p>
+        </AsyncStatus>
       )}
-    </form>
+    </Form>
   );
 }

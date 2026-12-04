@@ -17,7 +17,11 @@ export function useOperationsTab() {
     const query = new URLSearchParams(window.location.search);
     if (value === 'sandboxes') query.delete('tab');
     else query.set('tab', value);
-    const url = window.location.pathname + (query.size ? `?${query}` : '') + window.location.hash;
+    const hash =
+      value !== 'settings' && window.location.hash.startsWith('#setting-')
+        ? ''
+        : window.location.hash;
+    const url = window.location.pathname + (query.size ? `?${query}` : '') + hash;
     const state = window.history.state;
     requestNavigation({ url, state }, () => {
       window.history.replaceState(state, '', url);

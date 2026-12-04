@@ -14,7 +14,8 @@ for (const admin of [false, true]) {
     }, info) => {
       const settledAssets = async () => {
         await expect(page.locator('img.sidebar__mark')).not.toHaveJSProperty('naturalWidth', 0);
-        await expect(page.locator('.character-avatar[data-status="loading"]')).toHaveCount(0);
+        for (const poster of await page.locator('.agent-mascot__poster').all())
+          await expect(poster).not.toHaveJSProperty('naturalWidth', 0);
         await page.evaluate(() => window.document.fonts.ready.then(() => undefined));
       };
       const boundary = new LocalStartup();

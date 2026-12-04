@@ -40,6 +40,14 @@ it('only calls existing recovery on explicit input and does not pass a replaceme
     />,
   );
   expect(recoverPending).not.toHaveBeenCalled();
+  const panel = screen.getByRole('region', { name: 'Pending request' });
+  expect(panel.querySelector('.agent-mascot__poster')).toHaveAttribute(
+    'src',
+    expect.stringContaining('/idea/poster-'),
+  );
+  expect(panel.querySelector('.agent-mascot__poster')).toHaveAttribute('width', '48');
+  expect(panel.querySelector('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
+  expect(panel.querySelector('.agent-mascot__sprite')).toBeNull();
   expect(
     screen.getByText('This doesn’t mean it failed. Recovery may send the same request again.'),
   ).toBeVisible();

@@ -73,7 +73,12 @@ async fn production_resolution_reduces_reads_of_sealed_malformed_records_and_rec
         let view = tokio::time::timeout(Duration::from_secs(7), async {
             loop {
                 let view = statuses.view(&record, Some(&resolved.revision));
-                if view.last_failure_code == Some(FailureCode::SessionLimitInvalid) {
+                // Discovery can publish failure details before the worker records the retry.
+                if view.outcome == Outcome::Retrying
+                    && view.last_failure_stage == Some(Stage::Discovery)
+                    && view.last_failure_code == Some(FailureCode::SessionLimitInvalid)
+                    && view.identify == "not_attempted"
+                {
                     break view;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;

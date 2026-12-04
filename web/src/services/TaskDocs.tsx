@@ -1,12 +1,11 @@
-import { focusTarget } from '../ui/focus';
-import { useContext, useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type { HelpTopic } from '../routing/docsRoutes';
 import type { AppRoute } from '../routing/routes';
-import { RouteNavigationContext } from '../routing/RouteNavigation';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { DocsLink } from './DocsLink';
 import { TASK_GUIDES } from './taskHelpContent';
+import { useDocsFocus } from './useDocsFocus';
 import './TaskDocs.css';
 
 export function TaskDocs({
@@ -20,11 +19,7 @@ export function TaskDocs({
   const title = guide?.title ?? 'Docs';
   useDocumentTitle(title);
   const heading = useRef<HTMLHeadingElement>(null);
-  const navigation = useContext(RouteNavigationContext);
-  // RouteBoundary owns navigation focus. Standalone guides focus when the lazy heading commits.
-  useLayoutEffect(() => {
-    if (!navigation) focusTarget(heading.current);
-  }, [navigation, view]);
+  useDocsFocus(heading, view);
   return (
     <section className="task-docs">
       <PageHeader

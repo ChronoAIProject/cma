@@ -148,10 +148,8 @@ for (const width of [1440, 390, 320]) {
           .getByRole('list', { name: 'Environments with failed updates' })
           .locator(':scope > li'),
       ).toHaveCount(2);
-      await expect(disclosure.locator('.character-avatar').first()).toHaveAttribute(
-        'data-motion',
-        'still',
-      );
+      await expect(summary.locator('.agent-mascot__poster')).toBeVisible();
+      await expect(disclosure.locator('.agent-mascot__sprite')).toHaveCount(0);
       const name = disclosure.getByRole('button', { name: empty.name, exact: true });
       await expect(disclosure.getByText(empty.id, { exact: true })).toBeVisible();
       expect(

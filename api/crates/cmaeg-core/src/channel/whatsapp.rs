@@ -2,9 +2,9 @@
 use super::{AdmissionPolicy, Secret};
 use crate::ValidationError;
 use serde::Deserialize;
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WhatsappCredentials {
     pub app_secret: Secret,
@@ -130,7 +130,8 @@ fn validate_groups(values: &[String], pointer: &str) -> Result<(), ValidationErr
 }
 
 /// A group reply never substitutes the participant for its group destination.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WhatsappGroupReply {
     /// Exact source and credential revision; retained group effects revoke on rotation.
