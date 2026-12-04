@@ -82,11 +82,19 @@ impl MeasuredCapture {
         &self,
         observation: &MeasuredObservation,
     ) -> Result<Capture, CaptureError> {
+        self.capture_with_deadline(observation, DEADLINE).await
+    }
+
+    async fn capture_with_deadline(
+        &self,
+        observation: &MeasuredObservation,
+        deadline: Duration,
+    ) -> Result<Capture, CaptureError> {
         let digest = observation
             .evidence_sha256()
             .map_err(|_| CaptureError::Corrupt)?;
         let payload = serde_json::to_string(observation).map_err(|_| CaptureError::Corrupt)?;
-        tokio::time::timeout(DEADLINE, self.persist(observation, &digest, &payload))
+        tokio::time::timeout(deadline, self.persist(observation, &digest, &payload))
             .await
             .map_err(|_| CaptureError::Unavailable)?
     }
