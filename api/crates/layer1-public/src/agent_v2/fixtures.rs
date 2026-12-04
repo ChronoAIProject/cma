@@ -132,8 +132,10 @@ pub(crate) fn with_live_frames(f: &Fixture, lagged: bool) -> Router {
         response::Response,
     };
     use futures_util::StreamExt;
-    let updates = f.state.updates.as_ref().unwrap().clone();
-    f.router.clone().layer(from_fn(move |request: Request, next: Next| {
+    // These cases pin the ordering and cursors for live-only text and thoughts.
+    let updates = DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone());
+    let state = f.state.clone().with_updates(updates.clone());
+    router(state).layer(from_fn(move |request: Request, next: Next| {
         let updates = updates.clone();
         async move {
             let response = next.run(request).await;
