@@ -143,6 +143,9 @@ mod assessment;
 #[path = "repeat_tests.rs"]
 mod repeat;
 
+#[path = "suspended_worker_stack_tests.rs"]
+mod worker_stack;
+
 async fn live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
     let original = super::super::mongo_fixtures::reopen_fixture(store, id).await;
     let agent = original.snapshot.retained.agents[0].clone();
