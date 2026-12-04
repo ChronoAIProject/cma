@@ -35,10 +35,11 @@ export function MetricCharts({
       : undefined;
   const charts = useUsageCharts(
     api,
-    report.report_id,
+    report,
     group,
     metric,
     active && initial === undefined,
+    initial,
   );
   useEffect(() => {
     if (charts.error && invalidatesUsageReport(charts.error)) onFailure(charts.error);

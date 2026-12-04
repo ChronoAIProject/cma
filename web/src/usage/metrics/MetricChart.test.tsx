@@ -52,8 +52,17 @@ it('restores an open chart table and its page after a new report loads', async (
   rerender(<MetricChart series={undefined} />);
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   rerender(<MetricChart series={{ ...initial, report_id: 'updated-report' }} />);
+  const remounted = screen.getByText('View CPU chart data').closest('details')!;
+  const toggled = vi.fn();
+  remounted.addEventListener('toggle', toggled);
+  await waitFor(() => expect(toggled).toHaveBeenCalled());
   expect(screen.getByText('Chart data page 2')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Previous chart data' })).toBeEnabled();
+  await actor.click(screen.getByText('View CPU chart data'));
+  await waitFor(() => expect(screen.queryByRole('table')).not.toBeInTheDocument());
+  await actor.click(screen.getByText('View CPU chart data'));
+  expect(await screen.findByText('Chart data page 1')).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Next chart data' }));
   rerender(<MetricChart series={series} />);
   expect(screen.getByText('Chart data page 1')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Previous chart data' })).toBeDisabled();

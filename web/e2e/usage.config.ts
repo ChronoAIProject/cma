@@ -21,6 +21,7 @@ export default defineConfig({
     'binding-holds.check.ts',
     'usage-settings.check.ts',
     'usage-date-range.check.ts',
+    'usage-chart-refresh.check.ts',
     'usage-redesign.check.ts',
     'usage-allocation-labels.check.ts',
     'usage-narrow.check.ts',
