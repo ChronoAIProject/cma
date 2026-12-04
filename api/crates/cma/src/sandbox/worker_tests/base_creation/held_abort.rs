@@ -4,14 +4,17 @@
 //! can lapse inside the held window, and every claim then conflicts with the
 //! held transaction until that session ends. Such a run is held to the full
 //! quiet bounds, ended, and repeated on a fresh fixture.
+use super::super::native_suspension_tests::FencedNativeFixture;
 use super::phase_c_probe::PhaseCProbe;
 use super::roster_fixtures::{
-    assert_complete_roster, assert_nothing_published, conflict_slot, lift_conflict,
-    observe_withheld, slot_key, two_slot_create,
+    assert_complete_roster, assert_nothing_published, binding_id, conflict_slot, lift_conflict,
+    observe_withheld, slot_key, two_slot_create, PinnedCreate,
 };
 use super::*;
 use crate::sandbox::worker::fenced_timeout::constructed;
 use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::bson::{doc, Document};
+use mongodb::options::ReadConcern;
 use std::time::SystemTime;
 
 /// Fresh fixtures tried before a live held window is required.
@@ -79,7 +82,10 @@ async fn held_run() -> bool {
                 .assert_lapsed_sweep(&fixture, &create, original, &swept)
                 .await;
             probe.assert_held_window(held_from, original);
-            assert_nothing_published(&fixture, &create, Some(1)).await;
+            // The conflict was lifted: nothing is published and the refusing
+            // slot holds no binding for its owner and creation key.
+            assert_nothing_published(&fixture, &create, None).await;
+            assert_eq!(slot_bindings(&fixture, &create, 1).await, 0);
             probe.release_fail_point().await;
             probe.kill_exact_session(original).await;
             probe.extend_transaction_lifetime(lifetime).await;
@@ -103,4 +109,16 @@ async fn held_run() -> bool {
     probe.extend_transaction_lifetime(lifetime).await;
     fixture.finish().await;
     true
+}
+
+/// Majority count of a slot's reuse bindings for its owner and creation key.
+async fn slot_bindings(fixture: &FencedNativeFixture, create: &PinnedCreate, index: u16) -> u64 {
+    let id = binding_id(create.sandbox.owner.as_str(), &slot_key(create, index));
+    fixture
+        .database()
+        .collection::<Document>("agent_reuse_bindings")
+        .count_documents(doc! {"_id": id})
+        .read_concern(ReadConcern::majority())
+        .await
+        .unwrap()
 }
