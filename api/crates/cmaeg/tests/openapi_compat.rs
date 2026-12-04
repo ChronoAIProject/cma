@@ -1,8 +1,28 @@
 mod compat;
+use cmaeg::activity::history::HistoryQuery;
 use serde_json::{json, Value};
 
 fn snapshot() -> Value {
     serde_json::from_str(include_str!("../openapi/v1.json")).unwrap()
+}
+
+#[test]
+fn activity_history_limit_matches_runtime_bounds_and_default() {
+    let generated: Value = serde_json::from_str(&cmaeg::openapi::snapshot()).unwrap();
+    for document in [generated, snapshot()] {
+        let operation = &document["paths"]["/channels/{channel_id}/activity/history"]["get"];
+        assert_eq!(operation["operationId"], "getChannelActivityHistory");
+        let limit = operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == "limit" && parameter["in"] == "query")
+            .expect("activity history must expose the limit query parameter");
+        assert_eq!(limit["required"], false);
+        assert_eq!(limit["schema"]["minimum"], HistoryQuery::MIN_LIMIT);
+        assert_eq!(limit["schema"]["maximum"], HistoryQuery::MAX_LIMIT);
+        assert_eq!(limit["schema"]["default"], HistoryQuery::DEFAULT_LIMIT);
+    }
 }
 
 #[test]

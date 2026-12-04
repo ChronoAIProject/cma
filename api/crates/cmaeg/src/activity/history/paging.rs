@@ -70,12 +70,12 @@ impl ActivityHistory {
         } else {
             let from_ms = timestamp(query.from.as_deref().ok_or(Error::InvalidRequest)?)?;
             let until_ms = timestamp(query.until.as_deref().ok_or(Error::InvalidRequest)?)?;
-            let limit = query.limit.unwrap_or(100);
+            let limit = query.limit.unwrap_or(HistoryQuery::DEFAULT_LIMIT);
             if from_ms >= until_ms
                 || until_ms
                     .checked_sub(from_ms)
                     .is_none_or(|v| v > MAX_RANGE_MS)
-                || !(1..=200).contains(&limit)
+                || !(HistoryQuery::MIN_LIMIT..=HistoryQuery::MAX_LIMIT).contains(&limit)
                 || until_ms > now
             {
                 return Err(Error::InvalidRequest);
