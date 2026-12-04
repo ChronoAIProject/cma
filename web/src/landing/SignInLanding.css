@@ -299,14 +299,16 @@
   translate: 0 6px;
 }
 .sign-in-landing .sign-in-landing__start:focus-visible {
+  isolation: isolate;
   box-shadow: none;
   transition: none;
 }
-/* Keep the raised key separate from the keyboard focus indicator. */
+/* Paint the raised key below the keyboard focus outline. */
 .sign-in-landing__start:focus-visible:not(:active)::after {
   content: '';
   position: absolute;
   inset: -2px;
+  z-index: -1;
   box-shadow: var(--ds-landing-start-shadow);
   pointer-events: none;
 }
@@ -488,9 +490,6 @@
 @media (prefers-reduced-motion: reduce) {
   .sign-in-landing .sign-in-landing__motion {
     display: none;
-  }
-  .sign-in-landing .sign-in-landing__start {
-    transition: none;
   }
   .sign-in-landing .sign-in-landing__start:is(:hover, :active):not(:disabled) {
     translate: none;
