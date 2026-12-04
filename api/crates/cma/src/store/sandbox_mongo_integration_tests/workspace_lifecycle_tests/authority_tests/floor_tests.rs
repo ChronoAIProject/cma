@@ -229,22 +229,75 @@ async fn short_claims_cap_server_expiry_and_retain_writer_floor_after_switch_off
 async fn never_activated_off_claims_keep_their_long_lease_and_version_one_shape() {
     let (client, name) = database("work_floor_never_on").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    seed(&store).await;
-    for kind in [Kind::Sandbox, Kind::Workspace] {
-        let requested = at(1860);
-        kind.claim(&store, "legacy", at(0), requested.clone())
+    seed_ordinary_work(&store).await;
+    // 3886698770 retains ordinary Sandbox queue custody in OFF mode.
+    let kind = Kind::Sandbox;
+    let requested = at(1860);
+    claim_work(kind, &store, "legacy", at(0), requested.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let row = kind.row(&store).await;
+    assert_eq!(row.get_i64("document_schema_version").unwrap(), 1);
+    assert_eq!(row.get_str("work_lease_expires_at").unwrap(), requested);
+    assert!(row["record"]["work"]
+        .as_document()
+        .unwrap()
+        .get("authority_protocol")
+        .is_none());
+
+    // Workspace always acquires numbered RenewedV1 custody, even with
+    // ordinary renewal disabled (e1c349dc18, 3a836ac9f0).
+    let floor = client
+        .database(&name)
+        .collection::<Document>("sandbox_credentials");
+    let floor_key = doc! {"_id": "ordinary-work-writer-floor-v1"};
+    assert!(floor
+        .find_one(floor_key.clone())
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .unwrap()
+        .is_none());
+
+    let kind = Kind::Workspace;
+    let before = kind.row(&store).await;
+    let clock = store.sandbox_phases("provisioning");
+    let server_before = clock.server_time_ms().await.unwrap();
+    let requested = at(1860);
+    assert_eq!(
+        claim_work(kind, &store, "legacy", at(0), requested.clone())
             .await
-            .unwrap()
-            .unwrap();
-        let row = kind.row(&store).await;
-        assert_eq!(row.get_i64("document_schema_version").unwrap(), 1);
-        assert_eq!(row.get_str("work_lease_expires_at").unwrap(), requested);
-        assert!(row["record"]["work"]
-            .as_document()
-            .unwrap()
-            .get("authority_protocol")
-            .is_none());
-    }
+            .unwrap(),
+        Some(1)
+    );
+    let server_after = clock.server_time_ms().await.unwrap();
+    let row = kind.row(&store).await;
+    let lease = numbered_workspace_lease(&row, server_before, server_after);
+    assert_eq!(lease.owner_member, "legacy");
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.originating_fence(), 1);
+    assert_eq!(row["record"]["work"]["lease"]["fence"].as_i64(), Some(1));
+    assert_eq!(
+        row.get_i64("revision").unwrap(),
+        before.get_i64("revision").unwrap() + 1
+    );
+    assert_eq!(
+        row.get_str("work_lease_expires_at").unwrap(),
+        numbered_expiry(&lease)
+    );
+    assert!(numbered_expiry(&lease) < requested);
+    assert_eq!(
+        floor
+            .find_one(floor_key)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .unwrap(),
+        Some(doc! {
+            "_id": "ordinary-work-writer-floor-v1",
+            "document_schema_version": 3_i64,
+            "protocol": "ordinary-work-renewed-v1",
+        })
+    );
     client.database(&name).drop().await.unwrap();
 }
 
