@@ -188,7 +188,9 @@ export function PresentationStep({
         onChange={(quick_messages) => onChange({ ...value, quick_messages })}
       />
       <fieldset className="trigger-badge-options" disabled={disabled}>
-        <legend>Button label</legend>
+        <legend>
+          Button label<span className="sr-only"> (draft previews)</span>
+        </legend>
         {(Object.keys(LABELS) as (keyof typeof LABELS)[]).map((label) => (
           <label key={label}>
             <input
