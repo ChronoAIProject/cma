@@ -62,7 +62,8 @@ impl SandboxWorker {
         let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects)
             .with_receiver_authority(authority);
         let result = if let Some(ownership) = self.lifecycle_renewal.get() {
-            dispatcher.with_renewal(ownership, store).run(claimed).await
+            let renewing = dispatcher.with_renewal(ownership, store);
+            pinned_dispatch(&renewing, claimed).await
         } else {
             if self.config.renewable_work && !cfg!(test) {
                 return Err(SandboxStoreError::InvalidTransaction(
@@ -99,4 +100,15 @@ impl SandboxWorker {
         );
         result
     }
+}
+
+/// Build the renewable numbered dispatch in this synchronous frame and pin it
+/// on the heap, so the awaiting execution frame keeps only a pointer while
+/// the dispatcher, timeout guard and effect run. Boxing inside the async
+/// caller would still reserve the construction temporary on its stack.
+fn pinned_dispatch<'a, E: SandboxOperationEffects>(
+    dispatcher: &'a SandboxOperationDispatcher<'a, E>,
+    claimed: &'a OperationContext,
+) -> impl std::future::Future<Output = Result<Outcome, ExecError>> + 'a {
+    Box::pin(dispatcher.run(claimed))
 }
