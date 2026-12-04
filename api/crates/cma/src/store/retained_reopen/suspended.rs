@@ -28,6 +28,8 @@ use crate::store::{
 
 pub(super) const SUSPENDED_FIELD: &str = "retained_suspended_reopen_receipt_v2";
 
+mod boxed;
+use boxed::apply;
 #[cfg(test)]
 #[path = "suspended_tests.rs"]
 mod tests;
@@ -260,7 +262,7 @@ pub(in crate::store) async fn admit_suspended(
     ))
 }
 
-async fn apply(
+async fn apply_transaction(
     store: &MongoSandboxStore,
     request: &RetainedSuspendedReopenRequest,
     admitted_at: Result<i64, SandboxStoreError>,
@@ -295,14 +297,14 @@ async fn apply(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let (current, last_seq) = scope
-        .retained_reopen_view(
-            store,
-            &parent.id,
-            RetainedReopenPath::Suspended,
-            IntegrityFailurePolicy::Quarantine,
-        )
-        .await?;
+    let (current, last_seq) = boxed::retained_reopen_view(
+        &mut scope,
+        store,
+        &parent.id,
+        RetainedReopenPath::Suspended,
+        IntegrityFailurePolicy::Quarantine,
+    )
+    .await?;
     let lease = propose_lease(
         store,
         &durable,

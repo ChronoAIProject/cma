@@ -57,7 +57,7 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
         }
     }
     let session = scope.release();
-    let legacy = validate_agents(store, legacy, session)
+    let legacy = super::validate_settled_agents(store, legacy, session)
         .await
         .map_err(error)?;
     publish_agents(store, sandbox, legacy, changes, request, session)

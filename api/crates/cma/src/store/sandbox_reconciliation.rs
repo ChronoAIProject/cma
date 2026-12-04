@@ -1,6 +1,7 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use futures_util::future::BoxFuture;
 #[cfg(test)]
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
@@ -29,7 +30,6 @@ use super::{
 use transaction::{apply, ApplyError, RecoveryApplication};
 
 mod agents;
-pub(super) use agents::settle_reopen_agents;
 #[cfg(test)]
 mod mongo_integration_tests;
 mod reconciliation;
@@ -37,6 +37,35 @@ mod telemetry;
 mod transaction;
 
 pub(super) const RUNTIME_LOSS_IMAGE: &str = "runtime_loss_image";
+
+/// Build suspended reopening settlement in its own frame and move it to the
+/// heap before the admission transaction polls it. Boxing inside that async
+/// caller would still reserve the construction temporary on its stack.
+pub(super) fn settle_reopen_agents<'a, 's: 'a>(
+    store: &'a MongoSandboxStore,
+    sandbox: &'a Sandbox,
+    agents: &'a [layer2_core::sandbox::Agent],
+    changes: &'a [layer2_core::sandbox::store::SandboxRuntimeLossAgentMutation],
+    request: &'a SandboxRuntimeLossRequest,
+    scope: TransactionScope<'s>,
+) -> BoxFuture<
+    'a,
+    Result<&'s mut mongodb::ClientSession, super::agent_log_integrity::TransactionLogError>,
+> {
+    Box::pin(agents::settle_reopen_agents(
+        store, sandbox, agents, changes, request, scope,
+    ))
+}
+
+/// Settlement validates retained legacy Agent logs within that transaction.
+/// Allocate the scan before settlement polls it; other callers are unchanged.
+fn validate_settled_agents<'a>(
+    store: &'a MongoSandboxStore,
+    agents: Vec<layer2_core::sandbox::Agent>,
+    session: &'a mut mongodb::ClientSession,
+) -> BoxFuture<'a, Result<Vec<(layer2_core::sandbox::Agent, agents::Source)>, ApplyError>> {
+    Box::pin(agents::validate_agents(store, agents, session))
+}
 
 pub(super) async fn runtime_loss_image(
     store: &MongoSandboxStore,
