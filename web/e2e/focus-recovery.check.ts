@@ -54,7 +54,7 @@ for (const width of [390, 1600]) {
           page,
           add,
           page
-            .getByRole('group', { name: 'Button label', exact: true })
+            .getByRole('group', { name: 'Button label (draft previews)', exact: true })
             .getByRole('radio', { checked: true }),
         );
       });
