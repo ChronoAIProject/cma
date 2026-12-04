@@ -133,7 +133,14 @@ impl ProductionFrozenTurnBuilder {
                     generation,
                 )
                 .await
-                .map_err(provider_error)?;
+                .map_err(|error| {
+                    crate::telemetry::provider_failure::start_failed(
+                        target.launch.provider.slug.as_str(),
+                        crate::telemetry::provider_failure::ProviderCall::Conversation,
+                        &error,
+                    );
+                    provider_error(error)
+                })?;
             let media = preparation::prepare_or_empty(
                 self.media.as_deref(),
                 &self.prepare,
@@ -143,6 +150,9 @@ impl ProductionFrozenTurnBuilder {
                 prepare_deadline.min(deadline),
             )
             .await;
+            if media.eager {
+                crate::telemetry::routed_turn::mark_prepared();
+            }
             let rendered = preparation::render(
                 &turn,
                 &media.media,

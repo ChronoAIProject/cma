@@ -46,7 +46,7 @@ fn client(origin: &str) -> ProviderClient {
 }
 
 #[tokio::test]
-async fn context_lookup_retains_both_switches_until_its_retry_finishes() {
+async fn context_reads_never_retry_during_diagnostic_policy_refresh() {
     use cma_runtime_policy::{
         RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
         ValidatedSnapshot,
@@ -60,7 +60,6 @@ async fn context_lookup_retains_both_switches_until_its_retry_finishes() {
     let install = |revision, enabled| {
         let mut values = RegistryV1::defaults(scope);
         values.insert(RuntimeSwitchKey::GatewayContextDiagnostics, enabled);
-        values.insert(RuntimeSwitchKey::GatewayContextRetry, enabled);
         let version = SnapshotVersion::v1(epoch, Revision::new(revision).unwrap());
         let snapshot = ValidatedSnapshot::from_effective(version, scope, values).unwrap();
         cell.install(snapshot, Instant::now(), Duration::ZERO)
@@ -100,19 +99,14 @@ async fn context_lookup_retains_both_switches_until_its_retry_finishes() {
     let conversation = ConversationId::new("conversation").unwrap();
     let event = EventId::new("event").unwrap();
     let credential = Secret::new("synthetic-credential");
-    let lookup = || {
-        client.find_event_context_for_replay(
-            &provider,
-            &binding,
-            &conversation,
-            &event,
-            &credential,
-            false,
-        )
-    };
+    let lookup =
+        || client.find_event_context(&provider, &binding, &conversation, &event, &credential);
 
     install(0, false);
-    assert!(matches!(lookup().await, Err(failure) if failure.retry_after.is_none()));
+    assert!(matches!(
+        lookup().await,
+        Err(crate::providers::ProviderError::Unavailable(_))
+    ));
     install(1, true);
     let refresh = async {
         tokio::time::timeout(Duration::from_secs(2), entered.notified())
@@ -122,9 +116,12 @@ async fn context_lookup_retains_both_switches_until_its_retry_finishes() {
         release.notify_one();
     };
     let (result, ()) = tokio::join!(lookup(), refresh);
-    assert!(matches!(result, Ok(None)));
-    assert!(matches!(lookup().await, Err(failure) if failure.retry_after.is_none()));
-    assert_eq!(*received.lock().unwrap(), [false, true, true, false]);
+    assert!(matches!(
+        result,
+        Err(crate::providers::ProviderError::Unavailable(_))
+    ));
+    assert!(matches!(lookup().await, Ok(None)));
+    assert_eq!(*received.lock().unwrap(), [false, true, false]);
     server.abort();
 }
 
@@ -158,7 +155,7 @@ async fn default_context_reads_preserve_wire_and_diagnostic_baseline() {
         .is_none());
     assert!(matches!(
         client
-            .find_event_context_with_retry(&provider, &binding, &conversation, &event, &credential)
+            .find_event_context(&provider, &binding, &conversation, &event, &credential)
             .await,
         Ok(None)
     ));
@@ -173,19 +170,18 @@ async fn default_context_reads_preserve_wire_and_diagnostic_baseline() {
     assert!(!output.contains("provider context lookup started"));
     assert!(!output.contains("provider context attempt"));
     assert!(!output.contains("lookup_hash"));
-    assert!(output.contains("provider context lookup"));
 }
 
 #[tokio::test]
-async fn context_gets_propagate_unique_attempts_linked_to_one_lookup() {
+async fn context_get_propagates_a_single_private_attempt() {
     for json in [false, true] {
-        for retry in [false, true] {
-            lookup_log_privacy(json, retry).await;
+        for failure in [false, true] {
+            lookup_log_privacy(json, failure).await;
         }
     }
 }
 
-async fn lookup_log_privacy(json: bool, retry: bool) {
+async fn lookup_log_privacy(json: bool, failure: bool) {
     let logs = Logs::default();
     let builder = tracing_subscriber::fmt()
         .without_time()
@@ -213,7 +209,7 @@ async fn lookup_log_privacy(json: bool, retry: bool) {
     let app = Router::new().fallback(move |headers: HeaderMap| {
         let mut requests = capture.lock().unwrap();
         requests.push(headers);
-        let status = if retry && requests.len() == 1 {
+        let status = if failure && requests.len() == 1 {
             StatusCode::SERVICE_UNAVAILABLE
         } else {
             StatusCode::NOT_FOUND
@@ -230,18 +226,12 @@ async fn lookup_log_privacy(json: bool, retry: bool) {
     let conversation = ConversationId::new("private-conversation").unwrap();
     let event = EventId::new("private-event").unwrap();
     let credential = Secret::new("private-credential");
-    if retry {
+    if failure {
         assert!(matches!(
             client
-                .find_event_context_with_retry(
-                    &provider,
-                    &binding,
-                    &conversation,
-                    &event,
-                    &credential
-                )
+                .find_event_context(&provider, &binding, &conversation, &event, &credential)
                 .await,
-            Ok(None)
+            Err(crate::providers::ProviderError::Unavailable(_))
         ));
     } else {
         assert!(client
@@ -252,8 +242,7 @@ async fn lookup_log_privacy(json: bool, retry: bool) {
     }
     server.abort();
     let requests = received.lock().unwrap();
-    assert_eq!(requests.len(), if retry { 2 } else { 1 });
-    let mut headers = Vec::new();
+    assert_eq!(requests.len(), 1);
     let output = logs.text();
     let link = output
         .lines()
@@ -280,10 +269,6 @@ async fn lookup_log_privacy(json: bool, retry: bool) {
         } else {
             assert!(completed.contains(&format!("attempt={}", i + 1)));
         }
-        headers.push(value);
-    }
-    if retry {
-        assert_ne!(headers[0], headers[1]);
     }
     let lookups: std::collections::BTreeSet<_> = if json {
         output
@@ -447,39 +432,5 @@ fn lookup_ignores_untyped_or_invalid_request_hashes() {
         assert_eq!(record["fields"]["lookup_hash"].as_str().unwrap().len(), 64);
         assert!(!line.contains("private-"));
         assert!(!line.contains(&"a".repeat(64)));
-    }
-}
-
-#[tokio::test]
-async fn retry_warning_excludes_private_ancestry_when_info_is_filtered() {
-    let logs = Logs::default();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .without_time()
-        .with_max_level(tracing::Level::WARN)
-        .with_writer(logs.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let parent = tracing::error_span!(
-        "cmaeg.turn",
-        event_id = "private-parent-event",
-        uri = "/private-parent-path",
-        credential = "private-parent-credential"
-    );
-    let _entered = parent.enter();
-    let result =
-        super::super::retry(true, |_| async { Err(ContextFailure::response(400, None)) }).await;
-    assert!(result.is_err());
-    let output = logs.text();
-    assert_eq!(output.lines().count(), 1);
-    let record: serde_json::Value = serde_json::from_str(output.trim()).unwrap();
-    assert_eq!(record["fields"]["error_class"], "upstream_refusal");
-    assert_eq!(record["fields"]["lookup_hash"].as_str().unwrap().len(), 64);
-    for private in [
-        "private-parent-event",
-        "/private-parent-path",
-        "private-parent-credential",
-    ] {
-        assert!(!output.contains(private), "diagnostics leaked {private}");
     }
 }

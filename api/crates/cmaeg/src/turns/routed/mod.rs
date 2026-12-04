@@ -42,6 +42,9 @@ mod media_work;
 mod media_worker;
 mod model;
 mod non_admission;
+pub(crate) mod observability_fence;
+#[cfg(test)]
+mod observability_provider_tests;
 pub(crate) mod operator;
 #[cfg(test)]
 mod operator_tests;
@@ -63,9 +66,10 @@ mod projection_store;
 mod received_message;
 mod received_source;
 pub(crate) use received_source::retained_received_source;
+mod replay_batch;
+mod replay_context;
 mod replay_frame;
 mod replay_projection;
-mod retained_recovery;
 pub mod scheduler;
 mod side_message_authority;
 pub(crate) use side_message_authority::SideMessageAuthority;
@@ -88,7 +92,9 @@ pub use delivery_state::{DeliveryCheckpoint, DeliveryStatus};
 pub use destinations::{
     validate_routed_delivery, validate_routed_delivery_with_sync, DefaultDestination,
 };
-pub use dispatcher::{Authority, DispatchOutcome, Dispatcher, ExecutionPort, StartResult};
+pub use dispatcher::{
+    Authority, ContinuationPreparation, DispatchOutcome, Dispatcher, ExecutionPort, StartResult,
+};
 pub use event_attestation::{EventAttestationRequest, EventAttestationResponse};
 pub use executor::RoutedTargetExecutor;
 pub use journal::Journal;
@@ -107,6 +113,7 @@ pub use received_message::current_received_message;
 pub(crate) use received_message::{
     bind_received_message_fixture, bind_received_message_fixture_with_source,
 };
+pub use replay_context::ReplayPlan;
 pub use tool_replies::RoutedToolReplies;
 pub use tool_reply_store::ToolReplyStatus;
 
@@ -217,3 +224,27 @@ mod compatibility_execution_tests;
 #[cfg(test)]
 mod compatibility_mongo_tests;
 mod execution_activity;
+
+#[cfg(test)]
+mod observability_lifecycle_tests;
+#[cfg(test)]
+mod observability_media_tests;
+#[cfg(test)]
+mod observation_runtime_tests;
+
+#[cfg(test)]
+mod executor_durable_activity_tests;
+#[cfg(test)]
+mod executor_durable_test_support;
+
+mod retained_recovery;
+mod retry;
+
+#[cfg(test)]
+mod execution_budget_tests;
+
+#[cfg(test)]
+mod guard_equality_tests;
+
+#[cfg(test)]
+mod ordering_authority_tests;

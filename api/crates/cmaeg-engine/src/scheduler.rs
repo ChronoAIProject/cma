@@ -20,7 +20,7 @@ pub struct ScheduleConfig {
 impl Default for ScheduleConfig {
     fn default() -> Self {
         Self {
-            concurrency: 8,
+            concurrency: 32,
             queue_capacity: 512,
             page_delay: Duration::from_millis(250),
             sweep_delay: Duration::from_secs(5),

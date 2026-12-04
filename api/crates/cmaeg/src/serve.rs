@@ -242,33 +242,14 @@ pub(crate) async fn serve(
         },
     )
     .await?;
-    let runner = Arc::new(
-        turns::TurnRunner::new(
-            providers.clone(),
-            tracker.clone(),
-            delivery.clone(),
-            config.turns.clone(),
-        )
-        .with_activity(observers.activity.clone())
-        .with_recovery_authority(Arc::new(state.resolver.clone()))
-        .with_media_tool_providers(tool_providers)
-        .with_media(
-            media.clone(),
-            media::prepare::PrepareConfig {
-                budget: config.media.prepare_budget,
-                eager_audio_max_seconds: config.stt.eager_max_seconds,
-            },
-        ),
-    );
     let lark_effects = source_settings::lark_effects(native_lark_controls)?;
     let ingress = ingress::IngressState::new(
         state.resolver.clone(),
         state.master_keys.clone(),
         config.ingress.clone(),
-        Arc::new(turns::observer::ObservedLauncher::new(
-            runner.clone(),
-            observers.activity.clone(),
-        )),
+        routed
+            .ingress
+            .completion_launcher(observers.activity.clone()),
     )?
     .with_profile_revisions(config.profile_revisions_enabled)
     .with_whatsapp_receipts(whatsapp_receipts)
@@ -375,13 +356,9 @@ pub(crate) async fn serve(
         ),
     };
     let connections = connections::ConnectionService::new(state.clone(), tools_state.clone());
-    let completion_launcher = if replicas.enabled {
-        routed
-            .ingress
-            .replica_completion_launcher(observers.activity.clone())
-    } else {
-        runner
-    };
+    let completion_launcher = routed
+        .ingress
+        .completion_launcher(observers.activity.clone());
     let _connection_worker = connections.start_completion_worker(completion_launcher);
     let (listener, ephemeral) = http_listener.bind(config.listen).await?;
     let github_initialization =

@@ -52,11 +52,14 @@ impl Gateway {
         let nyxid = FakeNyxid::start().await;
         let files = MountedSecrets::new();
         let database =
-            database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+            database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+                .await;
         let address = free_address();
         let mut command = files.command(&address, &cma, &nyxid, &provider);
-        database.configure(&mut command);
-        command.env("CMAEG_CMA_BASE_URL", provider.base_url());
+        database.configure_gateway(&mut command);
+        command
+            .env("CMAEG_CMA_BASE_URL", provider.base_url())
+            .env("CMAEG_PUBLIC_URL", "https://partition-reset.example");
         let child = spawn_ready(command, &address, &files.dir.join("trace.log")).await;
         Self {
             provider,
@@ -76,8 +79,10 @@ impl Gateway {
         let mut command = self
             .files
             .command(&address, &self.cma, &self.nyxid, &self.provider);
-        self.database.configure(&mut command);
-        command.env("CMAEG_CMA_BASE_URL", self.provider.base_url());
+        self.database.configure_gateway(&mut command);
+        command
+            .env("CMAEG_CMA_BASE_URL", self.provider.base_url())
+            .env("CMAEG_PUBLIC_URL", "https://partition-reset.example");
         self.child =
             spawn_ready(command, &address, &self.files.dir.join("trace-restart.log")).await;
         self.base = format!("http://{address}");

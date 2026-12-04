@@ -293,7 +293,7 @@ mod tests {
         let writer = Arc::new(Writer {
             endpoint: format!("{origin}{PATH}"),
             client: reqwest::Client::new(),
-            auth: crate::service_auth::ServiceAuth::Static(cmaeg_core::channel::Secret::new(
+            auth: crate::service_auth::ServiceAuth::static_token(cmaeg_core::channel::Secret::new(
                 "fixture",
             )),
             slots: Semaphore::new(1),

@@ -13,7 +13,7 @@ use cmaeg::{
         prepare::prepare,
         FetchError,
     },
-    telemetry::timing::{IngressTiming, MediaLabel},
+    telemetry::timing::IngressTiming,
     turns::{
         render_input,
         render_media::{Audience, InlineNotice, RenderMedia},
@@ -263,63 +263,27 @@ async fn text_turn_does_no_media_work() {
     let timing = IngressTiming::new("custom");
     request.timing = Some(timing.clone());
     let outcome = media.runner.launch(request).await;
-    assert!(matches!(outcome, LaunchOutcome::Accepted { .. }));
+    assert!(matches!(outcome, LaunchOutcome::Admitted { .. }));
+    assert_eq!((media.source.calls(), media.words.calls()), (0, 0));
+    media.fixture.wait_for_posts(1).await;
     assert_eq!((media.source.calls(), media.words.calls()), (0, 0));
     assert_eq!(timing.media().as_str(), "none");
 }
 
 #[tokio::test]
-async fn labels_prepared_and_fenced() {
-    let media = Media::new(Speech::Words, BUDGET).await;
-    media.source.delay(Duration::from_millis(300));
-    let mut first = media.turn("labelled", vec![voice(&media, 0, Some(4))], |_| {});
-    let mut second = media.fixture.request("labelled-text");
-    second.conversation_id = first.conversation_id.clone();
-    let (prepared, fenced) = (IngressTiming::new("custom"), IngressTiming::new("custom"));
-    first.timing = Some(prepared.clone());
-    second.timing = Some(fenced.clone());
-    let runner = media.runner.clone();
-    let launch = tokio::spawn(async move { runner.launch(first).await });
-    tokio::time::sleep(Duration::from_millis(10)).await;
-    assert!(matches!(
-        media.runner.launch(second).await,
-        LaunchOutcome::Accepted { .. }
-    ));
-    assert!(matches!(
-        launch.await.unwrap(),
-        LaunchOutcome::Accepted { .. }
-    ));
-    assert_eq!(prepared.media(), MediaLabel::Prepared);
-    assert_eq!(fenced.media(), MediaLabel::Fenced);
-    let inputs: Vec<bool> = media
-        .fixture
-        .fake
-        .requests()
-        .into_iter()
-        .filter(|request| request.method == "POST")
-        .map(|request| request.body.contains(WORDS))
-        .collect();
-    assert_eq!(
-        inputs,
-        [true, false],
-        "the voice note reached the provider first"
-    );
-}
-
-#[tokio::test]
-async fn tampered_event_ref_renders_not_retrievable_and_starts() {
+async fn tampered_event_ref_is_refused_before_media_or_provider_io() {
     let media = Media::new(Speech::Words, BUDGET).await;
     let mut request = media.turn("tampered", vec![voice(&media, 0, Some(4))], |_| {});
     if let ActivityKind::Message { text, .. } = &mut request.activity.kind {
         // The sealed digest no longer matches the activity.
         text.push_str(" (edited)");
     }
-    let input = media.input(request).await;
-    assert!(
-        input.contains("transcript unavailable: not_retrievable"),
-        "{input}"
-    );
+    assert!(matches!(
+        media.runner.launch(request).await,
+        LaunchOutcome::Refused(_)
+    ));
     assert_eq!(media.source.calls(), 0);
+    assert!(media.fixture.fake.log().is_empty());
 }
 
 #[tokio::test]
@@ -435,7 +399,7 @@ async fn media_disabled_renders_descriptors_only() {
         .runner
         .launch(fixture.request_with_kind("disabled-media", Some(voice_note)))
         .await;
-    assert!(matches!(outcome, LaunchOutcome::Accepted { .. }));
+    assert!(matches!(outcome, LaunchOutcome::Admitted { .. }));
     fixture.terminal().await;
     let input = last_input(&fixture);
     assert!(input.contains("[Attachments: 1."), "{input}");
@@ -449,7 +413,8 @@ async fn media_disabled_renders_descriptors_only() {
     );
     assert!(matches!(
         fixture.runner.launch(text).await,
-        LaunchOutcome::Accepted { .. }
+        LaunchOutcome::Admitted { .. }
     ));
+    fixture.terminal().await.assert_completed();
     assert_eq!(last_input(&fixture), expected);
 }

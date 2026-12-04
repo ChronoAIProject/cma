@@ -54,19 +54,26 @@ pub struct SwitchSpec {
 
 macro_rules! switches {
     ($($key:ident => ($wire:literal, $owner:ident, $default:literal, $failure:ident, $description:literal)),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
         pub enum RuntimeSwitchKey {
-            $(#[serde(rename = $wire)] $key),+
+            $(#[serde(rename = $wire)] $key),+,
+            #[serde(rename = "CMAEG_CONTEXT_RETRY_ENABLED")]
+            RetiredContextRetry,
         }
         impl RuntimeSwitchKey {
-            pub const ALL: [Self; 13] = [$(Self::$key),+];
+            pub const ALL: [Self; 12] = [$(Self::$key),+];
 
             pub const fn spec(self) -> SwitchSpec {
                 match self {
                     $(Self::$key => SwitchSpec {
                         name: $wire, owner: Scope::$owner, default: $default,
                         failure: FailurePolicy::$failure, description: $description,
-                    }),+
+                    }),+,
+                    Self::RetiredContextRetry => SwitchSpec {
+                        name: "CMAEG_CONTEXT_RETRY_ENABLED", owner: Scope::EventGateway,
+                        default: false, failure: FailurePolicy::HoldLastValid,
+                        description: "Retained snapshot compatibility only.",
+                    },
                 }
             }
         }
@@ -85,7 +92,6 @@ switches! {
     SandboxDetailTimings => ("CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED", AgentManager, true, HoldLastValid, "Measure Sandbox detail phases."),
     SilentSignIn => ("CHRONO_SILENT_SIGN_IN_ENABLED", AgentManager, false, HoldLastValid, "Offer silent sign-in when permitted."),
     GatewayContextDiagnostics => ("CMAEG_CONTEXT_DIAGNOSTICS_ENABLED", EventGateway, false, HoldLastValid, "Record Event Gateway context diagnostics."),
-    GatewayContextRetry => ("CMAEG_CONTEXT_RETRY_ENABLED", EventGateway, false, HoldLastValid, "Retry eligible context reads within the existing budget."),
     OutboundMessages => ("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", EventGateway, true, DenyNewWhenStale, "Admit new outbound messages."),
 }
 
@@ -206,4 +212,20 @@ pub enum ContractError {
     RevisionMismatch,
     #[error("snapshot cannot replace environment policy")]
     Environment,
+}
+
+impl RuntimeSwitchKey {
+    pub fn active(self) -> bool {
+        self != Self::RetiredContextRetry
+    }
+}
+impl Ord for RuntimeSwitchKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.spec().name.cmp(other.spec().name)
+    }
+}
+impl PartialOrd for RuntimeSwitchKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }

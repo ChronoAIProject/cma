@@ -63,8 +63,11 @@ impl FrozenTurn {
     /// unchanged; delivery policy is a local journal field, never provider input.
     pub fn provider_body(&self) -> Vec<u8> {
         let mut body = serde_json::json!({
-            "conversation":self.conversation_id,"stream":true,"input":self.input,
-            "metadata":self.metadata,"event_context":self.event_context,
+            "conversation": self.conversation_id,
+            "event_context": self.event_context,
+            "input": self.input,
+            "metadata": self.metadata,
+            "stream": true,
         });
         if let Some(generation) = self.binding_generation {
             body["binding_generation"] = generation.into();
@@ -74,6 +77,7 @@ impl FrozenTurn {
         }
         cmaeg_core::profile::canonical_json(body).into_bytes()
     }
+
     pub fn event_ref(
         plan: &AdmittedPlan,
         target: &StoredTarget,
@@ -211,7 +215,7 @@ pub(super) struct Ownership {
     pub until: i64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetState {
     pub(super) kind: String,
@@ -222,6 +226,18 @@ pub struct TargetState {
     pub retained_until: i64,
     pub event_expires_at: i64,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) retry_not_before_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) busy_retry_deadline_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) deadline_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) accepted_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) timed_out: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) timeout_settled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding_preparation: Option<super::BindingPreparation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -248,9 +264,14 @@ impl std::fmt::Debug for TargetState {
 pub struct Lease {
     pub(super) state: TargetState,
     pub(super) partition: Option<crate::replicas::partition::PartitionLease>,
+    pub(super) verified: std::sync::Arc<std::sync::Mutex<Option<super::journal::VerifiedState>>>,
 }
 impl Lease {
     pub fn state(&self) -> &TargetState {
         &self.state
     }
 }
+
+#[cfg(test)]
+#[path = "provider_body_tests.rs"]
+mod provider_body_tests;

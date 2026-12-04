@@ -15,8 +15,9 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
     let log = files.dir.join("trace.log");
     let mut command = files.command(&address, &cma, &nyxid, &provider);
     let database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
-    database.configure(&mut command);
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
+    database.configure_gateway(&mut command);
     command
         .env("CMAEG_MEDIA_ENABLED", "true")
         .env("CMAEG_MEDIA_TOOL_PROVIDERS", "cma_codex")

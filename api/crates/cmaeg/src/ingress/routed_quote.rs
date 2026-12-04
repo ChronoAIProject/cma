@@ -64,6 +64,7 @@ impl RoutedIngress {
         native_interaction: bool,
         message_plan: Option<super::super::routing_plan::RoutedPlan>,
     ) -> Result<Option<LaunchOutcome>, Problem> {
+        self.require_running()?;
         if source.oversized {
             return Err(admission_problem(AdmissionError::TooLarge));
         }

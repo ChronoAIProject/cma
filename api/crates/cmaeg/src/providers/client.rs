@@ -105,7 +105,7 @@ impl ProviderClient {
             config.provider_request_timeout,
             config.provider_max_inflight,
         )?;
-        let diagnostics = super::context_retry::diagnostics::config::enabled()?;
+        let diagnostics = super::context_failure::diagnostics::config::enabled()?;
         client =
             client.with_runtime_policy(crate::runtime_policy::environment(config, diagnostics)?);
         client.execution_verifiers = Arc::new(
@@ -336,14 +336,9 @@ impl ProviderClient {
             association.clone(),
         ));
         Ok(TurnStream {
+            #[cfg(test)]
             trace: association,
             accepted,
-            recovery: handle
-                .entry
-                .paths
-                .recovery
-                .as_ref()
-                .map(|_| super::recovery::AcceptedRecovery::new(request.metadata)),
             events: TurnEvents(events),
             request_started,
         })
@@ -433,12 +428,7 @@ pub(super) fn transport_error(error: reqwest::Error) -> ProviderError {
 
 async fn classify_error(response: reqwest::Response) -> ProviderError {
     let status = response.status();
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs);
+    let retry_after = retry_after(response.headers());
     let code = response
         .bytes()
         .await
@@ -477,4 +467,13 @@ async fn classify_error(response: reqwest::Response) -> ProviderError {
     } else {
         ProviderError::Unavailable(format!("provider returned HTTP {}", status.as_u16()))
     }
+}
+
+/// Retry-After delta-seconds only; malformed, date and overflowing values are ignored.
+pub(super) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs)
 }

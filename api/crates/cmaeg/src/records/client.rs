@@ -5,7 +5,9 @@ use std::{fmt, sync::Arc, time::Duration};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg_core::{channel::Secret, ids::RecordId};
 use reqwest::{Client, StatusCode, Url};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+#[cfg(test)]
+use serde::Serialize;
 
 #[path = "client_guarded.rs"]
 mod guarded;
@@ -159,7 +161,9 @@ impl RecordClient {
             record_path: RECORD_PATH,
             record_kind: super::RecordKind::Channel,
             retention: Default::default(),
-            service_token: crate::service_auth::ServiceAuth::Static(Secret::new(service_token)),
+            service_token: crate::service_auth::ServiceAuth::static_token(Secret::new(
+                service_token,
+            )),
             #[cfg(test)]
             thread_fences_fixture: false,
             #[cfg(test)]
@@ -286,17 +290,33 @@ impl RecordClient {
     pub fn record_url(&self, record_id: &str) -> Result<Url, RecordError> {
         self.check_thread_fence_transport()?;
         self.check_media_continuation_transport()?;
-        let record_path = self.record_path;
-        let id = uuid::Uuid::parse_str(record_id)
-            .map_err(|_| RecordError::Rejected("invalid record ID".into()))?;
-        if id.get_version_num() != 4 || id.to_string() != record_id {
+        let bytes = record_id.as_bytes();
+        let canonical = bytes.len() == 36
+            && bytes[14] == b'4'
+            && bytes.iter().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+                }
+            });
+        if !canonical {
+            // Preserve the existing distinction between malformed and noncanonical IDs.
+            uuid::Uuid::parse_str(record_id)
+                .map_err(|_| RecordError::Rejected("invalid record ID".into()))?;
             return Err(RecordError::Rejected(
                 "record ID must be a canonical UUID v4".into(),
             ));
         }
-        self.base_url
-            .join(&format!("{record_path}/{record_id}"))
-            .map_err(|error| RecordError::Rejected(format!("record URL is invalid: {error}")))
+        let mut path = [0u8; 128];
+        let prefix = self.record_path.as_bytes();
+        let end = prefix.len() + 1 + bytes.len();
+        path[..prefix.len()].copy_from_slice(prefix);
+        path[prefix.len()] = b'/';
+        path[prefix.len() + 1..end].copy_from_slice(bytes);
+        let mut url = self.base_url.clone();
+        url.set_path(std::str::from_utf8(&path[..end]).expect("ASCII record path"));
+        Ok(url)
     }
 
     pub async fn put(
@@ -349,15 +369,10 @@ impl RecordClient {
                 .await;
         }
         let response = self
-            .client
-            .delete(url)
-            .bearer_auth(
-                self.service_token
-                    .bearer()
-                    .await
-                    .map_err(|error| RecordError::Unavailable(error.to_string()))?
-                    .as_str(),
-            )
+            .service_token
+            .authorize(self.client.delete(url))
+            .await
+            .map_err(|error| RecordError::Unavailable(error.to_string()))?
             .query(&[("expected_version", expected_version)])
             .timeout(Duration::from_secs(5))
             .send()
@@ -373,6 +388,7 @@ impl RecordClient {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Serialize)]
 struct PutRequest<'a> {
     owner: &'a str,
@@ -388,8 +404,9 @@ struct PutResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct GetResponse {
-    blob: String,
+struct GetResponse<'a> {
+    #[serde(borrow)]
+    blob: std::borrow::Cow<'a, str>,
     version: u64,
 }
 

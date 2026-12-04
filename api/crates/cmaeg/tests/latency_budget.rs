@@ -10,8 +10,15 @@ pub mod fake_cma;
 pub mod fake_provider;
 #[path = "latency/identity.rs"]
 mod identity;
+#[path = "latency/observation.rs"]
+mod observation;
+#[path = "latency/records_runtime.rs"]
+mod records_runtime;
 #[path = "relay/support.rs"]
 pub mod relay_support;
+#[path = "support/routed_harness.rs"]
+#[allow(dead_code)]
+mod routed_harness;
 #[path = "relay/signer.rs"]
 pub mod signer;
 
@@ -40,30 +47,29 @@ async fn latency_budget_with_console() {
 }
 
 async fn run(mut app: App, report_file: &str) {
-    cmaeg::init_logging();
+    static LOGGING: std::sync::Once = std::sync::Once::new();
+    LOGGING.call_once(|| {
+        cmaeg::init_logging();
+    });
     let metrics = cmaeg::telemetry::install().unwrap();
+    let deliveries_before = telegram_deliveries(&metrics.render());
     measure(app.callback("prime", 0).await, 202).await;
     app.quiet().await;
+    // Complete synchronous request signing before the concurrent HTTP workload.
+    let warm_requests: Vec<_> = (0..500)
+        .map(|index| app.callback_request(&format!("warm-{index}"), index % LANES))
+        .collect();
     let before_warm = app.cma.gets.load(Ordering::SeqCst);
-    let warm: Vec<_> = stream::iter(0..500)
-        .map(|index| {
-            let app = &app;
-            async move {
-                measure(
-                    app.callback(&format!("warm-{index}"), index % LANES).await,
-                    202,
-                )
-                .await
-            }
-        })
+    let warm: Vec<_> = stream::iter(warm_requests)
+        .map(|request| async move { measure(request.send().await.unwrap(), 202).await })
         .buffer_unordered(16)
         .collect()
         .await;
     app.quiet().await;
-    assert_eq!(
-        app.cma.gets.load(Ordering::SeqCst),
-        before_warm,
-        "warm ingress called CMA"
+    let warm_reads = app.cma.gets.load(Ordering::SeqCst) - before_warm;
+    assert!(
+        warm_reads >= 500,
+        "fresh execution authority is read for every event"
     );
     assert_eq!(
         app.identity.jwks_calls.load(Ordering::SeqCst),
@@ -71,8 +77,11 @@ async fn run(mut app: App, report_file: &str) {
         "warm ingress fetched JWKS"
     );
 
+    let before_cold = app.cma.gets.load(Ordering::SeqCst);
     let mut cold = Vec::new();
     for batch in 0..25 {
+        // Routed authority reads must settle before the next restore delay is armed.
+        app.quiet().await;
         // Build and sign the full batch before invalidating the warm channel.
         // The eight simultaneous cold callers share the production restore flight.
         let requests =
@@ -83,7 +92,7 @@ async fn run(mut app: App, report_file: &str) {
         cold.extend(futures_util::future::join_all(pending).await);
     }
     app.quiet().await;
-    assert_eq!(app.cma.gets.load(Ordering::SeqCst) - before_warm, 25);
+    assert!(app.cma.gets.load(Ordering::SeqCst) - before_cold >= 25 + 200);
     assert_eq!(app.identity.jwks_calls.load(Ordering::SeqCst), 1);
     assert!(
         cold.iter().all(|sample| sample["restore"] > 0.5),
@@ -110,23 +119,51 @@ async fn run(mut app: App, report_file: &str) {
         })
         .collect();
     assert_eq!(references.len(), 701);
+    // Provider turns have settled. Retain the public capability intended for
+    // later sends, so each paced request owns its own delivery receipt.
+    let mut targets = BTreeMap::new();
+    for lane in 0..LANES {
+        let reference = &references[&format!("warm-{lane}")];
+        let response = app
+            .client
+            .post(format!("{}/v1/events/{reference}/reply-target", app.base))
+            .bearer_auth(&app.agent_key)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let target: Value = response.json().await.unwrap();
+        targets.insert(
+            lane,
+            target["reply_target_ref"].as_str().unwrap().to_owned(),
+        );
+    }
     let mut tools = Vec::new();
     let mut next_round = Instant::now();
     for start in (0..200).step_by(LANES) {
         tokio::time::sleep_until(next_round.into()).await;
         let pending = (start..(start + LANES).min(200)).map(|index| {
             let app = &app;
-            let reference = &references[&format!("warm-{}", index % LANES)];
+            let target = &targets[&(index % LANES)];
             async move {
+                // Retained sends have no legacy Server-Timing header. Include
+                // the full HTTP round trip through the durable confirmation.
+                let started = Instant::now();
                 let response = app
                     .client
-                    .post(format!("{}/v1/events/{reference}/replies", app.base))
+                    .post(format!("{}/v1/reply-targets/{target}/messages", app.base))
                     .bearer_auth(&app.agent_key)
+                    .header("idempotency-key", format!("latency-tool-{index}"))
                     .json(&json!({"text":format!("tool-{index}")}))
                     .send()
                     .await
                     .unwrap();
-                measure(response, 200).await
+                let status = response.status();
+                let body: Value = response.json().await.unwrap();
+                assert_eq!(status, 200, "{body}");
+                assert_eq!(body["delivery"]["outcome"], "confirmed");
+                BTreeMap::from([("deliver".into(), started.elapsed().as_secs_f64() * 1000.0)])
             }
         });
         tools.extend(futures_util::future::join_all(pending).await);
@@ -208,14 +245,14 @@ async fn run(mut app: App, report_file: &str) {
     assert!(text.contains("cold=\"true\""));
     assert!(text.contains("cmaeg_turns_inflight 0"));
     assert!(text.contains("cmaeg_channels_cached 1"));
-    assert!(text
-        .lines()
-        .any(|line| line.starts_with("cmaeg_delivery_seconds_count{")
-            && line.contains("telegram")
-            && line.ends_with(" 200")));
+    assert_eq!(telegram_deliveries(&text) - deliveries_before, 200);
 }
 async fn measure(response: reqwest::Response, status: u16) -> BTreeMap<String, f64> {
     let code = response.status().as_u16();
+    let timing_id = response
+        .headers()
+        .get("x-fixture-timing")
+        .map(|id| id.to_str().unwrap().to_owned());
     let header = response
         .headers()
         .get("server-timing")
@@ -225,6 +262,11 @@ async fn measure(response: reqwest::Response, status: u16) -> BTreeMap<String, f
         .to_owned();
     let body: Value = response.json().await.unwrap();
     assert_eq!(code, status, "{body}");
+    let header = if status == 202 {
+        observation::written(timing_id.as_deref().expect("asynchronous ingress timing")).await
+    } else {
+        header
+    };
     assert!(!header.contains("not_written"), "{header}");
     if status == 202 {
         assert_eq!(body["status"], "accepted");
@@ -259,4 +301,20 @@ fn values(samples: &[BTreeMap<String, f64>], field: &str) -> Vec<f64> {
 }
 fn percentile(values: &[f64], percent: usize) -> f64 {
     values[(values.len() * percent).div_ceil(100) - 1]
+}
+
+fn telegram_deliveries(metrics: &str) -> u64 {
+    metrics
+        .lines()
+        .filter(|line| {
+            line.starts_with("cmaeg_delivery_seconds_count{") && line.contains("telegram")
+        })
+        .map(|line| {
+            line.split_whitespace()
+                .last()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        })
+        .sum()
 }

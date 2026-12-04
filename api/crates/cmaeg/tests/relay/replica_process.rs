@@ -62,7 +62,6 @@ fn failure_diagnostics_reject_unreviewed_text() {
 #[ignore = "requires authenticated disposable service Mongo replica set"]
 async fn independent_replicas_share_storage_and_preserve_one_provider_admission() {
     for replicas in [1, 2] {
-        verify_replicas(replicas, false).await;
         verify_replicas(replicas, true).await;
     }
 }
@@ -71,7 +70,6 @@ async fn independent_replicas_share_storage_and_preserve_one_provider_admission(
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo replica set"]
 async fn three_replicas_share_storage_and_preserve_one_provider_admission() {
-    verify_replicas(3, false).await;
     verify_replicas(3, true).await;
 }
 
@@ -129,13 +127,8 @@ async fn verify_cohort(replicas: usize, ownership_enabled: bool, trace: &trace::
         .collect();
     let binary = Path::new(env!("CARGO_BIN_EXE_cmaeg"));
     trace.stage("setup", "end", 0);
-    // A protocol floor persists after activation, so disabled controls use fresh databases.
     trace.stage("migration", "start", 0);
-    let database = Arc::new(if ownership_enabled {
-        DatabaseFixture::replicas(binary).await
-    } else {
-        DatabaseFixture::new(binary).await
-    });
+    let database = Arc::new(DatabaseFixture::replicas(binary).await);
     let hello = database
         .admin
         .database("admin")
@@ -159,10 +152,9 @@ async fn verify_cohort(replicas: usize, ownership_enabled: bool, trace: &trace::
             Process::with_providers(
                 &mut fixture,
                 providers.clone(),
-                20000,
                 &sink.base,
                 &env,
-                Some(database.clone()),
+                database.clone(),
             )
             .await,
         );

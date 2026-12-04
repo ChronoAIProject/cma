@@ -165,11 +165,6 @@ impl Worker {
         let Some(routing) = ingress.routed.as_ref() else {
             return Err(GatewayError::InvalidConfiguration);
         };
-        if selected.iter().any(|record| {
-            cmaeg_core::ids::RecordId::new(record).map_or(true, |record| !routing.selected(&record))
-        }) {
-            return Err(GatewayError::InvalidConfiguration);
-        }
         let port = Arc::new(Production {
             membership,
             selection: selection.clone(),

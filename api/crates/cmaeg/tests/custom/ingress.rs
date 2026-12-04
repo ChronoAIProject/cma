@@ -196,17 +196,14 @@ async fn nyxid_key_admission_and_partition_identity_are_local_and_deterministic(
     }
 }
 #[tokio::test]
-async fn acceptance_budget_defers_processing_and_source_sink_has_no_implied_webhook() {
+async fn durable_admission_defers_processing_and_source_sink_has_no_implied_webhook() {
     let mut app = App::new(
         |value| value["reply"]["sinks"] = json!([{"type":"source"}]),
         FakeProviderConfig {
             response_delay: Duration::from_millis(300),
             ..Default::default()
         },
-        TurnConfig {
-            accept_budget: Duration::from_millis(50),
-            ..Default::default()
-        },
+        TurnConfig::default(),
         0,
     )
     .await;
@@ -230,7 +227,6 @@ async fn acceptance_budget_defers_processing_and_source_sink_has_no_implied_webh
             .status(),
         202
     );
-    assert!(started.elapsed() >= Duration::from_millis(40));
     assert!(started.elapsed() < Duration::from_millis(250));
     app.drain().await;
     assert!(app.receiver.events().is_empty());
@@ -259,6 +255,7 @@ async fn long_source_and_subject_survive_in_activity_with_compact_reference_and_
             .status(),
         202
     );
+    app.provider.wait_for_posts(1).await;
     let body: Value = serde_json::from_str(
         &app.provider
             .requests()
@@ -294,7 +291,7 @@ async fn custom_event_releases_request_body_before_launch() {
     let signed = json!({"specversion":"1.0","id":"released","type":"order.created","source":"https://orders.example","data":{"a":1}}).to_string().into_bytes();
     let (body, dropped) = probed_body(signed.clone());
     app.fixture.recorder.expect_released(dropped.clone());
-    let response = cmaeg::http::events::receive_event(
+    let response = super::relay_support::admission::events::receive_event(
         State(app.state.clone()),
         Path(app.fixture.id.to_string()),
         app.request(&signed, body),

@@ -79,6 +79,13 @@ pub(crate) async fn compose(
         plans = plans.with_start_measurement(Measurement::new(MAX_SAMPLES)?);
     }
     let mut journal = Journal::new((*state.records).clone(), state.master_keys.clone())
+        .with_busy_retry_max(config.turns.busy_retry_max)
+        .with_turn_timeout(config.turns.turn_timeout)
+        .with_start_fence(
+            config.turns.busy_retry_max
+                + config.media.prepare_budget
+                + std::time::Duration::from_secs(5),
+        )
         .with_activity(state.activity.clone())
         .with_execution_verifiers(state.providers.execution_verifiers.clone());
     if config.routing.external_outcome_observation_enabled {
@@ -89,6 +96,9 @@ pub(crate) async fn compose(
     if let Some(partitions) = &deps.partitions {
         plans = plans.with_admission_queue(Arc::new(partitions.clone()));
         journal = journal.with_partitions(partitions.clone());
+    }
+    if deps.partitions.is_none() {
+        journal.order_admission(&mut plans);
     }
     let recovery: Arc<dyn crate::turns::routed::scheduler::RecoverySource> = match &deps.partitions
     {
@@ -193,8 +203,9 @@ pub(crate) async fn compose(
     } else {
         tools
     });
-    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery)
-        .with_preparation_acknowledgement(config.routing.preparation_acknowledgement_enabled);
+    let mut executor =
+        RoutedTargetExecutor::new(port, delivery, deps.tracker.clone(), &config.delivery)
+            .with_preparation_acknowledgement(config.routing.preparation_acknowledgement_enabled);
     if deps.partitions.is_none() && config.routing.legacy_recovery_pacing_enabled {
         executor = executor.with_legacy_recovery_pacing();
     }
@@ -265,7 +276,7 @@ pub(crate) async fn compose(
             plans,
             schedule,
             state.master_keys.clone(),
-            config.routing.execution_records.clone(),
+            Default::default(),
             config.routing.non_human_providers.clone(),
             replay_providers,
         )
@@ -275,6 +286,7 @@ pub(crate) async fn compose(
             config.routing.binding_preparation_enabled,
             config.routing.binding_replacement_bindings.clone(),
         )
+        .with_tracker(deps.tracker)
         .with_sync_delivery(sync_delivery)
         .with_stream_monitor(Some(stream_monitor))
         .with_custom_media_providers(state.custom_existing_agent_media_providers.clone()),
@@ -288,3 +300,7 @@ pub(crate) async fn compose(
         provider_start,
     })
 }
+
+#[cfg(test)]
+#[path = "serve_routed_tests.rs"]
+mod tests;

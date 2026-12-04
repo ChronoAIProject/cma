@@ -11,8 +11,18 @@ use cmaeg_core::{
 };
 
 impl Candidate {
+    pub(crate) fn direct_activity_source(activity: &cmaeg_core::activity::Activity) -> Vec<u8> {
+        let mut activity = serde_json::to_value(activity).expect("serializable activity");
+        // No producer wire body exists here. Exclude ingress-derived fields
+        // just as request_hash does; explicit CloudEvent time stays in kind.ce.
+        let object = activity.as_object_mut().expect("activity object");
+        object.remove("occurred_at");
+        object.remove("routing");
+        cmaeg_core::profile::canonical_json(activity).into_bytes()
+    }
+
     pub(crate) fn compatibility_delivery_plan(&self) -> Result<RoutedPlan, AdmissionError> {
-        let plan: AdmittedPlan = codec::decode(&self.bytes)?;
+        let plan = self.prepared_plan();
         plan.validate_compatibility()?;
         Ok(plan.compatibility_delivery_plan())
     }
@@ -21,8 +31,10 @@ impl Candidate {
         request: &LaunchRequest,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<super::AdmissionTime>,
     ) -> Result<Self, AdmissionError> {
+        let time = now.into();
+        let now = time.now;
         let (identity, event) = verified(request, source_body, keys, now)?;
         let source = request
             .channel
@@ -65,6 +77,7 @@ impl Candidate {
                 identity,
                 request_hash: codec::request_hash(&request.activity, source_body)?,
                 admitted_at: now,
+                received_at_ms: Some(time.received_at_ms(request)),
                 retained_until: now
                     .checked_add(RETENTION_SECONDS)
                     .ok_or(AdmissionError::Invalid)?,
@@ -155,10 +168,12 @@ impl AdmittedPlan {
 }
 
 impl PlanStore {
+    #[allow(dead_code)]
     pub(crate) fn replicas_enabled(&self) -> bool {
         self.admission_queue.is_some()
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn replay_compatibility(
         &self,
         request: &LaunchRequest,
@@ -168,6 +183,14 @@ impl PlanStore {
         if !self.replicas_enabled() && !profile_guard {
             return Err(AdmissionError::Invalid);
         }
+        self.replay_direct_activity(request, source_body).await
+    }
+
+    pub(crate) async fn replay_direct_activity(
+        &self,
+        request: &LaunchRequest,
+        source_body: &[u8],
+    ) -> Result<Option<AdmittedPlan>, AdmissionError> {
         let (identity, event) = verified(request, source_body, &self.keys, (self.clock)())?;
         let Some(plan) = self.load(&identity).await? else {
             return Ok(None);
@@ -179,14 +202,35 @@ impl PlanStore {
         self.queue_committed(plan).await.map(Some)
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn admit_compatibility(
         &self,
         candidate: &Candidate,
         request: &LaunchRequest,
     ) -> Result<AdmittedPlan, AdmissionError> {
-        if (!self.replicas_enabled() && candidate.profile_admission.is_none())
-            || matches!(request.activity.source, SourceKind::Github { .. })
-        {
+        if !self.replicas_enabled() && candidate.profile_admission.is_none() {
+            return Err(AdmissionError::Invalid);
+        }
+        self.admit_direct_activity(candidate, request).await
+    }
+
+    pub(crate) async fn admit_direct_activity_after_miss(
+        &self,
+        candidate: &Candidate,
+        request: &LaunchRequest,
+    ) -> Result<AdmittedPlan, AdmissionError> {
+        if matches!(request.activity.source, SourceKind::Github { .. }) {
+            return Err(AdmissionError::Invalid);
+        }
+        self.admit_after_miss(candidate).await
+    }
+
+    pub(crate) async fn admit_direct_activity(
+        &self,
+        candidate: &Candidate,
+        request: &LaunchRequest,
+    ) -> Result<AdmittedPlan, AdmissionError> {
+        if matches!(request.activity.source, SourceKind::Github { .. }) {
             return Err(AdmissionError::Invalid);
         }
         self.admit(candidate).await
@@ -223,7 +267,11 @@ fn verified(
         || event.record_id != identity.record_id
         || request.channel.definition.record_id != identity.record_id
         || event.conversation_id != request.conversation_id
-        || event.consumer != request.consumer
+        || event.consumer.as_ref()
+            != request
+                .consumer
+                .as_ref()
+                .filter(|consumer| !consumer.is_default())
     {
         return Err(AdmissionError::Invalid);
     }

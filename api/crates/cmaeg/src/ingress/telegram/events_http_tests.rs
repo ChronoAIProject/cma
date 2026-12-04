@@ -106,13 +106,19 @@ async fn telegram_message_events_opt_in_is_required_and_missing_durable_runtime_
     f.publish_channel();
     let server = Server::new(&f).await;
     assert_eq!(server.send(&f.raw, "fixture-webhook").await.0, 202);
-    assert_eq!(f.legacy.0.load(Ordering::SeqCst), 1);
-    assert!(f.server.memory.rows.lock().unwrap().is_empty());
+    assert_eq!(f.legacy.0.load(Ordering::SeqCst), 0);
+    let plan = f.plan("telegram:77:101").await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&plan).unwrap()["kind"],
+        "ordinary_route_payload_v1"
+    );
+    let writes = f.server.memory.writes.load(Ordering::SeqCst);
     assert_eq!(
         server.send(&f.edit(), "fixture-webhook").await.1["reason"],
         "message_context_unavailable"
     );
-    assert!(f.server.memory.rows.lock().unwrap().is_empty());
+    assert_eq!(f.plan("telegram:77:101").await.unwrap(), plan);
+    assert_eq!(f.server.memory.writes.load(Ordering::SeqCst), writes);
     drop(server);
     let mut f = Fixture::new(false).await;
     f.state.routed = None;

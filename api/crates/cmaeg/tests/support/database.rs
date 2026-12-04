@@ -70,6 +70,11 @@ impl DatabaseFixture {
             cookie_key,
         }
     }
+    #[allow(dead_code)] // Shared with migration-only and in-process fixtures.
+    pub fn configure_gateway(&self, command: &mut tokio::process::Command) {
+        self.configure(command);
+        command.env("CMAEG_REPLICAS_ENABLED", "true");
+    }
     pub fn configure(&self, command: &mut tokio::process::Command) {
         command
             .env("CMAEG_MONGODB_URI", &self.uri)

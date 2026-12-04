@@ -2,6 +2,8 @@
 
 pub mod activity;
 pub mod activity_history;
+#[doc(hidden)]
+pub mod admission;
 pub mod callbacks;
 mod channel_endpoints;
 pub mod channel_nodes;

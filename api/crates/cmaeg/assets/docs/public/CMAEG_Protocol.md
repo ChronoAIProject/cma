@@ -95,11 +95,12 @@ sequenceDiagram
         G-->>N: 202 · status=refused, stable reason
     else Admitted human text
         G->>G: Normalize activity and choose stable conversation<br/>and event identity
+        G->>G: Commit durable admission and frozen target plan
+        G-->>N: 202 Accepted · work continues durably
         G->>P: POST Responses · stream=true, idempotency key,<br/>full event_context
         P-->>G: response.created / response.in_progress
-        G-->>N: 202 · accepted (or deferred when acceptance budget<br/>expires)
         opt Long-running turn and acknowledgements enabled
-            G->>N: Progress acknowledgement, then bounded heartbeats
+            G->>N: One progress acknowledgement
             N->>U: Working on it…
         end
         P-->>G: Committed message / completion or explicit tool reply
@@ -109,9 +110,10 @@ sequenceDiagram
 ```
 
 The gateway verifies the relay before admission. A `202` refusal starts no agent
-turn. An accepted/deferred `202`, acknowledgement or heartbeat is not a completed
-answer. Provider work can continue after the ingress connection closes. A failed
-turn attempts one failure notice unless a tool already replied.
+turn. An accepted `202` confirms durable admission, not provider acceptance or a
+completed answer. Provider work continues after the ingress connection closes.
+A proved terminal refusal attempts the configured failure reply once. An
+unqualified provider refusal retains uncertain custody without a failure reply.
 
 ### Flow C — Custom event ingress and response modes
 
@@ -120,9 +122,9 @@ flowchart TB
     Event["Producer keeps one logical CloudEvent id"] --> Sign["Sign exact raw body with HMAC · or send allowed NyxID key"]
     Sign --> Post["POST /v1/channels/{channel_id}/events"]
     Post --> Verify["Restore channel → authenticate → normalize → partition"]
-    Verify --> Turn["Provider admission with stable idempotency key + full activity"]
+    Verify --> Turn["Durable admission with stable identity + frozen target plan"]
     Turn --> Mode{"Requested mode"}
-    Mode -->|"Default"| Async["202 accepted/deferred · work continues"]
+    Mode -->|"Default"| Async["202 Accepted · work continues durably"]
     Mode -->|"?mode=stream + sync sink"| SSE["200 text/event-stream"]
     SSE --> Frames["cmaeg.text.delta → cmaeg.message → completed or failed"]
     Async --> Webhook["Configured result_webhook receives signed result events"]
@@ -538,7 +540,7 @@ branch on `code` and HTTP status, never on diagnostic prose. The full code set i
 | `channel_restore_unavailable` | Cold restore cannot complete; 503 |
 | `channel_invalid` | Restored record is corrupt or fails validation; 503 |
 | `provider_unavailable` | Provider/authentication backend unavailable; usually 503 |
-| `provider_rejected` | Provider rejected setup or a turn; recognized refusals preserve 400/403/404/409/410/422, unknown refusals use 502 |
+| `provider_rejected` | Provider rejected setup or an explicit management operation; recognized refusals preserve 400/403/404/409/410/422, unknown refusals use 502 |
 | `provider_busy` | Provider/local turn capacity exhausted; 503 |
 | `draining` | Instance is refusing new work during shutdown; 503 |
 | `event_ref_invalid` | Invalid sealed reference; 400 |
@@ -1440,7 +1442,9 @@ bounded identifiers. `act`/`cnf` must be absent/null; `delegated`, `sa` and
 
 Authenticated supported messages return 202
 `{"status":"accepted","event_id":"...","conversation_id":"..."}` after
-provider acceptance or the acceptance budget. Policy/unsupported messages return
+the gateway commits the durable admission and its original target plan. Provider
+execution runs asynchronously. A later provider rejection does not change this
+response to a synchronous `502`. Policy/unsupported messages return
 202 `{"status":"refused","reason":"..."}` and launch no turn. Reasons are:
 `bot_sender`, `system_sender`, `unknown_sender`, `message_edit`,
 `interactive_action_unsupported`, `interaction_expired_or_invalid`, `system_event`, `content_unsupported`,
@@ -1843,9 +1847,9 @@ the stable event identity; source bot, chat, original message and topic are seal
 into the reply address. The sender's `first_name` becomes the actor's display
 name with the same control-character removal and 256-byte truncation as relay
 ingress, so an unusual name is never refused. Replica restart preserves these identities and requires
-no local webhook session state. Failed receipt persistence or provider admission
-returns a retryable error; a successful or deliberately refused update returns
-202. Native callback acknowledgments clear only the platform spinner and do not
+no local webhook session state. Failed durable admission returns a retryable
+error. A durably admitted or deliberately refused update returns 202, without
+waiting for provider acceptance. Native callback acknowledgments clear only the platform spinner and do not
 claim that the selected operation succeeded.
 
 Inbound media follows [Telegram media](#telegram-media) while
@@ -2036,8 +2040,8 @@ record retention period after event execution authority expires. Each linked
 Agent Manager response retains its independent authorization; channel ownership
 does not grant wider Agent conversation visibility.
 
-On both the durable routed lane and legacy Custom ingress using the verified
-`cma_codex` provider, repeating an already-admitted event with
+On durable Custom ingress using the verified `cma_codex` provider, repeating an
+already-admitted event with
 `?mode=stream` returns the normal 202 accepted JSON body when the current request
 does not own the original primary waiter. This includes concurrent duplicate
 requests and retrying an event first submitted asynchronously. It does not
@@ -2050,10 +2054,9 @@ frame, current channel authority and exact execution/partition leases. This
 hop has a five-second bound and never retries an ambiguous acknowledgement.
 `buffered` still means only that the original process queue accepted the frame;
 process loss, disconnect or missing membership remains unavailable or lost
-stream delivery, without repeating the provider operation. If the acceptance
-budget expires before this waiter is confirmed, the request returns 202 JSON and releases its waiter; pending
-admission and provider work continue. It does not open an unowned stream that
-could remain empty when a concurrent duplicate is resolved.
+stream delivery, without repeating the provider operation. A duplicate admission
+returns 202 JSON and releases its unowned waiter. The original admission and
+provider work continue.
 
 Fresh Custom streams admitted through durable routing or the profile
 compatibility path require replica delivery. Without it, ingress returns 503
@@ -2106,11 +2109,14 @@ Destinations MUST be HTTPS and resolve only to public addresses; each attempt
 revalidates and pins DNS. Redirects and proxy environment routing are disabled.
 A custom `{type:"source"}` sink does not imply a result webhook.
 
-Both ingress types can also return 400/408 `invalid_request`, 404
-`channel_not_found`, 413 `payload_too_large`, 415 `unsupported_media_type`, 429
-`rate_limited`, 503 restore/provider/draining problems, or 502
-`provider_rejected`. Ingress overload includes `Retry-After: 1`; local provider
-capacity includes `Retry-After: 2`. Custom authentication failure is 401.
+Before durable admission, both ingress types can return 400/408
+`invalid_request`, 404 `channel_not_found`, 413 `payload_too_large`, 415
+`unsupported_media_type`, 429 `rate_limited`, or 503 for unavailable restore,
+admission, or recovery dependencies and draining. Ingress overload includes
+`Retry-After: 1`. Custom authentication failure is 401. After admission, provider
+busy responses and refusals are execution outcomes. They do not become a
+synchronous ingress `502`; exact retries reuse the committed event and target
+plan.
 
 ## 7. Activity and partitioning
 
@@ -3500,10 +3506,10 @@ enabled.
 `session_busy` or `conversation_in_progress` is also retryable. Other 5xx responses
 are unavailable;
 `Retry-After` is decimal seconds. Other provider refusals retain a typed failure.
-Requests may retry busy admission within the configured budget with the same
-idempotency key. `Retry-After` is a minimum delay; jitter MUST NOT shorten it.
-The default retry budget is 180 seconds so first-conversation preparation can
-outlive the ingress acceptance budget while the detached turn keeps waiting.
+Proved non-admission may retry with the same frozen body and idempotency key.
+`Retry-After` is a minimum delay, bounded by `CMAEG_BUSY_RETRY_MAX_MS`, whose
+default is 180 seconds. The gateway retains the retry deadline across recovery.
+Ingress returns after durable admission while provider preparation continues.
 No stream failure may silently create a new logical turn.
 The gateway's total turn timeout bounds consumption; disconnecting an ingress
 caller does not revoke already admitted work.
@@ -3748,17 +3754,24 @@ Text means a MIME type under `text/`, or `application/json`, `application/xml`,
 
 ## 10. Delivery semantics
 
-An acknowledgement may be sent after `ack_after_ms` for a long turn. For routed
-chat messages with source replies enabled, Gateway can acknowledge the first
-`conversation_not_ready` response immediately. Gateway attempts this early
-acknowledgement once per event, including across retries and restarts. Zero
-disables acknowledgements. An acknowledgement is progress only and the final
-answer continues through ordinary delivery. After an ack, inactivity may
-produce heartbeats (60s default), at most five. Committed message
-items are delivered when `auto_final` is true; completion text is a fallback only
-when no committed/tool answer exists. A confirmed or unknown tool reply suppresses
-later automatic answer delivery. A failure notice is attempted once unless a tool
-has already replied. Typing/acknowledgement alone does not mark an answer delivered.
+For a slow chat turn, Gateway attempts the configured progress acknowledgement
+after `ack_after_ms` from provider acceptance when no answer has been sent. The
+default text is "Working on it…". A positive threshold and a source reply sink
+are required; zero disables acknowledgements. Conversation readiness and enabled
+preparation acknowledgements share the same durable attempt, so a turn receives
+at most one acknowledgement across retries and restarts.
+
+Committed message items are delivered when `auto_final` is true. Completion text
+is a fallback when no committed or tool answer exists. A confirmed or unknown
+tool reply suppresses later automatic answer delivery. A proved terminal provider
+refusal attempts the configured failure reply once. An unqualified refusal stays
+in uncertain custody and sends no failure reply. `CMAEG_TURN_TIMEOUT_MS` bounds
+total execution from the first worker claim, including retries and replay.
+Recovery keeps that deadline. A deadline preserves accepted response
+identity and uncertain provider custody; it never proves provider cancellation.
+`CMAEG_BUSY_RETRY_MAX_MS` bounds the provider's `Retry-After` delay. Recovery uses
+the retained retry deadline and the original frozen body and idempotency key.
+Typing and acknowledgements do not mark an answer delivered.
 
 Delivery progress and suppression belong to the authenticated `(channel, event,
 consumer)` identity. A named consumer's tool reply, completion, failure or timer

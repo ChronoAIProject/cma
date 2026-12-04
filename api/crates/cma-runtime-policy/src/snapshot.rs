@@ -4,7 +4,10 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{ContractError, RegistryV1, Scope, SwitchValues};
+use crate::{ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues};
+
+const RETIRED_CONTEXT_DEFAULTS: &str =
+    "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Revision(i64);
@@ -84,7 +87,8 @@ impl SnapshotVersion {
         if self.epoch.is_nil()
             || self.document_schema_version != 1
             || self.registry_version != RegistryV1::VERSION
-            || self.defaults_hash != RegistryV1::defaults_hash()
+            || (self.defaults_hash != RegistryV1::defaults_hash()
+                && self.defaults_hash != RETIRED_CONTEXT_DEFAULTS)
         {
             return Err(ContractError::Incompatible);
         }
@@ -116,7 +120,16 @@ impl ValidatedSnapshot {
         values: SwitchValues,
     ) -> Result<Self, ContractError> {
         version.validate()?;
-        values.require_complete(scope)?;
+        if version.defaults_hash == RETIRED_CONTEXT_DEFAULTS {
+            if values.get(RuntimeSwitchKey::RetiredContextRetry).is_none() {
+                return Err(ContractError::InvalidScope);
+            }
+            let mut active = values.clone();
+            active.remove(RuntimeSwitchKey::RetiredContextRetry);
+            active.require_complete(scope)?;
+        } else {
+            values.require_complete(scope)?;
+        }
         let mut hash = Sha256::new();
         hash.update(b"cma-runtime-switch-projection-v1\n");
         hash.update(scope.wire_name().as_bytes());
@@ -139,6 +152,9 @@ impl ValidatedSnapshot {
         overrides: &SwitchValues,
     ) -> Result<Self, ContractError> {
         let mut values = RegistryV1::defaults(Scope::AgentManager);
+        if version.defaults_hash == RETIRED_CONTEXT_DEFAULTS {
+            values.insert(RuntimeSwitchKey::RetiredContextRetry, false);
+        }
         for (key, value) in overrides.iter() {
             values.insert(key, value);
         }

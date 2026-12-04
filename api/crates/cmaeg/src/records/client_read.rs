@@ -85,20 +85,28 @@ impl RecordClient {
             .map_err(|failure| failure.error)
     }
 
+    /// Validate a record ID once; the returned read still observes current storage.
+    pub(crate) fn read_by_id<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<impl std::future::Future<Output = Result<RecordValue, RecordError>> + 'a, RecordError>
+    {
+        let url = self.record_url(id)?;
+        Ok(async move {
+            self.get_current_url(url, id)
+                .await
+                .map_err(|failure| failure.error)
+        })
+    }
+
     pub(crate) async fn get_observed(&self, record_url: &str) -> Result<RecordValue, ReadFailure> {
-        let record_path = self.record_path;
         // A URL sealed under a retained origin reads from the configured one.
         let url = self.current_record_url(record_url)?;
-        let id = url
-            .path()
-            .strip_prefix(&format!("{record_path}/"))
-            .ok_or_else(|| RecordError::Rejected("invalid record path".into()))?;
-        if url.origin() != self.base_url.origin() {
-            return Err(RecordError::Rejected(
-                "record URL is outside the configured CMA origin".into(),
-            )
-            .into());
-        }
+        let id = &url.path()[self.record_path.len() + 1..];
+        self.get_current_url(url.clone(), id).await
+    }
+
+    async fn get_current_url(&self, url: Url, id: &str) -> Result<RecordValue, ReadFailure> {
         if let Some(db) = &self.database {
             return db
                 .for_kind(self.record_kind)
@@ -107,9 +115,8 @@ impl RecordClient {
                 .map_err(|error| ReadFailure::new(error, ReadClass::MongoRead));
         }
         let response = self
-            .client
-            .get(url)
-            .bearer_auth(self.read_bearer().await?.as_str())
+            .read_authorized(self.client.get(url))
+            .await?
             .timeout(Duration::from_millis(1_500))
             .send()
             .await
@@ -121,8 +128,9 @@ impl RecordClient {
             ));
         }
         let response = read_success(response).await?;
-        let body = read_json::<GetResponse>(response).await?;
-        let blob = STANDARD.decode(body.blob).map_err(|error| {
+        let bytes = read_bytes(response).await?;
+        let body: GetResponse<'_> = decode_json(&bytes)?;
+        let blob = STANDARD.decode(body.blob.as_bytes()).map_err(|error| {
             ReadFailure::decode(RecordError::Malformed(format!(
                 "record blob is not base64: {error}"
             )))
@@ -184,9 +192,8 @@ impl RecordClient {
         }
         query.push(("limit", limit.to_string()));
         let response = self
-            .client
-            .get(url)
-            .bearer_auth(self.read_bearer().await?.as_str())
+            .read_authorized(self.client.get(url))
+            .await?
             .query(&query)
             .timeout(Duration::from_secs(5))
             .send()
@@ -237,13 +244,19 @@ impl RecordClient {
         })
     }
 
-    async fn read_bearer(&self) -> Result<Secret, ReadFailure> {
-        self.service_token.bearer().await.map_err(|error| {
-            ReadFailure::new(
-                RecordError::Unavailable(error.to_string()),
-                ReadClass::ServiceAuth,
-            )
-        })
+    async fn read_authorized(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, ReadFailure> {
+        self.service_token
+            .authorize(request)
+            .await
+            .map_err(|error| {
+                ReadFailure::new(
+                    RecordError::Unavailable(error.to_string()),
+                    ReadClass::ServiceAuth,
+                )
+            })
     }
 }
 
@@ -255,9 +268,22 @@ async fn read_success(response: reqwest::Response) -> Result<reqwest::Response, 
 }
 
 pub(super) async fn read_json<T: serde::de::DeserializeOwned>(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
 ) -> Result<T, ReadFailure> {
-    let mut bytes = Vec::new();
+    decode_json(&read_bytes(response).await?)
+}
+
+fn decode_json<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, ReadFailure> {
+    serde_json::from_slice(bytes)
+        .map_err(|_| ReadFailure::decode(RecordError::Malformed("invalid response JSON".into())))
+}
+
+async fn read_bytes(mut response: reqwest::Response) -> Result<Vec<u8>, ReadFailure> {
+    let capacity = response
+        .content_length()
+        .filter(|size| *size <= 256 * 1024)
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity as usize);
     while let Some(chunk) = response.chunk().await.map_err(ReadFailure::transport)? {
         if bytes.len() + chunk.len() > 256 * 1024 {
             return Err(ReadFailure::decode(RecordError::Malformed(
@@ -266,6 +292,9 @@ pub(super) async fn read_json<T: serde::de::DeserializeOwned>(
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|_| ReadFailure::decode(RecordError::Malformed("invalid response JSON".into())))
+    Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "client_read_by_id_tests.rs"]
+mod tests;

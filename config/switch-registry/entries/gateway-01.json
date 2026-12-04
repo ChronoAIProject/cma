@@ -22,28 +22,6 @@
       "status": "active"
     },
     {
-      "id": "event_gateway:CMAEG_ACCEPT_BUDGET_MS",
-      "key": "CMAEG_ACCEPT_BUDGET_MS",
-      "service": "event_gateway",
-      "kind": "int",
-      "default": {"dependent_rule": "application_parser"},
-      "definition": {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_ACCEPT_BUDGET_MS"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/turns.rs", "symbol": "CMAEG_ACCEPT_BUDGET_MS"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_ACCEPT_BUDGET_MS"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}],
-      "owner_role": "application",
-      "lifecycle": "startup",
-      "supported_environments": ["development", "staging", "production"],
-      "restart": "service_rollout",
-      "allowed_values": null,
-      "dependencies": [],
-      "rollback_class": "restore_input",
-      "issues": [4836],
-      "expiry_policy": "not_supported",
-      "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/tests/management/binary.rs", "symbol": "compiled_binary_refuses_missing_and_invalid_mounted_secrets"}
-    },
-    {
       "id": "event_gateway:CMAEG_ACK_TEXT",
       "key": "CMAEG_ACK_TEXT",
       "service": "event_gateway",

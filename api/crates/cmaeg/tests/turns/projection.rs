@@ -1,8 +1,5 @@
 use super::{fake_provider::FakeProviderConfig, support::Fixture};
-use cmaeg::{
-    ingress::launch::{LaunchOutcome, TurnLauncher},
-    turns::outcomes::TurnOutcome,
-};
+use cmaeg::ingress::launch::{LaunchOutcome, TurnLauncher};
 use serde_json::json;
 #[tokio::test]
 async fn messages_tools_and_final_snapshots_project_once_in_order() {
@@ -28,34 +25,15 @@ async fn messages_tools_and_final_snapshots_project_once_in_order() {
         4,
     )
     .await;
-    assert!(
-        matches!(fixture.runner.launch(fixture.request("projection")).await,LaunchOutcome::Accepted {response_id} if response_id=="response-1")
-    );
-    assert_eq!(
-        fixture.terminal().await,
-        vec![
-            TurnOutcome::Accepted {
-                thread_reply: false,
-                response_id: "response-1".into()
-            },
-            TurnOutcome::TextDelta {
-                text: "draft".into()
-            },
-            TurnOutcome::MessageCommitted {
-                text: "answer".into()
-            },
-            TurnOutcome::ToolStarted {
-                name: "send_message".into()
-            },
-            TurnOutcome::ToolFinished {
-                name: "send_message".into(),
-                ok: true
-            },
-            TurnOutcome::Completed {
-                final_text: Some("final answer".into())
-            },
-        ]
-    );
+    assert!(matches!(
+        fixture.runner.launch(fixture.request("projection")).await,
+        LaunchOutcome::Admitted { .. }
+    ));
+    let result = fixture.terminal().await;
+    result.assert_completed();
+    assert_eq!(result.replies, ["answer"]);
+    assert_eq!(result.states[0]["phase"]["response_id"], "response-1");
+    assert_eq!(result.states[0]["delivery"]["cursor"], 10);
     fixture.fake.close().await;
 }
 #[tokio::test]
@@ -78,7 +56,7 @@ async fn incomplete_failed_and_oversized_outputs_remain_explicit() {
             FakeProviderConfig {
                 frames: Some(vec![
                     json!({"type":"response.created","response":{"id":"r"}}),
-                    terminal,
+                    terminal.clone(),
                 ]),
                 ..Default::default()
             },
@@ -88,16 +66,32 @@ async fn incomplete_failed_and_oversized_outputs_remain_explicit() {
         .await;
         assert!(matches!(
             fixture.runner.launch(fixture.request("terminal")).await,
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Admitted { .. }
         ));
-        let outcomes = fixture.terminal().await;
-        assert_eq!(outcomes.last().unwrap().kind(), kind);
+        if terminal["type"] == "response.output_text.delta" {
+            fixture.cma.routed_phase(&fixture.keys, "accepted").await;
+            fixture.fake.wait_for_reads(2).await;
+            fixture.runner.stop();
+            fixture.runner.stopped().await;
+            assert!(
+                fixture.outcomes.try_recv().is_err(),
+                "oversize input cannot deliver an answer"
+            );
+        } else {
+            let result = fixture.terminal().await;
+            result.assert_completed();
+            assert_eq!(
+                result.replies,
+                [cmaeg::DeliveryConfig::default().failure_text],
+                "{kind}"
+            );
+        }
         fixture.fake.close().await;
     }
 }
 
 #[tokio::test]
-async fn legacy_turn_activity_preserves_provider_native_identity_without_extra_requests() {
+async fn routed_turn_activity_preserves_provider_native_identity_through_snapshot_and_replay() {
     use cmaeg::{activity::Change, turns::observer::ActivityObserver};
     use cmaeg_core::ids::{EventId, RecordId};
     use futures_util::future::BoxFuture;
@@ -125,15 +119,27 @@ async fn legacy_turn_activity_preserves_provider_native_identity_without_extra_r
             ]),
             ..Default::default()
         }, Default::default(), 4).await;
-        fixture.runner = fixture.runner.with_activity(observed.clone());
+        fixture.routed_deps.custom.activity = observed.clone();
+        fixture.runner = fixture.with_preparation(Default::default());
         let request = fixture.request("native-identity");
         let alias = request.conversation_id.to_string();
         assert_ne!(native, Some(alias.as_str()));
         assert!(matches!(
             fixture.runner.launch(request).await,
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Admitted { .. }
         ));
-        assert_eq!(fixture.terminal().await.last().unwrap().kind(), "completed");
+        if native.is_none() {
+            fixture.cma.routed_phase(&fixture.keys, "unknown").await;
+            assert!(fixture.fake.log().iter().all(|call| call.method != "GET"));
+            assert!(observed
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|change| change.agent_id.is_none()));
+            continue;
+        }
+        fixture.terminal().await.assert_completed();
         let identities = observed
             .0
             .lock()
@@ -141,10 +147,7 @@ async fn legacy_turn_activity_preserves_provider_native_identity_without_extra_r
             .iter()
             .filter_map(|change| change.agent_id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(
-            identities,
-            native.into_iter().map(str::to_owned).collect::<Vec<_>>()
-        );
+        assert_eq!(identities, vec![native.unwrap_or("agt_test").to_owned()]);
         assert_eq!(
             fixture
                 .fake
@@ -152,7 +155,7 @@ async fn legacy_turn_activity_preserves_provider_native_identity_without_extra_r
                 .iter()
                 .map(|request| request.method.as_str())
                 .collect::<Vec<_>>(),
-            ["POST"]
+            ["PUT", "POST", "GET", "GET"]
         );
         fixture.fake.close().await;
     }
@@ -183,18 +186,25 @@ async fn a_terminal_answer_before_acceptance_is_delivered_once_and_acknowledged(
         // redeliver an event whose answer its user already has.
         let outcome = fixture.runner.launch(fixture.request("unaccepted")).await;
         assert!(
-            matches!(outcome, LaunchOutcome::Deferred),
+            matches!(outcome, LaunchOutcome::Admitted { .. }),
             "{kind}: {outcome:?}"
         );
         let outcomes = fixture.terminal().await;
-        assert_eq!(outcomes.len(), 1, "{kind}: {outcomes:?}");
-        assert_eq!(outcomes[0].kind(), kind);
+        outcomes.assert_completed();
+        assert_eq!(
+            outcomes.replies,
+            [if kind == "completed" {
+                "done".to_owned()
+            } else {
+                cmaeg::DeliveryConfig::default().failure_text
+            }]
+        );
         fixture.fake.close().await;
     }
 }
 
 #[tokio::test]
-async fn a_terminal_answer_before_acceptance_is_refused_when_delivery_cannot_take_it() {
+async fn a_closed_sink_is_recorded_after_durable_admission() {
     let mut fixture = Fixture::new(
         FakeProviderConfig {
             frames: Some(vec![
@@ -208,13 +218,15 @@ async fn a_terminal_answer_before_acceptance_is_refused_when_delivery_cannot_tak
     .await;
     let (_, closed) = tokio::sync::mpsc::channel(1);
     drop(std::mem::replace(&mut fixture.outcomes, closed));
-    match fixture
-        .runner
-        .launch(fixture.request("undeliverable"))
-        .await
-    {
-        LaunchOutcome::Refused(problem) => assert_eq!(problem.status, 503),
-        other => panic!("expected a retryable refusal, got {other:?}"),
-    }
-    fixture.fake.close().await;
+    assert!(matches!(
+        fixture
+            .runner
+            .launch(fixture.request("undeliverable"))
+            .await,
+        LaunchOutcome::Admitted { .. }
+    ));
+    let states = fixture.cma.routed_settled(&fixture.keys).await;
+    assert_eq!(states.len(), 1);
+    assert!(states[0].to_string().contains("delivery_closed"));
+    assert_eq!(fixture.fake.admitted().len(), 1);
 }

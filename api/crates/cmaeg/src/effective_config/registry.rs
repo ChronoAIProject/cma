@@ -47,7 +47,6 @@ cma_effective_config::settings! {
         pub(crate) CMAEG_CHANNEL_NEGATIVE_TTL_MS: Duration = Setting::duration("CMAEG_CHANNEL_NEGATIVE_TTL_MS", Serve, Startup);
         pub(crate) CMAEG_RESTORE_TIMEOUT_MS: Duration = Setting::duration("CMAEG_RESTORE_TIMEOUT_MS", Serve, Startup);
         pub(crate) CMAEG_JWKS_TTL_MS: Duration = Setting::duration("CMAEG_JWKS_TTL_MS", Serve, Startup);
-        pub(crate) CMAEG_ACCEPT_BUDGET_MS: Duration = Setting::duration("CMAEG_ACCEPT_BUDGET_MS", Serve, Startup);
         pub(crate) CMAEG_TURN_TIMEOUT_MS: Duration = Setting::duration("CMAEG_TURN_TIMEOUT_MS", Serve, Startup);
         pub(crate) CMAEG_BUSY_RETRY_MAX_MS: Duration = Setting::duration("CMAEG_BUSY_RETRY_MAX_MS", Serve, Startup);
         pub(crate) CMAEG_NYXID_REPLY_TIMEOUT_MS: Duration = Setting::duration("CMAEG_NYXID_REPLY_TIMEOUT_MS", Serve, Startup);

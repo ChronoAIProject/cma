@@ -226,6 +226,7 @@ impl RoutedToolReplies {
             || execution.owner != plan.identity.owner
             || execution.request_hash != plan.request_hash
             || execution.body.is_none()
+            || execution.timed_out
             || !matches!(
                 execution.phase,
                 Phase::Starting | Phase::Accepted { .. } | Phase::Completed { .. } | Phase::Unknown

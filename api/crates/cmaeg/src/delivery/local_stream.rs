@@ -350,3 +350,15 @@ pub(crate) fn webhook_authorized(
     channel.definition.reply.sinks.iter().any(|sink| matches!(sink,
         Sink::ResultWebhook { url, hmac_key_id } if url == &destination.url && hmac_key_id == &destination.hmac_key_id))
 }
+
+pub(crate) fn webhook_secret_authorized(
+    channel: &ResolvedChannel,
+    url: &str,
+    secret: &cmaeg_core::channel::Secret,
+) -> bool {
+    channel.definition.reply.sinks.iter().any(|sink| {
+        matches!(sink, Sink::ResultWebhook { url: current_url, hmac_key_id }
+            if current_url == url && channel.definition.secrets.hmac_secrets.iter()
+                .any(|(id, key)| id == hmac_key_id && key == secret))
+    })
+}

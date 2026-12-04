@@ -20,6 +20,21 @@ struct Chunk {
     count: usize,
     data: String,
 }
+/// Confirmed immutable chunks, not authority to start a provider request.
+pub(super) struct StagedBody {
+    body: FrozenTurn,
+    reference: BodyReference,
+    base: TargetState,
+}
+impl StagedBody {
+    pub(super) fn body(&self) -> &FrozenTurn {
+        &self.body
+    }
+    pub(super) fn into_body(self) -> FrozenTurn {
+        self.body
+    }
+}
+
 impl Journal {
     pub(super) async fn freeze(
         &self,
@@ -27,7 +42,19 @@ impl Journal {
         plan: &AdmittedPlan,
         target: &StoredTarget,
         body: &FrozenTurn,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<FrozenTurn, ExecutionError> {
+        let staged = self.stage_body(lease, plan, target, body).await?;
+        self.publish_prepared(lease, &staged).await?;
+        Ok(staged.into_body())
+    }
+
+    pub(super) async fn stage_body(
+        &self,
+        lease: &Lease,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        body: &FrozenTurn,
+    ) -> Result<Box<StagedBody>, ExecutionError> {
         self.guard(lease).await?;
         if lease.state.phase != Phase::Pending || lease.state.body.is_some() {
             return Err(ExecutionError::Invalid);
@@ -58,41 +85,90 @@ impl Journal {
         if encoded.len() > MAX_BODY {
             return Err(ExecutionError::Invalid);
         }
-        self.bind_tool_reply(plan, target).await?;
-        let digest = hash(&encoded);
-        let mut reference = BodyReference {
-            hash: digest.clone(),
-            len: encoded.len(),
-            chunks: Vec::new(),
-        };
-        for (index, data) in encoded.chunks(BODY_CHUNK).enumerate() {
-            self.guard(lease).await?;
-            let id = chunk_id(&lease.state, &digest, index);
-            let chunk = Chunk {
-                kind: BODY_KIND.into(),
-                target: lease.state.id.clone(),
-                root: lease.state.root.clone(),
-                request_hash: lease.state.request_hash.clone(),
-                body_hash: digest.clone(),
-                retained_until: lease.state.retained_until,
-                index,
-                count: encoded.len().div_ceil(BODY_CHUNK),
-                data: STANDARD.encode(data),
+        // Stage independent immutable records under the same checked claim.
+        // Publishing the body reference still requires a fresh guard and CAS.
+        let chunks = async {
+            let digest = hash(&encoded);
+            let mut reference = BodyReference {
+                hash: digest.clone(),
+                len: encoded.len(),
+                chunks: Vec::new(),
             };
-            self.write(
-                &id,
-                &lease.state.owner,
-                lease.state.retained_until,
-                &chunk,
-                None,
-            )
-            .await?;
-            reference.chunks.push(id);
-        }
+            for (index, data) in encoded.chunks(BODY_CHUNK).enumerate() {
+                if index > 0 {
+                    self.guard(lease).await?;
+                }
+                let id = chunk_id(&lease.state, &digest, index);
+                let chunk = Chunk {
+                    kind: BODY_KIND.into(),
+                    target: lease.state.id.clone(),
+                    root: lease.state.root.clone(),
+                    request_hash: lease.state.request_hash.clone(),
+                    body_hash: digest.clone(),
+                    retained_until: lease.state.retained_until,
+                    index,
+                    count: encoded.len().div_ceil(BODY_CHUNK),
+                    data: STANDARD.encode(data),
+                };
+                self.write_direct(
+                    &id,
+                    &lease.state.owner,
+                    lease.state.retained_until,
+                    &chunk,
+                    None,
+                )
+                .await?;
+                reference.chunks.push(id);
+            }
+            Ok::<_, ExecutionError>(reference)
+        };
+        let ((), reference) = tokio::try_join!(self.bind_tool_reply(plan, target), chunks)?;
+        Ok(Box::new(StagedBody {
+            body: body.clone(),
+            reference,
+            base: lease.state.clone(),
+        }))
+    }
+
+    pub(super) async fn publish_prepared(
+        &self,
+        lease: &mut Lease,
+        staged: &StagedBody,
+    ) -> Result<(), ExecutionError> {
+        self.publish_body(lease, staged, Phase::Prepared).await
+    }
+
+    pub(super) async fn start_staged(
+        &self,
+        lease: &mut Lease,
+        staged: &StagedBody,
+    ) -> Result<(), ExecutionError> {
+        self.publish_body(lease, staged, Phase::Starting).await
+    }
+
+    async fn publish_body(
+        &self,
+        lease: &mut Lease,
+        staged: &StagedBody,
+        phase: Phase,
+    ) -> Result<(), ExecutionError> {
         self.guard(lease).await?;
+        let mut expected = staged.base.clone();
+        // Only confirmed renewal of this same claim may intervene before publication.
+        expected.version = lease.state.version;
+        expected.ownership.until = lease.state.ownership.until;
+        if expected != lease.state
+            || lease.state.phase != Phase::Pending
+            || lease.state.body.is_some()
+        {
+            return Err(ExecutionError::LostLease);
+        }
+        if phase == Phase::Starting && lease.state.event_expires_at <= (self.clock)() {
+            return Err(ExecutionError::Expired);
+        }
         let mut next = lease.state.clone();
-        next.body = Some(reference);
-        next.phase = Phase::Prepared;
+        next.body = Some(staged.reference.clone());
+        next.phase = phase;
         self.commit(lease, next).await
     }
 

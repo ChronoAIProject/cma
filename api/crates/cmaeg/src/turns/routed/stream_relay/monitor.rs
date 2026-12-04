@@ -95,8 +95,8 @@ impl StreamMonitor {
             return Err(ExecutionError::Expired);
         }
         let Some((state, _)) = self.journal.read::<TargetState>(&target.id).await? else {
-            // An admitted target may not have been claimed yet. There is no
-            // short total deadline for valid queued or executing work.
+            // An admitted target may not have been claimed yet. Only a durable
+            // execution result can close its original stream.
             return Ok(None);
         };
         journal::validate(&state, plan, target)?;
@@ -108,6 +108,13 @@ impl StreamMonitor {
                 ProblemCode::EventRefExpired,
                 410,
                 EXPIRED_BEFORE_START,
+            )));
+        }
+        if state.timed_out && !matches!(state.phase, Phase::Starting | Phase::Unknown) {
+            return Ok(Some(Problem::new(
+                ProblemCode::ProviderUnavailable,
+                503,
+                "turn_timeout",
             )));
         }
         let terminal = state.phase.terminal()

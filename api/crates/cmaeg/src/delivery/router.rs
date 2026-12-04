@@ -149,7 +149,6 @@ impl DeliverySink for ShardedScheduler {
             outcome,
             answer_response_id: None,
             accepted_deadline: None,
-            recovery: None,
         };
         let Err(refusal) = self.try_submit(command) else {
             return;

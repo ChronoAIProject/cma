@@ -51,6 +51,16 @@ impl CustomDelivery {
             return super::send::unsupported();
         }
         let data = custom::data(event, message.text.as_deref(), Some(message), None);
+        let _local_ticket = if matches!(event.reply, ReplyAddress::Sync { .. }) {
+            match gate.enter_route(NO_CHAT_ROUTE).await {
+                Ok(ticket) => Some(ticket),
+                Err(refusal) => {
+                    return super::durable::receipt_for(refusal.outcome());
+                }
+            }
+        } else {
+            None
+        };
         // Commit point (Amendment R3 §R3.1): for a Sync-origin event the
         // emitted frame is the first side effect. Emitting to any other
         // address does nothing, so its first webhook attempt commits.
@@ -369,7 +379,7 @@ mod tests {
             );
             let gate = RecordingGate::new(commits);
             let receipt = delivery.reply(&gate, &channel, &event, &message()).await;
-            assert_eq!(gate.calls(), ["commit"]);
+            assert_eq!(gate.calls(), ["enter_route", "commit"]);
             // A sentinel marks the end of whatever the reply emitted.
             assert!(waiters.emit(&waiter, "cmaeg.completed", &json!({"sentinel":true}), true));
             let frames: Vec<_> = frames.stream().collect().await;

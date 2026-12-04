@@ -11,17 +11,7 @@ impl ReplyStore {
             Kind::Automatic => &mut next.automatic,
         };
         attempt.as_mut().ok_or(ExecutionError::Corrupt)?.until = (self.0.clock)() + 30;
-        next.version = self
-            .0
-            .write_fenced(
-                &claim.partition,
-                &next.id,
-                &next.owner,
-                next.retained_until,
-                &next,
-                Some(claim.record.version),
-            )
-            .await?;
+        next.version = self.save_with_partition(&next, &claim.partition).await?;
         claim.record = next;
         Ok(())
     }
@@ -31,11 +21,11 @@ impl ReplyStore {
         if !claim.live_partition() || claim.until() <= (self.0.clock)() {
             return Err(ExecutionError::LostLease);
         }
-        let Some((stored, version)) = self.0.read::<Record>(&claim.record.id).await? else {
+        let Some((mut stored, version)) = self.0.read::<Record>(&claim.record.id).await? else {
             return Err(ExecutionError::LostLease);
         };
-        if version != claim.record.version
-            || storage::bytes(&stored)? != storage::bytes(&claim.record)?
+        stored.version = version;
+        if stored != claim.record
             || claim.until() <= (self.0.clock)()
             || claim.record.retained_until <= (self.0.clock)()
         {
@@ -100,18 +90,7 @@ impl ReplyStore {
             Kind::Automatic => &mut next.automatic,
         };
         attempt.as_mut().unwrap().receipt = Some(receipt.clone());
-        if let Err(error) = self
-            .0
-            .write_fenced(
-                &claim.partition,
-                &next.id,
-                &next.owner,
-                next.retained_until,
-                &next,
-                Some(claim.record.version),
-            )
-            .await
-        {
+        if let Err(error) = self.save_with_partition(&next, &claim.partition).await {
             if self.0.partitions.is_none()
                 || !matches!(error, ExecutionError::Busy | ExecutionError::LostLease)
             {

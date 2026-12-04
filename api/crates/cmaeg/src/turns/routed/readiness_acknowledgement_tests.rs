@@ -165,6 +165,7 @@ async fn assert_cold_delivery(
         }
         memory.config.replay_frames = Some(replay);
     }
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let (result, ()) = tokio::join!(restarted.execute(&work), async {
         let reply = tokio::time::timeout(Duration::from_secs(2), command(&mut sends))
             .await
@@ -191,7 +192,7 @@ async fn assert_cold_delivery(
         .skip(prior_requests)
         .filter(|entry| entry.method == "POST")
         .collect::<Vec<_>>();
-    assert_eq!(posts.len(), 3);
+    assert_eq!(posts.len(), 2);
     assert!(posts.iter().all(|entry| entry.body == posts[0].body
         && entry.idempotency.is_some()
         && entry.idempotency == posts[0].idempotency));
@@ -322,6 +323,7 @@ fn preparation_executor(
     )
     .with_preparation_acknowledgement(true);
     let work = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };
@@ -382,6 +384,7 @@ async fn acknowledgement_that_never_reached_transport_can_recover_after_restart(
         memory.config.post_status = 200;
         memory.config.replay_frames = Some(frames());
     }
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let (result, ()) = tokio::join!(restarted.execute(&work), async {
         let reply = command(&mut sends).await;
         assert_eq!(reply.source, ReplySource::Stream);
@@ -403,7 +406,7 @@ async fn acknowledgement_that_never_reached_transport_can_recover_after_restart(
         .into_iter()
         .filter(|request| request.method == "POST")
         .collect();
-    assert_eq!(posts.len(), 4);
+    assert_eq!(posts.len(), 3);
     assert!(posts[0].idempotency.is_some());
     assert!(posts
         .iter()
@@ -426,6 +429,7 @@ async fn acknowledgement_can_be_retried_when_the_delivery_queue_refuses_it() {
         Disposition::Retry(_)
     ));
 
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let (restarted, mut sends, work) = executor(&setup, &http);
     let restarted = restarted.with_preparation_acknowledgement(true);
     let (result, ()) = tokio::join!(restarted.execute(&work), async {

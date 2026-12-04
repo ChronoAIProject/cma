@@ -63,6 +63,7 @@ async fn route_requires_exact_verified_settings_grant_for_get_and_head() {
 }
 
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_on_or_off() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
@@ -70,6 +71,11 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
     let files = MountedSecrets::new();
     for trace_on in ["true", "false"] {
         let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+        let database = database::DatabaseFixture::replicas(std::path::Path::new(
+            command.as_std().get_program(),
+        ))
+        .await;
+        database.configure_gateway(&mut command);
         command
             .env("RUST_LOG", "off")
             .env("CMAEG_NYXID_TURN_TRACE_ENABLED", trace_on)
@@ -102,6 +108,12 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         .await
         .expect("one complete snapshot line");
         gateway.shutdown().await;
+        database
+            .admin
+            .database(&database.name)
+            .drop()
+            .await
+            .unwrap();
         let output = std::fs::read_to_string(&log_path).unwrap();
         assert_eq!(output.lines().filter_map(payload).count(), 1);
         assert!(body.len() > 2 * 1024);

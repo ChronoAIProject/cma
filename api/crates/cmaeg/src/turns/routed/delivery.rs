@@ -7,7 +7,7 @@ use super::{
     delivery_gate::{CancelSend, DeliveryGate, SEND_WINDOW},
     delivery_receipts::answer_response_id,
     delivery_state::{DeliveryCheckpoint, DeliveryStatus},
-    dispatcher::{admission_error, current_target},
+    dispatcher::current_target,
     tool_reply_gate::{CancelReply, ReplyGate},
     tool_reply_store::{Admission, ReplyStore},
     Authority, CustomCheckpoint, ExecutionError, Journal, Lease, Phase, RoutedToolReplies,
@@ -24,6 +24,17 @@ use crate::{
 use cmaeg_core::{channel::ReplyChoice, message::OutboundMessage, seal::ReplyAddress};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+#[path = "delivery_batch.rs"]
+mod batch;
+#[path = "delivery_frame.rs"]
+mod frame;
+#[path = "delivery_input.rs"]
+mod input;
+#[path = "delivery_no_effect.rs"]
+mod no_effect;
+#[path = "delivery_state_ops.rs"]
+mod state_ops;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "effect", content = "message")]
@@ -72,28 +83,15 @@ impl RoutedDelivery {
         )
     }
 
-    /// Intent is sealed and CAS-confirmed before enqueue; its actual outcome is
-    /// sealed before cursor advancement. An abandoned intent becomes Unknown.
-    /// Reusing a settled receipt never sends the same frame twice.
-    pub async fn deliver_frame(
+    async fn deliver_frozen(
         &self,
-        identity: &EventIdentity,
-        target_id: &str,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        body: &super::FrozenTurn,
         lease: &mut Lease,
         frame: &RecoveryEvent,
         effect: ReplayEffect,
     ) -> Result<FrameDelivery, ExecutionError> {
-        let plan = self
-            .plans
-            .load(identity)
-            .await
-            .map_err(admission_error)?
-            .ok_or(ExecutionError::Invalid)?;
-        let target = plan
-            .targets
-            .iter()
-            .find(|target| target.id == target_id)
-            .ok_or(ExecutionError::Invalid)?;
         if lease.state.id != target.id
             || lease.state.root != plan.admission_id
             || lease.state.owner != plan.identity.owner
@@ -101,65 +99,15 @@ impl RoutedDelivery {
         {
             return Err(ExecutionError::Invalid);
         }
-        self.journal.require_reply_open(&plan, target).await?;
+        self.journal.require_reply_open(plan, target).await?;
         self.journal.guard(lease).await?;
-        let current = current_target(self.authority.as_ref(), &plan, target).await?;
-        let body = self.journal.body(lease).await?;
-        let Phase::Accepted {
-            response_id,
-            durable_cursor,
-        } = &lease.state.phase
-        else {
+        let current = current_target(self.authority.as_ref(), plan, target).await?;
+        let (checkpoint, custom_effect) =
+            self.frame_checkpoint(plan, target, body, lease, frame, &effect)?;
+        let Phase::Accepted { durable_cursor, .. } = &lease.state.phase else {
             return Err(ExecutionError::Invalid);
         };
-        if response_id != &frame.response_id
-            || frame.raw["sequence_number"].as_u64() != Some(frame.sequence_number)
-            || frame
-                .raw
-                .get("response_id")
-                .is_some_and(|id| id.as_str() != Some(response_id.as_str()))
-        {
-            return Err(ExecutionError::Invalid);
-        }
-        // The SSE decoder bounds raw frames. Persist only their digest, using
-        // the same encoding as ReplayProjection, so every accepted frame can
-        // be acknowledged even when its snapshot exceeds the effect budget.
-        let trace_contract = frame.trace_contract
-            || lease.state.delivery.as_ref().is_some_and(|previous| {
-                previous.cursor == frame.sequence_number && previous.trace_contract
-            });
-        let frame_hash = super::replay_frame::hash(frame, trace_contract)?;
-        if !super::replay_frame::shape_matches(frame) {
-            return Err(ExecutionError::Invalid);
-        }
-        let effect_hash = super::replay_frame::bounded_effect_hash(&effect)?;
         let answer_response_id = answer_response_id(frame, &effect);
-        let custom_effect = effect_for(&body, frame, &effect)?;
-        if custom_effect.is_some() && !self.coordinator.supports_custom_stream() {
-            return Err(ExecutionError::Unsupported);
-        }
-        let checkpoint = DeliveryCheckpoint {
-            trace_contract,
-            response_id: response_id.clone(),
-            cursor: frame.sequence_number,
-            frame_hash,
-            effect_hash,
-            status: DeliveryStatus::Intent,
-            execution_attribution: None,
-            custom: custom_effect.as_ref().map(|effect| {
-                CustomCheckpoint::new(
-                    &super::model::delivery_event(&plan, target),
-                    &body.delivery.policy.sinks,
-                    effect.webhook(),
-                )
-            }),
-            terminal: matches!(
-                frame.event,
-                ResponsesEvent::Completed { .. }
-                    | ResponsesEvent::Failed { .. }
-                    | ResponsesEvent::Incomplete { .. }
-            ),
-        };
         let frame_operation = FrameOperation::new(
             target,
             frame,
@@ -184,7 +132,7 @@ impl RoutedDelivery {
                     && custom_effect.is_none()
                 {
                     status = self
-                        .reconcile_automatic_receipt(&plan, target, lease, &frame_operation)
+                        .reconcile_automatic_receipt(plan, target, lease, &frame_operation)
                         .await?;
                 }
                 match &status {
@@ -203,14 +151,14 @@ impl RoutedDelivery {
                             ),
                             None => None,
                         };
-                        if checkpoint.terminal && !self.close(&plan, target, lease).await? {
+                        if checkpoint.terminal && !self.close(plan, target, lease).await? {
                             return Ok(FrameDelivery::Unknown);
                         }
                         self.journal
-                            .acknowledge_frame(&plan, target, lease, frame, &body)
+                            .acknowledge_frame(plan, target, lease, frame, body)
                             .await?;
                         if let (Some(id), Some(receipt)) = (answer_response_id, &receipt) {
-                            self.observe_replayed_answer(&plan, target, &body, id, receipt)
+                            self.observe_replayed_answer(plan, target, body, id, receipt)
                                 .await;
                         }
                         return Ok(FrameDelivery::Settled {
@@ -221,7 +169,7 @@ impl RoutedDelivery {
                     DeliveryStatus::Intent => {
                         if let Some(effect) = &custom_effect {
                             body.validate_settlement(
-                                &plan,
+                                plan,
                                 target,
                                 &self.journal.keys,
                                 (self.journal.clock)(),
@@ -230,10 +178,10 @@ impl RoutedDelivery {
                                 .deliver_custom(
                                     lease,
                                     CustomFrame {
-                                        plan: &plan,
+                                        plan,
                                         target,
                                         frame,
-                                        body: &body,
+                                        body,
                                         effect,
                                     },
                                     true,
@@ -262,50 +210,8 @@ impl RoutedDelivery {
             return Err(ExecutionError::Invalid);
         }
         let event =
-            body.settlement_event(&plan, target, &self.journal.keys, (self.journal.clock)())?;
-        // Only a new, validated frame can establish an exact observation time.
-        let produced = matches!(frame.event, ResponsesEvent::OutputTextDone { .. })
-            || (matches!(frame.event, ResponsesEvent::Completed { .. })
-                && matches!(
-                    &effect,
-                    ReplayEffect::Reply(_)
-                        | ReplayEffect::Custom(
-                            crate::delivery::local_stream::CustomStreamEffect::Completed {
-                                final_text: Some(_)
-                            }
-                        )
-                ));
-        if produced {
-            self.journal
-                .observe(
-                    &plan.identity,
-                    crate::activity::Change::state(
-                        target.launch.consumer.as_str(),
-                        crate::activity::ConsumerState::Produced,
-                        Some(frame.response_id.clone()),
-                    ),
-                )
-                .await;
-        }
-        let terminal_state = match frame.event {
-            ResponsesEvent::Completed { .. } => Some(crate::activity::ConsumerState::Completed),
-            ResponsesEvent::Failed { .. } | ResponsesEvent::Incomplete { .. } => {
-                Some(crate::activity::ConsumerState::Failed)
-            }
-            _ => None,
-        };
-        if let Some(state) = terminal_state {
-            self.journal
-                .observe(
-                    &plan.identity,
-                    crate::activity::Change::state(
-                        target.launch.consumer.as_str(),
-                        state,
-                        Some(frame.response_id.clone()),
-                    ),
-                )
-                .await;
-        }
+            body.settlement_event(plan, target, &self.journal.keys, (self.journal.clock)())?;
+        self.observe_new_frame(plan, target, frame, &effect).await;
         if let Some(effect) = &custom_effect {
             let mut next = lease.state.clone();
             next.delivery = Some(checkpoint);
@@ -314,10 +220,10 @@ impl RoutedDelivery {
                 .deliver_custom(
                     lease,
                     CustomFrame {
-                        plan: &plan,
+                        plan,
                         target,
                         frame,
-                        body: &body,
+                        body,
                         effect,
                     },
                     false,
@@ -342,7 +248,7 @@ impl RoutedDelivery {
         let mut suppressed = false;
         let mut replayed = None;
         if matches!(effect, ReplayEffect::Reply(_)) {
-            match frame_operation.admit(&store, &plan, target).await? {
+            match frame_operation.admit(&store, plan, target).await? {
                 Admission::Claimed(claim) => automatic = Some(claim),
                 Admission::Replay(receipt) => replayed = Some(receipt),
                 Admission::Suppressed => suppressed = true,
@@ -452,46 +358,16 @@ impl RoutedDelivery {
             .delivery
             .as_ref()
             .is_some_and(|value| value.terminal)
-            && !self.close(&plan, target, lease).await?
+            && !self.close(plan, target, lease).await?
         {
             return Ok(FrameDelivery::Unknown);
         }
         self.journal
-            .acknowledge_frame(&plan, target, lease, frame, &body)
+            .acknowledge_frame(plan, target, lease, frame, body)
             .await?;
         Ok(FrameDelivery::Settled {
             cursor: frame.sequence_number,
             receipt,
         })
-    }
-
-    pub(super) async fn close(
-        &self,
-        plan: &AdmittedPlan,
-        target: &StoredTarget,
-        lease: &Lease,
-    ) -> Result<bool, ExecutionError> {
-        match ReplyStore(self.journal.clone(), lease.partition.clone())
-            .close(plan, target)
-            .await?
-        {
-            ToolReplyStatus::Pending => Err(ExecutionError::Busy),
-            ToolReplyStatus::Unknown => Ok(false),
-            ToolReplyStatus::None | ToolReplyStatus::Confirmed => Ok(true),
-        }
-    }
-
-    pub(super) async fn record(
-        &self,
-        lease: &mut Lease,
-        status: DeliveryStatus,
-    ) -> Result<(), ExecutionError> {
-        self.journal.guard(lease).await?;
-        let mut next = lease.state.clone();
-        next.delivery
-            .as_mut()
-            .ok_or(ExecutionError::Corrupt)?
-            .status = status;
-        self.journal.commit(lease, next).await
     }
 }

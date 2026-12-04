@@ -210,7 +210,7 @@ async fn patch(
     enabled: bool,
 ) -> Revision {
     let mut set = json!({
-        (RuntimeSwitchKey::GatewayContextRetry.spec().name): enabled,
+        (RuntimeSwitchKey::GatewayContextDiagnostics.spec().name): enabled,
         (RuntimeSwitchKey::SilentSignIn.spec().name): enabled,
     });
     if enabled {
@@ -349,7 +349,7 @@ async fn patch_propagates_across_two_managers_and_gateways_and_preserves_authori
         assert_eq!(
             gateway
                 .current()
-                .enabled(RuntimeSwitchKey::GatewayContextRetry),
+                .enabled(RuntimeSwitchKey::GatewayContextDiagnostics),
             Some(true)
         );
         assert!(gateway.outbound_admission().is_ok());
@@ -395,7 +395,7 @@ async fn patch_propagates_across_two_managers_and_gateways_and_preserves_authori
     assert_eq!(
         second
             .current()
-            .enabled(RuntimeSwitchKey::GatewayContextRetry),
+            .enabled(RuntimeSwitchKey::GatewayContextDiagnostics),
         Some(true)
     );
     let refusal = second.outbound_admission().unwrap_err();
@@ -416,7 +416,7 @@ async fn patch_propagates_across_two_managers_and_gateways_and_preserves_authori
     assert_eq!(
         second
             .current()
-            .enabled(RuntimeSwitchKey::GatewayContextRetry),
+            .enabled(RuntimeSwitchKey::GatewayContextDiagnostics),
         Some(false)
     );
     first.stop().await;

@@ -190,3 +190,29 @@ async fn cancellation_clears_http2_observations_and_preserves_other_streams() {
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
     assert!(pending.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_fully_received_http1_acceptance_reuses_its_connection_without_a_terminal_marker() {
+    for tls in [false, true] {
+        let server = Server::start(false, tls, Duration::ZERO).await;
+        let transport = server.client(false);
+        for index in 0..3 {
+            let mut response = transport
+                .send(
+                    transport.origin.join("responses").unwrap(),
+                    "runtime-provider",
+                    &index.to_string(),
+                    b"{}".to_vec(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(!response.response.chunk().await.unwrap().unwrap().is_empty());
+            assert!(!response.complete.is_complete());
+            drop(response);
+            assert_eq!(transport.idle.lock().unwrap().len(), 1);
+        }
+        assert_eq!(server.connections.load(Ordering::SeqCst), 1);
+        assert_eq!(server.requests.lock().unwrap().len(), 3);
+    }
+}

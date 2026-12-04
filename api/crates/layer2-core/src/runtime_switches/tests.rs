@@ -179,3 +179,13 @@ async fn authority_read_failure_preserves_values_and_marks_the_installed_generat
         );
     }
 }
+
+#[test]
+fn retired_switch_cannot_be_set_or_reset_by_new_commands() {
+    let mut set = command();
+    set.set.insert(RuntimeSwitchKey::RetiredContextRetry, true);
+    assert_eq!(set.validate(), Err(SwitchFailure::InvalidChange));
+    let mut reset = command();
+    reset.reset_keys.push(RuntimeSwitchKey::RetiredContextRetry);
+    assert_eq!(reset.validate(), Err(SwitchFailure::InvalidChange));
+}

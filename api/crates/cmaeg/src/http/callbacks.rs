@@ -75,6 +75,15 @@ pub async fn callback(
     Path(channel_id): Path<String>,
     request: Request,
 ) -> Response {
+    callback_with::<super::admission::Durable>(State(state), Path(channel_id), request).await
+}
+
+#[doc(hidden)]
+pub async fn callback_with<A: super::admission::Admission>(
+    State(state): State<IngressState>,
+    Path(channel_id): Path<String>,
+    request: Request,
+) -> Response {
     let timing = request
         .extensions()
         .get::<IngressTiming>()
@@ -93,8 +102,8 @@ pub async fn callback(
     };
     // The request is consumed by admission so its body is released before
     // the acceptance wait; the launcher decides how long the permit is held.
-    match admit_callback(&state, &channel_id, request, &timing, &permit).await {
-        Ok(admitted) => super::chat_dispatch::dispatch(state, admitted, timing, permit).await,
+    match admit_callback::<A>(&state, &channel_id, request, &timing, &permit).await {
+        Ok(admitted) => super::chat_dispatch::dispatch::<A>(state, admitted, timing, permit).await,
         Err(response) => response,
     }
 }
@@ -104,13 +113,13 @@ pub async fn callback(
 /// Headers, the verified envelope and parsed copies are dropped when this
 /// returns. Selected durable ingress retains bounded authenticated wire bytes
 /// through commit; legacy ingress releases its body before acceptance waits.
-async fn admit_callback(
+async fn admit_callback<A: super::admission::Admission>(
     state: &IngressState,
     channel_id: &str,
     request: Request,
     timing: &IngressTiming,
     permit: &OwnedSemaphorePermit,
-) -> Result<AdmittedChat, Response> {
+) -> Result<AdmittedChat<A::Captured>, Response> {
     let (parts, body) = request.into_parts();
     let media = verify::single(&parts.headers, "content-type", false);
     if !media.ok().flatten().is_some_and(|media| {
@@ -400,7 +409,7 @@ async fn admit_callback(
     };
     verify_span.record("event_id", request.activity.event_id.as_str());
     drop(verify_time);
-    let routed_source = state.capture_routed(&request, &body, true);
+    let routed_source = A::capture(state, &request, &body, true);
     Ok(AdmittedChat {
         routed_source,
         request,

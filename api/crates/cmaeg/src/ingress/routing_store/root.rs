@@ -1,14 +1,14 @@
 //! Root insertion composes source authority and optional replica discovery.
 use super::{types::Manifest, PlanStore};
 use crate::records::{AdmissionRootWrite, AuthorityGuard, RecordError};
-use cmaeg_core::seal::seal_interaction;
+use cmaeg_core::ids::RecordId;
 
 type SourceGuard = Option<(String, u64, Vec<AuthorityGuard>)>;
 impl PlanStore {
     pub(super) async fn create_root(
         &self,
         manifest: &Manifest,
-        bytes: &[u8],
+        blob: &[u8],
         guard: SourceGuard,
         profile: Option<&crate::channels::profile_assignment::Admission>,
     ) -> Result<(), RecordError> {
@@ -27,8 +27,6 @@ impl PlanStore {
                 }
                 None => &[],
             };
-            let blob = seal_interaction(&self.keys, &manifest.id, bytes)
-                .map_err(|_| RecordError::Rejected("routed root encryption failed".into()))?;
             let projection = self
                 .admission_queue
                 .as_ref()
@@ -42,7 +40,7 @@ impl PlanStore {
                 .put_profile_admission(
                     &manifest.id,
                     &manifest.identity.owner,
-                    &blob,
+                    blob,
                     manifest.retained_until,
                     profile,
                     source_guards,
@@ -56,14 +54,12 @@ impl PlanStore {
             .as_ref()
             .and_then(|queue| queue.index_deployment())
         {
-            let blob = seal_interaction(&self.keys, &manifest.id, bytes)
-                .map_err(|_| RecordError::Rejected("routed root encryption failed".into()))?;
             let version = self
                 .records
                 .put_admission_root(AdmissionRootWrite {
                     id: &manifest.id,
                     owner: &manifest.identity.owner,
-                    blob: &blob,
+                    blob,
                     expires_at: manifest.retained_until,
                     deployment,
                     github_guard: guard
@@ -77,12 +73,37 @@ impl PlanStore {
                 Err(RecordError::Malformed("invalid root create version".into()))
             };
         }
-        match guard {
+        let version = match guard {
             Some((id, version, guards)) => {
-                self.create_guarded(&manifest.id, manifest, bytes, &id, version, &guards)
-                    .await
+                self.records
+                    .put_interaction_guarded(
+                        &manifest.id,
+                        &manifest.identity.owner,
+                        blob,
+                        manifest.retained_until,
+                        &id,
+                        version,
+                        &guards,
+                    )
+                    .await?
             }
-            None => self.create(&manifest.id, manifest, bytes).await,
+            None => {
+                self.records
+                    .put_expiring(
+                        &RecordId::new(&manifest.id)
+                            .map_err(|_| RecordError::Rejected("invalid routed ID".into()))?,
+                        &manifest.identity.owner,
+                        blob,
+                        None,
+                        Some(manifest.retained_until),
+                    )
+                    .await?
+            }
+        };
+        if version == 1 {
+            Ok(())
+        } else {
+            Err(RecordError::Malformed("invalid root create version".into()))
         }
     }
 }

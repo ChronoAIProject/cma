@@ -1,13 +1,13 @@
 //! Full event context travels atomically with a turn and is read from its provider.
-use super::{context_retry, ContextFailure, ProviderClient, ProviderError};
-use cma_runtime_policy::RuntimeSwitchKey::{GatewayContextDiagnostics, GatewayContextRetry};
+use super::{context_failure, ContextFailure, ProviderClient, ProviderError};
+use cma_runtime_policy::RuntimeSwitchKey::GatewayContextDiagnostics;
 use cmaeg_core::{
     activity::Activity,
     channel::Secret,
     ids::{BindingId, ChannelId, ConversationId, EventId, ProviderSlug},
     seal::EventRef,
 };
-use context_retry::diagnostics::{self, Attempt};
+use context_failure::diagnostics::{self, Attempt};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -68,72 +68,11 @@ impl ProviderClient {
         event: &EventId,
         agent_key: &Secret,
     ) -> Result<Option<EventContextSnapshot>, ProviderError> {
-        let (diagnostics, _) = self.context_policy(false);
-        self.find_event_context_with_policy(
-            provider,
-            binding,
-            conversation,
-            event,
-            agent_key,
-            (diagnostics, false),
-        )
-        .await
-        .map_err(|failure| failure.error)
-    }
-
-    pub(crate) async fn find_event_context_for_replay(
-        &self,
-        provider: &ProviderSlug,
-        binding: &BindingId,
-        conversation: &ConversationId,
-        event: &EventId,
-        agent_key: &Secret,
-        static_retry: bool,
-    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
-        let policy = self.context_policy(static_retry);
-        self.find_event_context_with_policy(
-            provider,
-            binding,
-            conversation,
-            event,
-            agent_key,
-            policy,
-        )
-        .await
-    }
-
-    fn context_policy(&self, static_retry: bool) -> (bool, bool) {
-        let Some(policy) = self.runtime_policy_for_operation() else {
-            return (self.context_diagnostics_enabled, static_retry);
-        };
-        (
-            policy.enabled(GatewayContextDiagnostics) == Some(true),
-            policy.enabled(GatewayContextRetry) == Some(true),
-        )
-    }
-
-    async fn find_event_context_with_policy(
-        &self,
-        provider: &ProviderSlug,
-        binding: &BindingId,
-        conversation: &ConversationId,
-        event: &EventId,
-        agent_key: &Secret,
-        (diagnostics, retry): (bool, bool),
-    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
-        if retry {
-            return context_retry::retry(diagnostics, |attempt| {
-                self.find_event_context_once(
-                    provider,
-                    binding,
-                    conversation,
-                    event,
-                    agent_key,
-                    attempt,
-                )
-            })
-            .await;
-        }
+        let diagnostics = self
+            .runtime_policy_for_operation()
+            .map_or(self.context_diagnostics_enabled, |policy| {
+                policy.enabled(GatewayContextDiagnostics) == Some(true)
+            });
         self.find_event_context_once(
             provider,
             binding,
@@ -143,23 +82,7 @@ impl ProviderClient {
             Attempt::new(diagnostics::lookup(diagnostics).as_deref(), 1),
         )
         .await
-        .map_err(|mut failure| {
-            failure.retry_after = None;
-            failure
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn find_event_context_with_retry(
-        &self,
-        provider: &ProviderSlug,
-        binding: &BindingId,
-        conversation: &ConversationId,
-        event: &EventId,
-        agent_key: &Secret,
-    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
-        self.find_event_context_for_replay(provider, binding, conversation, event, agent_key, true)
-            .await
+        .map_err(|failure| failure.error)
     }
 
     async fn find_event_context_once(
@@ -216,10 +139,7 @@ impl ProviderClient {
                 .into());
             }
             if !response.status().is_success() {
-                return Err(ContextFailure::response(
-                    response.status().as_u16(),
-                    response.headers().get(reqwest::header::RETRY_AFTER),
-                ));
+                return Err(ContextFailure::response(response.status().as_u16()));
             }
             if response.content_length().is_some_and(|len| len > 1_048_576) {
                 return Err(ProviderError::ResponseMalformed(

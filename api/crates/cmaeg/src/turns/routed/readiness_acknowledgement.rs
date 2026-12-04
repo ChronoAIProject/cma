@@ -1,14 +1,14 @@
-//! One progress acknowledgement for a chat event held at conversation readiness.
+//! One durable progress acknowledgement across preparation and accepted execution.
 use super::super::{
     delivery_gate::{CancelSend, DeliveryGate},
     model::delivery_event,
-    storage, Lease,
+    storage, Lease, Phase,
 };
 use super::{Dispatcher, ExecutionError};
 use crate::{
     channels::resolver::ResolvedChannel,
     delivery::{durable::DeliveryCoordinator, intents::ReplySource},
-    ingress::routing_store::{AdmittedPlan, StoredTarget},
+    ingress::routing_store::{AdmittedPlan, EventIdentity, StoredTarget},
 };
 use cmaeg_core::{
     activity::ActivityKind, channel::Sink, message::OutboundMessage, seal::ReplyAddress,
@@ -16,12 +16,16 @@ use cmaeg_core::{
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+#[path = "terminal_notice.rs"]
+mod terminal_notice;
+
 const KIND: &str = "routed_readiness_acknowledgement_v1";
 const BUDGET: Duration = Duration::from_secs(2);
 
 pub(super) struct Acknowledgement {
     delivery: DeliveryCoordinator,
     text: String,
+    failure_text: String,
     during_preparation: bool,
 }
 
@@ -41,9 +45,75 @@ impl Dispatcher {
         self.acknowledgement = Some(Acknowledgement {
             delivery,
             text: text.to_owned(),
+            failure_text: crate::DeliveryConfig::default().failure_text,
             during_preparation,
         });
         self
+    }
+
+    pub(in crate::turns::routed) fn with_failure_text(mut self, text: &str) -> Self {
+        if let Some(notice) = &mut self.acknowledgement {
+            notice.failure_text = text.to_owned();
+        }
+        self
+    }
+
+    pub(in crate::turns::routed) async fn acknowledge_progress(
+        &self,
+        identity: &EventIdentity,
+        target_id: &str,
+        lease: &Lease,
+    ) -> Result<(), ExecutionError> {
+        if !matches!(lease.state.phase, Phase::Accepted { .. })
+            || lease.state.delivery.as_ref().is_some_and(|checkpoint| {
+                matches!(&checkpoint.status, super::super::DeliveryStatus::Settled {
+                    receipt: Some(receipt)
+                } if matches!(receipt.delivery, crate::delivery::intents::DeliveryOutcome::Confirmed { .. }))
+            })
+        {
+            return Ok(());
+        }
+        let plan = self
+            .plans
+            .load(identity)
+            .await
+            .map_err(super::admission_error)?
+            .ok_or(ExecutionError::Invalid)?;
+        let target = plan
+            .targets
+            .iter()
+            .find(|target| target.id == target_id)
+            .ok_or(ExecutionError::Invalid)?;
+        let store = super::super::tool_reply_store::ReplyStore(
+            self.journal.clone(),
+            lease.partition.clone(),
+        );
+        let replies = store.load(&plan, target).await?;
+        if replies.confirmed_tool
+            || [&replies.tool, &replies.automatic]
+                .into_iter()
+                .flatten()
+                .any(|attempt| {
+                    attempt
+                        .receipt
+                        .as_ref()
+                        .is_none_or(|receipt| receipt.requires_reconciliation())
+                })
+            || replies.automatic.as_ref().is_some_and(|attempt| {
+                attempt.receipt.as_ref().is_some_and(|receipt| {
+                    matches!(
+                        receipt.delivery,
+                        crate::delivery::intents::DeliveryOutcome::Confirmed { .. }
+                    )
+                })
+            })
+        {
+            return Ok(());
+        }
+        let current = self.current(&plan, target).await?;
+        self.acknowledge_readiness_wait(&plan, target, lease, current)
+            .await;
+        Ok(())
     }
 
     pub(super) fn preparation_acknowledgement_at(

@@ -26,6 +26,9 @@ pub(super) struct CustomFrame<'a> {
     pub body: &'a FrozenTurn,
     pub effect: &'a CustomStreamEffect,
 }
+pub(super) fn sends_webhook(plan: &AdmittedPlan, effect: &CustomStreamEffect) -> bool {
+    effect.webhook() && (!plan.is_compatibility() || effect.terminal())
+}
 pub(super) fn is_custom_origin(body: &FrozenTurn) -> bool {
     body.event_context.activity.source == SourceKind::Custom
         && body.delivery.destination == ReplyChoice::Origin
@@ -106,7 +109,7 @@ impl RoutedDelivery {
         if !evidence.valid_for(&CustomCheckpoint::new(
             &event,
             &body.delivery.policy.sinks,
-            effect.webhook(),
+            sends_webhook(plan, effect),
         )) {
             return Err(ExecutionError::Corrupt);
         }
@@ -283,6 +286,7 @@ impl RoutedDelivery {
                 reason: "delivery_deadline".into(),
             });
             drop(cancel);
+            crate::telemetry::routed_turn::delivery_outcome(&outcome);
             let uncertain = matches!(outcome, DeliveryOutcome::Unknown { .. });
             self.journal
                 .observe(

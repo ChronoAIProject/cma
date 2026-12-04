@@ -45,6 +45,8 @@ impl RecoverySource for PlanStore {
 pub struct WorkItem {
     pub identity: EventIdentity,
     pub target_id: String,
+    /// Immutable admission confirmed before a local notification; recovery reloads it.
+    pub(crate) admitted: Option<Arc<AdmittedPlan>>,
 }
 impl WorkSelection for WorkItem {
     fn key(&self) -> (String, String) {
@@ -84,11 +86,13 @@ impl ScheduleHandle {
     /// the durable scan will find the original manifest after restart or pressure.
     /// False means this local wake-up did not enqueue every target.
     pub fn notify(&self, plan: &AdmittedPlan) -> bool {
+        let admitted = Arc::new(plan.clone());
         let mut complete = true;
         for target in &plan.targets {
             if self
                 .sender
                 .try_send(WorkItem {
+                    admitted: Some(admitted.clone()),
                     identity: plan.identity.clone(),
                     target_id: target.id.clone(),
                 })
@@ -233,6 +237,7 @@ async fn scan(
                 for plan in page.plans {
                     for target in plan.targets {
                         let work = WorkItem {
+                            admitted: None,
                             identity: plan.identity.clone(),
                             target_id: target.id,
                         };

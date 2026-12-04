@@ -348,9 +348,10 @@ async fn concurrent_startups_converge_on_one_usable_integration_store() {
             fixture
                 .files
                 .command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
-        fixture.database.configure(&mut command);
+        fixture.database.configure_gateway(&mut command);
         command
             .env("CMAEG_MONGODB_AUTHORITY_MODE", "shared-schema")
+            .env("CMAEG_PUBLIC_URL", &fixture.public_origin)
             .env("CMAEG_PUBLIC_API_URL", &fixture.base)
             .env("CMAEG_CMA_BASE_URL", fixture.provider.base_url());
         let log = fixture.files.dir.join(format!("parallel-{number}.log"));

@@ -154,3 +154,59 @@ async fn monitoring_is_limited_to_one_original_live_ordinary_waiter() {
         .unwrap();
     assert!(!monitor.custom.waiters.monitor(&media_id));
 }
+
+#[tokio::test]
+async fn durable_timeout_closes_original_waiter_without_changing_accepted_custody() {
+    let (setup, monitor, waiter) = setup().await;
+    let mut lease = accepted(&setup).await;
+    let mut timed_out = lease.state.clone();
+    timed_out.timed_out = true;
+    setup.journal().commit(&mut lease, timed_out).await.unwrap();
+    let phase = lease.state.phase.clone();
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    monitor.start(&setup.plan);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(Sse::new(waiter.stream()).into_response().into_body(), 4096),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(text.matches("event: cmaeg.failed").count(), 1);
+    assert!(text.contains("turn_timeout"));
+    assert!(!text.contains("event: cmaeg.completed"));
+    assert!(monitor.custom.waiters.is_empty());
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+    let state = setup
+        .journal()
+        .read::<TargetState>(&setup.target().id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(state.phase, phase);
+}
+
+#[tokio::test]
+async fn timeout_of_unknown_custody_does_not_publish_a_failure_to_the_waiter() {
+    let (setup, monitor, waiter) = setup().await;
+    *setup.port.next.lock().unwrap() = Some(crate::turns::routed::StartResult::Unknown);
+    setup.dispatch().await.unwrap();
+    let mut lease = setup
+        .journal()
+        .claim(&setup.plan, setup.target(), "timeout-observer")
+        .await
+        .unwrap();
+    let mut timed_out = lease.state.clone();
+    timed_out.timed_out = true;
+    setup.journal().commit(&mut lease, timed_out).await.unwrap();
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(lease.state.phase, Phase::Unknown);
+    assert_eq!(monitor.custom.waiters.len(), 1);
+    drop(waiter);
+}

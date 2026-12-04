@@ -13,6 +13,59 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Facts(Mutex<Vec<Change>>);
+
+struct DeniedLocal;
+impl SendGate for DeniedLocal {
+    fn enter_route<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<crate::delivery::gate::RouteTicket, crate::delivery::gate::GateRefusal>>
+    {
+        Box::pin(async {
+            Err(crate::delivery::gate::GateRefusal {
+                reason: "authority_revoked",
+                retry_after: None,
+            })
+        })
+    }
+    fn commit(&self) -> bool {
+        panic!("revoked local reply must not commit")
+    }
+    fn attempt(
+        &self,
+    ) -> BoxFuture<
+        '_,
+        Result<crate::delivery::gate::AttemptPermit, crate::delivery::gate::GateRefusal>,
+    > {
+        panic!("revoked local reply must not reach a webhook")
+    }
+    fn progress(&self) {
+        panic!("revoked local reply made no progress")
+    }
+}
+
+#[tokio::test]
+async fn revoked_local_authority_emits_no_tool_frame_or_webhook() {
+    use futures_util::StreamExt;
+    let channel = channel(|_| {});
+    let waiters = Arc::new(SyncRegistry::default());
+    let (id, waiter) = waiters.register().unwrap();
+    let delivery = CustomDelivery::new("https://gateway.example".into(), waiters.clone());
+    let event = event(&channel, ReplyAddress::Sync { waiter: id.clone() });
+    let receipt = delivery
+        .reply(&DeniedLocal, &channel, &event, &message())
+        .await;
+    assert_eq!(
+        receipt.delivery,
+        DeliveryOutcome::Rejected {
+            reason: "authority_revoked".into()
+        }
+    );
+    assert!(waiters.emit(&id, "cmaeg.completed", &json!({"sentinel":true}), true));
+    assert_eq!(waiter.stream().count().await, 1);
+    assert!(waiters.is_empty());
+}
+
 impl ActivityObserver for Facts {
     fn checkpoint<'a>(
         &'a self,

@@ -90,6 +90,11 @@ impl ReplyGate {
                 .map_err(|_| refused())?;
         }
         if let Mode::Tool(context) = &self.mode {
+            self.store
+                .0
+                .require_turn_running(&context.plan, &context.target)
+                .await
+                .map_err(|_| refused())?;
             let current =
                 current_target(context.authority.as_ref(), &context.plan, &context.target)
                     .await
@@ -97,6 +102,16 @@ impl ReplyGate {
             if current.version != context.channel_version
                 || context.caller.consumer(&current).ok().as_ref()
                     != Some(&context.target.launch.consumer)
+                || (context.plan.is_compatibility()
+                    && matches!(
+                        context.target.launch.event.reply,
+                        cmaeg_core::seal::ReplyAddress::Sync { .. }
+                    )
+                    && !current
+                        .definition
+                        .reply
+                        .sinks
+                        .contains(&cmaeg_core::channel::Sink::Sync {}))
             {
                 return Err(refused());
             }
@@ -145,6 +160,30 @@ impl SendGate for ReplyGate {
         if let Mode::Automatic(inner) = &self.mode {
             inner.progress();
         }
+    }
+
+    fn authorize_webhook<'a>(
+        &'a self,
+        url: &'a str,
+        secret: &'a cmaeg_core::channel::Secret,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.check().await.is_err() {
+                return false;
+            }
+            match &self.mode {
+                Mode::Automatic(inner) => inner.authorize_webhook(url, secret).await,
+                Mode::Tool(context) => {
+                    current_target(context.authority.as_ref(), &context.plan, &context.target)
+                        .await
+                        .is_ok_and(|current| {
+                            crate::delivery::local_stream::webhook_secret_authorized(
+                                &current, url, secret,
+                            )
+                        })
+                }
+            }
+        })
     }
 }
 fn refused() -> GateRefusal {

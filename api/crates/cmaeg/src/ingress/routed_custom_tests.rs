@@ -68,7 +68,12 @@ async fn fresh_routed_sync_requires_relay_before_either_admission_path_writes() 
 async fn self_service_custom_selects_without_operator_record_allowlist_and_replays_once() {
     let request = custom_request(true);
     let mut setup = Setup::new(&request, false).await;
-    assert!(setup.state.routed.as_ref().unwrap().records.is_empty());
+    assert!(setup
+        .state
+        .routed
+        .as_ref()
+        .unwrap()
+        .selected_request(&request));
     let first = admitted(setup.launch(request, b"immutable Custom body", true).await);
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     drop(setup._scheduler.take());
@@ -91,7 +96,7 @@ async fn self_service_custom_selects_without_operator_record_allowlist_and_repla
 }
 
 #[tokio::test]
-async fn marker_does_not_upgrade_other_sources_or_unmarked_routing_records() {
+async fn unmarked_routing_and_other_sources_require_durable_admission_too() {
     let mut telegram = request();
     Arc::get_mut(&mut telegram.channel)
         .unwrap()
@@ -107,15 +112,15 @@ async fn marker_does_not_upgrade_other_sources_or_unmarked_routing_records() {
         assert!(setup
             .state
             .capture_routed(&request, b"legacy body", true)
-            .is_none());
+            .is_some());
         assert!(matches!(
             setup.launch(request, b"legacy body", true).await,
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Refused(Problem { status: 503, .. })
         ));
-        assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 1);
+        assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
         assert_eq!(
             setup.server.memory.unavailable_reads.load(Ordering::SeqCst),
-            1
+            0
         );
         assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), 0);
     }

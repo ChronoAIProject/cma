@@ -157,6 +157,7 @@ impl RoutedToolReplies {
             || execution.owner != identity.owner
             || execution.request_hash != plan.request_hash
             || execution.body.is_none()
+            || execution.timed_out
             || !matches!(
                 execution.phase,
                 Phase::Starting | Phase::Accepted { .. } | Phase::Completed { .. } | Phase::Unknown
@@ -234,7 +235,10 @@ impl RoutedToolReplies {
             Admission::Closed => return Err(ExecutionError::Invalid),
         };
         let sync = matches!(event.reply, ReplyAddress::Sync { .. });
+        let legacy_sync =
+            sync && plan.is_compatibility() && self.coordinator.supports_custom_stream();
         let network_only = sync
+            && !legacy_sync
             && self.coordinator.supports_custom_stream()
             && current
                 .definition
@@ -242,11 +246,11 @@ impl RoutedToolReplies {
                 .sinks
                 .iter()
                 .any(|sink| matches!(sink, cmaeg_core::channel::Sink::ResultWebhook { .. }));
-        let result = if sync && !network_only {
+        let result = if sync && !network_only && !legacy_sync {
             receipt_for(DeliveryOutcome::Unsupported)
         } else {
-            // A routed tool receipt proves webhook delivery only. The local
-            // tool leg is refused in this slice; never enqueue then return Unsupported.
+            // Ordinary routing proves webhook delivery only. Compatibility
+            // preserves the original local tool frame and its webhook sinks.
             let mut addressed = event.clone();
             if network_only {
                 addressed.reply = ReplyAddress::None;

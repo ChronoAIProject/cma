@@ -1,20 +1,18 @@
 use super::{credential, replicas::replay_provider, Fixture, Process};
 use crate::{fake_nyxid_reply::FakeReply, runner_process::database::DatabaseFixture};
 use cmaeg_core::channel::Secret;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{path::Path, sync::Arc, time::Duration};
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn executable_gates_custom_sync_for_durable_and_profile_guarded_channels() {
-    for replicas in [false, true] {
-        for durable in [false, true] {
-            run(replicas, durable).await;
-        }
+    for durable in [false, true] {
+        run(durable).await;
     }
 }
 
-async fn run(replicas: bool, durable: bool) {
+async fn run(durable: bool) {
     let provider = replay_provider::HttpServer::start().await;
     {
         let mut memory = provider.memory.lock().unwrap();
@@ -61,28 +59,20 @@ async fn run(replicas: bool, durable: bool) {
     )
     .await;
     let binary = Path::new(env!("CARGO_BIN_EXE_cmaeg"));
-    let database = Arc::new(if replicas {
-        DatabaseFixture::replicas(binary).await
-    } else {
-        DatabaseFixture::new(binary).await
-    });
+    let database = Arc::new(DatabaseFixture::replicas(binary).await);
     let mut process = Process::with_providers(
         &mut fixture,
         providers,
-        20_000,
         &relay.base,
         &[
             ("CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED", "true"),
             ("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true"),
-            (
-                "CMAEG_REPLICAS_ENABLED",
-                if replicas { "true" } else { "false" },
-            ),
+            ("CMAEG_REPLICAS_ENABLED", "true"),
             ("CMAEG_PUBLIC_URL", "http://127.0.0.1:18998"),
             ("CMAEG_HOST_REPLICAS", "1"),
             ("CMAEG_HOST_ORDINAL", "1"),
         ],
-        Some(database.clone()),
+        database.clone(),
     )
     .await;
     let body = json!({
@@ -108,17 +98,11 @@ async fn run(replicas: bool, durable: bool) {
         .send()
         .await
         .unwrap();
-    if replicas {
-        assert_eq!(response.status(), 200, "durable={durable}");
-        let frames = response.text().await.unwrap();
-        assert_eq!(frames.matches("event: cmaeg.completed").count(), 1);
-        assert!(frames.contains("routed-custom-fixture"));
-        assert!(frames.contains("fixture answer"));
-    } else {
-        assert_eq!(response.status(), 503, "durable={durable}");
-        let refusal: Value = response.json().await.unwrap();
-        assert_eq!(refusal["detail"], "routed_sync_delivery_unavailable");
-    }
+    assert_eq!(response.status(), 200, "durable={durable}");
+    let frames = response.text().await.unwrap();
+    assert_eq!(frames.matches("event: cmaeg.completed").count(), 1);
+    assert!(frames.contains("routed-custom-fixture"));
+    assert!(frames.contains("fixture answer"));
     process.terminate().await;
     assert!(process.wait().await.unwrap().success());
     assert_eq!(
@@ -127,14 +111,8 @@ async fn run(replicas: bool, durable: bool) {
             .iter()
             .filter(|request| request.method == "POST")
             .count(),
-        usize::from(replicas)
+        1
     );
-    if !replicas {
-        assert!(provider
-            .seen()
-            .iter()
-            .all(|request| request.method != "PUT"));
-    }
     database
         .admin
         .database(&database.name)

@@ -5,15 +5,10 @@ use std::{
 };
 
 const PROBE: &str = "CMAEG_TEST_RUNTIME_POLICY_ENV";
-const CASES: [(RuntimeSwitchKey, &str, bool); 3] = [
+const CASES: [(RuntimeSwitchKey, &str, bool); 2] = [
     (
         RuntimeSwitchKey::GatewayContextDiagnostics,
         "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
-        false,
-    ),
-    (
-        RuntimeSwitchKey::GatewayContextRetry,
-        "CMAEG_CONTEXT_RETRY_ENABLED",
         false,
     ),
     (
@@ -62,7 +57,7 @@ fn environment_policy_preserves_all_gateway_defaults_and_explicit_overrides() {
         let result = child.output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(
-            result.status.success() && stdout.contains("checked all three Gateway switches"),
+            result.status.success() && stdout.contains("checked all Gateway switches"),
             "{stdout}\n{}",
             String::from_utf8_lossy(&result.stderr)
         );
@@ -101,5 +96,5 @@ fn gateway_environment_probe() {
             .allows_new_outbound(),
         outbound
     );
-    println!("checked all three Gateway switches");
+    println!("checked all Gateway switches");
 }

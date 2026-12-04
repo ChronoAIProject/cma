@@ -20,8 +20,11 @@ pub mod capture;
 pub mod database;
 #[path = "../support/gateway_startup.rs"]
 mod startup;
+pub fn binary() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))
+}
 pub struct Process {
-    _database: Option<Arc<database::DatabaseFixture>>,
+    _database: Arc<database::DatabaseFixture>,
     capture: Option<capture::Capture>,
     pub child: Child,
     logs: Option<JoinHandle<io::Result<()>>>,
@@ -45,57 +48,64 @@ impl Drop for Process {
     }
 }
 impl Process {
-    pub async fn start(fixture: &mut Fixture, provider: &FakeProvider, budget_ms: u64) -> Self {
-        Self::with_reply(fixture, provider, budget_ms, "https://nyx.example").await
+    pub async fn start(fixture: &mut Fixture, provider: &FakeProvider) -> Self {
+        Self::with_reply(fixture, provider, "https://nyx.example").await
     }
-    pub async fn with_reply(
-        fixture: &mut Fixture,
-        provider: &FakeProvider,
-        budget_ms: u64,
-        nyxid: &str,
-    ) -> Self {
-        Self::with_env(fixture, provider, budget_ms, nyxid, &[]).await
+    pub async fn with_reply(fixture: &mut Fixture, provider: &FakeProvider, nyxid: &str) -> Self {
+        Self::with_env(fixture, provider, nyxid, &[]).await
     }
     /// Start the executable with `env` added to its fixed environment.
     #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub async fn with_env(
         fixture: &mut Fixture,
         provider: &FakeProvider,
-        budget_ms: u64,
         nyxid: &str,
         env: &[(&str, &str)],
     ) -> Self {
-        let database = if std::env::var_os("CMA_AUTHENTICATED_TEST_MONGODB_URI").is_some() {
-            Some(Arc::new(
-                database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
-                    .await,
-            ))
-        } else {
-            None
-        };
-        Self::with_database(fixture, provider, budget_ms, nyxid, env, database).await
+        let binary = binary();
+        let database = Arc::new(database::DatabaseFixture::replicas(binary).await);
+        Self::with_database(fixture, provider, nyxid, env, database).await
     }
     /// Independent executables share only durable storage, never a process-local registry.
     pub async fn with_database(
         fixture: &mut Fixture,
         provider: &FakeProvider,
-        budget_ms: u64,
         nyxid: &str,
         env: &[(&str, &str)],
-        database: Option<Arc<database::DatabaseFixture>>,
+        database: Arc<database::DatabaseFixture>,
     ) -> Self {
-        let providers = json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":1}]);
-        Self::with_providers(fixture, providers, budget_ms, nyxid, env, database).await
+        let providers = json!([{
+            "slug":"cma_codex", "base_url":provider.base_url(),
+            "kind":"responses_http", "max_inflight":1,
+            "paths":{
+                "agent_card":"/.well-known/agent-card.json",
+                "binding":"/api/v1/cmaeg/bindings/{binding_id}",
+                "conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
+                "responses":"/api/v2/responses",
+                "recovery":{
+                    "response":"/api/v2/responses/{response_id}",
+                    "events":"/api/v2/responses/{response_id}/events"
+                }
+            }
+        }]);
+        Self::with_providers(fixture, providers, nyxid, env, database).await
     }
     /// Inject the provider protocol fixture without coupling the process runner to its implementation.
     pub async fn with_providers(
         fixture: &mut Fixture,
         providers: serde_json::Value,
-        budget_ms: u64,
         nyxid: &str,
         env: &[(&str, &str)],
-        database: Option<Arc<database::DatabaseFixture>>,
+        database: Arc<database::DatabaseFixture>,
     ) -> Self {
+        for (key, value) in env {
+            if *key == "CMAEG_REPLICAS_ENABLED" {
+                assert_eq!(
+                    *value, "true",
+                    "successful gateway fixtures require {key}=true"
+                );
+            }
+        }
         let resolved = fixture
             .state
             .resolver
@@ -120,13 +130,11 @@ impl Process {
             .unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_cmaeg"));
         command.env_clear();
-        if let Some(database) = &database {
-            database.admin.database(&database.name).collection::<mongodb::bson::Document>("eg_channel_records")
+        database.admin.database(&database.name).collection::<mongodb::bson::Document>("eg_channel_records")
                 .update_one(mongodb::bson::doc!{"_id":resolved.pointer.record_id.as_str()},
                     mongodb::bson::doc!{"$setOnInsert":{"owner":&resolved.definition.owner.subject,"blob":mongodb::bson::Binary{subtype:mongodb::bson::spec::BinarySubtype::Generic,bytes:fixture.backend.blob.lock().unwrap().clone()},"version":resolved.version as i64,"schema_version":1_i32}})
                 .upsert(true).await.unwrap();
-            database.configure(&mut command);
-        }
+        database.configure_gateway(&mut command);
         capture::verify_application();
         let mut child = command
             .kill_on_drop(true)
@@ -144,7 +152,6 @@ impl Process {
                 format!("1:{}", STANDARD.encode([1; 32])),
             )
             .env("CMAEG_CMA_SERVICE_TOKEN", "test-service-bearer")
-            .env("CMAEG_ACCEPT_BUDGET_MS", budget_ms.to_string())
             .env("CMAEG_DRAIN_SECONDS", "15")
             .env("CMAEG_PROVIDERS", providers.to_string())
             .stdout(Stdio::piped())

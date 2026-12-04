@@ -23,6 +23,7 @@ pub(crate) enum Stage {
 pub(crate) enum Outcome {
     Completed,
     Unknown,
+    #[expect(dead_code, reason = "retained turn-trace wire vocabulary")]
     Streamed,
     Silent,
     Confirmed,

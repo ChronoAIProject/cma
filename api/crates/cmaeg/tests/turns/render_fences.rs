@@ -283,15 +283,15 @@ async fn runner_fences_each_media_turn_with_a_fresh_nonce_for_its_audience() {
     let request = fixture.request_with_kind("media-1", Some(media("look")));
     assert!(matches!(
         fixture.runner.launch(request).await,
-        LaunchOutcome::Accepted { .. }
+        LaunchOutcome::Admitted { .. }
     ));
     fixture.terminal().await;
     // Only an injected tool-provider set lets the guarded cma_codex profile
     // binding of the fixture channel be told about the gateway tool.
-    fixture.runner = fixture
-        .runner
-        .clone()
-        .with_media_tool_providers(Arc::new(default_providers()));
+    fixture.runner = fixture.with_preparation(crate::routed_harness::RoutedTestConfig {
+        media_tool_providers: Arc::new(default_providers()),
+        ..Default::default()
+    });
     for (event, kind) in [
         ("media-2", Some(media(""))),
         ("media-3", Some(media(""))),
@@ -300,7 +300,7 @@ async fn runner_fences_each_media_turn_with_a_fresh_nonce_for_its_audience() {
         let request = fixture.request_with_kind(event, kind);
         assert!(matches!(
             fixture.runner.launch(request).await,
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Admitted { .. }
         ));
         fixture.terminal().await;
     }
@@ -308,6 +308,7 @@ async fn runner_fences_each_media_turn_with_a_fresh_nonce_for_its_audience() {
         .fake
         .requests()
         .iter()
+        .filter(|request| request.method == "POST")
         .map(|request| {
             let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
             body["input"][0]["content"][0]["text"]

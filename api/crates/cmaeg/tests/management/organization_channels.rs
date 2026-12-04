@@ -5,7 +5,8 @@ use super::*;
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn organization_channel_crud_and_source_checks_require_current_owner_admin_evidence() {
     let database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
@@ -24,7 +25,7 @@ async fn organization_channel_crud_and_source_checks_require_current_owner_admin
     let address = free_address();
     let base = format!("http://{address}");
     let mut command = files.command(&address, &cma, &nyxid, &provider);
-    database.configure(&mut command);
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &files.dir.join("organization.log")).await;
     let client = Client::new();
     let mut body = create_body();
