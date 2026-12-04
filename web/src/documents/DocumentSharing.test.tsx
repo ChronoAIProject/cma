@@ -49,6 +49,28 @@ async function choose(input: HTMLElement) {
 }
 
 describe('Document share recipient selection', () => {
+  it('shows a named existing grant on every opening of Share', async () => {
+    const shares = vi.fn().mockResolvedValue([
+      { ...recipient, permission: 'read' },
+      { subject: 'Legacy-Recipient', permission: 'comment' },
+    ]);
+    const client = {
+      shares,
+      links: vi.fn().mockResolvedValue([]),
+    } as unknown as DocumentsClient;
+    const props = { client, document, onUpdated: vi.fn(), onClose: vi.fn() };
+
+    for (let opening = 0; opening < 2; opening += 1) {
+      const view = render(<DocumentSharing {...props} open />);
+      const people = screen.getByRole('list', { name: 'People with access' });
+      expect(await within(people).findByText(recipient.display_name)).toBeVisible();
+      expect(within(people).getByText('Legacy-Recipient')).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(props.onClose).toHaveBeenCalledTimes(opening + 1);
+      view.unmount();
+    }
+  });
+
   it('announces an unresolved recipient and keeps the keyboard user in the search', async () => {
     const { input, submit, grant, search } = setup();
     search.mockResolvedValue([]);

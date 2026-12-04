@@ -39,6 +39,7 @@ export interface DocumentComment {
 export interface DocumentShare {
   readonly subject: string;
   readonly permission: DocumentPermission;
+  readonly display_name?: string;
 }
 export interface DocumentLink {
   readonly id: string;
