@@ -57,6 +57,7 @@ mod read_telemetry;
 mod readiness_diagnostics;
 mod retirement_archive;
 mod runtime_pointer;
+mod runtime_request_audit;
 mod sandbox;
 mod sandbox_metrics;
 mod sandbox_usage_export;
@@ -261,15 +262,7 @@ async fn run() {
         return;
     }
 
-    tracing_subscriber::fmt()
-        // Keep container text fields stable for the existing log sink's queries.
-        .with_ansi(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("RUST_LOG")
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER)),
-        )
-        .event_format(diagnostic_format::text())
-        .init();
+    runtime_request_audit::init_tracing(DEFAULT_LOG_FILTER);
 
     if document_artifacts::quota_cli::is_command(&arguments) {
         match document_artifacts::quota_cli::command(&arguments).await {

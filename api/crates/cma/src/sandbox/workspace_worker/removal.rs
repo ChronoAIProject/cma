@@ -439,3 +439,7 @@ impl WorkspaceWorker {
             .await
     }
 }
+
+#[cfg(test)]
+#[path = "paused_delete_audit_tests.rs"]
+mod paused_delete_audit_tests;

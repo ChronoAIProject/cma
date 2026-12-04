@@ -37,6 +37,9 @@ impl ProviderHostedControlTransport {
         let mut transport =
             Self::with_discovery(RuntimeDiscovery::AgentSandbox(Arc::new(client)), None)?;
         transport.native_transport = mode;
+        if mode != NativeRuntimeTransport::Direct {
+            native_transport::caller_witness::initialize();
+        }
         Ok(transport)
     }
 
