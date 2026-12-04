@@ -1,5 +1,5 @@
 import type { AgentDetail, SandboxEvent } from '../api/types';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import { agentProgress } from '../sandbox/progress';
 import { StateDot } from '../ui/StateDot';
@@ -36,9 +36,10 @@ export function AgentStatusPanel({
       aria-label="Agent preparation"
       data-layout={!uncertain && !failed ? 'preparing' : 'compact'}
     >
-      <CharacterAvatar
-        pose={failed ? 'failed' : uncertain ? 'thinking' : 'preparing'}
-        size={!uncertain && !failed ? 96 : 56}
+      <AgentMascot
+        visual={{ action: failed ? 'failed' : uncertain ? 'idea' : 'preparing', label: title }}
+        size={!uncertain && !failed ? 96 : 48}
+        decorative
       />
       <div className="agent-status-panel__body">
         <div aria-live="polite">

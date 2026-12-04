@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
+import { WebBuildEvidence } from './WebBuildEvidence';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
 import { useEffectiveConfig } from '../data/operator';
 import './EffectiveConfig.css';
@@ -100,6 +101,7 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
       {result?.kind === 'ready' ? (
         <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />
       ) : null}
+      <WebBuildEvidence />
     </section>
   );
 }

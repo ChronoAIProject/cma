@@ -177,11 +177,11 @@
     "reason": "Opening a Channel detail selects its visible heading."
   },
   {
-    "path": "services/TaskDocs.tsx",
+    "path": "services/useDocsFocus.ts",
     "metric": "focus",
-    "anchor": "focusTarget ( heading . current )",
+    "anchor": "focusTarget ( target , { preventScroll : Boolean ( fragment ) } )",
     "owner": "navigation",
-    "reason": "The standalone task guide selects its heading outside the route boundary."
+    "reason": "Docs select a fragment destination or the standalone guide heading outside the route boundary."
   },
   {
     "path": "shell/AppFrame.tsx",

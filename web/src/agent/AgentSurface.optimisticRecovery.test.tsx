@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
@@ -15,6 +15,7 @@ import {
 } from './AgentSurface.optimistic.fixture';
 
 optimisticSetup();
+afterEach(() => vi.useRealTimers());
 
 it('restores an untouched draft after definite refusal without presenting it as uncertain', async () => {
   const { h, field } = await setup();
@@ -124,10 +125,12 @@ it('keeps a legacy ambiguous submission unconfirmed with its draft intact and no
 
 it('replaces a discovered then absent admitted message with its expiry explanation through the real controller', async () => {
   const { h } = await setup();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   h.listQueued.mockImplementation(async () => json(queuedPage('Immediate local message')));
-  click();
-  await screen.findByText('Sent', { selector: '.message__delivery' });
-  await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(1));
+  await act(async () => click());
+  expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(h.listQueued.mock.calls.length).toBeGreaterThan(1);
   expect(bubbles('Immediate local message')).toHaveLength(1);
   h.listQueued.mockImplementation(async () =>
     json({ object: 'cma.agent.queued_inputs', agent_id: 'agt_1', data: [], next_after: null }),
@@ -139,7 +142,8 @@ it('replaces a discovered then absent admitted message with its expiry explanati
       : originalFetch(url, init),
   );
   fireEvent(window, new Event('focus'));
-  await screen.findByText('Expired before starting', {}, { timeout: 3000 });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText('Expired before starting')).toBeInTheDocument();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   expect(h.post).toHaveBeenCalledOnce();

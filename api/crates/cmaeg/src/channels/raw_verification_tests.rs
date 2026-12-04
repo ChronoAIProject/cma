@@ -17,20 +17,11 @@ fn raw(platform: &str) -> ChannelDefinition {
     serde_json::from_value(value).unwrap()
 }
 #[test]
-fn raw_verification_remains_gated_when_dynamic_sources_are_available() {
-    let flags = WriteFlags {
-        relay_raw_verification: true,
-        ..Default::default()
-    };
+fn raw_verification_writes_coexist_with_extended_source_lists() {
     for platform in ["discord", "whatsapp"] {
         let plain = raw(platform);
         plain.validate().unwrap();
-        assert_eq!(
-            check(None, &plain, WriteFlags::default())
-                .unwrap_err()
-                .message,
-            "relay_raw_verification_writes_disabled"
-        );
+        check(None, &plain, WriteFlags::default()).unwrap();
         let mut multiple = plain;
         multiple.sources.push(
             raw(if platform == "discord" {
@@ -43,7 +34,7 @@ fn raw_verification_remains_gated_when_dynamic_sources_are_available() {
         );
         multiple.partition.custom_key = Some(cmaeg_core::channel::PartitionKey::PerEvent);
         multiple.validate().unwrap();
-        check(None, &multiple, flags).unwrap();
+        check(None, &multiple, WriteFlags::default()).unwrap();
     }
 }
 
@@ -75,26 +66,10 @@ fn changing_only_verification_preserves_an_existing_extended_topology() {
         *trust_normalized = false;
     }
     next.validate().unwrap();
-    let flags = WriteFlags {
-        relay_raw_verification: true,
-        ..Default::default()
-    };
-    check(Some(&current), &next, flags).unwrap();
-    assert_eq!(
-        check(Some(&current), &next, WriteFlags::default())
-            .unwrap_err()
-            .message,
-        "relay_raw_verification_writes_disabled"
-    );
+    check(Some(&current), &next, WriteFlags::default()).unwrap();
     if let Source::NyxidRelay { route_ids, .. } = &mut next.sources[0] {
         route_ids.push("another-route".into());
     }
     next.validate().unwrap();
-    check(Some(&current), &next, flags).unwrap();
-    assert_eq!(
-        check(Some(&current), &next, WriteFlags::default())
-            .unwrap_err()
-            .message,
-        "relay_raw_verification_writes_disabled"
-    );
+    check(Some(&current), &next, WriteFlags::default()).unwrap();
 }

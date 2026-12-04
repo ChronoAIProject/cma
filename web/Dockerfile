@@ -5,6 +5,8 @@ COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,id=cma-web-npm,target=/root/.npm,sharing=locked \
     npm ci --prefer-offline --no-fund
 COPY web/ ./
+COPY config/switch-registry/index.json /build/config/switch-registry/index.json
+COPY config/switch-registry/entries/web.json /build/config/switch-registry/entries/web.json
 # Public Event Gateway documentation shares the backend's canonical sources.
 COPY api/crates/cmaeg/assets/docs/ /build/api/crates/cmaeg/assets/docs/
 # Every image is a promotable artifact; local Vite builds remain explicitly local.
@@ -15,13 +17,15 @@ ARG CHRONO_WEB_REPLICA_RECOVERY_ENABLED=false
 ARG CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=false
 ARG VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=false
 ARG VITE_DENIED_AGENT_HOME_ENABLED=false
+ARG VITE_WEB_BUILD_CONFIGURATION_ENABLED=false
 ENV CHRONO_BUILD=$CHRONO_BUILD \
     CHRONO_BUILD_SHA=$CHRONO_BUILD_SHA \
     CHRONO_BUILD_ARTIFACT=promotable \
     CHRONO_WEB_REPLICA_RECOVERY_ENABLED=$CHRONO_WEB_REPLICA_RECOVERY_ENABLED \
     CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=$CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED \
     VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=$VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED \
-    VITE_DENIED_AGENT_HOME_ENABLED=$VITE_DENIED_AGENT_HOME_ENABLED
+    VITE_DENIED_AGENT_HOME_ENABLED=$VITE_DENIED_AGENT_HOME_ENABLED \
+    VITE_WEB_BUILD_CONFIGURATION_ENABLED=$VITE_WEB_BUILD_CONFIGURATION_ENABLED
 RUN npm run build \
     && mkdir -p /build/image/current \
     && mv dist /build/image/html \

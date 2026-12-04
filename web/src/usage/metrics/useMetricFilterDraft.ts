@@ -71,15 +71,14 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
         if (sameSelection(current, value) && sameSelection(previous.selection, selection)) {
           return previous;
         }
+        const message =
+          sameFilterSelection(previous.selection, selection) && previous.error?.message
+            ? rangeError(value, admin)
+            : undefined;
         return {
           selection,
           draft: value,
-          error:
-            sameFilterSelection(previous.selection, selection) &&
-            previous.error?.message &&
-            rangeError(value, admin)
-              ? previous.error
-              : undefined,
+          error: message ? { message } : undefined,
         };
       });
     },

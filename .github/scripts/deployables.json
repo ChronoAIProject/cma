@@ -116,7 +116,7 @@
     "cargo_root": null,
     "broad_copy": "vite-production",
     "component": "web",
-    "dockerfile_sha256": "d11915517b9b56898215c4a0c6105721e001ea49ec7b0e82a01ba148dad6160b",
+    "dockerfile_sha256": "db48a122e8017d2f9d44b6a51e2502587a074172a6760257083b6c7dfbb9d37d",
     "broad_copy_exclusions": [
       "e2e/**",
       "**/tests/**",

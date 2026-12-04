@@ -16,21 +16,10 @@ use cmaeg_core::{
     ValidationError,
 };
 
-#[path = "write_gate_extensions.rs"]
-mod extensions;
-use extensions::SourceExtension;
-
-/// Refusal of new or changed raw-event verification sources.
-pub const RELAY_RAW_VERIFICATION_DISABLED: &str = "relay_raw_verification_writes_disabled";
-
 /// Flags that admit writes of new stored shapes. Default off until explicitly enabled.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WriteFlags {
     pub durable_custom_execution: bool,
-    /// Admits verified native thread contracts after every reader supports them.
-    pub thread_contract: bool,
-    /// Admits Discord/WhatsApp raw verification without enabling dynamic topology.
-    pub relay_raw_verification: bool,
     pub native_whatsapp_forms: bool,
     /// Admits native Discord sources and credential revisions after reader rollout.
     pub native_discord: bool,
@@ -107,33 +96,6 @@ pub(crate) fn check(
         return Err(ValidationError::new(
             format!("/sources/{index}/intents"), "discord_reactions_disabled",
         ));
-    }
-    if next.reply.thread_contract.is_some()
-        && !flags.thread_contract
-        && !current.is_some_and(|old| old.reply.thread_contract == next.reply.thread_contract)
-    {
-        return Err(ValidationError::new(
-            "/reply/thread_contract",
-            "thread_contract_writes_disabled",
-        ));
-    }
-    if let Some(index) = next.sources.iter().position(|source| {
-        matches!(
-            source,
-            Source::NyxidRelay {
-                verify_raw_event: true,
-                ..
-            }
-        )
-    }) {
-        if !flags.relay_raw_verification
-            && !current.is_some_and(|old| SourceExtension::of(old) == SourceExtension::of(next))
-        {
-            return Err(ValidationError::new(
-                format!("/sources/{index}/verify_raw_event"),
-                RELAY_RAW_VERIFICATION_DISABLED,
-            ));
-        }
     }
     if !flags.native_whatsapp_forms {
         for source in &next.sources {

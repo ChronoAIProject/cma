@@ -20,7 +20,11 @@ it('discloses the exact counted environments and navigates without retrying an u
   );
   expect(screen.getByRole('button', { name: 'First environment' })).toBeVisible();
   expect(screen.getByText('2 updates failed · Fix')).toBeVisible();
-  expect(container.querySelector('.character-avatar')).toHaveAttribute('data-motion', 'still');
+  const poster = container.querySelector('.agent-mascot__poster');
+  expect(poster).toHaveAttribute('src', expect.stringContaining('/failed/poster-'));
+  expect(poster).toHaveAttribute('width', '16');
+  expect(container.querySelector('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
+  expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
   expect(screen.getByRole('button', { name: 'Second environment' })).toHaveAttribute(
     'aria-current',
     'page',

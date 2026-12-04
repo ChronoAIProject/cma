@@ -15,7 +15,7 @@ from .schema import load
 
 # Ratchet this ceiling down toward 12 as C1-C3 retire switches. Never raise it
 # to admit a new flag; retire an existing boolean in the same change instead.
-MAX_ACTIVE_EG_BOOLS = 68
+MAX_ACTIVE_EG_BOOLS = 66
 
 # Frozen C4 migration exceptions, independent of the current catalog. Remove
 # keys as they are categorized or retired; new keys must never join this set.
@@ -76,7 +76,6 @@ LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
     "CMAEG_OWNER_KEYS_ENABLED",
     "CMAEG_PROVIDER_EXECUTION_ATTRIBUTION_ENABLED",
     "CMAEG_PROVIDER_START_MEASUREMENT_ENABLED",
-    "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
     "CMAEG_RELAY_TELEGRAM_MEMBER_JOINS_ENABLED",
     "CMAEG_RELAY_TEXT_EDITS_ENABLED",
     "CMAEG_REPLICAS_ENABLED",
@@ -84,7 +83,6 @@ LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
     "CMAEG_ROUTED_PREPARATION_ACKNOWLEDGEMENT_ENABLED",
     "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
     "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED",
-    "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
     "CMAEG_WHATSAPP_INTERACTIONS_ENABLED",
     "CMAEG_WHATSAPP_TEMPLATES_ENABLED",
     "CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED",

@@ -63,7 +63,7 @@ fn consumer_routing_is_admitted_on_create_and_can_be_reduced() {
 }
 
 #[test]
-fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_sources() {
+fn verified_relay_mode_can_be_authored_updated_and_removed() {
     for platform in ["discord", "whatsapp"] {
         let mut raw = relay(platform, "retained-route");
         raw["verify_raw_event"] = true.into();
@@ -72,24 +72,8 @@ fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_source
         opted.validate_legacy_sources_and_partition().unwrap();
         assert!(Extensions::of(&opted).sources);
         assert!(!Extensions::of(&opted).legacy_compatible());
-        let refused = Err(ValidationError::new(
-            "/sources/0/verify_raw_event",
-            "relay_raw_verification_writes_disabled",
-        ));
-        assert_eq!(check(None, &opted, WriteFlags::default()), refused);
-        assert_eq!(
-            check(Some(&legacy()), &opted, WriteFlags::default()),
-            refused
-        );
-        check(
-            None,
-            &opted,
-            WriteFlags {
-                relay_raw_verification: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        check(None, &opted, WriteFlags::default()).unwrap();
+        check(Some(&legacy()), &opted, WriteFlags::default()).unwrap();
         let mut renamed = opted.clone();
         renamed.name = "renamed without changing verification".into();
         check(Some(&opted), &renamed, WriteFlags::default()).unwrap();
@@ -97,16 +81,12 @@ fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_source
         if let cmaeg_core::channel::Source::NyxidRelay { route_ids, .. } = &mut changed.sources[0] {
             route_ids.push("new-route".into());
         }
-        assert_eq!(
-            check(Some(&opted), &changed, WriteFlags::default()),
-            refused
-        );
+        changed.validate().unwrap();
+        check(Some(&opted), &changed, WriteFlags::default()).unwrap();
         let mut rotated = opted.clone();
         rotated.secrets.channel_key = Some(Secret::new("rotated-test-credential"));
-        assert_eq!(
-            check(Some(&opted), &rotated, WriteFlags::default()),
-            refused
-        );
+        rotated.validate().unwrap();
+        check(Some(&opted), &rotated, WriteFlags::default()).unwrap();
         // An explicit owner-selected return to a retained legacy policy is
         // allowed; the automatic rollback audit never makes this decision.
         let mut legacy_source = relay(platform, "retained-route");

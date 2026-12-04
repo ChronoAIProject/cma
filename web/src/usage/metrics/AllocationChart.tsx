@@ -231,6 +231,7 @@ export function AllocationChart({
           />
           <details
             className="usage-chart-data"
+            open={tableOpen}
             onToggle={(event) => setTableOpen(event.currentTarget.open)}
           >
             <summary>View allocation chart data</summary>

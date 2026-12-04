@@ -157,6 +157,8 @@ describe('fragment navigation', () => {
     const add = vi.spyOn(window, 'addEventListener');
     const remove = vi.spyOn(window, 'removeEventListener');
     const { unmount } = render(<EventGatewayDocs />);
+    // jsdom queues selectionchange when the arrival heading receives focus.
+    vi.runOnlyPendingTimers();
     const listeners = add.mock.calls.filter(([type]) => ['popstate', 'hashchange'].includes(type));
     expect(listeners.map(([type]) => type).sort()).toEqual(['hashchange', 'popstate']);
 

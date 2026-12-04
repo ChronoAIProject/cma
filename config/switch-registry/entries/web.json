@@ -167,6 +167,27 @@
       "exposure": "safe",
       "read_contract": {"origin": "vite", "default_sources": ["web"], "boundary": "build"},
       "status": "active"
+    },
+    {
+      "id": "web:VITE_WEB_BUILD_CONFIGURATION_ENABLED",
+      "key": "VITE_WEB_BUILD_CONFIGURATION_ENABLED",
+      "service": "web",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "web/src/operator/WebBuildEvidence.tsx", "symbol": "WebBuildEvidence"},
+      "read_sites": [{"path": "web/Dockerfile", "symbol": "build"}, {"path": "web/src/operator/WebBuildEvidence.tsx", "symbol": "WebBuildEvidence"}],
+      "owner_role": "web",
+      "lifecycle": "build",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "web_rebuild",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [5262],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "vite", "default_sources": ["docker-arg", "web"], "boundary": "build"},
+      "status": "active"
     }
   ]
 }
