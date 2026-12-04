@@ -168,8 +168,8 @@ it('keeps provider and refusal details available through an expandable disclosur
         state: 'refused',
         agent_id: 'agt-synthetic',
         execution_reference: 'exec-synthetic',
-        refusal_code: 'event_expired_before_start',
-        last_non_admission_code: 'verified_sender_context_unavailable',
+        refusal_code: 'provider_unavailable',
+        last_non_admission_code: 'future_admission_reason',
       }}
     />,
   );
@@ -178,8 +178,12 @@ it('keeps provider and refusal details available through an expandable disclosur
   await userEvent.click(details);
   expect(screen.getByText('agt-synthetic')).toBeVisible();
   expect(screen.getByText('exec-synthetic')).toBeVisible();
-  expect(screen.getByText('event_expired_before_start')).toBeVisible();
-  expect(screen.getByText('verified_sender_context_unavailable')).toBeVisible();
+  const disclosure = within(details.parentElement!);
+  expect(disclosure.getByText(/The provider could not be reached/)).toBeVisible();
+  expect(disclosure.getByText('Refusal reason unknown.')).toBeVisible();
+  expect(details.parentElement).not.toHaveTextContent(
+    /provider_unavailable|future_admission_reason/,
+  );
 });
 
 it('reports the history boundary only from a loaded snapshot', () => {
