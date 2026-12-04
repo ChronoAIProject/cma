@@ -6,6 +6,7 @@ import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
+import { useUsageSandboxPage } from '../../data/usageMembers';
 import { useUsageSandboxPagination } from '../../data/usageSandboxPagination';
 import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
@@ -93,13 +94,19 @@ export function MetricTable({
       reopened,
     });
   }
-  const records = useUsageSandboxPagination(
+  const pagination = useUsageSandboxPagination(
     api,
     reportId,
     { sort, order },
-    active,
     reopened ? undefined : initialPage,
   );
+  const query = useUsageSandboxPage(
+    api,
+    reportId,
+    { sort, order, cursor: pagination.cursor },
+    active && !pagination.useInitialPage,
+  );
+  const records = pagination.resolvePage(query);
   const page = records.data;
   const loading = records.loading;
   useLayoutEffect(() => {

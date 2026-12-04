@@ -11,6 +11,7 @@ import {
   renderWithQueryClient as render,
 } from '../test/query';
 import { useUsageSandboxPagination } from '../data/usageSandboxPagination';
+import { useUsageSandboxPage } from '../data/usageMembers';
 import { MetricTable } from '../usage/metrics/MetricTable';
 import { metricRow, reportFixture } from '../usage/metrics/testFixtures';
 import { formatUsageDateTime } from '../usage/metrics/UsageOverviewHeader';
@@ -272,15 +273,21 @@ it('fetches the current report when its initial page belongs to another report',
   const api = operatorClient().adminUsageMetrics;
   const current = page('report-two', 2);
   api.sandboxes.mockResolvedValue(current);
-  const { result } = renderHook(() =>
-    useUsageSandboxPagination(
+  const { result } = renderHook(() => {
+    const pagination = useUsageSandboxPagination(
       api,
       'report-two',
       { sort, order: 'asc' },
-      true,
       page('report-one', 2),
-    ),
-  );
+    );
+    const records = useUsageSandboxPage(
+      api,
+      'report-two',
+      { sort, order: 'asc', cursor: pagination.cursor },
+      !pagination.useInitialPage,
+    );
+    return pagination.resolvePage(records);
+  });
   expect(result.current.data).toBeUndefined();
   await flush();
   expect(api.sandboxes).toHaveBeenCalledWith(
